@@ -1,5 +1,6 @@
 resource "vsphere_virtual_machine" "postgres" {
   name             = "psql"
+  datacenter_id    = data.vsphere_datacenter.datacenter.id
   resource_pool_id = data.vsphere_host.default.resource_pool_id
   datastore_id     = data.vsphere_datastore.datastore.id
   host_system_id   = data.vsphere_host.default.id
@@ -16,5 +17,38 @@ resource "vsphere_virtual_machine" "postgres" {
   disk {
     label          = "disk0"
     size           = 20
+    io_share_count = 1000
   }
+}
+
+resource "vsphere_virtual_machine" "application" {
+  count            = 3
+  name             = "app${count.index}"
+  datacenter_id    = data.vsphere_datacenter.datacenter.id
+  resource_pool_id = data.vsphere_host.default.resource_pool_id
+  datastore_id     = data.vsphere_datastore.datastore.id
+  host_system_id   = data.vsphere_host.default.id
+  num_cpus         = 1
+  memory           = 1024
+  guest_id         = "debian11_64Guest"
+  network_interface {
+    network_id     = "${data.vsphere_network.protected.id}"
+  }
+  ovf_deploy {
+    local_ovf_path = "${var.local_ovf_path}"
+    disk_provisioning = "thin"
+  }
+  disk {
+    label          = "disk0"
+    size           = 20
+    io_share_count = 1000
+  }
+}
+
+output "pg-ipv4" {
+  value = vsphere_virtual_machine.postgres.default_ip_address
+}
+
+output "app-ipv4" {
+  value = ["${vsphere_virtual_machine.application.*.default_ip_address}"]
 }
