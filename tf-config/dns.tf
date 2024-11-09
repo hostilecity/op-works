@@ -1,0 +1,24 @@
+resource "cloudflare_record" "loadbalancer" {
+  zone_id = var.cloudflare_zone_id
+  name    = "lb"
+  content   = vsphere_virtual_machine.loadbalancer.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}
+
+resource "cloudflare_record" "database" {
+  zone_id = var.cloudflare_zone_id
+  name    = "db"
+  content   = vsphere_virtual_machine.database.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}
+
+resource "cloudflare_record" "application" {
+  count = length(vsphere_virtual_machine.application)
+  zone_id = var.cloudflare_zone_id
+  name    = vsphere_virtual_machine.application[count.index].name
+  content   = vsphere_virtual_machine.application[count.index].default_ip_address
+  type    = "A"
+  ttl     = 3600
+}

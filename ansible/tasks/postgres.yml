@@ -1,0 +1,89 @@
+- name: Install Postgres Server
+  become: yes
+
+  block:
+    - name: Install required packages
+      apt:
+        name:
+          - gnupg
+          - acl
+
+    - name: Add Postgres ASC key
+      apt_key:
+        url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        state: present
+
+    - name: Add Postgres repository
+      apt_repository:
+        repo: deb http://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main
+        state: present
+
+    - name: Install Postgres Server
+      apt:
+        name:
+          - postgresql-17
+          - pgbackrest
+
+    - name: Add user "{{ ansible_user_id }}" to Postgres
+      command: createuser {{ ansible_user_id }}
+      become_user: postgres
+      ignore_errors: yes
+
+    - name: Generate cipher pass
+      command: openssl rand -base64 48
+      register: gen_cipher_pass
+
+    - set_fact:
+        cipher_pass: "{{ gen_cipher_pass.stdout }}"
+
+    - name: Create /etc/pgbackrest directory
+      file:
+        path: /etc/pgbackrest
+        state: directory
+        owner: postgres
+        group: postgres
+
+    - name: Configure PGBackRest
+      template:
+        src: templates/pgbackrest.j2
+        dest: /etc/pgbackrest/pgbackrest.conf
+        owner: postgres
+        group: postgres
+        mode: '0640'
+        force: no
+
+    - name: Configure WAL archiving
+      become_user: postgres
+      template:
+        src: templates/wal_archiving.conf
+        dest: /etc/postgresql/17/main/conf.d/wal_archiving.conf
+
+    - name: Create stanza "main"
+      command: pgbackrest --stanza=main stanza-create
+      become_user: postgres
+
+    - name: Configure full backup schedule
+      cron:
+        name: full backup
+        user: postgres
+        minute: "30"
+        hour: "6"
+        weekday: "0"
+        job: "pgbackrest --type=full --stanza=main backup"
+        state: present
+
+    - name: Configure differential backup schedule
+      cron:
+        name: differential backup
+        user: postgres
+        minute: "30"
+        hour: "6"
+        weekday: "1-6"
+        job: "pgbackrest --type=diff --stanza=main backup"
+        state: present
+
+    - name: Start Postgres server
+      service:
+        name: postgresql
+        state: restarted
+  tags: postgres

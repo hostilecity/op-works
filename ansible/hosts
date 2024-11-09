@@ -1,0 +1,10 @@
+[app]
+app0.hostilecity.net
+app1.hostilecity.net
+app2.hostilecity.net
+
+[loadbalancer]
+lb.hostilecity.net
+
+[database]
+db.hostilecity.net

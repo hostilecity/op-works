@@ -5,3 +5,7 @@ provider "vsphere" {
   allow_unverified_ssl = true
   api_timeout          = 10
 }
+
+provider "cloudflare" {
+  api_token = var.cloudflare_api_token
+}

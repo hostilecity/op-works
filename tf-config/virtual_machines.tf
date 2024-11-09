@@ -1,5 +1,5 @@
-resource "vsphere_virtual_machine" "postgres" {
-  name             = "psql"
+resource "vsphere_virtual_machine" "database" {
+  name             = "db"
   datacenter_id    = data.vsphere_datacenter.datacenter.id
   resource_pool_id = data.vsphere_host.default.resource_pool_id
   datastore_id     = data.vsphere_datastore.datastore.id
@@ -45,10 +45,37 @@ resource "vsphere_virtual_machine" "application" {
   }
 }
 
-output "pg-ipv4" {
-  value = vsphere_virtual_machine.postgres.default_ip_address
+resource "vsphere_virtual_machine" "loadbalancer" {
+  name             = "lb"
+  datacenter_id    = data.vsphere_datacenter.datacenter.id
+  resource_pool_id = data.vsphere_host.default.resource_pool_id
+  datastore_id     = data.vsphere_datastore.datastore.id
+  host_system_id   = data.vsphere_host.default.id
+  num_cpus         = 1
+  memory           = 1024
+  guest_id         = "debian11_64Guest"
+  network_interface {
+    network_id     = "${data.vsphere_network.public.id}"
+  }
+  ovf_deploy {
+    local_ovf_path = "${var.local_ovf_path}"
+    disk_provisioning = "thin"
+  }
+  disk {
+    label          = "disk0"
+    size           = 20
+    io_share_count = 1000
+  }
 }
 
-output "app-ipv4" {
+output "loadbalancer-ipv4" {
+  value = vsphere_virtual_machine.loadbalancer.default_ip_address
+}
+
+output "database-ipv4" {
+  value = vsphere_virtual_machine.database.default_ip_address
+}
+
+output "application-ipv4" {
   value = ["${vsphere_virtual_machine.application.*.default_ip_address}"]
 }

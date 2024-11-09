@@ -13,6 +13,15 @@ variable "vsphere_password" {
   sensitive = true
 }
 
+variable "cloudflare_api_token" {
+  type = string
+  sensitive = true
+}
+
+variable "cloudflare_zone_id" {
+  type = string
+}
+
 variable "local_ovf_path" {
   type = string
 }

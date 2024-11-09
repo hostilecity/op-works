@@ -1,0 +1,9 @@
+- name: Install NGINX
+  become: yes
+
+  block:
+    - name: Install required packages
+      apt:
+        name:
+          - nginx
+  tags: nginx

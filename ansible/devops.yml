@@ -1,0 +1,10 @@
+---
+- name: Devops Playbook
+  hosts: all
+  gather_subset:
+      - min
+
+  tasks:
+    - import_tasks: tasks/docker.yml
+    - import_tasks: tasks/postgres.yml
+    - import_tasks: tasks/nginx.yml
