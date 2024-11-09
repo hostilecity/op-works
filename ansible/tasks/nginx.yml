@@ -5,5 +5,21 @@
     - name: Install required packages
       apt:
         name:
+          - gnupg
+
+    - name: Add signing key
+      apt_key:
+        url: https://nginx.org/keys/nginx_signing.key
+        state: present
+
+    - name: Add repository
+      apt_repository:
+        repo: deb http://nginx.org/packages/mainline/debian {{ ansible_distribution_release }} nginx
+        state: present
+
+    - name: Install Nginx
+      apt:
+        name:
           - nginx
+
   tags: nginx

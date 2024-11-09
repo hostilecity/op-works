@@ -46,14 +46,20 @@ terraform -chdir=tf-config apply
 
 ---
 
-### Install docker
+### Install Docker
 
 ```
-ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags docker --limit app
+ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags docker --limit application
 ```
 
 ### Install Postgres
 
 ```
 ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags postgres --limit database
+```
+
+### Install Nginx
+
+```
+ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags nginx --limit loadbalancer
 ```
