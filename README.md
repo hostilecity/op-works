@@ -70,6 +70,12 @@ ansible-playbook ansible/playbook.yml -i ansible/hosts --tags nginx --limit load
 ansible-playbook ansible/playbook.yml -i ansible/hosts --tags secrets --limit manager
 ```
 
+### Deploy docker stack
+
+```
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags deploy --limit manager -e "app_name=photo_vault app_env=production"
+```
+
 ### Configure docker swarm
 
 > on the manager node
