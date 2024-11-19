@@ -6,17 +6,14 @@
       apt:
         name:
           - apt-transport-https
-          - ca-certificates
-          - curl
           - gnupg
-          - software-properties-common
 
-    - name: Add Docker GPG key
+    - name: Add signing key
       apt_key:
         url: https://download.docker.com/linux/debian/gpg
         state: present
 
-    - name: Add Docker repository
+    - name: Add repository
       apt_repository:
         repo: deb [arch=amd64] https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable
         state: present
@@ -33,8 +30,8 @@
         name: "{{ ansible_user_id }}"
         groups: docker
 
-    - name: Start Docker service
+    - name: Restart service
       service:
         name: docker
-        state: started
+        state: restarted
   tags: docker

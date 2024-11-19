@@ -1,6 +1,7 @@
 ---
 - name: Devops Playbook
   hosts: all
+  remote_user: engineer
   gather_subset:
       - min
 
@@ -8,3 +9,5 @@
     - import_tasks: tasks/docker.yml
     - import_tasks: tasks/postgres.yml
     - import_tasks: tasks/nginx.yml
+    - import_tasks: tasks/create-secrets.yml
+    - import_tasks: tasks/stack-deploy.yml

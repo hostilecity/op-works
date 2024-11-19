@@ -29,7 +29,7 @@ resource "vsphere_virtual_machine" "application" {
   datastore_id     = data.vsphere_datastore.datastore.id
   host_system_id   = data.vsphere_host.default.id
   num_cpus         = 1
-  memory           = 1024
+  memory           = 2048
   guest_id         = "debian11_64Guest"
   network_interface {
     network_id     = "${data.vsphere_network.protected.id}"

@@ -2,3 +2,4 @@
 .terraform
 *.hcl
 tf-config/terraform.tfvars
+ansible/.secrets

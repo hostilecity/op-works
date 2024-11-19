@@ -49,17 +49,86 @@ terraform -chdir=tf-config apply
 ### Install Docker
 
 ```
-ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags docker --limit application
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags docker --limit manager,workers
 ```
 
 ### Install Postgres
 
 ```
-ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags postgres --limit database
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres --limit database
 ```
 
 ### Install Nginx
 
 ```
-ansible-playbook ansible/devops.yml -i ansible/hosts -u engineer --tags nginx --limit loadbalancer
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags nginx --limit loadbalancer
+```
+
+### Managing application secrets
+
+```
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags secrets --limit manager
+```
+
+### Configure docker swarm
+
+> on the manager node
+```
+docker swarm init
+```
+
+> on the worker nodes
+```
+docker swarm join ...
+```
+
+### Configure container registry
+
+> on the manager node
+```
+docker service create --name registry -p 5000:5000 registry:2
+```
+
+### Configure photo vault
+
+> on the manager node
+```
+docker service create --name photo-vault -p 3000:3000 --replicas=5 registry.hostilecity.net/v2/photo-vault
+```
+
+### Set the dns records to point to the load balancer
+
+- Configure Certbot for private FQDNs
+
+```
+sudo apt install snapd
+sudo snap install --classic certbot
+sudo ln -s /snap/bin/certbot /usr/bin/certbot
+sudo certbot certonly -d registry.hostilecity.net --manual --preferred-challenges dns
+```
+
+- Verify SSL works
+
+```
+$ curl https://registry.hostilecity.net/v2/
+{}
+```
+
+### Routing mesh fix (request load balancing between nodes was not working)
+
+[More info](https://serverfault.com/questions/1132580/what-does-sudo-ethtool-k-interface-tx-checksum-ip-generic-off-do-exactly-s#answer-1134444)
+
+```
+interface=ens192
+sudo ethtool -K $interface tx-checksum-ip-generic off
+```
+
+
+### Setup database for photo vault
+```
+
+createuser -P photo_usr
+createdb photo_vault_staging --owner=photo_usr
+createdb photo_vault_production --owner=photo_usr
+
 ```

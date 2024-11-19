@@ -1,0 +1,14 @@
+version: "3"
+services:
+  app:
+    image: {{ image }}
+    deploy:
+      replicas: {{ replicas | default(1) }}
+    secrets:
+      - source: {{ app_name }}_{{ app_env }}
+        target: app
+    ports:
+      - {{ port_mapping }}
+secrets:
+  {{ app_name }}_{{ app_env }}:
+    external: true

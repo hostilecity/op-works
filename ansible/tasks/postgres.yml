@@ -5,17 +5,18 @@
     - name: Install required packages
       apt:
         name:
+          - apt-transport-https
           - gnupg
           - acl
 
-    - name: Add Postgres ASC key
+    - name: Add signing key
       apt_key:
         url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
         state: present
 
-    - name: Add Postgres repository
+    - name: Add repository
       apt_repository:
-        repo: deb http://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main
+        repo: deb https://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main
         state: present
 
     - name: Install Postgres Server
@@ -24,10 +25,31 @@
           - postgresql-17
           - pgbackrest
 
-    - name: Add user "{{ ansible_user_id }}" to Postgres
+    - name: Create user "{{ ansible_user_id }}"
       command: createuser {{ ansible_user_id }}
       become_user: postgres
       ignore_errors: yes
+
+    - name: Configure listen_addresses
+      become_user: postgres
+      lineinfile:
+        path: /etc/postgresql/17/main/postgresql.conf
+        regexp: '^listen_addresses='
+        line: "listen_addresses = '*'"
+
+    - name: Remove host config
+      become_user: postgres
+      lineinfile:
+        path: /etc/postgresql/17/main/pg_hba.conf
+        regexp: 'host    all             all'
+        state: absent
+
+    - name: Configure client authentication
+      become_user: postgres
+      lineinfile:
+        path: /etc/postgresql/17/main/pg_hba.conf
+        insertafter: '# IPv4 local connections:'
+        line: "host    all             all             10.0.0.0/11             md5"
 
     - name: Generate cipher pass
       command: openssl rand -base64 48
@@ -45,7 +67,7 @@
 
     - name: Configure PGBackRest
       template:
-        src: templates/pgbackrest.j2
+        src: etc/pgbackrest.j2
         dest: /etc/pgbackrest/pgbackrest.conf
         owner: postgres
         group: postgres
@@ -55,7 +77,7 @@
     - name: Configure WAL archiving
       become_user: postgres
       template:
-        src: templates/wal_archiving.conf
+        src: etc/wal_archiving.conf
         dest: /etc/postgresql/17/main/conf.d/wal_archiving.conf
 
     - name: Create stanza "main"

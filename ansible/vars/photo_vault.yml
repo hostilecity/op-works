@@ -1,0 +1,3 @@
+image: registry.hostilecity.net/v2/photo-vault
+replicas: 5
+port_mapping: 3000:80

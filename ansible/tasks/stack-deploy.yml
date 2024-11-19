@@ -1,0 +1,35 @@
+- name: Stack deploy
+  block:
+    - name: Include vars
+      include_vars:
+        file: "vars/{{ app_name }}.yml"
+
+    - name: Install dependencies
+      apt:
+        name:
+          - python3-jsondiff
+          - python3-yaml
+        state: present
+      become: true
+
+    - name: Create docker-compose directory
+      file:
+        path: docker-compose
+        state: directory
+
+    - name: Set namespace
+      set_fact:
+        stack: "{{ app_name }}_{{ app_env }}"
+
+    - name: Create compose file
+      template:
+        src: etc/docker-compose.j2
+        dest: "docker-compose/{{ stack }}.yml"
+
+    - name: Stack deploy
+      community.docker.docker_stack:
+        state: present
+        name: "{{ stack }}"
+        compose:
+          - "docker-compose/{{ stack }}.yml"
+  tags: deploy
