@@ -38,7 +38,8 @@ terraform -chdir=tf-config apply
     - configure hostname
 
 4. Export OVF, NVRAM, and VMDK files 
-5. Convert to OVA to be used with terraform
+5. Download VMware OVF Tool: https://developer.broadcom.com/tools/open-virtualization-format-ovf-tool/latest
+6. Convert to OVA to be used with terraform
 ```
 ~ $ cd Downloads/VMwareOVFTool/
 ./ovftool ~/Downloads/vm01.ovf ~/Downloads/vm01.ova
