@@ -1,7 +1,7 @@
 resource "cloudflare_record" "loadbalancer" {
   zone_id = var.cloudflare_zone_id
   name    = "lb"
-  content   = vsphere_virtual_machine.loadbalancer.default_ip_address
+  content = vsphere_virtual_machine.loadbalancer.default_ip_address
   type    = "A"
   ttl     = 3600
 }
@@ -27,6 +27,14 @@ resource "cloudflare_record" "security-vm" {
   zone_id = var.cloudflare_zone_id
   name    = "${vsphere_virtual_machine.security.name}-vm"
   content = vsphere_virtual_machine.security.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}
+
+resource "cloudflare_record" "fleet-vm" {
+  zone_id = var.cloudflare_zone_id
+  name    = "${vsphere_virtual_machine.fleet.name}-vm"
+  content = vsphere_virtual_machine.fleet.default_ip_address
   type    = "A"
   ttl     = 3600
 }

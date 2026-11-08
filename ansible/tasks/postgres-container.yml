@@ -69,7 +69,7 @@
     - name: Create app user
       community.docker.docker_container_exec:
         container: postgres
-        command: createuser homealert
+        command: createuser {{ postgres_app_user }}
         user: postgres
       ignore_errors: yes
 
@@ -78,17 +78,14 @@
         container: postgres
         command: >
           psql -U {{ postgres_user }} -c
-          "ALTER USER homealert PASSWORD '{{ homealert_db_password }}';"
+          "ALTER USER {{ postgres_app_user }} PASSWORD '{{ postgres_app_password }}';"
         user: postgres
 
     - name: Create application databases
       community.docker.docker_container_exec:
         container: postgres
-        command: createdb {{ item }} --owner=homealert
+        command: createdb {{ item }} --owner={{ postgres_app_user }}
         user: postgres
-      loop:
-        - homealert_production
-        - homealert_production_cache
-        - homealert_production_queue
+      loop: "{{ postgres_app_databases }}"
       ignore_errors: yes
   tags: postgres-container

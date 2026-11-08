@@ -1,5 +1,8 @@
 [security]
 security-vm.hostilecity.net
 
+[fleet]
+fleet-vm.hostilecity.net
+
 [loadbalancer]
 lb.hostilecity.net

@@ -7,6 +7,7 @@
         name:
           - apt-transport-https
           - gnupg
+        update_cache: yes
 
     - name: Add repository
       ansible.builtin.deb822_repository:
@@ -29,7 +30,6 @@
           - docker-ce-cli
           - containerd.io
         update_cache: yes
-        cache_valid_time: 3600
 
     - name: Add user "{{ ansible_facts['user_id'] }}" to docker group
       user:

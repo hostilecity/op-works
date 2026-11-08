@@ -50,17 +50,22 @@ terraform -chdir=tf-config apply
 ### Install Docker
 
 ```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags docker 
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags docker --ask-become-pass
 ```
 
 ### Install Postgres
 
 ```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container 
+ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
 ```
 
 
 ### Setup database
 ```
-HOMEALERT_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container
+HOMEALERT_DB_PASSWORD=yourpassword CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
+```
+
+To configure only the Fleet database:
+```
+CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit fleet --tags postgres-container --ask-become-pass
 ```

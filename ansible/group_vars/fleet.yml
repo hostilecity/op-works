@@ -1,0 +1,7 @@
+postgres_app_user: cmdb
+postgres_app_password: "{{ lookup('env', 'CMDB_DB_PASSWORD') }}"
+postgres_app_databases:
+  - cmdb_production
+  - cmdb_production_cache
+  - cmdb_production_queue
+  - cmdb_production_cable
