@@ -8,14 +8,18 @@
           - apt-transport-https
           - gnupg
 
-    - name: Add signing key
-      apt_key:
-        url: https://download.docker.com/linux/debian/gpg
-        state: present
-
     - name: Add repository
-      apt_repository:
-        repo: deb [arch=amd64] https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris:
+          - https://download.docker.com/linux/debian
+        suites: "{{ ansible_facts['distribution_release'] }}"
+        components:
+          - stable
+        architectures:
+          - amd64
+        signed_by: https://download.docker.com/linux/debian/gpg
         state: present
 
     - name: Install Docker Engine
@@ -24,10 +28,12 @@
           - docker-ce
           - docker-ce-cli
           - containerd.io
+        update_cache: yes
+        cache_valid_time: 3600
 
-    - name: Add user "{{ ansible_user_id }}" to docker group
+    - name: Add user "{{ ansible_facts['user_id'] }}" to docker group
       user:
-        name: "{{ ansible_user_id }}"
+        name: "{{ ansible_facts['user_id'] }}"
         groups: docker
 
     - name: Restart service

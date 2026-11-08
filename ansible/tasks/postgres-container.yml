@@ -1,0 +1,94 @@
+- name: Deploy Postgres Container
+  become: yes
+
+  block:
+    - name: Include vars
+      include_vars:
+        file: vars/postgres.yml
+
+    - name: Install dependencies
+      apt:
+        name:
+          - python3-docker
+        state: present
+
+    - name: Create host data directory
+      file:
+        path: /opt/postgres/data
+        state: directory
+        owner: 999
+        group: 999
+        mode: '0700'
+
+    - name: Check if password file exists
+      stat:
+        path: /opt/postgres/.pgpass
+      register: pgpass_file
+
+    - name: Generate password
+      command: openssl rand -base64 32
+      register: generated_password
+      when: not pgpass_file.stat.exists
+
+    - name: Write password file
+      copy:
+        content: "{{ generated_password.stdout }}"
+        dest: /opt/postgres/.pgpass
+        owner: 999
+        group: 999
+        mode: '0600'
+      when: not pgpass_file.stat.exists
+
+    - name: Create docker-compose directory
+      file:
+        path: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        state: directory
+
+    - name: Create compose file
+      template:
+        src: etc/postgres-compose.j2
+        dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
+
+    - name: Stack deploy
+      community.docker.docker_compose_v2:
+        project_name: postgres
+        project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        files:
+          - postgres.yml
+        state: present
+
+    - name: Wait for postgres to be ready
+      community.docker.docker_container_exec:
+        container: postgres
+        command: pg_isready -U {{ postgres_user }}
+      register: pg_ready
+      retries: 10
+      delay: 3
+      until: pg_ready.rc == 0
+
+    - name: Create app user
+      community.docker.docker_container_exec:
+        container: postgres
+        command: createuser homealert
+        user: postgres
+      ignore_errors: yes
+
+    - name: Set app user password
+      community.docker.docker_container_exec:
+        container: postgres
+        command: >
+          psql -U {{ postgres_user }} -c
+          "ALTER USER homealert PASSWORD '{{ homealert_db_password }}';"
+        user: postgres
+
+    - name: Create application databases
+      community.docker.docker_container_exec:
+        container: postgres
+        command: createdb {{ item }} --owner=homealert
+        user: postgres
+      loop:
+        - homealert_production
+        - homealert_production_cache
+        - homealert_production_queue
+      ignore_errors: yes
+  tags: postgres-container

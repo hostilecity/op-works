@@ -1,7 +1,7 @@
 terraform {
   backend "gcs" {
-    bucket  = "tf-state-hostilecity"
-    prefix  = "terraform/state"
+    bucket = "tf-state-hostilecity"
+    prefix = "terraform/state"
   }
 
   required_providers {

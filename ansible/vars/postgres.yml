@@ -1,0 +1,3 @@
+postgres_user: postgres
+postgres_db: postgres
+homealert_db_password: "{{ lookup('env', 'HOMEALERT_DB_PASSWORD') }}"

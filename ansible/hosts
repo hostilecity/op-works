@@ -1,12 +1,5 @@
-[manager]
-app0.hostilecity.net
-
-[workers]
-app1.hostilecity.net
-app2.hostilecity.net
+[security]
+security-vm.hostilecity.net
 
 [loadbalancer]
 lb.hostilecity.net
-
-[database]
-db.hostilecity.net

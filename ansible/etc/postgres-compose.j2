@@ -1,0 +1,25 @@
+version: "3.8"
+services:
+  postgres:
+    container_name: postgres
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "{{ postgres_user }}"
+      POSTGRES_DB: "{{ postgres_db }}"
+      POSTGRES_PASSWORD_FILE: /run/pgpass
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - type: bind
+        source: /opt/postgres/data
+        target: /var/lib/postgresql/data
+      - type: bind
+        source: /opt/postgres/.pgpass
+        target: /run/pgpass
+        read_only: true
+    networks:
+      - postgres_net
+
+networks:
+  postgres_net:
+    driver: bridge
