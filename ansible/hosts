@@ -4,5 +4,11 @@ security-vm.hostilecity.net
 [fleet]
 fleet-vm.hostilecity.net
 
+[sandbox]
+sandbox-vm.hostilecity.net
+
+[shadetree]
+shadetree-vm.hostilecity.net
+
 [loadbalancer]
 lb.hostilecity.net
