@@ -81,10 +81,18 @@ Use `--limit shadetree_staging` or `--limit shadetree_production` to target one 
 
 ### Shadetree support email
 
-Email to support@getshadetree.com runs the `shadetree-support-email` Worker
-(`cloudflare-workers/shadetree-support-email`, deployed by `tf-config/shadetree_email.tf`). The
-Worker forwards a copy to the human inbox and posts the message, signed, to the Shadetree app
-(OPS-05, Shadetree ADR 0021). privacy@, legal@, security@ and dmarc@ are forwarded to the human inbox.
+Each Shadetree environment has its own support address and its own copy of the
+`cloudflare-workers/shadetree-support-email` Worker, deployed by `tf-config/shadetree_email.tf`.
+Each Worker forwards a copy to the human inbox and posts the message to that environment's app,
+signed with that environment's secret (OPS-05, Shadetree ADR 0021).
+
+| Environment | Address | Worker | Posts to |
+| --- | --- | --- | --- |
+| production | `support@getshadetree.com` | `shadetree-support-email-production` | `https://getshadetree.com/inbound/support_email` |
+| staging | `support-staging@getshadetree.com` | `shadetree-support-email-staging` | `https://staging.getshadetree.com/inbound/support_email` |
+
+Both addresses are on the apex, because `staging.getshadetree.com` is the tunnel's CNAME and can't
+also have MX records. Their `+<token>` reply addresses reach the same Worker. privacy@, legal@, security@ and dmarc@ are forwarded to the human inbox.
 The app side is described in Shadetree's `docs/runbooks/inbound-email.md`.
 
 The Cloudflare API token (`cloudflare_api_token`) needs these permissions, in addition to DNS
@@ -93,7 +101,7 @@ on hostilecity.net:
 - Account: Workers Scripts Edit, Email Routing Addresses Edit
 - Zone getshadetree.com: Email Routing Rules Edit, DNS Edit, Zone Settings Edit (for the subaddressing call)
 
-Terraform state holds `shadetree_inbound_email_secret` and `getshadetree_human_inbox`. The GCS
+Terraform state holds `shadetree_inbound_email_secrets` and `getshadetree_human_inbox`. The GCS
 backend is encrypted and access-controlled; keep it that way.
 
 - Add to `tf-config/terraform.tfvars` (never commit it):
@@ -103,15 +111,25 @@ cloudflare_account_id          = "<account id>"
 getshadetree_zone_id           = "<getshadetree.com zone id>"
 getshadetree_human_inbox       = "<human support inbox>"
 getshadetree_spf               = "v=spf1 include:_spf.mx.cloudflare.net ~all"
-shadetree_inbound_url          = "https://<app host>/inbound/support_email"
-shadetree_inbound_email_secret = "<same value as the app's INBOUND_EMAIL_SECRET>"
+shadetree_inbound_email_secrets = {
+  production = "<production's INBOUND_EMAIL_SECRET>"
+  staging    = "<staging's INBOUND_EMAIL_SECRET>"
+}
 ```
 
-Generate the secret once and set it on the app too:
+Generate one secret per environment, and set each one on the matching GitHub environment of
+ryaan-anthony/shadetree as the secret `INBOUND_EMAIL_SECRET`:
 
 ```
 openssl rand -hex 32
 ```
+
+On the `staging` GitHub environment, also set the variable
+`SUPPORT_EMAIL` = `support-staging@getshadetree.com`, so staging's reply addresses come back to
+staging. Leave it unset on production, where the default is `support@getshadetree.com`.
+
+**Cloudflare Access on staging:** add `/inbound/` to the staging bypass application (next to
+`/webhooks/`). Otherwise the staging Worker's posts get Access's login page.
 
 - Enable Email Routing for getshadetree.com in the dashboard (Email > Email Routing). Accept
    its MX records but **not** its SPF record: the zone must keep exactly one SPF record. Remove
@@ -135,8 +153,8 @@ curl https://api.cloudflare.com/client/v4/zones/$GETSHADETREE_ZONE_ID/email/rout
 terraform -chdir=tf-config import 'cloudflare_record.getshadetree_spf[0]' <zone id>/<record id>
 ```
 
-- Plan and apply. On the first plan, check that the `support@` rule's `worker` action takes the
-   script name, and that the apex SPF record is only Cloudflare's include:
+- Plan and apply. On the first plan, check that each support rule's `worker` action takes its
+   script's name, and that the apex SPF record is only Cloudflare's include:
 
 ```
 terraform -chdir=tf-config plan
@@ -151,8 +169,11 @@ terraform -chdir=tf-config apply
 dig +short TXT getshadetree.com | grep -c 'v=spf1'
 ```
 
-- Send a test email from a member's address to support@getshadetree.com: the human inbox gets
-   a copy and a ticket opens in the app. Then set `INBOUND_EMAIL_ENABLED=true` on the app.
+- Test staging first. Redeploy staging, then send an email from a staging member's address to
+   `support-staging@getshadetree.com`. The human inbox gets a copy, and a ticket opens on staging.
+   Set `INBOUND_EMAIL_ENABLED=true` on staging, redeploy, and reply to a support email from
+   staging: the reply should go to `support-staging+…@getshadetree.com` and thread into the ticket.
+   Then do the same on production with `support@getshadetree.com`.
 
 Test the Worker (Node 20+, no install):
 
@@ -160,8 +181,8 @@ Test the Worker (Node 20+, no install):
 cd cloudflare-workers/shadetree-support-email && node --test
 ```
 
-To rotate the secret, change `shadetree_inbound_email_secret` and the app's
-`INBOUND_EMAIL_SECRET` within minutes of each other. Mail that arrives in between still reaches
+To rotate an environment's secret, change its entry in `shadetree_inbound_email_secrets` and that
+environment's `INBOUND_EMAIL_SECRET` within minutes of each other. Mail that arrives in between still reaches
 the human inbox. On a proxy or tunnel in front of the app, allow request bodies of about
 26 MiB on `/inbound/support_email`.
 
