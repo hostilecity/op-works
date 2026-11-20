@@ -201,13 +201,18 @@ Shadetree (staging and production) sends email over SMTP through Amazon SES, fro
 
 The DNS records go in the getshadetree.com zone through Cloudflare.
 
-**AWS credentials for Terraform.** Use an IAM user or SSO role that can manage SES (`ses:*`) and IAM
-users (`iam:*User*`, `iam:*AccessKey*`, `iam:*UserPolicy*`). For example:
+**AWS credentials for Terraform.** Sign in as yourself. That identity needs to manage SES (`ses:*`)
+and IAM users (`iam:*User*`, `iam:*AccessKey*`, `iam:*UserPolicy*`); the root user already can.
+With console credentials (AWS CLI 2.32+), log in and export the temporary credentials for
+Terraform. Re-run both lines when they expire:
 
 ```
-aws sso login --profile hostilecity
-export AWS_PROFILE=hostilecity
+aws login --profile hostilecity
+eval "$(aws configure export-credentials --profile hostilecity --format env)"
 ```
+
+With IAM Identity Center, use `aws configure sso --profile hostilecity` once, then
+`aws sso login --profile hostilecity` and `export AWS_PROFILE=hostilecity`.
 
 - **Optional:** add to `tf-config/terraform.tfvars`. The default region is `us-east-1`. The
   recipients are addresses SES may email while the account is in the sandbox, and each one gets a
