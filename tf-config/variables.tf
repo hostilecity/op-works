@@ -25,3 +25,41 @@ variable "cloudflare_zone_id" {
 variable "local_ovf_path" {
   type = string
 }
+
+
+variable "cloudflare_account_id" {
+  type = string
+}
+
+variable "getshadetree_zone_id" {
+  type = string
+}
+
+variable "getshadetree_human_inbox" {
+  type = string
+  sensitive = true
+}
+
+variable "getshadetree_spf" {
+  type = string
+  default = null
+}
+
+variable "shadetree_inbound_url" {
+  type = string
+}
+
+variable "shadetree_inbound_email_secret" {
+  type = string
+  sensitive = true
+}
+
+variable "aws_region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "ses_sandbox_recipients" {
+  type    = list(string)
+  default = []
+}
