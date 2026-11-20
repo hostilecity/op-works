@@ -1,0 +1,6 @@
+postgres_app_user: shadetree
+postgres_app_password: "{{ lookup('env', 'SHADETREE_DB_PASSWORD') }}"
+postgres_app_databases:
+  - shadetree_production
+  - shadetree_production_cache
+  - shadetree_production_queue

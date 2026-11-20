@@ -9,6 +9,7 @@ sandbox-vm.hostilecity.net
 
 [shadetree]
 shadetree-vm.hostilecity.net
+stg-shadetree-vm.hostilecity.net
 
 [loadbalancer]
 lb.hostilecity.net
