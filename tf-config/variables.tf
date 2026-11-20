@@ -25,7 +25,3 @@ variable "cloudflare_zone_id" {
 variable "local_ovf_path" {
   type = string
 }
-
-variable "cloudflare_getshadetree_zone_id" {
-  type = string
-}
