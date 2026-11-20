@@ -1,0 +1,5 @@
+postgres_app_password: "{{ lookup('env', 'SHADETREE_STAGING_DB_PASSWORD') }}"
+postgres_app_databases:
+  - shadetree_staging
+  - shadetree_staging_cache
+  - shadetree_staging_queue

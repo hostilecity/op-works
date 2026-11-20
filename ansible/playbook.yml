@@ -1,6 +1,6 @@
 ---
-- name: Security and Fleet VMs
-  hosts: security,fleet
+- name: Security, Fleet and Shadetree VMs
+  hosts: security,fleet,shadetree
   remote_user: engineer
   gather_subset:
       - min
