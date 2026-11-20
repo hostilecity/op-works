@@ -1,7 +1,13 @@
 # Shadetree support email (OPS-05, Shadetree ADR 0021), zone getshadetree.com.
 #
-# support@ (and support+<token>@ once subaddressing is on) runs the shadetree-support-email
-# Worker: it forwards a copy to the human inbox and posts the raw message, signed, to the app.
+# One Worker per Shadetree environment, each forwarding a copy to the human inbox and posting the
+# raw message, signed with that environment's secret, to that environment's app:
+#   production  support@getshadetree.com          -> https://getshadetree.com/inbound/support_email
+#   staging     support-staging@getshadetree.com  -> https://staging.getshadetree.com/inbound/support_email
+# (and their +<token> reply addresses once subaddressing is on). Staging's app needs
+# SUPPORT_EMAIL=support-staging@getshadetree.com so its reply addresses come back to staging.
+# The apex is used for both: staging.getshadetree.com is the tunnel's CNAME, which can't also hold
+# MX records.
 # privacy@, legal@, security@ and dmarc@ (DMARC reports) are forwarded straight to the human inbox.
 #
 # Manual, once (README "Shadetree support email"): enable Email Routing for the zone in the
@@ -10,18 +16,32 @@
 # cloudflare_email_routing_settings enables routing through the API call that adds Cloudflare's
 # own SPF record (a second SPF record breaks outgoing DMARC), and has no subaddressing setting.
 #
-# State holds inbound_email_secret and getshadetree_human_inbox (GCS backend, encrypted).
+# State holds shadetree_inbound_email_secrets and getshadetree_human_inbox (GCS backend, encrypted).
+
+locals {
+  shadetree_inbound = {
+    production = {
+      address = "support@getshadetree.com"
+      url     = "https://getshadetree.com/inbound/support_email"
+    }
+    staging = {
+      address = "support-staging@getshadetree.com"
+      url     = "https://staging.getshadetree.com/inbound/support_email"
+    }
+  }
+}
 
 resource "cloudflare_workers_script" "shadetree_support_email" {
+  for_each           = local.shadetree_inbound
   account_id         = var.cloudflare_account_id
-  name               = "shadetree-support-email"
+  name               = "shadetree-support-email-${each.key}"
   content            = file("${path.module}/../cloudflare-workers/shadetree-support-email/src/worker.js")
   module             = true
   compatibility_date = "2026-11-01"
 
   plain_text_binding {
     name = "APP_INBOUND_URL"
-    text = var.shadetree_inbound_url
+    text = each.value.url
   }
 
   secret_text_binding {
@@ -31,7 +51,7 @@ resource "cloudflare_workers_script" "shadetree_support_email" {
 
   secret_text_binding {
     name = "INBOUND_EMAIL_SECRET"
-    text = var.shadetree_inbound_email_secret
+    text = var.shadetree_inbound_email_secrets[each.key]
   }
 }
 
@@ -43,20 +63,21 @@ resource "cloudflare_email_routing_address" "getshadetree_human_inbox" {
 }
 
 resource "cloudflare_email_routing_rule" "getshadetree_support" {
+  for_each = local.shadetree_inbound
   zone_id  = var.getshadetree_zone_id
-  name     = "support@ to the shadetree-support-email Worker"
+  name     = "${each.value.address} to the shadetree-support-email-${each.key} Worker"
   enabled  = true
   priority = 0
 
   matcher {
     type  = "literal"
     field = "to"
-    value = "support@getshadetree.com"
+    value = each.value.address
   }
 
   action {
     type  = "worker"
-    value = [cloudflare_workers_script.shadetree_support_email.name]
+    value = [cloudflare_workers_script.shadetree_support_email[each.key].name]
   }
 }
 

@@ -45,12 +45,9 @@ variable "getshadetree_spf" {
   default = null
 }
 
-variable "shadetree_inbound_url" {
-  type = string
-}
-
-variable "shadetree_inbound_email_secret" {
-  type = string
+# Keys: production, staging. Each is that environment's INBOUND_EMAIL_SECRET.
+variable "shadetree_inbound_email_secrets" {
+  type      = map(string)
   sensitive = true
 }
 
