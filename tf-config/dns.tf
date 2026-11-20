@@ -54,3 +54,11 @@ resource "cloudflare_record" "shadetree-vm" {
   type    = "A"
   ttl     = 3600
 }
+
+resource "cloudflare_record" "stg-shadetree-vm" {
+  zone_id = var.cloudflare_zone_id
+  name    = "${vsphere_virtual_machine.stg-shadetree.name}-vm"
+  content = vsphere_virtual_machine.stg-shadetree.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}

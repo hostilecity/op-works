@@ -137,6 +137,29 @@ resource "vsphere_virtual_machine" "shadetree" {
   }
 }
 
+resource "vsphere_virtual_machine" "stg-shadetree" {
+  name             = "stg-shadetree"
+  datacenter_id    = data.vsphere_datacenter.datacenter.id
+  resource_pool_id = data.vsphere_host.default.resource_pool_id
+  datastore_id     = data.vsphere_datastore.datastore.id
+  host_system_id   = data.vsphere_host.default.id
+  num_cpus         = 1
+  memory           = 2048
+  guest_id         = "debian11_64Guest"
+  network_interface {
+    network_id = data.vsphere_network.public.id
+  }
+  ovf_deploy {
+    local_ovf_path    = var.local_ovf_path
+    disk_provisioning = "thin"
+  }
+  disk {
+    label          = "disk0"
+    size           = 20
+    io_share_count = 1000
+  }
+}
+
 resource "vsphere_virtual_machine" "loadbalancer" {
   name             = "lb"
   datacenter_id    = data.vsphere_datacenter.datacenter.id
@@ -178,6 +201,10 @@ output "sandbox-ipv4" {
 
 output "shadetree-ipv4" {
   value = vsphere_virtual_machine.shadetree.default_ip_address
+}
+
+output "stg-shadetree-ipv4" {
+  value = vsphere_virtual_machine.stg-shadetree.default_ip_address
 }
 
 # output "database-ipv4" {
