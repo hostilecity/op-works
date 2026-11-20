@@ -84,7 +84,7 @@ Use `--limit shadetree_staging` or `--limit shadetree_production` to target one 
 Email to support@getshadetree.com runs the `shadetree-support-email` Worker
 (`cloudflare-workers/shadetree-support-email`, deployed by `tf-config/shadetree_email.tf`). The
 Worker forwards a copy to the human inbox and posts the message, signed, to the Shadetree app
-(OPS-05, Shadetree ADR 0021). privacy@, legal@ and security@ are forwarded to the human inbox.
+(OPS-05, Shadetree ADR 0021). privacy@, legal@, security@ and dmarc@ are forwarded to the human inbox.
 The app side is described in Shadetree's `docs/runbooks/inbound-email.md`.
 
 The Cloudflare API token (`cloudflare_api_token`) needs these permissions, in addition to DNS
@@ -102,7 +102,7 @@ backend is encrypted and access-controlled; keep it that way.
 cloudflare_account_id          = "<account id>"
 getshadetree_zone_id           = "<getshadetree.com zone id>"
 getshadetree_human_inbox       = "<human support inbox>"
-getshadetree_spf               = "v=spf1 include:<outgoing provider> include:_spf.mx.cloudflare.net ~all"
+getshadetree_spf               = "v=spf1 include:_spf.mx.cloudflare.net ~all"
 shadetree_inbound_url          = "https://<app host>/inbound/support_email"
 shadetree_inbound_email_secret = "<same value as the app's INBOUND_EMAIL_SECRET>"
 ```
@@ -136,7 +136,7 @@ terraform -chdir=tf-config import 'cloudflare_record.getshadetree_spf[0]' <zone 
 ```
 
 - Plan and apply. On the first plan, check that the `support@` rule's `worker` action takes the
-   script name, and that the SPF record changes only by the added include:
+   script name, and that the apex SPF record is only Cloudflare's include:
 
 ```
 terraform -chdir=tf-config plan

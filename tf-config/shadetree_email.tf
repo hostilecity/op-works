@@ -2,7 +2,7 @@
 #
 # support@ (and support+<token>@ once subaddressing is on) runs the shadetree-support-email
 # Worker: it forwards a copy to the human inbox and posts the raw message, signed, to the app.
-# privacy@, legal@ and security@ are forwarded straight to the human inbox.
+# privacy@, legal@, security@ and dmarc@ (DMARC reports) are forwarded straight to the human inbox.
 #
 # Manual, once (README "Shadetree support email"): enable Email Routing for the zone in the
 # dashboard (it adds and locks the MX records; don't add its SPF record, see getshadetree_spf
@@ -61,7 +61,7 @@ resource "cloudflare_email_routing_rule" "getshadetree_support" {
 }
 
 resource "cloudflare_email_routing_rule" "getshadetree_forward" {
-  for_each = toset(["privacy", "legal", "security"])
+  for_each = toset(["privacy", "legal", "security", "dmarc"])
   zone_id  = var.getshadetree_zone_id
   name     = "${each.value}@ to the human inbox"
   enabled  = true
@@ -79,8 +79,9 @@ resource "cloudflare_email_routing_rule" "getshadetree_forward" {
   }
 }
 
-# The zone's ONE SPF record: the outgoing email provider's include plus Cloudflare Email
-# Routing's. Import the existing record before the first apply (README).
+# The zone's ONE apex SPF record, for Cloudflare Email Routing. Outgoing mail (Amazon SES,
+# shadetree_ses.tf) uses the mail.getshadetree.com MAIL FROM domain with its own SPF record, so the
+# apex needs no SES include. Import an existing apex SPF record before the first apply (README).
 resource "cloudflare_record" "getshadetree_spf" {
   count   = var.getshadetree_spf == null ? 0 : 1
   zone_id = var.getshadetree_zone_id
