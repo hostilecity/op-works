@@ -54,3 +54,23 @@ resource "cloudflare_record" "shadetree-vm" {
   type    = "A"
   ttl     = 3600
 }
+
+# getshadetree.com zone: internal addresses for the Shadetree app VMs.
+# Public traffic for getshadetree.com / staging.getshadetree.com reaches these
+# through the existing Cloudflare tunnel (managed outside this repo).
+
+resource "cloudflare_record" "shadetree-app0" {
+  zone_id = var.cloudflare_getshadetree_zone_id
+  name    = "app0"
+  content = vsphere_virtual_machine.shadetree-app0.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}
+
+resource "cloudflare_record" "shadetree-staging-app0" {
+  zone_id = var.cloudflare_getshadetree_zone_id
+  name    = "staging-app0"
+  content = vsphere_virtual_machine.shadetree-staging-app0.default_ip_address
+  type    = "A"
+  ttl     = 3600
+}
