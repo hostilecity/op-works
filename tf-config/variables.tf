@@ -53,3 +53,13 @@ variable "shadetree_inbound_email_secret" {
   type = string
   sensitive = true
 }
+
+variable "aws_region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "ses_sandbox_recipients" {
+  type    = list(string)
+  default = []
+}
