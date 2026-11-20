@@ -69,3 +69,10 @@ To configure only the Fleet database:
 ```
 CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit fleet --tags postgres-container --ask-become-pass
 ```
+
+To configure only the Shadetree databases (production and staging use separate passwords):
+```
+SHADETREE_DB_PASSWORD=yourpassword SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree --tags postgres-container --ask-become-pass
+```
+
+Use `--limit shadetree_staging` or `--limit shadetree_production` to target one environment.

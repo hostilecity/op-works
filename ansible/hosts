@@ -7,8 +7,15 @@ fleet-vm.hostilecity.net
 [sandbox]
 sandbox-vm.hostilecity.net
 
-[shadetree]
+[shadetree_production]
 shadetree-vm.hostilecity.net
+
+[shadetree_staging]
+stg-shadetree-vm.hostilecity.net
+
+[shadetree:children]
+shadetree_production
+shadetree_staging
 
 [loadbalancer]
 lb.hostilecity.net
