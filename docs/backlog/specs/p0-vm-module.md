@@ -1,0 +1,20 @@
+# P0-VM-MODULE: one vm module, with sandbox moved into it
+
+Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-0.3, AC-0.3).
+
+## Context
+
+Six copied VM blocks in `tf-config/virtual_machines.tf` share literals. [ADR 0004](../../decisions/0004-generated-terraform-and-vm-module.md) replaces them with one module so the console can generate one small file per instance.
+
+## Scope
+
+- Module inputs: `name`, `num_cpus`, `memory`, `disk_gb`, `template` (or OVF source for existing VMs), `network`, `guest_id`, optional `cloud_init` (guestinfo user data) and `protected`.
+- Module outputs: `ipv4`, `dns_name`.
+- The DNS record uses the existing pattern `<name>-vm` in the hostilecity.net zone.
+- Move only `sandbox` here; the other five move in [P1-IMPORT](p1-import.md).
+- Existing VMs were deployed from an OVA with `ovf_deploy`; the module must keep accepting that so moving them is a no-op. New VMs clone the Packer template.
+
+## Acceptance criteria
+
+- [ ] `sandbox` is declared as one module call, with `moved` blocks for the VM and its DNS record.
+- [ ] `terraform plan` after the move shows no changes, and the plan output is attached to the PR.

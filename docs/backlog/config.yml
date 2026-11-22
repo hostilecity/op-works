@@ -1,0 +1,38 @@
+# Labels and milestones created by import.rb.
+# Existing repository labels (bug, enhancement, ...) are left untouched; a label defined here
+# with the same name as an existing one is overwritten.
+# Milestones are numbered by position: `milestone: 0` in issues.yml means the first entry.
+# `gate`: every issue in that milestone with no blocker inside the same milestone is blocked by the
+# gate issue, so a phase's code cannot start before the previous phase is accepted.
+# Exit criteria are the AC-* items in docs/requirements.md.
+
+milestones:
+  - title: "Console Phase 0 — Spike"
+    description: "Prove by hand: Packer image with a growable disk, cloud-init from guestinfo, agent enrollment on first boot, the vm module. Exit criteria: AC-0.1 to AC-0.3. FLEET-API (in fleet-cmdb) starts here too."
+  - title: "Console Phase 1 — Foundation"
+    description: "A read-only console: sign-in, audit, runs, integrations, the six VMs imported, drift, agent state. Exit criteria: AC-1.1 to AC-1.4."
+    gate: P0-ACCEPT
+  - title: "Console Phase 2 — Requests"
+    description: "Request, resize and retire VMs through pull requests, with approval and apply from main. Exit criteria: AC-2.1 to AC-2.4."
+    gate: P1-ACCEPT
+  - title: "Console Phase 3 — Images"
+    description: "The weekly image factory: build, harden, scan, test, approve, promote, retire. Exit criteria: AC-3.1 to AC-3.3."
+    gate: P2-ACCEPT
+  - title: "Console Phase 4 — Services"
+    description: "Ansible roles as a service catalog with install, check and drift. Exit criteria: AC-4.1 to AC-4.3."
+    gate: P3-ACCEPT
+  - title: "Console Phase 5 — Backups"
+    description: "Backup policies, write-only VM keys, offsite targets, restore tests and alerts. Exit criteria: AC-5.1 to AC-5.3."
+    gate: P4-ACCEPT
+
+labels:
+  - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }
+  - { name: "area:worker",    color: "0B5394", description: "Console worker: Terraform, Packer, Ansible and restic jobs" }
+  - { name: "area:terraform", color: "7B42BC", description: "tf-config/, the vm module and generated instances" }
+  - { name: "area:images",    color: "006B75", description: "Packer templates and the hardening role (images/)" }
+  - { name: "area:ansible",   color: "EE0000", description: "Service catalog roles (ansible/roles/)" }
+  - { name: "area:backups",   color: "FBCA04", description: "restic, backup policies and offsite targets" }
+  - { name: "area:fleet-cmdb",color: "D93F0B", description: "Needs work or data from fleet-cmdb" }
+  - { name: "area:ops",       color: "5319E7", description: "CI, deployment, acceptance" }
+  - { name: "security",       color: "B60205", description: "Security-sensitive; review carefully" }
+  - { name: "risk:high",      color: "B60205", description: "Destroys or changes infrastructure; extra review" }

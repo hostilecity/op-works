@@ -1,0 +1,40 @@
+/* Homelab Cloud console mockups. No external requests: Roboto is used if installed, else Arial. */
+body{margin:0;font-family:Roboto,Arial,sans-serif;color:#202124;background:#fff;font-size:14px}
+
+a{color:#1967d2}
+a:hover{color:#174ea6}
+
+.ib{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;border:0;background:none;color:#5f6368;cursor:pointer}
+.ib:hover{background:#f1f3f4}
+
+.nv{display:flex;align-items:center;gap:16px;height:40px;padding:0 16px 0 24px;color:#3c4043;text-decoration:none;border-radius:0 20px 20px 0;margin-right:8px}
+.nv:hover{background:#f1f3f4;color:#202124}
+.nv.on{background:#e8f0fe;color:#1967d2;font-weight:500}
+
+.card{background:#fff;border:1px solid #dadce0;border-radius:8px;padding:16px 20px}
+
+.t{width:100%;border-collapse:collapse}
+.t th{text-align:left;font-weight:500;color:#202124;font-size:12px;padding:10px 12px;border-bottom:1px solid #dadce0;white-space:nowrap}
+.t td{padding:10px 12px;border-bottom:1px solid #e8eaed;color:#3c4043}
+.t tr:hover td{background:#f8f9fa}
+
+.b{display:inline-block;padding:3px 10px;border-radius:16px;font-size:12px;border:1px solid #dadce0;color:#3c4043;background:#fff}
+.b.i{background:#e8f0fe;border-color:#d2e3fc;color:#1967d2;font-weight:500}
+
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+
+.btn{display:inline-block;padding:8px 18px;border-radius:4px;background:#1967d2;color:#fff;text-decoration:none;font-weight:500;text-align:center}
+.btn:hover{background:#174ea6;color:#fff}
+
+.btn.o{background:#fff;color:#1967d2;border:1px solid #dadce0}
+.btn.o:hover{background:#f6f9fe;color:#174ea6}
+
+.tb{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border-radius:4px;color:#1967d2;text-decoration:none;font-weight:500}
+.tb:hover{background:#f6f9fe}
+
+.m{color:#5f6368}
+.h{margin:0;font-size:16px;font-weight:500}
+.mono{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12.5px}
+
+.in{border:1px solid #dadce0;border-radius:4px;padding:9px 12px;background:#fff;color:#202124;font:inherit}
+.note{border:2px dashed #e0b000;background:#fffbe6;padding:12px 16px;border-radius:6px}

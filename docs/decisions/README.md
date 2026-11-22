@@ -1,0 +1,15 @@
+# Architecture decision records
+
+One file per decision, numbered in the order decided. Copy `0000-template.md` to add one. An accepted ADR is not edited to reverse it; add a new ADR that supersedes it. All of these are **proposed** until the owner accepts them.
+
+| ADR | Decision | Issue |
+|---|---|---|
+| [0001](0001-git-is-the-source-of-truth.md) | Git is the source of truth; changes only through pull requests (proposed) | DEC-01 |
+| [0002](0002-console-stack.md) | Console stack: Rails 8.1, PostgreSQL, Solid*, Hotwire, Tailwind (proposed) | DEC-02 |
+| [0003](0003-web-and-worker-split.md) | Web and worker split; catalog-only jobs (proposed) | DEC-03 |
+| [0004](0004-generated-terraform-and-vm-module.md) | A vm module and generated per-instance files (proposed) | DEC-04 |
+| [0005](0005-weekly-image-from-iso.md) | A weekly image rebuilt from the Debian 13 ISO (proposed) | DEC-05 |
+| [0006](0006-operator-authentication.md) | Operator authentication: Google allowlist, TOTP for approvals (proposed) | DEC-06 |
+| [0007](0007-backups-with-restic.md) | Backups with restic and write-only VM keys (proposed) | DEC-07 |
+| [0008](0008-agent-enrollment-through-fleet-cmdb.md) | Agent enrollment through a fleet-cmdb operator API (proposed) | DEC-08 |
+| [0009](0009-service-catalog-from-ansible-roles.md) | Services are Ansible roles with closed inputs (proposed) | DEC-09 |

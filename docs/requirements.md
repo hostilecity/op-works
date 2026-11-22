@@ -1,0 +1,353 @@
+# Homelab Cloud console — Requirements
+
+A small cloud console for the homelab: a Ruby on Rails app in this repository that requests and resizes VMs through reviewed Terraform changes, builds a hardened image every week, installs services from a catalog of Ansible roles, manages backups with an offsite copy, and enrolls fleet agents on first boot. "Homelab Cloud" is a working name (OQ-7).
+
+This document is the product source of truth: it defines the requirement IDs (`FR-*`, `NFR-*`, `AC-*`) that issues, specs and pull requests cite. The reasoning behind it is in [`proposal.md`](proposal.md). Decisions are recorded as ADRs in [`decisions/`](decisions/README.md) (referenced here as `DEC-nn`). How work is run is in [`../AGENTS.md`](../AGENTS.md); implementation details are in [`backlog/specs/`](backlog/specs/). Every requirement is **proposed** until the owner accepts this document.
+
+## 1. Product summary
+
+The console answers four questions about the homelab:
+
+1. What VMs exist, what are they built from, and does reality match git? — Phase 1
+2. Can I get a new VM, or a bigger one, without hand-editing Terraform? — Phase 2
+3. Is every new VM built from a recent, hardened, tested image? — Phase 3
+4. Are services installed the same way everywhere, and is the data safe offsite? — Phases 4 and 5
+
+Git is the system of record for infrastructure (DEC-01). The console writes generated files to this repository through pull requests, a worker runs Terraform, Packer and Ansible from merged commits, and the console's database holds only what git cannot: runs, approvals, image builds, backup history and the audit log. [fleet-cmdb](https://github.com/hostilecity/fleet-cmdb) stays the system of record for inventory, CIS evaluation and agents.
+
+### Out of scope
+
+- Other users, billing, quotas per user, or multi-tenancy. This is one operator's cloud; a second operator may be added (FR-S.3), not tenants.
+- Kubernetes, autoscaling, live migration, or high availability for the console itself.
+- Hypervisors other than vSphere. The provider layer is an interface so another could be added later; none is built.
+- Replacing fleet-cmdb. The console never stores inventory or evaluates CIS rules; it reads fleet-cmdb.
+- Replacing app deploys. Shadetree, fleet-cmdb and other apps keep their own GitHub Actions deploys.
+- Free-form commands. No screen accepts a shell command, script, playbook path or Terraform snippet.
+- Editing hand-written Terraform (`dns.tf`, `shadetree_ses.tf`, `shadetree_email.tf`, `providers.tf`, `backend.tf`, `host.tf`). The console owns generated files only (DEC-04).
+
+## 2. Design principles
+
+- **Git is the source of truth.** Every infrastructure change is a commit on `main`, reached through a pull request. The console never writes Terraform state or edits vSphere outside an apply of a merged commit. (DEC-01)
+- **Everything is a run.** Every change is a run with a plan or dry run, an approval where it changes something, a live log and an exit state.
+- **The web app holds no provider credentials.** Only the worker does. (DEC-03)
+- **Catalog only.** The worker runs a fixed list of job types with typed parameters. (DEC-03, DEC-09)
+- **Fix it once, in the image.** Disk layout, machine identity, hardening and agent pins are properties of the image, not of each VM. (DEC-05)
+- **Break-glass by hand.** Everything the console does is plain Terraform, Packer and Ansible in git, runnable from a laptop if the console is down.
+- **Same stack, same workflow.** The console is built like fleet-cmdb and Shadetree: Rails, ADRs, mockups before views. (DEC-02)
+- **Names follow today's pattern.** An instance `stg-shadetree` has the DNS name `stg-shadetree-vm.hostilecity.net`; nothing that exists is renamed.
+
+## 3. Architecture
+
+| Component | Technology | Responsibility |
+|---|---|---|
+| Console web | Rails 8.1, Hotwire, Tailwind | Screens, request forms, approvals, audit log. No provider credentials |
+| Console database | PostgreSQL | Instances' observed state, runs, approvals, images, services, backups, audit |
+| Worker | Same image as web, own container, Solid Queue | Runs plan, apply, image build, service check and apply, backup apply, restore test. Holds credentials |
+| Terraform | `tf-config/` with a `vm` module and generated `tf-config/instances/*.tf` | VMs and their DNS records |
+| Packer | `images/` | Weekly image build from the Debian ISO |
+| Ansible | `ansible/roles/` | The service catalog |
+| fleet-cmdb | Separate app | Agent enrollment, inventory, CIS results (through a new operator API, DEC-08) |
+| Backups | restic on each VM; local mount and B2 or S3 | Snapshots, pruning, restore tests (DEC-07) |
+
+Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, Tailwind, RSpec.
+
+### Repository layout
+
+```
+console/              # the Rails app (Phase 1)
+tf-config/
+  modules/vm/         # one module replacing the copied VM blocks (Phase 0)
+  instances/          # generated, one file per instance; the console owns these
+  *.tf                # hand-written; the console never touches these
+images/               # Packer templates and the hardening role (Phase 0, Phase 3)
+ansible/roles/        # the service catalog (Phase 4)
+docs/
+  proposal.md
+  requirements.md
+  decisions/          # ADRs, one per DEC-nn
+  mockups/console/    # static HTML, approved before views are built
+  backlog/            # issues.yml, specs/, config.yml, import.rb
+```
+
+### Data flow
+
+1. The operator fills a form (request a VM, resize, install a service, attach a backup policy).
+2. The console writes the generated file and opens a pull request on this repository; the worker runs `terraform plan` (or an Ansible `--check --diff`) on that commit and the console shows it.
+3. The operator approves with a second factor; the console merges the pull request.
+4. The worker applies the merged commit on `main`, streams the log, and records the result.
+5. The new VM boots from the current image, cloud-init grows its disk and enrolls the fleet agent with a token the console obtained from fleet-cmdb, and the services and backup policy follow.
+
+### Deployment assumptions
+
+- The console runs on a VM in the homelab that it also lists. That VM is defined by hand in Terraform and marked protected (FR-1.2), so the console can never plan its destruction. (OQ-4)
+- The dashboard is published through the existing Cloudflare tunnel with Cloudflare Access in front, like fleet-cmdb. The worker is never reachable from the tunnel.
+- The worker reaches vSphere, the VMs over SSH, GitHub, Cloudflare, the GCS state bucket and the backup providers. Nothing reaches the worker.
+- This repository is private (checked 2026-11-22), so pull requests may name real hosts.
+
+## 4. Shared foundations — all phases
+
+### FR-S.1 Runs
+
+- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`. Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
+- A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
+- Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
+- Only one `apply` runs at a time against the Terraform root (Terraform's state lock is the backstop, not the mechanism).
+
+### FR-S.2 Approvals
+
+- A run that changes infrastructure (`apply`, image promotion, `service_apply`, `backup_apply`, retiring an instance) waits for an approval.
+- An approval needs a fresh second factor (TOTP) on the server, as in fleet-cmdb. (DEC-06)
+- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run and approved again.
+
+### FR-S.3 Operator access
+
+- Sign-in with Google OAuth against an email allowlist; no passwords and no sign-up. Cloudflare Access sits in front. (DEC-06)
+- A single operator is expected; the design must not hard-code one.
+- Destructive actions require typing the resource's name.
+
+### FR-S.4 Audit log
+
+- Every sign-in, approval, run start and end, integration change, and setting change is recorded with actor, action, target, time and before/after values.
+- The audit log is append-only: the application has no update or delete path, and the database refuses updates and deletes.
+
+### FR-S.5 Integrations and secrets
+
+- Settings holds one integration per provider: vSphere, GitHub, Cloudflare, the state bucket, fleet-cmdb, and each backup target. Each shows its status, last successful check and credential age.
+- Credentials are encrypted at rest, decrypted only in the worker, and never returned to the browser after saving.
+- Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
+
+### FR-S.6 Look and feel
+
+- The console looks like a light cloud console: a top bar with the project and search, a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
+
+## 5. Phase 0 — Spike: prove the image and the module
+
+Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in this repository, so the console automates something that already works.
+
+### FR-0.1 Image layout
+
+- A Packer `vsphere-iso` template in `images/` builds a Debian 13 template from the ISO, with its checksum verified. (DEC-05)
+- The disk has one root partition, last on the disk, and no swap partition; a swap file is created on first boot.
+- The machine identity is cleared (`/etc/machine-id` empty, SSH host keys removed) so each clone generates its own.
+
+### FR-0.2 First boot with cloud-init
+
+- cloud-init reads its configuration from VMware guestinfo set by Terraform: hostname, SSH keys, and user data.
+- On first boot it grows the root partition and filesystem to the disk size.
+- On first boot it installs and enrolls the fleet agent with a pre-registration token passed in user data, using fleet-cmdb's verified install steps. (DEC-08)
+
+### FR-0.3 VM module
+
+- `tf-config/modules/vm/` creates one VM and its `<name>-vm` Cloudflare A record from a name, size, disk, image and network. (DEC-04)
+- One existing VM (`sandbox`) is moved into the module with `moved` blocks and a plan that shows no changes.
+
+### Phase 0 acceptance criteria
+
+- [ ] **AC-0.1** A VM cloned from the Packer template with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step
+- [ ] **AC-0.2** Two VMs cloned from the same template report different machine IDs to fleet-cmdb and both reach Online without dashboard approval
+- [ ] **AC-0.3** Moving `sandbox` into the `vm` module produces a Terraform plan with no changes
+
+## 6. Phase 1 — Foundation: a read-only console
+
+### FR-1.1 Console app and deployment
+
+- A Rails app in `console/` with sign-in (FR-S.3), the audit log (FR-S.4) and integrations (FR-S.5), deployed by GitHub Actions on the self-hosted runner as a web container and a worker container from one image. (DEC-02, DEC-03)
+
+### FR-1.2 Instances, imported
+
+- The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
+- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs.
+- Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
+- The six VMs that exist today are moved into the `vm` module and generated files, each with a plan that shows no changes.
+
+### FR-1.3 Agents
+
+- Each instance shows its fleet-cmdb enrollment state and liveness, read through fleet-cmdb's operator API, with a link to the host's page there. (DEC-08)
+- For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
+
+### FR-1.4 Overview and activity
+
+- The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
+- The activity page lists every run, filterable by type, instance and state, with its log.
+
+### Phase 1 acceptance criteria
+
+- [ ] **AC-1.1** All six existing VMs appear with their real size, IP address and DNS name, and the Terraform plan after the import shows no changes
+- [ ] **AC-1.2** Changing a VM's memory in vSphere by hand shows that instance as drifted within one refresh
+- [ ] **AC-1.3** The web container's environment contains no provider credential (checked by a spec over its configuration)
+- [ ] **AC-1.4** Each existing VM shows its fleet-cmdb state, and a sign-in by an address not on the allowlist is refused
+
+## 7. Phase 2 — Requests: new, resized and retired VMs through pull requests
+
+### FR-2.1 Size catalog and capacity
+
+- Instances pick a size from a catalog (`InstanceType`: name, vCPU, memory, default disk) or a custom size. The catalog is a setting. (OQ-1)
+- The operator enters the host's total vCPU, memory and disk once. A request that would exceed it is refused, and one that would pass 80% shows a warning.
+
+### FR-2.2 Request a VM
+
+- The form takes name, environment, size, disk, image, services, backup policy and whether to enroll the fleet agent.
+- The name must be a valid hostname, unique, and not already in DNS.
+- Submitting writes `tf-config/instances/<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
+- On approval the console merges the pull request and the worker applies it (FR-S.2). After apply it pre-registers the host in fleet-cmdb, and the token reaches the VM only through user data. (DEC-08)
+
+### FR-2.3 Resize and retire
+
+- Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
+- Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
+
+### FR-2.4 Generated files
+
+- Generated files carry a header saying so and a checksum of their content. If a generated file was edited by hand, the console refuses to overwrite it and shows the difference.
+- The console never edits a file it did not generate.
+
+### Phase 2 acceptance criteria
+
+- [ ] **AC-2.1** Requesting a VM from the form produces one pull request with one new file, a plan of one VM and one DNS record, and after approval a running VM that resolves as `<name>-vm.hostilecity.net`
+- [ ] **AC-2.2** Growing a disk from 40 to 60 GB through the form ends with a root filesystem of about 60 GB inside the guest, with no shell session
+- [ ] **AC-2.3** A request that exceeds host capacity, a disk shrink, and a retire of a protected instance are each refused with the reason
+- [ ] **AC-2.4** An apply cannot run from an unmerged branch, and an approval without a valid second factor is refused
+
+## 8. Phase 3 — Images: the weekly factory
+
+### FR-3.1 Weekly build
+
+- A scheduled run builds a new image every week (default Sunday 03:00), and on demand. (DEC-05)
+- Each build records version (`debian13-YYYY-wNN`), ISO checksum, template commit, package list, agent release pinned, and the log.
+
+### FR-3.2 Gates
+
+- Each build is hardened by the CIS-aligned role (FR-3.4), then scanned and tested on a throwaway VM: the disk grows, the agent enrolls, the hardening score from fleet-cmdb meets the minimum, and there are no new failures or high-severity vulnerabilities against the current default.
+- The throwaway VM and its fleet-cmdb host are removed after the test, whatever the result.
+- A failure at any gate leaves the current default image in place, marks the build failed with the gate that failed, and raises an alert.
+
+### FR-3.3 Promotion and retirement
+
+- A build that passes every gate is a candidate. Promoting it to default is an approval (FR-S.2).
+- New requests use the default image. Older builds are retired once no instance uses them and they are older than a set age; the template is removed from vSphere.
+- Each instance shows which image it was built from and how old that image is.
+
+### FR-3.4 Hardening role
+
+- The role is written in the owner's own words, with CIS section numbers as references only, and is described as "CIS-aligned", never "compliant" (fleet-cmdb's ADR 0010 rule).
+- Starting set: key-only SSH with no root login, unattended security updates, a default-deny firewall that opens only ports a service declares, auditd, a minimal package set.
+
+### Phase 3 acceptance criteria
+
+- [ ] **AC-3.1** A scheduled build runs without a person, and its page shows every gate's result and the recorded facts
+- [ ] **AC-3.2** A build that fails a gate never becomes default, and the alert names the gate
+- [ ] **AC-3.3** After promoting a build, the next requested VM is built from it, and a VM's page names its image
+
+## 9. Phase 4 — Services: the role catalog
+
+### FR-4.1 Catalog
+
+- A service is an Ansible role in `ansible/roles/` with a catalog entry: name, version, description, typed inputs (with defaults and which are secrets), dependencies, the ports it opens, a check, and what uninstall does. (DEC-09)
+- The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
+
+### FR-4.2 Install and drift
+
+- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/instances/<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
+- Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
+- A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
+
+### FR-4.3 Inventory and inputs
+
+- The worker generates the Ansible inventory from instances; the hand-kept `ansible/hosts` and per-environment `group_vars` are replaced by instance inputs (for example the Shadetree staging database names), with a check that produces no changes on the existing hosts.
+
+### Phase 4 acceptance criteria
+
+- [ ] **AC-4.1** Installing PostgreSQL on a new VM from the form produces the same databases and user as the current `shadetree_staging` setup
+- [ ] **AC-4.2** A Check run on a host whose container was changed by hand shows it drifted, and changes nothing
+- [ ] **AC-4.3** A service input marked secret never appears in git, the run log or the browser after saving
+
+## 10. Phase 5 — Backups and offsite copies
+
+### FR-5.1 Policies
+
+- A backup policy names what to back up (databases by `pg_dump` in a throwaway container, Docker volumes, paths), schedule, retention and targets. Policies attach to instances. (DEC-07)
+- The default "Standard" policy: nightly, 30 days plus the oldest of each month for a year, local and offsite targets, a restore test after each run. (OQ-3)
+
+### FR-5.2 Agent and keys
+
+- Each VM runs restic from a systemd timer, installed by the backup-agent service (FR-4.1). Snapshots are encrypted on the VM.
+- Each VM's offsite key can write and list but cannot delete. Pruning uses a separate key held only by the worker, in a scheduled maintenance run.
+
+### FR-5.3 Targets
+
+- Targets are a local mount and one S3-compatible bucket, Backblaze B2 or Amazon S3. (OQ-2) Adding one runs the connection test in FR-S.5, including proving that the VM key cannot delete.
+- Object Lock is not used in this phase; a spike on pruning around a lock window comes first.
+
+### FR-5.4 Runs and restore tests
+
+- Each backup run reports to the console: time, size, snapshot id, result.
+- A restore test restores the latest snapshot into scratch space and runs a check (for a database, row counts of chosen tables).
+- An overdue or failed backup or restore test raises an alert and shows on the overview and the instance's page.
+
+### Phase 5 acceptance criteria
+
+- [ ] **AC-5.1** A VM with the Standard policy has a snapshot in both targets the next morning, and a passing restore test
+- [ ] **AC-5.2** Using a VM's offsite key to delete a snapshot is refused by the provider
+- [ ] **AC-5.3** Stopping a VM's backup timer raises an overdue alert within one day
+
+## 11. Non-functional requirements
+
+### NFR-1 Security
+
+- Least privilege per provider: a vSphere role limited to one folder and resource pool, a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
+- Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker.
+- Standard Rails protections: CSRF, strict content security policy, secure cookies, Brakeman and bundler-audit in CI.
+
+### NFR-2 Reliability and recovery
+
+- The console's own database is backed up by its own policy, with a restore test.
+- If the console is down, every change can be made by hand from git; `docs/` documents how.
+- A worker restart never leaves a run "running": interrupted runs end as failed with the reason.
+
+### NFR-3 Observability
+
+- `/health` reports the database, the worker's last heartbeat, the age of the newest image, and overdue backups.
+- Alerts (failed build, failed or overdue backup, drift, expiring credential) go to one configurable channel (email through the existing SES setup to start).
+
+### NFR-4 Maintainability
+
+- CI on every pull request touching `console/`: rubocop, brakeman, bundler-audit, RSpec against PostgreSQL. `terraform fmt -check` and `terraform validate` on `tf-config/`; `ansible-lint` on `ansible/`; `packer validate` on `images/`.
+- Behaviour changes update this document, a spec or an ADR in the same pull request.
+
+### NFR-5 Performance
+
+- Pages load in under a second at homelab scale (tens of instances, hundreds of runs).
+- A plan for one generated file finishes in under two minutes.
+
+## 12. Open questions
+
+| ID | Question | Blocks |
+|---|---|---|
+| OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
+| OQ-2 | Which offsite provider first: Backblaze B2 or Amazon S3? | Phase 5 |
+| OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
+| OQ-4 | Where does the console VM live, and how is it recovered if it is the VM that fails? | Phase 1 |
+| OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. | Phase 1 |
+| OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
+| OQ-7 | What is the product called? | none |
+
+## 13. Build order and definition of done
+
+Phases are gates, not dates: a phase's code starts only after the previous phase's acceptance issue is closed (see [`backlog/config.yml`](backlog/config.yml)). The fleet-cmdb operator API is built in parallel in fleet-cmdb and blocks Phase 1's agent view and Phase 2's requests.
+
+An issue is done when its acceptance criteria pass, CI is green, the docs that describe it are updated in the same pull request, and its mockup (for a screen) was approved first.
+
+## 14. Decisions and traceability
+
+| ID | Decision | ADR |
+|---|---|---|
+| DEC-01 | Git is the source of truth; the console changes infrastructure only through pull requests | [0001](decisions/0001-git-is-the-source-of-truth.md) |
+| DEC-02 | Console stack: Rails 8.1, PostgreSQL, Solid*, Hotwire, Tailwind, in `console/` | [0002](decisions/0002-console-stack.md) |
+| DEC-03 | Separate web and worker containers; only the worker holds credentials; catalog-only job types | [0003](decisions/0003-web-and-worker-split.md) |
+| DEC-04 | One `vm` module and generated per-instance files; hand-written Terraform is never touched | [0004](decisions/0004-generated-terraform-and-vm-module.md) |
+| DEC-05 | Weekly image rebuilt from the Debian 13 ISO with Packer vsphere-iso; fixed disk layout; gated promotion | [0005](decisions/0005-weekly-image-from-iso.md) |
+| DEC-06 | Google OAuth allowlist behind Cloudflare Access; TOTP for approvals | [0006](decisions/0006-operator-authentication.md) |
+| DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
+| DEC-08 | Agents enroll on first boot through a fleet-cmdb operator API and pre-registration | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md) |
+| DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |

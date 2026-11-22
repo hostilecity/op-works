@@ -1,5 +1,9 @@
 # OPS WORKS
 
+## Homelab Cloud console (planned)
+
+A Rails console that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, backups with an offsite copy, and fleet agents enrolled on first boot. Nothing is built yet. Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
+
 ## Running Terraform
 
 - Authenticate with google cloud

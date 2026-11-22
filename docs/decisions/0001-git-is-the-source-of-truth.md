@@ -1,0 +1,24 @@
+# ADR 0001: Git is the source of truth
+
+- Status: Proposed
+- Decision issue: DEC-01
+- Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
+
+## Context
+
+Today every VM change is a hand edit to `tf-config/`, a pull request, and a `terraform apply` from a laptop. The console must make that self-service without losing review, history, rollback, or the ability to work without the console.
+
+## Decision
+
+- The console changes infrastructure only by committing generated files to this repository through a pull request. It never writes Terraform state, and never changes vSphere, Cloudflare or DNS except by applying a merged commit.
+- Plans run on the pull request's commit and are shown in the console. Applies run only from the merged commit on `main`, after an approval (FR-S.2).
+- The console's database holds what git cannot: observed state, runs, approvals, image builds, backup history, the audit log.
+
+Rejected: the console as the source of truth with state written directly (loses review and rollback); Atlantis for plan and apply (good at Terraform, but images, services and backups would still need a worker, so it adds a second system).
+
+## Consequences
+
+- Every change is reviewable on GitHub and revertible with `git revert` and an apply.
+- Requests take as long as a plan plus a merge; that is accepted.
+- The worker needs a GitHub credential limited to this repository (NFR-1).
+- If someone pushes to `main` between plan and apply, the plan is re-run (FR-S.2).
