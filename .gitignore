@@ -2,4 +2,7 @@
 .terraform
 *.hcl
 tf-config/terraform.tfvars
-ansible/.secrets
+ansible/.secrets# Packer templates are committed; variable files (which may hold credentials) are not.
+!images/*.pkr.hcl
+images/*.pkrvars.hcl
+images/manifest.json

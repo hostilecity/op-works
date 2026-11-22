@@ -30,6 +30,8 @@ terraform -chdir=tf-config apply
 
 ### ISO Management
 
+New VMs will use the Packer template in [`images/`](images/README.md) instead of these manual steps (#12). The steps below remain for the existing VMs until they are rebuilt.
+
 1. Download latest stable ISO here: https://www.debian.org/releases/
 
     - Example for [Debian 12.7](https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.7.0-amd64-netinst.iso)

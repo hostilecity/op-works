@@ -1,0 +1,49 @@
+# Images
+
+Packer builds the Debian 13 template that new VMs clone (P0-IMAGE-LAYOUT, #12; [ADR 0005](../docs/decisions/0005-weekly-image-from-iso.md)). It replaces the manual "ISO Management" steps in the top-level README for new VMs. Existing VMs keep their OVF until they are rebuilt.
+
+## What the template is
+
+- Debian 13 netinst, installed unattended from `http/preseed.cfg.pkrtpl`. The ISO is checked against Debian's `SHA256SUMS` before use.
+- **Disk:** one ext4 root partition, last on the disk, no swap partition. cloud-init grows the partition and filesystem to whatever size Terraform gives the clone, so growing a disk is one number in `tf-config/instance_<name>.tf`. First boot makes a swap file (#13).
+- **No identity:** empty `/etc/machine-id`, no SSH host keys, cloud-init state cleaned. Each clone generates its own on first boot.
+- **No accounts:** root is locked. The Packer build user is deleted on each clone's first boot. People's accounts and keys come from cloud-init user data (#13).
+- **cloud-init:** reads metadata and user data from VMware guestinfo (`files/99-homelab.cfg`); network config is left to the installer's DHCP setup.
+- Key-only SSH, no root login. The rest of the CIS-aligned baseline is P3-HARDEN.
+
+## Build
+
+Needs Packer 1.10 or newer and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
+
+```sh
+cd images
+cat > local.pkrvars.hcl <<'VARS'   # ignored by git
+vsphere_server   = "<vcenter or esxi address>"
+vsphere_user     = "<user>"
+vsphere_password = "<password>"
+debian_version   = "13.2.0"          # latest point release on cdimage.debian.org/cdimage/release/
+build_password   = "<random, used only during the build>"
+VARS
+packer init .
+packer validate -var-file=local.pkrvars.hcl .
+packer build -var-file=local.pkrvars.hcl .
+```
+
+The result is a template named `debian13-<date>` (or `image_version` when set), and `manifest.json` records what was built.
+
+## Check a clone (for #16)
+
+Clone the template with a larger disk (the `vm` module with `template_uuid`, from #13) and on the clone:
+
+```sh
+lsblk -f                  # one partition, sda1 /, no swap partition
+cat /etc/machine-id       # differs between two clones
+ls /etc/ssh/ssh_host_*    # keys exist, generated on first boot
+id packer                 # "no such user"
+```
+
+## Open points
+
+- `guest_id` defaults to `debian12_64Guest`; switch to `debian13_64Guest` if the ESXi host lists it.
+- BIOS firmware for now, to match the existing VMs and keep the boot command simple. UEFI is a later change.
+- `unattended-upgrades` is installed but configured in P3-HARDEN.
