@@ -1,0 +1,23 @@
+# ADR 0003: Web and worker split; catalog-only jobs
+
+- Status: Proposed
+- Decision issue: DEC-03
+- Requirements: `FR-S.1`, `FR-S.5`, `FR-1.1`, `AC-1.3`, `NFR-1`
+
+## Context
+
+The console holds the keys to vSphere, Cloudflare, the state bucket, GitHub, the backups and every VM over SSH. It is the most valuable target in the homelab. The part that faces the browser should not hold those keys.
+
+## Decision
+
+- Web and worker run as two containers from one image. The web container has no provider credentials in its environment and cannot decrypt stored ones; only the worker can.
+- The worker runs a fixed set of job types (`plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`) with server-validated, typed parameters. No job type takes a command line, script, path or free text that reaches a shell.
+- The worker is reachable from nothing; it pulls jobs from the database queue.
+
+Rejected: one container for both (a web compromise would expose every credential); running Terraform in GitHub Actions on the self-hosted runner (the runner would need the same credentials, and the console would lose live logs and approval control).
+
+## Consequences
+
+- Credentials are encrypted with a key the web container does not have; the web container stores ciphertext it cannot read.
+- A spec checks that the web container's configuration contains no provider credential (AC-1.3).
+- Adding a job type is a code change with review, never a setting.

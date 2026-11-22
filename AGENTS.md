@@ -1,0 +1,27 @@
+# Agent instructions
+
+How to work on this repository. Most of it is hand-run infrastructure (`tf-config/`, `ansible/`, `cloudflare-workers/`), documented in `README.md`. The Homelab Cloud console is planned in `docs/` and built in `console/`; for console work, follow the workflow below. Keep context small: read what a task needs, not the whole backlog.
+
+## Workflow (console)
+
+1. **Pick an open GitHub issue** with no unmet "Blocked by". Issues are short stubs that link a spec.
+2. **Read the linked spec first**, `docs/backlog/specs/<issue key>.md`. If the issue and the spec disagree, the spec wins.
+3. **Read only what the spec points to:** the requirement IDs in `docs/requirements.md` and the ADRs in `docs/decisions/`.
+4. **Link the issue in every pull request** (`Closes #N`, or `Refs #N` when more PRs follow) and cite requirement IDs in titles (`FR-2.2: request a VM`).
+5. **If the work changes behaviour, change the files that describe it in the same pull request:** the spec, `docs/requirements.md`, or a new ADR.
+6. **Mockups come first.** Screens are approved in `docs/mockups/console/` before views are built.
+
+## Commands
+
+- Backlog: `ruby docs/backlog/import.rb check`.
+- Terraform: `terraform fmt -check && terraform validate` in `tf-config/`, and a `terraform plan` attached to any PR that changes it.
+- Console (`console/`, once it exists): `bin/setup`, then `bin/ci`.
+
+## Non-negotiables
+
+- The console changes infrastructure only through pull requests and applies only merged commits on `main` (ADR 0001).
+- The web app never holds provider credentials; the worker runs only catalog job types with typed parameters (ADR 0003).
+- The console writes only files it generated under `tf-config/instances/`; hand-written Terraform is never edited by it (ADR 0004).
+- No secrets in the repository, issues, logs or pull-request text. Tokens reach VMs only through user data (ADR 0008).
+- Hardening text is written in our own words and called "CIS-aligned", never "compliant".
+- Decisions are recorded in `docs/decisions/`. Do not reverse one in code; propose a new ADR.
