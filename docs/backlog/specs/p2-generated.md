@@ -14,4 +14,4 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## Acceptance criteria
 
 - [ ] Editing a generated file by hand makes the next request for that instance fail with the difference shown.
-- [ ] The console never writes outside `tf-config/instances/`.
+- [ ] The console never writes outside `tf-config/instance_*` files.

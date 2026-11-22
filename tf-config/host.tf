@@ -26,3 +26,13 @@ data "vsphere_network" "private" {
   name          = "Private Network"
   datacenter_id = data.vsphere_datacenter.datacenter.id
 }
+
+# Shared placement for every VM; passed to modules/vm.
+locals {
+  vsphere_placement = {
+    datacenter_id    = data.vsphere_datacenter.datacenter.id
+    resource_pool_id = data.vsphere_host.default.resource_pool_id
+    datastore_id     = data.vsphere_datastore.datastore.id
+    host_system_id   = data.vsphere_host.default.id
+  }
+}

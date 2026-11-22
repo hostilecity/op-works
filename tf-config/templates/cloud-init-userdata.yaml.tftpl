@@ -1,0 +1,47 @@
+#cloud-config
+# First boot for VMs cloned from the Packer template (FR-0.2, #13).
+# Rendered by tf-config/cloud_init.tf; passed to the VM through VMware guestinfo.
+
+hostname: ${hostname}
+fqdn: ${hostname}-vm.hostilecity.net
+preserve_hostname: false
+
+users:
+  - name: ${admin_user}
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_keys ~}
+      - ${key}
+%{ endfor ~}
+
+# Grow the root partition and filesystem to the disk size (also set in the image).
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
+
+# No swap partition in the image; a swap file sized to memory, at most 2 GB.
+swap:
+  filename: /swapfile
+  size: auto
+  maxsize: 2147483648
+%{ if fleet_enroll_script_b64 != "" ~}
+
+# Fleet agent enrollment (#14). The token is single-use; it is deleted after the install,
+# and redacted from guestinfo by the metadata (redact).
+packages: [curl, minisign]
+write_files:
+  - path: /root/.fleet-enroll-token
+    permissions: "0600"
+    encoding: b64
+    content: ${fleet_enroll_token_b64}
+  - path: /root/fleet-enroll.sh
+    permissions: "0700"
+    encoding: b64
+    content: ${fleet_enroll_script_b64}
+runcmd:
+  - [sh, -c, "/root/fleet-enroll.sh; status=$?; shred -u /root/.fleet-enroll-token; exit $status"]
+%{ endif ~}

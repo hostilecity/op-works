@@ -212,7 +212,7 @@ Core records:
 Repository layout, mirroring fleet-cmdb's:
 
 - `console/`: the Rails app.
-- `tf-config/modules/vm/`: one module replacing the copied VM blocks, with generated `tf-config/instances/*.tf` beside the hand-written files, which the console never touches.
+- `tf-config/modules/vm/`: one module replacing the copied VM blocks, with generated `tf-config/instance_*.tf` beside the hand-written files, which the console never touches.
 - `images/`: Packer templates and the hardening role.
 - `ansible/roles/`: the service catalog.
 - `docs/`: requirements, ADRs and static HTML mockups, approved before views are built.

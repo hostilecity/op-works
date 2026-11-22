@@ -1,0 +1,30 @@
+#!/bin/sh
+# Enroll the fleet agent on first boot (FR-0.2, #14). Run by cloud-init as root.
+# The same steps as fleet-cmdb's docs/operations/install-agent.md ("Install unattended"):
+# download, check the release signature with the key from GitHub at the release's tag,
+# check the binary against the signed manifest, then install with the token on stdin.
+# The release and key are pinned here by Terraform, not chosen by the server.
+set -eu
+
+version='${version}'
+server='${server_url}'
+tag="agent-v$version"
+raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
+
+work="$(mktemp -d /root/fleet-enroll.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+
+curl -fsSL -o fleet-server-ca.pem "$raw/trust/${server_ca_file}"
+curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"
+curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
+curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
+curl -fsSL -o fleet-release-key.pub "$raw/release-keys/current.pub"
+
+# The whole manifest of this release with only its SHA-256 left open.
+minisign -V -p fleet-release-key.pub -m fleet-agent.manifest.json -o \
+  | sed -n 's/^{"format":"fleet-agent-release-manifest\/1","version":"${version_regex}","target":"x86_64-unknown-linux-musl","sha256":"\([0-9a-f]\{64\}\)","size":[0-9]*}$/\1  fleet-agent/p' \
+  | sha256sum -c
+
+chmod +x fleet-agent
+./fleet-agent install --server "$server" --token-stdin < /root/.fleet-enroll-token

@@ -1,0 +1,7 @@
+instance-id: ${hostname}
+local-hostname: ${hostname}
+# cloud-init's VMware datasource overwrites these guestinfo keys after reading them, so the
+# user data (which can carry a one-time token) is not left readable inside the guest.
+# (Older cloud-init calls this cleanup-guestinfo; Debian 13's accepts both.)
+redact:
+  - userdata

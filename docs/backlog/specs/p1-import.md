@@ -8,7 +8,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Scope
 
-- Generate `tf-config/instances/<name>.tf` for security, fleet, shadetree, stg-shadetree, loadbalancer (sandbox moved in P0) with `moved` blocks; delete the copied blocks and their `dns.tf` records.
+- Generate `tf-config/instance_<name>.tf` for security, fleet, shadetree, stg-shadetree, loadbalancer (sandbox moved in P0) with `moved` blocks; delete the copied blocks and their `dns.tf` records.
 - Answer OQ-5 (actual OS on each VM) and record it on the instance.
 - A `plan` run type refreshes observed state.
 

@@ -91,29 +91,6 @@ resource "vsphere_virtual_machine" "fleet" {
   }
 }
 
-resource "vsphere_virtual_machine" "sandbox" {
-  name             = "sandbox"
-  datacenter_id    = data.vsphere_datacenter.datacenter.id
-  resource_pool_id = data.vsphere_host.default.resource_pool_id
-  datastore_id     = data.vsphere_datastore.datastore.id
-  host_system_id   = data.vsphere_host.default.id
-  num_cpus         = 1
-  memory           = 2048
-  guest_id         = "debian11_64Guest"
-  network_interface {
-    network_id = data.vsphere_network.public.id
-  }
-  ovf_deploy {
-    local_ovf_path    = var.local_ovf_path
-    disk_provisioning = "thin"
-  }
-  disk {
-    label          = "disk0"
-    size           = 20
-    io_share_count = 1000
-  }
-}
-
 resource "vsphere_virtual_machine" "shadetree" {
   name             = "shadetree"
   datacenter_id    = data.vsphere_datacenter.datacenter.id
@@ -193,10 +170,6 @@ output "security-ipv4" {
 
 output "fleet-ipv4" {
   value = vsphere_virtual_machine.fleet.default_ip_address
-}
-
-output "sandbox-ipv4" {
-  value = vsphere_virtual_machine.sandbox.default_ip_address
 }
 
 output "shadetree-ipv4" {

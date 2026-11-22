@@ -12,11 +12,13 @@ A Rails console that will turn the manual steps in this README into a self-servi
 gcloud auth login
 ```
 
-- Initialize backend
+- Initialize backend (run `init` again after adding or changing a module)
 
 ```
 terraform -chdir=tf-config init
 ```
+
+- VMs are moving into one module, `tf-config/modules/vm/`, called from one file per VM named `tf-config/instance_<name>.tf` (ADR 0004). `sandbox` is the first; the rest are still in `virtual_machines.tf` and `dns.tf`. A move into the module carries `moved` blocks, and its plan must show no changes.
 
 - Apply config
 
