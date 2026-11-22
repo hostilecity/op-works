@@ -8,8 +8,9 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Scope
 
-- Score and vulnerability data come from fleet-cmdb through its operator API.
-- Gate thresholds are settings: minimum score, no new failures, no new high-severity findings against the current default.
+- The automatic gates are: boots, cloud-init completes, the root filesystem grows to the test disk size, and the pinned agent release downloads and passes its signature and checksum check (without enrolling).
+- Hardening score and vulnerabilities: in the MVP the image page links the operator to fleet-cmdb to check before approving promotion; with the optional [FLEET-API](fleet-api.md) they become automatic gates.
+- When FLEET-API exists, thresholds are settings: minimum score, no new failures, no new high-severity findings against the current default.
 
 ## Acceptance criteria
 

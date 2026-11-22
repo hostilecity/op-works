@@ -8,10 +8,11 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Scope
 
-- Match instances to fleet-cmdb hosts by hostname, then store the fleet-cmdb host id.
-- Cache the state; refresh with the drift refresh.
+- Each instance shows whether it was provisioned with the fleet agent, and a link to the host in fleet-cmdb by hostname.
+- No live enrollment state or liveness in the MVP; that needs the optional [FLEET-API](fleet-api.md).
+- For an instance without the agent, link to fleet-cmdb's own install guide; never show install commands.
 
 ## Acceptance criteria
 
-- [ ] Each existing VM shows its fleet-cmdb state, and one with no agent links to fleet-cmdb's install flow without showing commands.
-- [ ] A fleet-cmdb outage shows the state as unknown, not as offline.
+- [ ] Each instance shows agent opted in or not, and links to its host in fleet-cmdb; the console shows no install commands.
+- [ ] The link uses the host's hostname, so it works for VMs enrolled before the console existed.

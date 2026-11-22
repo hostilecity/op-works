@@ -11,7 +11,7 @@ Only fleet-cmdb's dashboard can issue enrollment tokens today, and its API has a
 - Open the matching issue, spec and ADR in fleet-cmdb; this repository does not decide fleet-cmdb's design.
 - Needed calls: pre-register (name, hostname, tags) returning a single-use token; get host (enrollment state, liveness, agent version, machine ID); get CIS results summary for a host; retire a host.
 - One revocable, scoped service credential; every use audited in fleet-cmdb with the console as actor.
-- Can start now: it blocks [P1-AGENTS](p1-agents.md) and [P2-REQUEST](p2-request.md), not Phase 0.
+- **Optional, after the MVP** (owner, 2026-11-22). Nothing waits for it: the MVP uses a pasted pre-registration token ([ADR 0008](../../decisions/0008-agent-enrollment-through-fleet-cmdb.md)). Proposed in fleet-cmdb as its ADR 0033 (hostilecity/fleet-cmdb#279), left open.
 
 ## Acceptance criteria
 

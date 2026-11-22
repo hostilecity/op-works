@@ -55,8 +55,8 @@
   blocked_by: [P0-CLOUD-INIT]
 
 - key: FLEET-API
-  title: "fleet-cmdb operator API for pre-registration and host state"
-  milestone: 0
+  title: "fleet-cmdb operator API for pre-registration and host state (optional, after the MVP)"
+  milestone: 7
   labels:
   - "area:fleet-cmdb"
   - security
@@ -191,11 +191,11 @@
   - "area:console"
   - "area:fleet-cmdb"
   covers: [FR-1.3]
-  goal: "Each instance shows its fleet-cmdb enrollment state and liveness, with a link to its host page there."
+  goal: "Each instance shows whether it was provisioned with the fleet agent and links to its host page in fleet-cmdb."
   done:
-  - "Each existing VM shows its fleet-cmdb state, and one with no agent links to fleet-cmdb's install flow without showing commands."
-  - "A fleet-cmdb outage shows the state as unknown, not as offline."
-  blocked_by: [P1-IMPORT, FLEET-API]
+  - "Each instance shows agent opted in or not, and links to its host in fleet-cmdb; the console shows no install commands."
+  - "The link uses the host's hostname, so it works for VMs enrolled before the console existed."
+  blocked_by: [P1-IMPORT]
 
 - key: P1-OVERVIEW
   title: "FR-1.4: overview and activity pages"
@@ -268,11 +268,11 @@
   - "area:console"
   - "area:worker"
   covers: [FR-2.2, AC-2.1]
-  goal: "The request form produces one pull request with one generated file, and after approval a running VM that resolves as `<name>-vm.hostilecity.net` with its agent enrolled."
+  goal: "The request form produces one pull request with one generated file, and after approval a running VM that resolves as `<name>-vm.<zone>`, with the fleet agent installed when opted in."
   done:
   - "Requesting a VM yields a plan of one VM and one DNS record, and after approval a running VM (AC-2.1)."
-  - "The fleet-cmdb token reaches the VM only through user data, and the instance shows Agent online or Enrollment failed with a re-issue action."
-  blocked_by: [P2-SIZES, P2-APPROVE-APPLY, FLEET-API]
+  - "With the agent opted in, the request cannot be submitted without a token, and the token appears only in the VM's user data: never in git, the plan, logs or the browser after saving."
+  blocked_by: [P2-SIZES, P2-APPROVE-APPLY]
 
 - key: P2-RESIZE-RETIRE
   title: "FR-2.3: resize and retire"
@@ -334,7 +334,7 @@
   - "area:worker"
   - "area:fleet-cmdb"
   covers: [FR-3.2, AC-3.2]
-  goal: "Each build is test-booted on a throwaway VM that must grow its disk, enroll its agent and meet the hardening score, and a failure never becomes default."
+  goal: "Each build is test-booted on a throwaway VM that must boot, run cloud-init, grow its disk and verify the agent release, and a failure never becomes default."
   done:
   - "A build that fails any gate is marked failed with the gate named in the alert, and the default is unchanged (AC-3.2)."
   - "The throwaway VM and its fleet-cmdb host are removed whatever the result."

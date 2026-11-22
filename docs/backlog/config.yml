@@ -26,6 +26,8 @@ milestones:
     gate: P4-ACCEPT
   - title: "Platform operations"
     description: "Ops work on the homelab platform outside the console phases. Deferred by the owner until the platform works."
+  - title: "Console improvements"
+    description: "Optional work after the MVP, no gate: the fleet-cmdb operator API (FLEET-API), which replaces the pasted enrollment token and adds live agent state and automatic CIS gates."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }
