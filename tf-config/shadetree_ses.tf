@@ -37,6 +37,14 @@ resource "aws_sesv2_configuration_set" "shadetree" {
   suppression_options {
     suppressed_reasons = ["BOUNCE", "COMPLAINT"]
   }
+
+  # We don't configure delivery options. SES reports max_delivery_seconds as 0 (unset), which
+  # Terraform plans as "0 -> null" on every run (the valid range is 300-50400, so 0 can't be set
+  # in config). That perpetual update also made the IAM policy document below "known after apply",
+  # because it reads this resource's ARN, and showed up as a policy change on both IAM users.
+  lifecycle {
+    ignore_changes = [delivery_options]
+  }
 }
 
 resource "aws_sesv2_email_identity" "getshadetree" {
