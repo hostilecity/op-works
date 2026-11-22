@@ -1,10 +1,5 @@
-provider "vsphere" {
-  vsphere_server       = var.vsphere_server
-  user                 = var.vsphere_user
-  password             = var.vsphere_password
-  allow_unverified_ssl = true
-  api_timeout          = 10
-}
+# Until P0-APP-CONFIG-OUT (#54) moves it to the Shadetree repository, this root holds only
+# Shadetree's SES and email config. VMs live in projects/<project>/ (ADR 0010).
 
 provider "cloudflare" {
   api_token = var.cloudflare_api_token

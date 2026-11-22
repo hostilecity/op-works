@@ -1,9 +1,9 @@
 #cloud-config
 # First boot for VMs cloned from the Packer template (FR-0.2, #13).
-# Rendered by tf-config/cloud_init.tf; passed to the VM through VMware guestinfo.
+# Rendered by tf-config/modules/cloud-init; passed to the VM through VMware guestinfo.
 
 hostname: ${hostname}
-fqdn: ${hostname}-vm.hostilecity.net
+fqdn: ${fqdn}
 preserve_hostname: false
 
 users:
