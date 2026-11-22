@@ -8,6 +8,8 @@ This document is the product source of truth: it defines the requirement IDs (`F
 
 The console answers four questions about the homelab:
 
+Scope (owner, 2026-11-22): the console manages **VMs** (Terraform), **services** (Ansible) and **hardened images** (Packer), plus the backups and agent enrollment of those VMs. It does not manage applications.
+
 1. What VMs exist, what are they built from, and does reality match git? — Phase 1
 2. Can I get a new VM, or a bigger one, without hand-editing Terraform? — Phase 2
 3. Is every new VM built from a recent, hardened, tested image? — Phase 3
@@ -21,9 +23,10 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 - Kubernetes, autoscaling, live migration, or high availability for the console itself.
 - Hypervisors other than vSphere. The provider layer is an interface so another could be added later; none is built.
 - Replacing fleet-cmdb. The console never stores inventory or evaluates CIS rules; it reads fleet-cmdb.
-- Replacing app deploys. Shadetree, fleet-cmdb and other apps keep their own GitHub Actions deploys.
+- Application deploys, application runtime secrets, and linking app repositories. Shadetree, fleet-cmdb and other apps keep their own GitHub Actions deploys; deploys may be revisited later as a separate decision.
+- Application-specific cloud config (for example Shadetree's SES mailer, email routing and Cloudflare email Worker). It lives in the application's own repository and is run there by hand (FR-0.5).
 - Free-form commands. No screen accepts a shell command, script, playbook path or Terraform snippet.
-- Editing hand-written Terraform (`dns.tf`, `shadetree_ses.tf`, `shadetree_email.tf`, `providers.tf`, `backend.tf`, `host.tf`). The console owns generated files only (DEC-04).
+- Editing hand-written Terraform (each project's `providers.tf`, `backend.tf` and shared lookups). The console owns generated files only (DEC-04).
 
 ## 2. Design principles
 
@@ -43,7 +46,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Console web | Rails 8.1, Hotwire, Tailwind | Screens, request forms, approvals, audit log. No provider credentials |
 | Console database | PostgreSQL | Instances' observed state, runs, approvals, images, services, backups, audit |
 | Worker | Same image as web, own container, Solid Queue | Runs plan, apply, image build, service check and apply, backup apply, restore test. Holds credentials |
-| Terraform | `tf-config/` with a `vm` module and generated `tf-config/instance_*.tf` | VMs and their DNS records |
+| Terraform | `tf-config/` with a shared `vm` module and one root per project, `tf-config/projects/<project>/`, each with its own state (DEC-10) | VMs and their DNS records |
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment, inventory, CIS results (through a new operator API, DEC-08) |
@@ -57,8 +60,10 @@ Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid
 console/              # the Rails app (Phase 1)
 tf-config/
   modules/vm/         # one module replacing the copied VM blocks (Phase 0)
-  instances/          # generated, one file per instance; the console owns these
-  *.tf                # hand-written; the console never touches these
+  projects/
+    <project>/        # one Terraform root and state per project (DEC-10)
+      instance_*.tf   # generated, one file per instance; the console owns these
+      *.tf            # hand-written (backend, providers, shared lookups)
 images/               # Packer templates and the hardening role (Phase 0, Phase 3)
 ansible/roles/        # the service catalog (Phase 4)
 docs/
@@ -83,6 +88,7 @@ docs/
 - The dashboard is published through the existing Cloudflare tunnel with Cloudflare Access in front, like fleet-cmdb. The worker is never reachable from the tunnel.
 - The worker reaches vSphere, the VMs over SSH, GitHub, Cloudflare, the GCS state bucket and the backup providers. Nothing reaches the worker.
 - This repository is private (checked 2026-11-22), so pull requests may name real hosts.
+- The console itself is deployed the way Shadetree and fleet-cmdb are: GitHub Actions on the self-hosted runner, published through the tunnel behind Access (DEC-02).
 
 ## 4. Shared foundations — all phases
 
@@ -116,9 +122,17 @@ docs/
 - Credentials are encrypted at rest, decrypted only in the worker, and never returned to the browser after saving.
 - Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
 
+### FR-S.7 Projects
+
+- A project groups VMs for one purpose. Each project is one Terraform root, `tf-config/projects/<project>/`, with its own state (a prefix in the state bucket), its own DNS zone, an Ansible inventory group, and an optional capacity quota inside the host total. (DEC-10)
+- The first projects: **homealert** (`security`), **fleet** (`fleet`, `sandbox`), **shadetree** (`shadetree`, `stg-shadetree`), **platform** (`lb`, which runs cloudflared and the GitHub runner, and later the console's own VM).
+- Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a project, and every page can filter by it. Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the project.
+- A project picks its DNS zone; the A record is `<name>-vm.<zone>` unless the instance sets another name. The Cloudflare token covers each project's zone (NFR-1).
+- Plans and applies run per project, so a plan for one project cannot change another's resources.
+
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the project and search, a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the project picker (FR-S.7) and search, a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 
 ## 5. Phase 0 — Spike: prove the image and the module
@@ -142,11 +156,24 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - `tf-config/modules/vm/` creates one VM and its `<name>-vm` Cloudflare A record from a name, size, disk, image and network. (DEC-04)
 - One existing VM (`sandbox`) is moved into the module with `moved` blocks and a plan that shows no changes.
 
+### FR-0.4 One state per project
+
+- The single `tf-config/` root is split into one root per project (FR-S.7) by moving state, not by recreating anything: each VM and its DNS record leave the old state and enter their project's state, with backups of both states taken first. (DEC-10)
+- `instance_sandbox.tf` moves into `tf-config/projects/fleet/`.
+
+### FR-0.5 Application config leaves this repository
+
+- Shadetree's SES configuration, email routing, the support-email Worker (`cloudflare-workers/shadetree-support-email`) and their getshadetree.com DNS records move to the Shadetree repository as their own Terraform root and state, documented there and run there by hand.
+- The move is by state, so nothing is recreated; the SES SMTP access key is either moved with its state or rotated during the move.
+- Afterwards no resource for an application's own cloud services remains in this repository.
+
 ### Phase 0 acceptance criteria
 
 - [ ] **AC-0.1** A VM cloned from the Packer template with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step
 - [ ] **AC-0.2** Two VMs cloned from the same template report different machine IDs to fleet-cmdb and both reach Online without dashboard approval
 - [ ] **AC-0.3** Moving `sandbox` into the `vm` module produces a Terraform plan with no changes
+- [ ] **AC-0.4** After the split, every project root plans with no changes, and the old root holds no VM or VM DNS record
+- [ ] **AC-0.5** The Shadetree repository's new root plans with no changes, and this repository plans with no SES, email-routing or Worker resources
 
 ## 6. Phase 1 — Foundation: a read-only console
 
@@ -159,7 +186,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
 - Each instance shows drift: a difference between git, state and vSphere is flagged with what differs.
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
-- The six VMs that exist today are moved into the `vm` module and generated files, each with a plan that shows no changes.
+- The six VMs that exist today are moved into the `vm` module and generated files in their project's root (FR-0.4), each with a plan that shows no changes.
 
 ### FR-1.3 Agents
 
@@ -189,7 +216,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The form takes name, environment, size, disk, image, services, backup policy and whether to enroll the fleet agent.
 - The name must be a valid hostname, unique, and not already in DNS.
-- Submitting writes `tf-config/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
+- Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
 - On approval the console merges the pull request and the worker applies it (FR-S.2). After apply it pre-registers the host in fleet-cmdb, and the token reaches the VM only through user data. (DEC-08)
 
 ### FR-2.3 Resize and retire
@@ -248,7 +275,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-4.2 Install and drift
 
-- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/instance_<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
+- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/projects/<project>/instance_<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 
@@ -351,3 +378,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
 | DEC-08 | Agents enroll on first boot through a fleet-cmdb operator API and pre-registration | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
+| DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |

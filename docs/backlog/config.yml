@@ -24,6 +24,8 @@ milestones:
   - title: "Console Phase 5 — Backups"
     description: "Backup policies, write-only VM keys, offsite targets, restore tests and alerts. Exit criteria: AC-5.1 to AC-5.3."
     gate: P4-ACCEPT
+  - title: "Platform operations"
+    description: "Ops work on the homelab platform outside the console phases. Deferred by the owner until the platform works."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }
