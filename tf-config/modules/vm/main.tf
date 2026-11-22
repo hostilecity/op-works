@@ -60,6 +60,11 @@ resource "vsphere_virtual_machine" "this" {
   }
 
   lifecycle {
+    # cloud-init reads guestinfo once, on first boot, and clears the user data afterwards
+    # (redact in the metadata). Ignoring later changes keeps an apply from writing it back,
+    # which would also restart the VM.
+    ignore_changes = [extra_config]
+
     precondition {
       condition     = (var.ovf_path == null) != (var.template_uuid == null)
       error_message = "Set exactly one of ovf_path (existing VMs) or template_uuid (new VMs)."
