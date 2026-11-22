@@ -8,7 +8,9 @@ Six copied VM blocks in `tf-config/virtual_machines.tf` share literals. [ADR 000
 
 ## Scope
 
-- Module inputs: `name`, `num_cpus`, `memory`, `disk_gb`, `template` (or OVF source for existing VMs), `network`, `guest_id`, optional `cloud_init` (guestinfo user data) and `protected`.
+- Module inputs: `name`, `placement` (datacenter, pool, datastore, host; `local.vsphere_placement` in `host.tf`), `network_id`, `num_cpus`, `memory`, `disk_gb`, `guest_id`, exactly one of `ovf_path` (existing VMs) or `template_uuid` (new VMs), optional `guestinfo` (cloud-init metadata and user data, used from P0-CLOUD-INIT), `zone_id`, optional `dns_name`.
+- "Protected" is not a module input: Terraform requires `prevent_destroy` to be a literal. The console enforces it on plans instead ([ADR 0004](../../decisions/0004-generated-terraform-and-vm-module.md)).
+- The instance file is `tf-config/instance_sandbox.tf`: Terraform loads only root-directory files, so generated files use an `instance_` prefix rather than a subdirectory.
 - Module outputs: `ipv4`, `dns_name`.
 - The DNS record uses the existing pattern `<name>-vm` in the hostilecity.net zone.
 - Move only `sandbox` here; the other five move in [P1-IMPORT](p1-import.md).

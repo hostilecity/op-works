@@ -43,7 +43,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Console web | Rails 8.1, Hotwire, Tailwind | Screens, request forms, approvals, audit log. No provider credentials |
 | Console database | PostgreSQL | Instances' observed state, runs, approvals, images, services, backups, audit |
 | Worker | Same image as web, own container, Solid Queue | Runs plan, apply, image build, service check and apply, backup apply, restore test. Holds credentials |
-| Terraform | `tf-config/` with a `vm` module and generated `tf-config/instances/*.tf` | VMs and their DNS records |
+| Terraform | `tf-config/` with a `vm` module and generated `tf-config/instance_*.tf` | VMs and their DNS records |
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment, inventory, CIS results (through a new operator API, DEC-08) |
@@ -189,7 +189,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The form takes name, environment, size, disk, image, services, backup policy and whether to enroll the fleet agent.
 - The name must be a valid hostname, unique, and not already in DNS.
-- Submitting writes `tf-config/instances/<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
+- Submitting writes `tf-config/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
 - On approval the console merges the pull request and the worker applies it (FR-S.2). After apply it pre-registers the host in fleet-cmdb, and the token reaches the VM only through user data. (DEC-08)
 
 ### FR-2.3 Resize and retire
@@ -248,7 +248,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-4.2 Install and drift
 
-- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/instances/<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
+- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/instance_<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 

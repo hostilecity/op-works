@@ -243,7 +243,7 @@
   goal: "Generated Terraform and services files carry a header and checksum, and the console refuses to overwrite one edited by hand."
   done:
   - "Editing a generated file by hand makes the next request for that instance fail with the difference shown."
-  - "The console never writes outside `tf-config/instances/`."
+  - "The console never writes outside `tf-config/instance_*` files."
   blocked_by: []
 
 - key: P2-APPROVE-APPLY
