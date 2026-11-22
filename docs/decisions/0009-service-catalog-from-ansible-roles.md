@@ -11,7 +11,7 @@
 ## Decision
 
 - Each service is a role in `ansible/roles/<name>/` with a catalog entry (`meta/console.yml`): version, description, typed inputs with defaults, which inputs are secrets, dependencies, ports, a check, and uninstall behaviour.
-- An instance's desired services and non-secret inputs are a generated file beside its Terraform (`tf-config/instance_<name>.services.yml`), changed through pull requests. Secrets are named there and injected by the worker at run time.
+- An instance's desired services and non-secret inputs are a generated file beside its Terraform (`tf-config/projects/<project>/instance_<name>.services.yml`), changed through pull requests. Secrets are named there and injected by the worker at run time.
 - The worker generates the inventory from instances and runs `ansible-playbook --limit <host> --tags <service>`, with `--check --diff` for drift.
 
 Rejected: AWX or Semaphore (a second app with its own state and credentials); free-form playbook runs (against the catalog-only rule, ADR 0003).

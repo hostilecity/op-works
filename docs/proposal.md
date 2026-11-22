@@ -2,6 +2,8 @@
 
 Proposed 2026-11-22. Status: **awaiting owner review.** This is the narrative behind the scope. The binding product requirements are in [`requirements.md`](requirements.md), the decisions in [`decisions/`](decisions/README.md), the screens in [`mockups/`](mockups/README.md) and the build plan in [`backlog/`](backlog/README.md).
 
+> **Scope update, 2026-11-22.** The console manages VMs (Terraform), services (Ansible) and hardened images (Packer), with backups and agent enrollment for those VMs. Applications, their deploys, secrets and repositories are out of scope; the console is deployed the way Shadetree and fleet-cmdb are. VMs are grouped into **projects** (homealert, fleet, shadetree, platform), each its own Terraform root and state, and Shadetree's SES and email config moves to the Shadetree repository ([ADR 0010](decisions/0010-one-terraform-root-per-project.md), FR-S.7, FR-0.4, FR-0.5). Where this document says otherwise, `requirements.md` wins.
+
 ## Summary
 
 Build a Rails console inside op-works that turns today's manual steps into a self-service pipeline: a hardened image rebuilt every week, VMs requested through a form that becomes a reviewed Terraform change, services installed from a catalog of Ansible roles, backup policies with an offsite copy, and fleet agents enrolled on first boot.
@@ -212,7 +214,7 @@ Core records:
 Repository layout, mirroring fleet-cmdb's:
 
 - `console/`: the Rails app.
-- `tf-config/modules/vm/`: one module replacing the copied VM blocks, with generated `tf-config/instance_*.tf` beside the hand-written files, which the console never touches.
+- `tf-config/modules/vm/`: one module replacing the copied VM blocks, with generated `tf-config/projects/<project>/instance_*.tf` beside the hand-written files, which the console never touches.
 - `images/`: Packer templates and the hardening role.
 - `ansible/roles/`: the service catalog.
 - `docs/`: requirements, ADRs and static HTML mockups, approved before views are built.

@@ -72,12 +72,12 @@
   milestone: 0
   labels:
   - "area:ops"
-  covers: [AC-0.1, AC-0.2, AC-0.3]
+  covers: [AC-0.1, AC-0.2, AC-0.3, AC-0.4, AC-0.5]
   goal: "Phase 0 is accepted: the image, first boot, enrollment and module all work by hand, with evidence recorded."
   done:
-  - "AC-0.1 to AC-0.3 each have recorded evidence (command output or screenshots) in the delivery note."
+  - "AC-0.1 to AC-0.5 each have recorded evidence (command output or screenshots) in the delivery note."
   - "Any change of approach found in the spike is recorded as an ADR before Phase 1 starts."
-  blocked_by: [P0-VM-MODULE, P0-CLOUD-INIT, P0-ENROLL-SPIKE]
+  blocked_by: [P0-VM-MODULE, P0-CLOUD-INIT, P0-ENROLL-SPIKE, P0-STATE-SPLIT, P0-APP-CONFIG-OUT]
 
 - key: P1-APP
   title: "FR-1.1: console Rails app, layout and CI"
@@ -243,7 +243,7 @@
   goal: "Generated Terraform and services files carry a header and checksum, and the console refuses to overwrite one edited by hand."
   done:
   - "Editing a generated file by hand makes the next request for that instance fail with the difference shown."
-  - "The console never writes outside `tf-config/instance_*` files."
+  - "The console never writes outside `instance_*` files under `tf-config/projects/`."
   blocked_by: []
 
 - key: P2-APPROVE-APPLY
@@ -454,3 +454,37 @@
   - "AC-5.1 to AC-5.3 each have recorded evidence in the delivery note."
   - "The console's own database restores from its offsite copy onto a scratch VM."
   blocked_by: [P5-RUNS]
+
+# Scope update 2026-11-22 (ADR 0010): projects as Terraform roots, app config out.
+- key: P0-STATE-SPLIT
+  title: "FR-0.4: one Terraform root and state per project"
+  milestone: 0
+  labels: ["area:terraform", "risk:high"]
+  covers: [FR-0.4, FR-S.7, AC-0.4]
+  goal: "The single tf-config root is split into homealert, fleet, shadetree and platform roots, each with its own state, by moving state and recreating nothing."
+  done:
+    - "Every project root plans with no changes, and the old root holds no VM or VM DNS record."
+    - "The state move follows a written runbook, with backups of every state taken first."
+  blocked_by: [P0-VM-MODULE]
+
+- key: P0-APP-CONFIG-OUT
+  title: "FR-0.5: move Shadetree's SES, email routing and Worker to the Shadetree repository"
+  milestone: 0
+  labels: ["area:terraform", "security"]
+  covers: [FR-0.5, AC-0.5]
+  goal: "Shadetree's own cloud config and its DNS records live in the Shadetree repository with their own state, and nothing of it remains here."
+  done:
+    - "The Shadetree root plans with no changes, and this repository plans with no SES, email-routing or Worker resources."
+    - "Shadetree mail still sends and the support address still routes after the move."
+  blocked_by: [P0-STATE-SPLIT]
+
+- key: OPS-RUNNER-VM
+  title: "Move the GitHub runner off lb onto its own VM"
+  milestone: 6
+  labels: ["area:ops", "area:terraform", "security"]
+  covers: [NFR-1]
+  goal: "The self-hosted runner runs on its own VM in the platform project, so code that reaches it cannot read the tunnel's credentials."
+  done:
+    - "Deploys run on the new VM, and lb runs only cloudflared."
+    - "The runner VM cannot reach vSphere, the Terraform state bucket or the tunnel's credentials."
+  blocked_by: []

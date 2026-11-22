@@ -4,7 +4,7 @@ Source for the GitHub issues that track the Homelab Cloud console build, laid ou
 
 | Path | Purpose |
 |---|---|
-| `issues.yml` | The 35 issues: key, title, milestone, labels, covered requirement IDs, one-sentence goal, 2 or 3 acceptance criteria, blockers |
+| `issues.yml` | The 38 issues: key, title, milestone, labels, covered requirement IDs, one-sentence goal, 2 or 3 acceptance criteria, blockers |
 | `specs/<key>.md` | One file per issue with the implementation details (context, scope, acceptance criteria). This is what agents read |
 | `config.yml` | Labels, milestones, and phase gates |
 | `import.rb` | Validates the sources and creates the GitHub issues (copied from fleet-cmdb) |
@@ -32,12 +32,13 @@ If an issue and its spec ever disagree, the spec wins.
 
 | Milestone | Issues |
 |---|---|
-| Console Phase 0 — Spike | 6: vm module, Packer layout, cloud-init, enrollment spike, FLEET-API (fleet-cmdb), acceptance |
+| Console Phase 0 — Spike | 8: vm module, Packer layout, cloud-init, enrollment spike, state split per project, Shadetree app config out, FLEET-API (fleet-cmdb), acceptance |
 | Console Phase 1 — Foundation | 11: app, access, audit, runs, integrations, deploy, import, drift, agents, overview, acceptance |
 | Console Phase 2 — Requests | 6: sizes, generated files, approve and apply, request, resize and retire, acceptance |
 | Console Phase 3 — Images | 5: build, harden, gates, promote, acceptance |
 | Console Phase 4 — Services | 3: roles, install and drift, acceptance |
 | Console Phase 5 — Backups | 4: agent and keys, policies, runs and restore tests, acceptance |
+| Platform operations | 1: move the runner off `lb` (#50), deferred until the platform works |
 
 `FLEET-API` tracks work done in the fleet-cmdb repository under its own rules; it can start at once and blocks `P1-AGENTS` and `P2-REQUEST`.
 

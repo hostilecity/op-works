@@ -18,7 +18,7 @@ gcloud auth login
 terraform -chdir=tf-config init
 ```
 
-- VMs are moving into one module, `tf-config/modules/vm/`, called from one file per VM named `tf-config/instance_<name>.tf` (ADR 0004). `sandbox` is the first; the rest are still in `virtual_machines.tf` and `dns.tf`. A move into the module carries `moved` blocks, and its plan must show no changes.
+- VMs are moving into one module, `tf-config/modules/vm/`, and into one Terraform root per project under `tf-config/projects/` (ADR 0010; not done yet), called from one file per VM named `tf-config/projects/<project>/instance_<name>.tf` (ADR 0004). `sandbox` is the first; the rest are still in `virtual_machines.tf` and `dns.tf`. A move into the module carries `moved` blocks, and its plan must show no changes.
 
 - Apply config
 

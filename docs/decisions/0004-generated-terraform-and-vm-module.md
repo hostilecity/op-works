@@ -11,7 +11,7 @@
 ## Decision
 
 - One module, `tf-config/modules/vm/`, creates a VM and its `<name>-vm` A record from name, size, disk, image and network.
-- Each instance is one generated file, `tf-config/instance_<name>.tf`, that calls the module. The console writes only `tf-config/instance_*` files, each with a header and a checksum (FR-2.4).
+- Each instance is one generated file, `tf-config/projects/<project>/instance_<name>.tf`, that calls the module. The console writes only `instance_*` files under `tf-config/projects/`, each with a header and a checksum (FR-2.4).
 - The existing VMs move into the module with `moved` blocks; each move is a pull request whose plan shows no changes.
 - Hand-written files (`dns.tf` for non-VM records, `shadetree_ses.tf`, `shadetree_email.tf`, `providers.tf`, `backend.tf`, `host.tf`) stay as they are and are never edited by the console.
 
@@ -21,5 +21,5 @@ Rejected: parsing and rewriting the existing files (fragile); a separate Terrafo
 
 - The generated files are readable by hand and runnable without the console.
 - A hand edit to a generated file is detected by its checksum, and the console refuses to overwrite it.
-- Generated files sit directly in `tf-config/`, named `instance_<name>.tf`, because Terraform loads only the `.tf` files in the root directory, not its subdirectories. The prefix is what marks them as the console's. (Changed from `tf-config/instances/` while building P0-VM-MODULE, #11.)
+- Generated files sit directly in their project's root (`tf-config/projects/<project>/`, ADR 0010), named `instance_<name>.tf`, because Terraform loads only the `.tf` files in the root directory, not its subdirectories. The prefix is what marks them as the console's. (Changed from `tf-config/instances/` while building P0-VM-MODULE, #11.)
 - `lifecycle.prevent_destroy` must be a literal in Terraform, so "protected" cannot be a module input; the console enforces it by refusing any plan that destroys a protected instance (FR-1.2, P2-APPROVE-APPLY).
