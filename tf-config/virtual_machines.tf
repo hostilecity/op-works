@@ -132,7 +132,7 @@ resource "vsphere_virtual_machine" "shadetree" {
   }
   disk {
     label          = "disk0"
-    size           = 20
+    size           = 40
     io_share_count = 1000
   }
 }
@@ -155,7 +155,7 @@ resource "vsphere_virtual_machine" "stg-shadetree" {
   }
   disk {
     label          = "disk0"
-    size           = 20
+    size           = 40
     io_share_count = 1000
   }
 }
