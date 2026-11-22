@@ -1,6 +1,6 @@
 # Agent instructions
 
-How to work on this repository. Most of it is hand-run infrastructure (`tf-config/`, `ansible/`, `cloudflare-workers/`), documented in `README.md`. The Homelab Cloud console is planned in `docs/` and built in `console/`; for console work, follow the workflow below. Keep context small: read what a task needs, not the whole backlog.
+How to work on this repository. Most of it is hand-run infrastructure (`tf-config/projects/`, `ansible/`, `images/`), documented in `README.md`. The Homelab Cloud console is planned in `docs/` and built in `console/`; for console work, follow the workflow below. Keep context small: read what a task needs, not the whole backlog.
 
 ## Workflow (console)
 
