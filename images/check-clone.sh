@@ -1,0 +1,45 @@
+#!/bin/sh
+# Checks a VM cloned from the Packer template (FR-0.1, FR-0.2; AC-0.1, AC-0.2).
+# Run on the VM as the admin user:  sh check-clone.sh [expected_root_gb]
+# Prints one line per check and exits non-zero if any check fails.
+set -u
+want_gb="${1:-60}"
+fail=0
+ok()  { printf 'ok    %s\n' "$1"; }
+bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+# Disk: one partition, root is it, grown to about the disk size.
+parts=$(lsblk -nr -o TYPE /dev/sda | grep -c part)
+[ "$parts" -eq 1 ] && ok "one partition on sda" || bad "expected one partition on sda, found $parts"
+swapparts=$(lsblk -nr -o FSTYPE /dev/sda | grep -c swap)
+[ "$swapparts" -eq 0 ] && ok "no swap partition" || bad "swap partition present"
+root_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9)
+[ "$root_gb" -ge $((want_gb * 90 / 100)) ] && ok "root filesystem ${root_gb} GB (want about ${want_gb})" || bad "root filesystem only ${root_gb} GB (want about ${want_gb})"
+swapon --show=NAME --noheadings | grep -q '^/swapfile$' && ok "swap file /swapfile active" || bad "no /swapfile in swapon"
+
+# Identity: own machine-id and SSH host keys, no build user.
+mid=$(cat /etc/machine-id 2>/dev/null)
+[ -n "$mid" ] && ok "machine-id $mid (must differ between clones)" || bad "empty /etc/machine-id"
+ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null 2>&1 && ok "SSH host keys generated" || bad "no SSH host keys"
+id packer >/dev/null 2>&1 && bad "build user 'packer' still exists" || ok "no build user"
+sshd -T 2>/dev/null | grep -qx 'passwordauthentication no' && ok "SSH passwords off" || bad "SSH password auth not off (run as root to check)"
+
+# cloud-init finished without errors.
+status=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p')
+[ "$status" = "done" ] && ok "cloud-init done" || bad "cloud-init status: ${status:-unknown}"
+
+# guestinfo user data redacted after first boot (token not left readable).
+if command -v vmware-rpctool >/dev/null; then
+  ud=$(vmware-rpctool "info-get guestinfo.userdata" 2>/dev/null)
+  case "$ud" in ""|"---") ok "guestinfo user data redacted" ;; *) bad "guestinfo user data still readable" ;; esac
+fi
+
+# Fleet agent, when enrolled (#14).
+if systemctl list-unit-files fleet-agent.service >/dev/null 2>&1; then
+  systemctl is-active --quiet fleet-agent && ok "fleet-agent running" || bad "fleet-agent not running"
+  [ ! -e /root/.fleet-enroll-token ] 2>/dev/null && ok "enrollment token removed" || bad "token file still present"
+else
+  printf 'skip  fleet-agent not installed (no token given)\n'
+fi
+
+exit $fail

@@ -33,14 +33,7 @@ The result is a template named `debian13-<date>` (or `image_version` when set), 
 
 ## Check a clone (for #16)
 
-Clone the template with a larger disk (the `vm` module with `template_uuid`, from #13) and on the clone:
-
-```sh
-lsblk -f                  # one partition, sda1 /, no swap partition
-cat /etc/machine-id       # differs between two clones
-ls /etc/ssh/ssh_host_*    # keys exist, generated on first boot
-id packer                 # "no such user"
-```
+Follow [`docs/runbooks/phase-0-spike.md`](../docs/runbooks/phase-0-spike.md): it creates spike VMs in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
 
 ## Open points
 
