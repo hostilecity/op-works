@@ -11,6 +11,6 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0005](0005-weekly-image-from-iso.md) | A weekly image rebuilt from the Debian 13 ISO (proposed) | DEC-05 |
 | [0006](0006-operator-authentication.md) | Operator authentication: Google allowlist, TOTP for approvals (proposed) | DEC-06 |
 | [0007](0007-backups-with-restic.md) | Backups with restic and write-only VM keys (proposed) | DEC-07 |
-| [0008](0008-agent-enrollment-through-fleet-cmdb.md) | Agent enrollment through a fleet-cmdb operator API (proposed) | DEC-08 |
+| [0008](0008-agent-enrollment-through-fleet-cmdb.md) | Agent enrollment with a pre-registration token (opt-in; operator API later) (proposed) | DEC-08 |
 | [0009](0009-service-catalog-from-ansible-roles.md) | Services are Ansible roles with closed inputs (proposed) | DEC-09 |
 | [0010](0010-one-terraform-root-per-project.md) | One Terraform root and state per project; application config lives with the application (proposed) | DEC-10 |

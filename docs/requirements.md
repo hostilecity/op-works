@@ -190,7 +190,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-1.3 Agents
 
-- Each instance shows its fleet-cmdb enrollment state and liveness, read through fleet-cmdb's operator API, with a link to the host's page there. (DEC-08)
+- Each instance shows whether it was provisioned with the fleet agent and links to the host's page in fleet-cmdb. (DEC-08)
+- Live enrollment state and liveness, read through fleet-cmdb's operator API, come later (FLEET-API, optional); the MVP does not need them.
 - For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
 
 ### FR-1.4 Overview and activity
@@ -214,10 +215,12 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, environment, size, disk, image, services, backup policy and whether to enroll the fleet agent.
+- The form takes name, environment, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**.
+- When the agent is opted in, a **fleet-cmdb pre-registration token is required**: the operator pre-registers the host in fleet-cmdb's dashboard first and pastes the one-time token. A request with the agent opted in and no token cannot be submitted. The form says the token works once and expires 24 hours after it was issued. (DEC-08)
 - The name must be a valid hostname, unique, and not already in DNS.
 - Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
-- On approval the console merges the pull request and the worker applies it (FR-S.2). After apply it pre-registers the host in fleet-cmdb, and the token reaches the VM only through user data. (DEC-08)
+- On approval the console merges the pull request and the worker applies it (FR-S.2).
+- The token is write-only: it is stored encrypted until the apply, passed to the worker as a sensitive Terraform variable, written only into the VM's user data, and then deleted. It never appears in git, the plan output, logs or the browser after saving. If the apply is not approved before the token expires, the request asks for a new token.
 
 ### FR-2.3 Resize and retire
 
@@ -245,7 +248,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-3.2 Gates
 
-- Each build is hardened by the CIS-aligned role (FR-3.4), then scanned and tested on a throwaway VM: the disk grows, the agent enrolls, the hardening score from fleet-cmdb meets the minimum, and there are no new failures or high-severity vulnerabilities against the current default.
+- Each build is hardened by the CIS-aligned role (FR-3.4), then tested on a throwaway VM: it boots, cloud-init runs, the disk grows, and the fleet agent's release downloads and passes its signature check.
+- The hardening score and vulnerability comparison against the current default come from fleet-cmdb. Until the operator API exists (FLEET-API, optional), the operator checks them in fleet-cmdb before promoting; with it, they become automatic gates.
 - The throwaway VM and its fleet-cmdb host are removed after the test, whatever the result.
 - A failure at any gate leaves the current default image in place, marks the build failed with the gate that failed, and raises an alert.
 
@@ -376,6 +380,6 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-05 | Weekly image rebuilt from the Debian 13 ISO with Packer vsphere-iso; fixed disk layout; gated promotion | [0005](decisions/0005-weekly-image-from-iso.md) |
 | DEC-06 | Google OAuth allowlist behind Cloudflare Access; TOTP for approvals | [0006](decisions/0006-operator-authentication.md) |
 | DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
-| DEC-08 | Agents enroll on first boot through a fleet-cmdb operator API and pre-registration | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md) |
+| DEC-08 | The agent is opt-in per VM and needs a pasted fleet-cmdb pre-registration token; an operator API may replace the token later | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |

@@ -9,10 +9,13 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## Scope
 
 - Validate the name as a hostname, unique, not in DNS.
-- Before apply, pre-register in fleet-cmdb; pass the token as a sensitive variable into the module's user data.
+- The fleet agent is opt-in. Opting in shows a required, write-only "fleet-cmdb token" field: the operator pre-registers the host in fleet-cmdb's dashboard and pastes the one-time token. The form explains that it works once and expires 24 hours after it was issued.
+- The token is stored encrypted until the apply, passed to the worker as a sensitive Terraform variable (for example `TF_VAR_fleet_tokens` as JSON keyed by instance name), and deleted after the apply. The generated instance file references `var.fleet_tokens["<name>"]`, never the value. Because the `vm` module ignores later `extra_config` changes, later applies without the token show no diff.
+- If the token has expired before approval, the request asks for a new one.
 - Image choice: the default image; a manual template until Phase 3.
 
 ## Acceptance criteria
 
 - [ ] Requesting a VM yields a plan of one VM and one DNS record, and after approval a running VM (AC-2.1).
-- [ ] The fleet-cmdb token reaches the VM only through user data, and the instance shows Agent online or Enrollment failed with a re-issue action.
+- [ ] With the agent opted in, the request cannot be submitted without a token, and the token appears only in the VM's user data: never in git, the plan, logs or the browser after saving.
+- [ ] A request without the agent provisions a VM with no agent and no fleet-cmdb host.

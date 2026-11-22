@@ -1,4 +1,4 @@
-# ADR 0008: Agent enrollment through a fleet-cmdb operator API
+# ADR 0008: Agent enrollment with a fleet-cmdb pre-registration token
 
 - Status: Proposed
 - Decision issue: DEC-08
@@ -10,14 +10,16 @@ fleet-cmdb supports unattended installs by pre-registration: an operator creates
 
 ## Decision
 
-- fleet-cmdb gains a small operator API, specified and decided in fleet-cmdb under its own rules: one scoped service credential that can pre-register a host, read host state and CIS results, and retire a host, each use audited there.
-- When an apply creates a VM, the worker pre-registers it and passes the token only in cloud-init user data (guestinfo), never in git, a log or a command line.
+- **The agent is opt-in per VM request.** Opting in requires a fleet-cmdb pre-registration token: the operator pre-registers the host in fleet-cmdb's dashboard and pastes the one-time token into the request. No token, no submission. (Owner decision, 2026-11-22, for the MVP.)
+- The token is write-only in the console, passed to the worker as a sensitive Terraform variable at apply time, written only into the VM's cloud-init user data (guestinfo, redacted after first boot), and deleted after the apply. Never in git, a log or a command line.
 - First boot runs fleet-cmdb's verified install steps with `--token-stdin`. The image pins the agent release and the release public key.
 - The console never shows agent install commands; for existing VMs it links to fleet-cmdb.
+- **Later, optional:** a fleet-cmdb operator API (proposed there as its ADR 0033) lets the console pre-register hosts itself and read their state and CIS results. It replaces the pasted token; nothing in the MVP waits for it (FLEET-API).
 
-Rejected: dashboard approval for each new VM (a manual step on every request); a shared enrollment token baked into the image (fleet-cmdb forbids shared credentials).
+Rejected: dashboard approval on first boot with no token (the installer waits a limited time for the approval, so provisioning would depend on someone watching); a shared enrollment token baked into the image (fleet-cmdb forbids shared credentials).
 
 ## Consequences
 
-- Work in fleet-cmdb is on the critical path for Phase 1's agent view and Phase 2's requests (`FLEET-API` in the backlog).
+- One manual step per VM with the agent: pre-register it in fleet-cmdb and paste the token, within 24 hours of the apply.
+- Nothing in fleet-cmdb is on the critical path. The console shows "provisioned with agent" and a link, not live state, until FLEET-API.
 - A token that expires before first boot leaves the instance "Enrollment failed" with a re-issue action.
