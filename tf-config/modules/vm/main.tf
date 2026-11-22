@@ -51,8 +51,10 @@ resource "vsphere_virtual_machine" "this" {
   }
 
   # cloud-init reads these through VMware guestinfo (FR-0.2). Null leaves extra_config
-  # unset, so existing VMs see no change.
-  extra_config = var.guestinfo == null ? null : {
+  # unset, so existing VMs see no change. Whether guestinfo is set is not secret, but
+  # Terraform marks the test as sensitive because the variable is; without nonsensitive()
+  # the null result for existing VMs is marked sensitive too, and plans show an update.
+  extra_config = nonsensitive(var.guestinfo == null) ? null : {
     "guestinfo.metadata"          = base64encode(var.guestinfo.metadata)
     "guestinfo.metadata.encoding" = "base64"
     "guestinfo.userdata"          = base64encode(var.guestinfo.userdata)
