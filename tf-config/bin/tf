@@ -1,0 +1,22 @@
+#!/bin/sh
+# Run Terraform in one project's root with the shared variables file.
+#   tf-config/bin/tf <project> <terraform args...>
+#   tf-config/bin/tf fleet plan
+# Shared values (vSphere and Cloudflare credentials, local_ovf_path, zone ids) stay in
+# tf-config/terraform.tfvars (ignored by git). Variables a project does not declare are
+# reported as warnings, not errors.
+set -eu
+here="$(cd "$(dirname "$0")/.." && pwd)"
+project="${1:?usage: bin/tf <project> <terraform args...>}"
+shift
+root="$here/projects/$project"
+[ -d "$root" ] || { echo "no such project: $project (see $here/projects/)" >&2; exit 2; }
+
+cmd="${1:-}"
+case "$cmd" in
+  plan|apply|destroy|refresh|import|console)
+    shift
+    exec terraform -chdir="$root" "$cmd" -var-file="$here/terraform.tfvars" "$@" ;;
+  *)
+    exec terraform -chdir="$root" "$@" ;;
+esac

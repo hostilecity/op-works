@@ -6,25 +6,53 @@ A Rails console that will turn the manual steps in this README into a self-servi
 
 ## Running Terraform
 
+VMs live in one Terraform root per project, each with its own state (ADR 0010):
+
+| Project | Root | VMs |
+|---|---|---|
+| homealert | `tf-config/projects/homealert/` | `security` |
+| fleet | `tf-config/projects/fleet/` | `fleet`, `sandbox` |
+| shadetree | `tf-config/projects/shadetree/` | `shadetree`, `stg-shadetree` |
+| platform | `tf-config/projects/platform/` | `lb`, and the Phase 0 spike VMs when switched on |
+
+Every VM is one file, `instance_<name>.tf`, calling the shared `tf-config/modules/vm/` (ADR 0004). `tf-config/` itself holds only Shadetree's SES and email config until it moves to the Shadetree repository (#54).
+
 - Authenticate with google cloud
 
 ```
 gcloud auth login
 ```
 
-- Initialize backend (run `init` again after adding or changing a module)
+- Shared values (vSphere and Cloudflare credentials, `local_ovf_path`, zone ids) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with that file:
+
+```
+tf-config/bin/tf fleet init          # again after adding or changing a module
+tf-config/bin/tf fleet plan
+tf-config/bin/tf fleet apply
+```
+
+Variables a project does not declare are warnings, not errors.
+
+- Shadetree's SES and email config, until #54:
 
 ```
 terraform -chdir=tf-config init
+terraform -chdir=tf-config plan
 ```
 
-- VMs are moving into one module, `tf-config/modules/vm/`, and into one Terraform root per project under `tf-config/projects/` (ADR 0010; not done yet), called from one file per VM named `tf-config/projects/<project>/instance_<name>.tf` (ADR 0004). `sandbox` is the first; the rest are still in `virtual_machines.tf` and `dns.tf`. A move into the module carries `moved` blocks, and its plan must show no changes.
+### Split the state per project (one time, #53)
 
-- Apply config
+Run once, from this branch's checkout, before any other plan. It moves each VM and its DNS record into its project's state and recreates nothing:
 
 ```
-terraform -chdir=tf-config apply
+cd tf-config
+bin/split-state.sh           # dry run: lists every move, pushes nothing
+bin/split-state.sh --apply   # backs up every state to ~/op-works-state-backups/, moves, pushes
+for p in homealert fleet shadetree platform; do bin/tf $p plan; done   # each: No changes
+terraform plan               # the old root: No changes (SES and email only)
 ```
+
+If anything looks wrong before the push, stop: nothing has changed yet. After the push, to go back: push `root-terraform-state.tfstate` from the backup folder to the old root with `terraform -chdir=tf-config state push -force <file>`, delete the `projects/` prefixes in the state bucket, and check out the previous commit.
 
 ---
 
@@ -59,7 +87,7 @@ New VMs will use the Packer template in [`images/`](images/README.md) instead of
 
 Terraform only grows the *virtual* disk (`disk { size = ... }` in `tf-config/virtual_machines.tf`; vSphere can grow a disk but never shrink it). The partition and filesystem inside the guest stay the same size until you extend them, so a deploy can keep failing (e.g. `only 2977 MB free on /var/lib/docker`) after the apply.
 
-1. Change `size` for the VM in `tf-config/virtual_machines.tf`, open a PR, `terraform -chdir=tf-config plan`, then apply.
+1. Change `disk_gb` in the VM's `tf-config/projects/<project>/instance_<name>.tf`, open a PR, `tf-config/bin/tf <project> plan`, then apply.
 2. Snapshot the VM in vSphere (step 4 edits the partition table of a live root disk).
 3. On the VM, confirm the disk grew:
    ```
