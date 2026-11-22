@@ -1,0 +1,35 @@
+#cloud-config
+# First boot for VMs cloned from the Packer template (FR-0.2, #13).
+# Rendered by tf-config/cloud_init.tf; passed to the VM through VMware guestinfo.
+
+hostname: ${hostname}
+fqdn: ${hostname}-vm.hostilecity.net
+preserve_hostname: false
+
+users:
+  - name: ${admin_user}
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_keys ~}
+      - ${key}
+%{ endfor ~}
+
+# Grow the root partition and filesystem to the disk size (also set in the image).
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
+
+# No swap partition in the image; a swap file sized to memory, at most 2 GB.
+swap:
+  filename: /swapfile
+  size: auto
+  maxsize: 2147483648
+%{ if extra_runcmd != "" ~}
+
+runcmd:
+${extra_runcmd}
+%{ endif ~}
