@@ -47,6 +47,61 @@ terraform -chdir=tf-config apply
 
 ---
 
+### Resize a VM disk
+
+Terraform only grows the *virtual* disk (`disk { size = ... }` in `tf-config/virtual_machines.tf`; vSphere can grow a disk but never shrink it). The partition and filesystem inside the guest stay the same size until you extend them, so a deploy can keep failing (e.g. `only 2977 MB free on /var/lib/docker`) after the apply.
+
+1. Change `size` for the VM in `tf-config/virtual_machines.tf`, open a PR, `terraform -chdir=tf-config plan`, then apply.
+2. Snapshot the VM in vSphere (step 4 edits the partition table of a live root disk).
+3. On the VM, confirm the disk grew:
+   ```
+   lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
+   df -h /var/lib/docker
+   ```
+   If `sda` still shows the old size, rescan: `echo 1 | sudo tee /sys/class/block/sda/device/rescan`.
+4. Grow the partition and filesystem. Which variant depends on `lsblk -f`:
+
+   **A. Root is the last partition** (nothing after `sda1`):
+   ```
+   sudo apt-get install -y cloud-guest-utils   # provides growpart
+   sudo growpart /dev/sda 1
+   sudo resize2fs /dev/sda1
+   ```
+
+   **B. Swap sits after root** (Debian installer default: `sda1` root, `sda2` extended, `sda5` swap), so `growpart` can't extend root. Replace the swap partition with a swap file:
+   ```
+   free -h                                   # swap should be barely used; if not, stop
+   sudo swapoff -a
+   grep swap /etc/fstab && sudo sed -i '/swap/d' /etc/fstab
+   sudo apt-get install -y parted cloud-guest-utils
+   sudo parted /dev/sda rm 5                 # or: sudo sfdisk --delete /dev/sda 5 2
+   sudo parted /dev/sda rm 2
+   sudo growpart /dev/sda 1
+   sudo resize2fs /dev/sda1
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+   sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   cat /etc/initramfs-tools/conf.d/resume 2>/dev/null   # if it names the old swap UUID:
+   sudo rm -f /etc/initramfs-tools/conf.d/resume && sudo update-initramfs -u
+   ```
+   Don't reboot until the last step is done.
+
+   **C. LVM** (`lsblk` shows `lvm` under the partition):
+   ```
+   sudo growpart /dev/sda <partition number>
+   sudo pvresize /dev/sda<partition number>
+   sudo lvextend -r -l +100%FREE /dev/<vg>/<lv>
+   ```
+5. Check `df -h /var/lib/docker`, then re-run the deploy.
+
+Notes:
+- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; the VMs have 2 GB RAM) and a bad partition edit, which the snapshot covers.
+- Do staging (`stg-shadetree-vm`) first, confirm the app is healthy, then production in a quiet period.
+- VMs that already went through B have a single root partition and a swap file, so future resizes are just variant A.
+- Remove the vSphere snapshot afterwards; snapshots slow the VM and hold datastore space.
+
+---
+
 ### Install Docker
 
 ```
