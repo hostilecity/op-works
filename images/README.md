@@ -27,11 +27,11 @@ debian_version   = "13.2.0"          # latest point release on cdimage.debian.or
 build_password   = "<random, used only during the build>"
 VARS
 packer init .
-packer validate -var-file=local.pkrvars.hcl .
-packer build -var-file=local.pkrvars.hcl .
+packer validate -var-file=local.pkrvars.hcl -var image_version=check .
+./build.sh                       # fixes the version once, then runs packer build
 ```
 
-The result is one file, `images/output/<version>/<version>.ova` (ignored by git), with `<version>.ova.sha256` beside it, where `<version>` is `debian13-<date>` or `image_version` when set. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from the OVA with Terraform's `ovf_deploy`, like the existing ones. No ovftool step is needed: Packer exports a plain OVF, and the build packs the descriptor, manifest and disk into the OVA with `tar` (an OVA is a ustar archive in that order). `manifest.json` records what was built, including `ova_path`.
+The result is one file, `images/output/<version>/<version>.ova` (ignored by git), with `<version>.ova.sha256` beside it, where `<version>` is `debian13-<UTC date and time>` (set once by `build.sh`; override with `IMAGE_VERSION=...`). `build.sh` refuses a version that already exists. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from the OVA with Terraform's `ovf_deploy`, like the existing ones. No ovftool step is needed: Packer exports a plain OVF, and the build packs the descriptor, manifest and disk into the OVA with `tar` (an OVA is a ustar archive in that order). `manifest.json` records what was built, including `ova_path`.
 
 **Keeping images.** Treat each OVA as immutable: never edit or re-export one under the same version. Keep the current one and the one before it; a VM keeps running after its OVA is deleted, but redeploying it then needs a newer image. Check a copy with `shasum -a 256 -c <version>.ova.sha256`.
 
