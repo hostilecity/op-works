@@ -1,0 +1,7 @@
+# Console settings that are not secrets. Projects match tf-config/projects/<name>/ (FR-S.7, ADR 0010).
+shared:
+  projects:
+    - homealert
+    - fleet
+    - shadetree
+    - platform

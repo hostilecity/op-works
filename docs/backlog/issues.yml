@@ -156,7 +156,7 @@
   done:
   - "A merge to `main` touching `console/` deploys both containers, and `/health` reports database, worker heartbeat, newest image age and overdue backups."
   - "The worker is not reachable through the tunnel."
-  blocked_by: [P1-APP]
+  blocked_by: [P1-APP, P1-ACCESS]
 
 - key: P1-IMPORT
   title: "FR-1.2: import the six existing VMs as instances"

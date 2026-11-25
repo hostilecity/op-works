@@ -1,0 +1,35 @@
+# See https://help.github.com/articles/ignoring-files for more about ignoring files.
+
+# Environment files
+/.env*
+
+# Logs and temp files
+/log/*
+/tmp/*
+!/log/.keep
+!/tmp/.keep
+/tmp/pids/*
+!/tmp/pids/
+!/tmp/pids/.keep
+
+# Uploaded files and local storage
+/storage/*
+!/storage/.keep
+/tmp/storage/*
+!/tmp/storage/
+!/tmp/storage/.keep
+
+# Built assets
+/public/assets
+/app/assets/builds/*
+!/app/assets/builds/.keep
+
+# Never commit the credentials key
+/config/*.key
+
+# Test coverage
+/coverage/
+
+# Ignore key files for decrypting credentials and more.
+/config/*.key
+

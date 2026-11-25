@@ -1,0 +1,89 @@
+# Console CI (P1-APP, NFR-4).
+# Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
+# coverage) against PostgreSQL, on GitHub-hosted runners only: no workflow in this repository
+# runs on the self-hosted runner (it must never run pull-request code, issue #50).
+#
+# Require the "Console CI" job in branch protection. It always runs and passes when console/
+# was not touched, so path filtering never leaves a required check pending.
+name: Console CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read # paths-filter lists PR files through the API
+
+concurrency:
+  group: console-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect console changes
+    runs-on: ubuntu-latest
+    outputs:
+      console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            console:
+              - 'console/**'
+              - '.github/workflows/console-ci.yml'
+
+  test:
+    name: bin/ci
+    needs: changes
+    if: needs.changes.outputs.console == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: console
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      # database.yml sets no host or user, so libpq reads these for every connection.
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          working-directory: console # reads console/.ruby-version
+          bundler-cache: true
+
+      - name: Run bin/ci
+        run: bin/ci
+
+  result:
+    name: Console CI
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if the console check failed
+        if: needs.changes.result != 'success' || (needs.test.result != 'success' && needs.test.result != 'skipped')
+        run: exit 1
+      - run: echo "Console CI passed (or console/ was not changed)."
