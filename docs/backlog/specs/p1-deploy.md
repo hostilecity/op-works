@@ -8,7 +8,8 @@ Same shape as fleet-cmdb ADR 0023 and Shadetree ADR 0023.
 
 ## Scope
 
-- Decide where the console VM lives (OQ-4) and define it by hand in Terraform, protected.
+- The console runs on a new `console` VM in the platform project (OQ-4, answered 2026-11-25): `tf-config/projects/platform/instance_console.tf`, hand-written, calling `modules/vm` with the current Packer OVA and cloud-init, with the fleet agent opted in. It is protected: the console refuses any plan that destroys it.
+- Docker, the app user and its database on that VM come from the existing Ansible tasks until the service catalog exists (Phase 4).
 - Alerts to email through the existing SES setup.
 
 ## Acceptance criteria
