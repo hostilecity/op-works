@@ -8,7 +8,8 @@
 # The homelab is a standalone ESXi host, which has no templates or cloning (both need
 # vCenter). So the build exports the VM as one OVA, output/<version>/<version>.ova, with a
 # SHA-256 file beside it, and deletes the build VM. New VMs are deployed from the OVA with
-# ovf_deploy, as the existing ones are (modules/vm ovf_path). No ovftool is needed.
+# ovf_deploy, as the existing ones are (modules/vm ovf_path). The export writes an OVF and
+# tar packs it into the OVA, so no ovftool is needed.
 
 packer {
   required_plugins {
@@ -162,7 +163,7 @@ source "vsphere-iso" "debian13" {
   export {
     name             = local.version
     force            = true
-    output_format    = "ova"
+    output_format    = "ovf" # "ova" here needs Broadcom's ovftool; tar packs it below instead
     manifest         = "sha256"
     output_directory = "${path.root}/output/${local.version}"
   }
@@ -185,11 +186,15 @@ build {
     ]
   }
 
-  # A checksum beside the image, so any copy of it can be verified (shasum ships with
-  # macOS and most Linux distributions).
+  # Pack the exported OVF into one OVA and write a checksum beside it. An OVA is a ustar
+  # archive with the descriptor first, then the manifest, then the disks, so tar makes it
+  # without ovftool. shasum ships with macOS and most Linux distributions.
   post-processor "shell-local" {
     inline = [
+      "set -eu",
       "cd '${path.root}/output/${local.version}'",
+      "tar --format ustar -cf '${local.version}.ova' '${local.version}.ovf' '${local.version}.mf' *.vmdk",
+      "rm -f '${local.version}.ovf' '${local.version}.mf' *.vmdk",
       "shasum -a 256 '${local.version}.ova' > '${local.version}.ova.sha256'",
     ]
   }
