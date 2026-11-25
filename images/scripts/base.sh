@@ -8,7 +8,12 @@ apt-get update
 apt-get -y full-upgrade
 apt-get -y install --no-install-recommends \
   cloud-init cloud-guest-utils open-vm-tools \
-  sudo curl ca-certificates gnupg unattended-upgrades
+  sudo curl ca-certificates gnupg unattended-upgrades \
+  minisign systemd-timesyncd
+# curl and minisign are what first-boot agent enrollment needs (#14): they are in the image so
+# first boot never depends on apt, which fails outright when the host's clock is wrong.
+# systemd-timesyncd keeps the VM's clock on NTP after boot.
+systemctl enable systemd-timesyncd
 
 install -m 0644 /tmp/99-homelab.cfg /etc/cloud/cloud.cfg.d/99-homelab.cfg
 

@@ -6,6 +6,15 @@
 # The release and key are pinned here by Terraform, not chosen by the server.
 set -eu
 
+for tool in curl minisign sha256sum; do
+  command -v "$tool" >/dev/null || { echo "fleet-enroll: $tool is not installed; rebuild the image (images/scripts/base.sh installs it)" >&2; exit 1; }
+done
+# Signatures and TLS need a correct clock. A VM gets its clock from the ESXi host at boot.
+if [ "$(date -u +%Y)" -lt 2026 ]; then
+  echo "fleet-enroll: the clock says $(date -u); fix NTP on the ESXi host" >&2
+  exit 1
+fi
+
 version='${version}'
 server='${server_url}'
 tag="agent-v$version"

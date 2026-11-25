@@ -32,9 +32,8 @@ swap:
   maxsize: 2147483648
 %{ if fleet_enroll_script_b64 != "" ~}
 
-# Fleet agent enrollment (#14). The token is single-use; it is deleted after the install,
+# Fleet agent enrollment (#14). curl and minisign are in the image. The token is single-use; it is deleted after the install,
 # and redacted from guestinfo by the metadata (redact).
-packages: [curl, minisign]
 write_files:
   - path: /root/.fleet-enroll-token
     permissions: "0600"
