@@ -77,9 +77,13 @@ variable "debian_version" {
 }
 
 variable "image_version" {
-  description = "Image name suffix, debian13-YYYY-wNN. The weekly build sets this (P3-BUILD)."
+  description = "Image name, set once per build by build.sh (debian13-YYYY-MM-DD-hhmm; the weekly build uses debian13-YYYY-wNN, P3-BUILD)."
   type        = string
-  default     = ""
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9.-]+$", var.image_version))
+    error_message = "Set image_version (images/build.sh does): lower case letters, digits, dots and hyphens."
+  }
 }
 
 variable "guest_id" {
@@ -102,7 +106,7 @@ variable "build_password" {
 
 locals {
   iso_base = "https://cdimage.debian.org/cdimage/release/${var.debian_version}/amd64/iso-cd"
-  version  = var.image_version != "" ? var.image_version : "debian13-${formatdate("YYYY-MM-DD-hhmm", timestamp())}"
+  version  = var.image_version
 }
 
 source "vsphere-iso" "debian13" {
