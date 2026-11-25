@@ -6,8 +6,9 @@
 # The image has no machine identity: each VM makes its own machine-id and SSH keys.
 #
 # The homelab is a standalone ESXi host, which has no templates or cloning (both need
-# vCenter). So the build exports the VM as an OVF to output/<version>/ and deletes the
-# build VM; new VMs are deployed from that OVF, like the existing ones (modules/vm ovf_path).
+# vCenter). So the build exports the VM as one OVA, output/<version>/<version>.ova, with a
+# SHA-256 file beside it, and deletes the build VM. New VMs are deployed from the OVA with
+# ovf_deploy, as the existing ones are (modules/vm ovf_path). No ovftool is needed.
 
 packer {
   required_plugins {
@@ -155,14 +156,14 @@ source "vsphere-iso" "debian13" {
 
   shutdown_command = "echo '${var.build_password}' | sudo -S /sbin/shutdown -P now"
 
-  # Standalone ESXi: no templates. Export an OVF and remove the build VM.
+  # Standalone ESXi: no templates. Export one OVA and remove the build VM.
   convert_to_template = false
   destroy             = true
   output_directory    = "${path.root}/output/${local.version}"
   export {
     name          = local.version
     force         = true
-    output_format = "ovf"
+    output_format = "ova"
     manifest      = "sha256"
   }
   notes               = "Built by Packer from Debian ${var.debian_version} netinst. op-works images/debian13.pkr.hcl."
@@ -184,6 +185,15 @@ build {
     ]
   }
 
+  # A checksum beside the image, so any copy of it can be verified (shasum ships with
+  # macOS and most Linux distributions).
+  post-processor "shell-local" {
+    inline = [
+      "cd '${path.root}/output/${local.version}'",
+      "shasum -a 256 '${local.version}.ova' > '${local.version}.ova.sha256'",
+    ]
+  }
+
   # Packer records what it built; the weekly build reads this (P3-BUILD).
   post-processor "manifest" {
     output     = "${path.root}/manifest.json"
@@ -191,7 +201,7 @@ build {
     custom_data = {
       debian_version = var.debian_version
       image_version  = local.version
-      ovf_path       = "output/${local.version}/${local.version}.ovf"
+      ova_path       = "output/${local.version}/${local.version}.ova"
     }
   }
 }

@@ -31,11 +31,13 @@ packer validate -var-file=local.pkrvars.hcl .
 packer build -var-file=local.pkrvars.hcl .
 ```
 
-The result is an OVF in `images/output/<version>/<version>.ovf` (ignored by git), where `<version>` is `debian13-<date>` or `image_version` when set. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from this OVF, like the existing ones. `manifest.json` records what was built, including `ovf_path`.
+The result is one file, `images/output/<version>/<version>.ova` (ignored by git), with `<version>.ova.sha256` beside it, where `<version>` is `debian13-<date>` or `image_version` when set. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from the OVA with Terraform's `ovf_deploy`, like the existing ones. No ovftool step is needed. `manifest.json` records what was built, including `ova_path`.
+
+**Keeping images.** Treat each OVA as immutable: never edit or re-export one under the same version. Keep the current one and the one before it; a VM keeps running after its OVA is deleted, but redeploying it then needs a newer image. Check a copy with `shasum -a 256 -c <version>.ova.sha256`.
 
 ## Check a VM from the image (for #16)
 
-Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the exported OVF in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
+Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the OVA in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
 
 ## Open points
 
