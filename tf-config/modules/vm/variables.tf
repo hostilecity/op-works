@@ -38,9 +38,9 @@ variable "disk_gb" {
 }
 
 variable "guest_id" {
-  description = "vSphere guest OS id. Existing VMs declare debian11_64Guest (see OQ-5)."
+  description = "vSphere guest OS id. This ESXi accepts debian11_64Guest (used for Debian 13 too) but not debian12_64Guest."
   type        = string
-  default     = "debian12_64Guest"
+  default     = "debian11_64Guest"
 }
 
 variable "ovf_path" {

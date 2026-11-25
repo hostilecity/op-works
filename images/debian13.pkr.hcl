@@ -37,8 +37,9 @@ variable "vsphere_password" {
 # ---- placement: matches tf-config/host.tf ----
 
 variable "datacenter" {
-  type    = string
-  default = "dc-01"
+  description = "A standalone ESXi host's datacenter is always ha-datacenter."
+  type        = string
+  default     = "ha-datacenter"
 }
 
 variable "host" {
@@ -76,9 +77,9 @@ variable "image_version" {
 }
 
 variable "guest_id" {
-  description = "vSphere guest OS id. Use debian13_64Guest if your ESXi version lists it."
+  description = "vSphere guest OS id. The homelab's ESXi does not accept debian12_64Guest; debian11_64Guest (as the existing VMs use) works for Debian 13."
   type        = string
-  default     = "debian12_64Guest"
+  default     = "debian11_64Guest"
 }
 
 variable "disk_gb" {

@@ -13,7 +13,7 @@ Packer builds the Debian 13 template that new VMs clone (P0-IMAGE-LAYOUT, #12; [
 
 ## Build
 
-The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). If Packer reports the datacenter isn't found, set `datacenter = "ha-datacenter"`, the fixed name on a standalone host.
+The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). The template defaults to `datacenter = "ha-datacenter"` (the fixed name on a standalone host) and `guest_id = "debian11_64Guest"` (this ESXi refuses `debian12_64Guest` with "A specified parameter was not correct: configSpec.guestId").
 
 Needs Packer 1.10 or newer and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
 
@@ -46,6 +46,6 @@ id packer                 # "no such user"
 
 ## Open points
 
-- `guest_id` defaults to `debian12_64Guest`; switch to `debian13_64Guest` if the ESXi host lists it.
+- `guest_id` is `debian11_64Guest` because this ESXi version has no Debian 12 or 13 guest ID; it only affects vSphere's defaults for the VM, not what runs in it.
 - BIOS firmware for now, to match the existing VMs and keep the boot command simple. UEFI is a later change.
 - `unattended-upgrades` is installed but configured in P3-HARDEN.
