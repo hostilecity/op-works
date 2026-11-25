@@ -15,8 +15,14 @@ work="$(mktemp -d /root/fleet-enroll.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-curl -fsSL -o fleet-server-ca.pem "$raw/trust/${server_ca_file}"
-curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"
+if ! curl -fsSL -o fleet-server-ca.pem "$raw/trust/${server_ca_file}"; then
+  echo "fleet-enroll: no $tag in hostilecity/fleet-cmdb (or no agent/trust/${server_ca_file} there): check fleet_agent_version" >&2
+  exit 1
+fi
+if ! curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
+  echo "fleet-enroll: could not download release $version from $server: check it is imported there, the server URL, and fleet_server_ca_file (ECC or RSA)" >&2
+  exit 1
+fi
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
 curl -fsSL -o fleet-release-key.pub "$raw/release-keys/current.pub"
