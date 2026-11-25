@@ -5,6 +5,8 @@
 hostname: ${hostname}
 fqdn: ${fqdn}
 preserve_hostname: false
+# Write the hostname into /etc/hosts, so sudo and other tools can resolve it.
+manage_etc_hosts: true
 
 users:
   - name: ${admin_user}

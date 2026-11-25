@@ -17,6 +17,9 @@ root_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9)
 [ "$root_gb" -ge $((want_gb * 90 / 100)) ] && ok "root filesystem ${root_gb} GB (want about ${want_gb})" || bad "root filesystem only ${root_gb} GB (want about ${want_gb})"
 swapon --show=NAME --noheadings | grep -q '^/swapfile$' && ok "swap file /swapfile active" || bad "no /swapfile in swapon"
 
+# Hostname resolves locally (cloud-init manage_etc_hosts).
+getent hosts "$(hostname)" >/dev/null && ok "hostname $(hostname) resolves" || bad "hostname $(hostname) not in /etc/hosts"
+
 # Identity: own machine-id and SSH host keys, no build user.
 mid=$(cat /etc/machine-id 2>/dev/null)
 [ -n "$mid" ] && ok "machine-id $mid (must differ between clones)" || bad "empty /etc/machine-id"
