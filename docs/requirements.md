@@ -84,7 +84,7 @@ docs/
 
 ### Deployment assumptions
 
-- The console runs on a VM in the homelab that it also lists. That VM is defined by hand in Terraform and marked protected (FR-1.2), so the console can never plan its destruction. (OQ-4)
+- The console runs on its own VM, `console`, in the platform project, deployed from the Packer image like any new VM. It is defined by hand in Terraform and marked protected (FR-1.2), so the console can never plan its own destruction. (OQ-4, answered 2026-11-25)
 - The dashboard is published through the existing Cloudflare tunnel with Cloudflare Access in front, like fleet-cmdb. The worker is never reachable from the tunnel.
 - The worker reaches vSphere, the VMs over SSH, GitHub, Cloudflare, the GCS state bucket and the backup providers. Nothing reaches the worker.
 - This repository is private (checked 2026-11-22), so pull requests may name real hosts.
@@ -134,6 +134,7 @@ docs/
 
 - The console looks like a light cloud console: a top bar with the project picker (FR-S.7) and search, a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
+- Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
 ## 5. Phase 0 — Spike: prove the image and the module
 
@@ -358,7 +359,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
 | OQ-2 | Which offsite provider first: Backblaze B2 or Amazon S3? | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
-| OQ-4 | Where does the console VM live, and how is it recovered if it is the VM that fails? | Phase 1 |
+| OQ-4 | ~~Where does the console VM live?~~ Answered 2026-11-25: a new `console` VM in the platform project, built from the Packer image. Still open: how it is recovered if it is the VM that fails (NFR-2). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
