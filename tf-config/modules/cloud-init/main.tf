@@ -22,9 +22,14 @@ variable "ssh_keys" {
 }
 
 variable "fleet_agent_version" {
-  description = "fleet-agent release to install on first boot. Null skips enrollment."
+  description = "fleet-agent release to install on first boot, as 0.1.1 (the tag is agent-v0.1.1). Null skips enrollment."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.fleet_agent_version == null || can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.fleet_agent_version))
+    error_message = "fleet_agent_version is a bare version such as 0.1.1: no leading v (the script adds the agent-v tag prefix)."
+  }
 }
 
 variable "fleet_server_url" {
@@ -33,9 +38,14 @@ variable "fleet_server_url" {
 }
 
 variable "fleet_server_ca_file" {
-  description = "cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem, whichever signed the server's certificate."
+  description = "cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem, whichever signed the server's certificate. A file name, not a path: the VM downloads it from fleet-cmdb's agent/trust/ at the release tag."
   type        = string
   default     = "cloudflare-origin-ecc.pem"
+
+  validation {
+    condition     = contains(["cloudflare-origin-ecc.pem", "cloudflare-origin-rsa.pem"], var.fleet_server_ca_file)
+    error_message = "fleet_server_ca_file is the file name cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem, not a path on this machine."
+  }
 }
 
 variable "fleet_token" {

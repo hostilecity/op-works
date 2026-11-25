@@ -14,5 +14,5 @@ This is the riskiest unknown in the proposal: cloud-init has not been tested aga
 
 ## Acceptance criteria
 
-- [ ] A clone with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step (AC-0.1).
+- [ ] A VM deployed from the image with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step (AC-0.1).
 - [ ] Hostname and SSH keys come from Terraform-set guestinfo, and a swap file exists after first boot.

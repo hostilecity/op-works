@@ -38,19 +38,19 @@ variable "disk_gb" {
 }
 
 variable "guest_id" {
-  description = "vSphere guest OS id. Existing VMs declare debian11_64Guest (see OQ-5)."
+  description = "vSphere guest OS id. This ESXi accepts debian11_64Guest (used for Debian 13 too) but not debian12_64Guest."
   type        = string
-  default     = "debian12_64Guest"
+  default     = "debian11_64Guest"
 }
 
 variable "ovf_path" {
-  description = "OVF source for VMs deployed before the Packer image. Set this or template_uuid."
+  description = "OVF to deploy: the hand-built image for existing VMs, or the Packer image's OVA for new ones. Set this or template_uuid."
   type        = string
   default     = null
 }
 
 variable "template_uuid" {
-  description = "UUID of the Packer-built template to clone. Set this or ovf_path."
+  description = "UUID of a vSphere template to clone. Needs vCenter; unused on the standalone ESXi host. Set this or ovf_path."
   type        = string
   default     = null
 }

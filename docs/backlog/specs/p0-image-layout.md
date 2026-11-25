@@ -1,4 +1,4 @@
-# P0-IMAGE-LAYOUT: Packer template for Debian 13 with a growable disk
+# P0-IMAGE-LAYOUT: Packer image for Debian 13 with a growable disk
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-0.1).
 
@@ -16,5 +16,5 @@ The manual image (README steps 1 to 6) puts swap after root, which blocked every
 
 ## Acceptance criteria
 
-- [ ] `packer build` produces a template whose disk has one root partition last and no swap partition, with the ISO checksum verified.
-- [ ] A clone of the template has an empty `/etc/machine-id` before first boot and generates new SSH host keys.
+- [ ] `packer build` exports one OVA, with a SHA-256 file, whose disk has one root partition last and no swap partition, with the ISO checksum verified.
+- [ ] A VM deployed from the OVA had an empty `/etc/machine-id` in the image and generates new SSH host keys.

@@ -1,5 +1,7 @@
-# One VM and its A record. Instances call this module from tf-config/instance_<name>.tf
-# (ADR 0004). Existing VMs keep their OVF source; new VMs clone a Packer template.
+# One VM and its A record. Instances call this module from their project's instance files
+# (ADR 0004). Every VM is deployed from an OVF: the existing ones from the hand-built image,
+# new ones from the Packer image (images/output/<version>/<version>.ova). The clone
+# path (template_uuid) needs vCenter, which this homelab does not have.
 
 terraform {
   required_providers {
