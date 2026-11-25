@@ -159,12 +159,12 @@ source "vsphere-iso" "debian13" {
   # Standalone ESXi: no templates. Export one OVA and remove the build VM.
   convert_to_template = false
   destroy             = true
-  output_directory    = "${path.root}/output/${local.version}"
   export {
-    name          = local.version
-    force         = true
-    output_format = "ova"
-    manifest      = "sha256"
+    name             = local.version
+    force            = true
+    output_format    = "ova"
+    manifest         = "sha256"
+    output_directory = "${path.root}/output/${local.version}"
   }
   notes               = "Built by Packer from Debian ${var.debian_version} netinst. op-works images/debian13.pkr.hcl."
 }
