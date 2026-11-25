@@ -141,9 +141,9 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-0.1 Image layout
 
-- A Packer `vsphere-iso` template in `images/` builds a Debian 13 template from the ISO, with its checksum verified. (DEC-05)
+- A Packer `vsphere-iso` build in `images/` builds a Debian 13 image from the ISO, with its checksum verified, and exports it as an OVF. The homelab is a standalone ESXi host with no vCenter, so there are no vSphere templates or clones: VMs are deployed from the exported OVF. (DEC-05)
 - The disk has one root partition, last on the disk, and no swap partition; a swap file is created on first boot.
-- The machine identity is cleared (`/etc/machine-id` empty, SSH host keys removed) so each clone generates its own.
+- The machine identity is cleared (`/etc/machine-id` empty, SSH host keys removed) so each VM deployed from the image generates its own.
 
 ### FR-0.2 First boot with cloud-init
 
@@ -169,8 +169,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### Phase 0 acceptance criteria
 
-- [ ] **AC-0.1** A VM cloned from the Packer template with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step
-- [ ] **AC-0.2** Two VMs cloned from the same template report different machine IDs to fleet-cmdb and both reach Online without dashboard approval
+- [ ] **AC-0.1** A VM deployed from the Packer image's OVF with a 60 GB disk boots with a root filesystem of about 60 GB and no manual step
+- [ ] **AC-0.2** Two VMs deployed from the same image report different machine IDs to fleet-cmdb and both reach Online without dashboard approval
 - [ ] **AC-0.3** Moving `sandbox` into the `vm` module produces a Terraform plan with no changes
 - [ ] **AC-0.4** After the split, every project root plans with no changes, and the old root holds no VM or VM DNS record
 - [ ] **AC-0.5** The Shadetree repository's new root plans with no changes, and this repository plans with no SES, email-routing or Worker resources
@@ -244,7 +244,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.1 Weekly build
 
 - A scheduled run builds a new image every week (default Sunday 03:00), and on demand. (DEC-05)
-- Each build records version (`debian13-YYYY-wNN`), ISO checksum, template commit, package list, agent release pinned, and the log.
+- Each build records version (`debian13-YYYY-wNN`), ISO checksum, `images/` commit, package list, agent release pinned, and the log.
 
 ### FR-3.2 Gates
 
@@ -256,7 +256,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.3 Promotion and retirement
 
 - A build that passes every gate is a candidate. Promoting it to default is an approval (FR-S.2).
-- New requests use the default image. Older builds are retired once no instance uses them and they are older than a set age; the template is removed from vSphere.
+- New requests use the default image. Older builds are retired once no instance uses them and they are older than a set age; their OVF files are deleted.
 - Each instance shows which image it was built from and how old that image is.
 
 ### FR-3.4 Hardening role

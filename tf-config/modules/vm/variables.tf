@@ -44,13 +44,13 @@ variable "guest_id" {
 }
 
 variable "ovf_path" {
-  description = "OVF source for VMs deployed before the Packer image. Set this or template_uuid."
+  description = "OVF to deploy: the hand-built image for existing VMs, or the Packer image's export for new ones. Set this or template_uuid."
   type        = string
   default     = null
 }
 
 variable "template_uuid" {
-  description = "UUID of the Packer-built template to clone. Set this or ovf_path."
+  description = "UUID of a vSphere template to clone. Needs vCenter; unused on the standalone ESXi host. Set this or ovf_path."
   type        = string
   default     = null
 }

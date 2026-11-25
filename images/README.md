@@ -1,19 +1,19 @@
 # Images
 
-Packer builds the Debian 13 template that new VMs clone (P0-IMAGE-LAYOUT, #12; [ADR 0005](../docs/decisions/0005-weekly-image-from-iso.md)). It replaces the manual "ISO Management" steps in the top-level README for new VMs. Existing VMs keep their OVF until they are rebuilt.
+Packer builds the Debian 13 image that new VMs are deployed from (P0-IMAGE-LAYOUT, #12; [ADR 0005](../docs/decisions/0005-weekly-image-from-iso.md)). It replaces the manual "ISO Management" steps in the top-level README for new VMs. Existing VMs keep their OVF until they are rebuilt.
 
-## What the template is
+## What the image is
 
 - Debian 13 netinst, installed unattended from `http/preseed.cfg.pkrtpl`. The ISO is checked against Debian's `SHA256SUMS` before use.
 - **Disk:** one ext4 root partition, last on the disk, no swap partition. cloud-init grows the partition and filesystem to whatever size Terraform gives the clone, so growing a disk is one number in `tf-config/instance_<name>.tf`. First boot makes a swap file (#13).
-- **No identity:** empty `/etc/machine-id`, no SSH host keys, cloud-init state cleaned. Each clone generates its own on first boot.
-- **No accounts:** root is locked. The Packer build user is deleted on each clone's first boot. People's accounts and keys come from cloud-init user data (#13).
+- **No identity:** empty `/etc/machine-id`, no SSH host keys, cloud-init state cleaned. Each VM generates its own on first boot.
+- **No accounts:** root is locked. The Packer build user is deleted on each VM's first boot. People's accounts and keys come from cloud-init user data (#13).
 - **cloud-init:** reads metadata and user data from VMware guestinfo (`files/99-homelab.cfg`); network config is left to the installer's DHCP setup.
 - Key-only SSH, no root login. The rest of the CIS-aligned baseline is P3-HARDEN.
 
 ## Build
 
-The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). The template defaults to `datacenter = "ha-datacenter"` (the fixed name on a standalone host) and `guest_id = "debian11_64Guest"` (this ESXi refuses `debian12_64Guest` with "A specified parameter was not correct: configSpec.guestId").
+The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). The build defaults to `datacenter = "ha-datacenter"` (the fixed name on a standalone host) and `guest_id = "debian11_64Guest"` (this ESXi refuses `debian12_64Guest` with "A specified parameter was not correct: configSpec.guestId").
 
 Needs Packer 1.10 or newer and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
 
@@ -31,18 +31,11 @@ packer validate -var-file=local.pkrvars.hcl .
 packer build -var-file=local.pkrvars.hcl .
 ```
 
-The result is a template named `debian13-<date>` (or `image_version` when set), and `manifest.json` records what was built.
+The result is an OVF in `images/output/<version>/<version>.ovf` (ignored by git), where `<version>` is `debian13-<date>` or `image_version` when set. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from this OVF, like the existing ones. `manifest.json` records what was built, including `ovf_path`.
 
-## Check a clone (for #16)
+## Check a VM from the image (for #16)
 
-Clone the template with a larger disk (the `vm` module with `template_uuid`, from #13) and on the clone:
-
-```sh
-lsblk -f                  # one partition, sda1 /, no swap partition
-cat /etc/machine-id       # differs between two clones
-ls /etc/ssh/ssh_host_*    # keys exist, generated on first boot
-id packer                 # "no such user"
-```
+Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the exported OVF in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
 
 ## Open points
 

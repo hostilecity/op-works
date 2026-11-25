@@ -14,5 +14,5 @@ fleet-cmdb's unattended path is pre-registration with a one-time token ([ADR 000
 
 ## Acceptance criteria
 
-- [ ] Two VMs from the same template report different machine IDs and both reach Online in fleet-cmdb (AC-0.2).
+- [ ] Two VMs from the same image report different machine IDs and both reach Online in fleet-cmdb (AC-0.2).
 - [ ] The token appears in no log on the VM or in Terraform output, and the install verifies the release signature first.
