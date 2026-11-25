@@ -50,7 +50,7 @@ Every line should say `ok`, and the agent line `skip`. If the `engineer` login f
    spike_fleet_tokens  = { "spike-01" = "<token>", "spike-02" = "<token>" }
    ```
 
-   Check `fleet_server_url` (default `https://fleet-vm.hostilecity.net`) and `fleet_server_ca_file` against fleet-cmdb's install page.
+   `fleet_agent_version` is the bare version (`0.1.1`, not `v0.1.1`), and it must be imported in fleet-cmdb. `fleet_server_ca_file` is a file name, not a path: `cloudflare-origin-ecc.pem` (default) or `cloudflare-origin-rsa.pem`, whichever issued the server's certificate (`openssl s_client -connect fleet-vm.hostilecity.net:443 </dev/null 2>/dev/null | openssl x509 -noout -issuer`). Check `fleet_server_url` (default `https://fleet-vm.hostilecity.net`).
 4. Apply within 24 hours of making the tokens, then run the check on both:
 
    ```sh

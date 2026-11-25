@@ -38,8 +38,9 @@ variable "admin_ssh_public_keys" {
 }
 
 variable "fleet_agent_version" {
-  type    = string
-  default = null
+  description = "Bare version, as 0.1.1. Checked by modules/cloud-init."
+  type        = string
+  default     = null
 }
 
 variable "fleet_server_url" {
@@ -48,8 +49,9 @@ variable "fleet_server_url" {
 }
 
 variable "fleet_server_ca_file" {
-  type    = string
-  default = "cloudflare-origin-ecc.pem"
+  description = "File name only: cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem. Checked by modules/cloud-init."
+  type        = string
+  default     = "cloudflare-origin-ecc.pem"
 }
 
 module "spike_cloud_init" {
