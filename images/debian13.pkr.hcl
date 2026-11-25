@@ -3,13 +3,20 @@
 # Built from the netinst ISO with the vsphere-iso builder, so the README's manual steps
 # (install, export OVF, ovftool) go away. The disk has one root partition, last on the
 # disk, and no swap partition; cloud-init grows the root filesystem on first boot (#13).
-# The template has no machine identity: each clone makes its own machine-id and SSH keys.
+# The image has no machine identity: each VM makes its own machine-id and SSH keys.
+#
+# The homelab is a standalone ESXi host, which has no templates or cloning (both need
+# vCenter). So the build exports the VM as an OVF to output/<version>/ and deletes the
+# build VM; new VMs are deployed from that OVF, like the existing ones (modules/vm ovf_path).
 
 packer {
   required_plugins {
     vsphere = {
-      source  = "github.com/hashicorp/vsphere"
-      version = ">= 1.4.0"
+      source = "github.com/hashicorp/vsphere"
+      # Below 2.2.0: 2.2.0 and later log in to vCenter's REST API on connect, which a
+      # standalone ESXi host (this homelab) does not have ("failed to login to REST API:
+      # 400 Bad Request"). Raise this only after checking a newer release works on ESXi.
+      version = ">= 1.4.0, < 2.2.0"
     }
   }
 }
@@ -34,8 +41,9 @@ variable "vsphere_password" {
 # ---- placement: matches tf-config/host.tf ----
 
 variable "datacenter" {
-  type    = string
-  default = "dc-01"
+  description = "A standalone ESXi host's datacenter is always ha-datacenter."
+  type        = string
+  default     = "ha-datacenter"
 }
 
 variable "host" {
@@ -73,9 +81,9 @@ variable "image_version" {
 }
 
 variable "guest_id" {
-  description = "vSphere guest OS id. Use debian13_64Guest if your ESXi version lists it."
+  description = "vSphere guest OS id. The homelab's ESXi does not accept debian12_64Guest; debian11_64Guest (as the existing VMs use) works for Debian 13."
   type        = string
-  default     = "debian12_64Guest"
+  default     = "debian11_64Guest"
 }
 
 variable "disk_gb" {
@@ -145,8 +153,18 @@ source "vsphere-iso" "debian13" {
   ssh_password = var.build_password
   ssh_timeout  = "30m"
 
-  shutdown_command    = "echo '${var.build_password}' | sudo -S /sbin/shutdown -P now"
-  convert_to_template = true
+  shutdown_command = "echo '${var.build_password}' | sudo -S /sbin/shutdown -P now"
+
+  # Standalone ESXi: no templates. Export an OVF and remove the build VM.
+  convert_to_template = false
+  destroy             = true
+  output_directory    = "${path.root}/output/${local.version}"
+  export {
+    name          = local.version
+    force         = true
+    output_format = "ovf"
+    manifest      = "sha256"
+  }
   notes               = "Built by Packer from Debian ${var.debian_version} netinst. op-works images/debian13.pkr.hcl."
 }
 
@@ -173,6 +191,7 @@ build {
     custom_data = {
       debian_version = var.debian_version
       image_version  = local.version
+      ovf_path       = "output/${local.version}/${local.version}.ovf"
     }
   }
 }

@@ -1,9 +1,9 @@
 # Phase 0 spike VMs (#13, #14, checked in #16), in the platform project. Off by default:
-# set spike_template to the name of a template built by images/ to create them, and back
-# to null to remove them.
+# set spike_image_ovf to the Packer image's exported OVF to create them, and back to null
+# to remove them.
 
-variable "spike_template" {
-  description = "Name of the Packer template to clone for the spike VMs. Null means no spike VMs."
+variable "spike_image_ovf" {
+  description = "Path to the OVF the Packer build exported (images/output/<version>/<version>.ovf). Null means no spike VMs."
   type        = string
   default     = null
 }
@@ -52,15 +52,9 @@ variable "fleet_server_ca_file" {
   default = "cloudflare-origin-ecc.pem"
 }
 
-data "vsphere_virtual_machine" "spike_template" {
-  count         = var.spike_template == null ? 0 : 1
-  name          = var.spike_template
-  datacenter_id = module.placement.datacenter_id
-}
-
 module "spike_cloud_init" {
   source   = "../../modules/cloud-init"
-  for_each = toset(var.spike_template == null ? [] : var.spike_names)
+  for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
   hostname             = each.key
   admin_user           = var.admin_user
@@ -73,7 +67,7 @@ module "spike_cloud_init" {
 
 module "spike" {
   source   = "../../modules/vm"
-  for_each = toset(var.spike_template == null ? [] : var.spike_names)
+  for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
   name          = each.key
   placement     = module.placement.placement
@@ -81,8 +75,8 @@ module "spike" {
   num_cpus      = 1
   memory        = 2048
   disk_gb       = var.spike_disk_gb
-  guest_id      = data.vsphere_virtual_machine.spike_template[0].guest_id
-  template_uuid = data.vsphere_virtual_machine.spike_template[0].id
+  guest_id      = "debian11_64Guest"
+  ovf_path      = var.spike_image_ovf
   zone_id       = var.cloudflare_zone_id
   guestinfo     = module.spike_cloud_init[each.key].guestinfo
 }

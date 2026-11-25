@@ -9,7 +9,7 @@ The console automates only what already works by hand.
 ## Scope
 
 - Run AC-0.1 to AC-0.3 on disposable VMs and write the delivery note.
-- Record build time for the image; it decides whether `vsphere-clone` needs revisiting.
+- Record build time for the image; it decides whether incremental builds are worth looking at.
 
 ## Acceptance criteria
 
