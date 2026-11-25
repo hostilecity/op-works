@@ -8,8 +8,11 @@
 packer {
   required_plugins {
     vsphere = {
-      source  = "github.com/hashicorp/vsphere"
-      version = ">= 1.4.0"
+      source = "github.com/hashicorp/vsphere"
+      # Below 2.2.0: 2.2.0 and later log in to vCenter's REST API on connect, which a
+      # standalone ESXi host (this homelab) does not have ("failed to login to REST API:
+      # 400 Bad Request"). Raise this only after checking a newer release works on ESXi.
+      version = ">= 1.4.0, < 2.2.0"
     }
   }
 }

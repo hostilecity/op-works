@@ -13,6 +13,8 @@ Packer builds the Debian 13 template that new VMs clone (P0-IMAGE-LAYOUT, #12; [
 
 ## Build
 
+The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). If Packer reports the datacenter isn't found, set `datacenter = "ha-datacenter"`, the fixed name on a standalone host.
+
 Needs Packer 1.10 or newer and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
 
 ```sh
