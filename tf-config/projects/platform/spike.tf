@@ -1,9 +1,9 @@
 # Phase 0 spike VMs (#13, #14, checked in #16), in the platform project. Off by default:
-# set spike_image_ovf to the Packer image's exported OVF to create them, and back to null
+# set spike_image_ovf to the Packer image's OVA to create them, and back to null
 # to remove them.
 
 variable "spike_image_ovf" {
-  description = "Path to the OVF the Packer build exported (images/output/<version>/<version>.ovf). Null means no spike VMs."
+  description = "Absolute path to the Packer image (images/output/<version>/<version>.ova). Null means no spike VMs."
   type        = string
   default     = null
 }

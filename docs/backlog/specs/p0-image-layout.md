@@ -16,5 +16,5 @@ The manual image (README steps 1 to 6) puts swap after root, which blocked every
 
 ## Acceptance criteria
 
-- [ ] `packer build` exports an OVF whose disk has one root partition last and no swap partition, with the ISO checksum verified.
-- [ ] A VM deployed from the OVF had an empty `/etc/machine-id` in the image and generates new SSH host keys.
+- [ ] `packer build` exports one OVA, with a SHA-256 file, whose disk has one root partition last and no swap partition, with the ISO checksum verified.
+- [ ] A VM deployed from the OVA had an empty `/etc/machine-id` in the image and generates new SSH host keys.
