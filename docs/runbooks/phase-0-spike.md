@@ -14,8 +14,8 @@ debian_version   = "<latest 13.x.y from cdimage.debian.org/cdimage/release/>"
 build_password   = "<random; used only during the build>"
 VARS
 packer init .
-packer validate -var-file=local.pkrvars.hcl .
-packer build -var-file=local.pkrvars.hcl .
+packer validate -var-file=local.pkrvars.hcl -var image_version=check .
+./build.sh
 ```
 
 Watch the VM's console in the ESXi web UI for the first minute. If the installer stops on a question or the boot menu, note what it shows: that is the boot command or the preseed to fix. The build exports `images/output/<version>/<version>.ova` with a `.sha256` file beside it and deletes the build VM (a standalone ESXi host has no templates); `manifest.json` records the `ova_path`.
