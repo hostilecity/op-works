@@ -182,7 +182,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - A Rails app in `console/` with sign-in (FR-S.3), the audit log (FR-S.4) and integrations (FR-S.5), deployed by Kamal from GitHub Actions as a `web` role and a `worker` role from one image. (DEC-02, DEC-03, DEC-11)
 - `console/config/deploy.yml` is the deploy configuration. Only `web` sits behind kamal-proxy; `worker` has no proxy and no published port. Provider credentials and the decryption key are in the `worker` role's environment only, so a spec over the rendered configuration can show the web container has none (AC-1.3).
-- A deploy never interrupts a run that is applying changes: it refuses to start while one is running, and the worker finishes its current run on shutdown (DEC-11).
+- A deploy never interrupts a run that is applying changes: it refuses to start while one is running, pauses new runs while it runs, and the old worker finishes its current run on shutdown (DEC-11).
 - The app and its PostgreSQL share the Docker network `kamal` on the `console` VM, created with a fixed subnet by the Ansible postgres tasks, as for Shadetree (DEC-11).
 
 ### FR-1.2 Instances, imported

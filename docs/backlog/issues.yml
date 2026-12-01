@@ -157,7 +157,7 @@
   done:
   - "A merge to `main` touching `console/` deploys both roles with no dropped dashboard request, and `/health` reports database, worker heartbeat, newest image age and overdue backups."
   - "The worker has no proxy and is not reachable through the tunnel, and the web role's rendered environment holds no provider credential."
-  - "A deploy is refused while a run is applying, and a worker stopped by a deploy finishes its current run first."
+  - "A deploy is refused while a run is applying, no new run starts during a deploy, and a worker stopped by a deploy finishes its current run first."
   blocked_by: [P1-APP]
 
 - key: P1-IMPORT
