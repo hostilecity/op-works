@@ -39,6 +39,31 @@
         mode: '0600'
       when: not pgpass_file.stat.exists
 
+    - name: Look for the Kamal network
+      community.docker.docker_network_info:
+        name: "{{ postgres_kamal_network }}"
+      register: kamal_network_info
+      when: postgres_kamal_network is defined
+
+    - name: Stop if the Kamal network exists with another subnet
+      ansible.builtin.assert:
+        that:
+          - kamal_network_info.network.IPAM.Config | map(attribute='Subnet') | list == [postgres_kamal_subnet]
+        fail_msg: >-
+          The Docker network {{ postgres_kamal_network }} already exists with another subnet. Kamal creates
+          it with a subnet of its own if it finds none, which the app's TRUSTED_PROXIES would not match.
+          Stop the app, remove the network (docker network rm {{ postgres_kamal_network }}) and run this again.
+      when: postgres_kamal_network is defined and kamal_network_info.exists
+
+    - name: Create the Kamal network with a fixed subnet
+      community.docker.docker_network:
+        name: "{{ postgres_kamal_network }}"
+        driver: bridge
+        ipam_config:
+          - subnet: "{{ postgres_kamal_subnet }}"
+        state: present
+      when: postgres_kamal_network is defined and not kamal_network_info.exists
+
     - name: Create docker-compose directory
       file:
         path: /home/{{ ansible_facts['user_id'] }}/docker-compose

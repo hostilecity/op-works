@@ -19,7 +19,14 @@ services:
         read_only: true
     networks:
       - postgres_net
+{% if postgres_kamal_network is defined %}
+      - {{ postgres_kamal_network }}
+{% endif %}
 
 networks:
   postgres_net:
     driver: bridge
+{% if postgres_kamal_network is defined %}
+  {{ postgres_kamal_network }}:
+    external: true
+{% endif %}
