@@ -3,3 +3,4 @@ postgres_app_databases:
   - shadetree_staging
   - shadetree_staging_cache
   - shadetree_staging_queue
+  - shadetree_staging_cable
