@@ -48,11 +48,11 @@
     - name: Stop if the Kamal network exists with another subnet
       ansible.builtin.assert:
         that:
-          - kamal_network_info.network.IPAM.Config | map(attribute='Subnet') | list == [postgres_kamal_subnet]
+          - postgres_kamal_subnet in (kamal_network_info.network.IPAM.Config | map(attribute='Subnet') | list)
         fail_msg: >-
           The Docker network {{ postgres_kamal_network }} already exists with another subnet. Kamal creates
           it with a subnet of its own if it finds none, which the app's TRUSTED_PROXIES would not match.
-          Stop the app, remove the network (docker network rm {{ postgres_kamal_network }}) and run this again.
+          Stop the app and kamal-proxy, remove the network (docker network rm {{ postgres_kamal_network }}) and run this again.
       when: postgres_kamal_network is defined and kamal_network_info.exists
 
     - name: Create the Kamal network with a fixed subnet
