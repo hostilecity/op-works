@@ -3,3 +3,4 @@ postgres_app_databases:
   - shadetree_production
   - shadetree_production_cache
   - shadetree_production_queue
+  - shadetree_production_cable

@@ -90,6 +90,7 @@
   done:
   - "`console/` boots with PostgreSQL and Solid Queue, and the layout matches the approved mockups at desktop and phone width."
   - "CI runs rubocop, brakeman, bundler-audit and RSpec on PRs touching `console/`, and `terraform fmt -check` and `validate` on `tf-config/`."
+  - "The image builds from `console/Dockerfile`, `/up` answers, and `kamal config` validates `console/config/deploy.yml` in CI."
   blocked_by: []
 
 - key: P1-ACCESS
@@ -152,10 +153,11 @@
   labels:
   - "area:ops"
   covers: [FR-1.1, NFR-3]
-  goal: "GitHub Actions deploys the console as a web and a worker container on its VM, behind the Cloudflare tunnel and Access, with a health endpoint."
+  goal: "GitHub Actions deploys the console with Kamal as a web and a worker role on its VM, behind the Cloudflare tunnel and Access, with a health endpoint and without interrupting a running apply."
   done:
-  - "A merge to `main` touching `console/` deploys both containers, and `/health` reports database, worker heartbeat, newest image age and overdue backups."
-  - "The worker is not reachable through the tunnel."
+  - "A merge to `main` touching `console/` deploys both roles with no dropped dashboard request, and `/health` reports database, worker heartbeat, newest image age and overdue backups."
+  - "The worker has no proxy and is not reachable through the tunnel, and the web role's rendered environment holds no provider credential."
+  - "A deploy is refused while a run is applying, no new run starts during a deploy, and a worker stopped by a deploy finishes its current run first."
   blocked_by: [P1-APP, P1-ACCESS]
 
 - key: P1-IMPORT
@@ -374,7 +376,7 @@
   goal: "Docker, the Postgres container, the fleet agent and the backup agent are roles with catalog entries, and the inventory is generated from instances."
   done:
   - "Running the new roles against the existing hosts in `--check` mode shows no changes."
-  - "Installing PostgreSQL on a new VM produces the same databases and user as today's `shadetree_staging` setup (AC-4.1)."
+  - "Installing PostgreSQL on a new VM produces the same databases (including `_cable`) and user as today's `shadetree_staging` setup (AC-4.1)."
   blocked_by: []
 
 - key: P4-INSTALL
@@ -486,5 +488,5 @@
   goal: "The self-hosted runner runs on its own VM in the platform project, so code that reaches it cannot read the tunnel's credentials."
   done:
     - "Deploys run on the new VM, and lb runs only cloudflared."
-    - "The runner VM cannot reach vSphere, the Terraform state bucket or the tunnel's credentials."
+    - "The runner VM cannot reach vSphere, the Terraform state bucket or the tunnel's credentials, and still reaches the app VMs over SSH, GHCR and the package registries Kamal deploys need."
   blocked_by: []

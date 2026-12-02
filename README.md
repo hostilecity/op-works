@@ -112,7 +112,7 @@ Terraform only grows the *virtual* disk (`disk { size = ... }` in `tf-config/vir
 5. Check `df -h /var/lib/docker`, then re-run the deploy.
 
 Notes:
-- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; the VMs have 2 GB RAM) and a bad partition edit, which the snapshot covers.
+- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; staging has 2 GB RAM, production 4 GB) and a bad partition edit, which the snapshot covers.
 - Do staging (`stg-shadetree-vm`) first, confirm the app is healthy, then production in a quiet period.
 - VMs that already went through B have a single root partition and a swap file, so future resizes are just variant A.
 - Remove the vSphere snapshot afterwards; snapshots slow the VM and hold datastore space.
@@ -148,6 +148,24 @@ SHADETREE_DB_PASSWORD=yourpassword SHADETREE_STAGING_DB_PASSWORD=yourpassword an
 ```
 
 Use `--limit shadetree_staging` or `--limit shadetree_production` to target one environment.
+
+### Shadetree and Kamal
+
+Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from `ansible/group_vars/shadetree.yml`, no other project is affected):
+
+- creates the network `kamal` with a fixed subnet, `172.30.5.0/24`, before Kamal can create it with one of its own (a subnet it picks would not match the app's `TRUSTED_PROXIES`); and
+- joins the `postgres` container to it, beside `postgres_net`, so the app reaches it as `postgres`. `--tags postgres-container` does both; the playbook stops if `kamal` already exists with another subnet.
+
+Joining a network recreates the container, so the database restarts for a few seconds. Do staging first, check the app, then production in a quiet period:
+
+```
+SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_staging --tags postgres-container --ask-become-pass
+SHADETREE_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_production --tags postgres-container --ask-become-pass
+```
+
+Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the playbook's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The playbook now also creates the `_cable` databases Shadetree uses (four per environment).
+
+In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172.30.5.0/24` and delete the `DB_NETWORK` variable. The first Kamal deploy then replaces the old container, with a short outage (Shadetree's runbook). Cloudflare's tunnel keeps its origin `https://<vm>:443`; its TLS server name must be the VM's name (`ORIGIN_HOST`), which the Origin CA certificate covers. Shadetree runs two app containers during a deploy: production has 4 GB for that, staging 2 GB.
 
 ---
 

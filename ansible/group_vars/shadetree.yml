@@ -1,1 +1,6 @@
 postgres_app_user: shadetree
+# Shadetree deploys with Kamal (Shadetree ADR 0029): the app runs on the Docker network "kamal", so
+# PostgreSQL joins it too. The /24 is fixed here because the app trusts it as its proxy network
+# (TRUSTED_PROXIES in the Shadetree deploy settings).
+postgres_kamal_network: kamal
+postgres_kamal_subnet: 172.30.5.0/24
