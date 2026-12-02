@@ -88,6 +88,10 @@ jobs:
           version: ${{ env.PACKER_VERSION }}
       - name: packer init and validate
         working-directory: images
+        env:
+          # packer init looks up plugin releases on the GitHub API; unauthenticated calls from shared runners hit its
+          # rate limit. The run's own token, read-only here (permissions: contents: read).
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           packer init .
           packer validate -syntax-only .
