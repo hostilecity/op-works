@@ -112,7 +112,7 @@ Terraform only grows the *virtual* disk (`disk { size = ... }` in `tf-config/vir
 5. Check `df -h /var/lib/docker`, then re-run the deploy.
 
 Notes:
-- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; the VMs have 2 GB RAM) and a bad partition edit, which the snapshot covers.
+- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; staging has 2 GB RAM, production 4 GB) and a bad partition edit, which the snapshot covers.
 - Do staging (`stg-shadetree-vm`) first, confirm the app is healthy, then production in a quiet period.
 - VMs that already went through B have a single root partition and a swap file, so future resizes are just variant A.
 - Remove the vSphere snapshot afterwards; snapshots slow the VM and hold datastore space.
