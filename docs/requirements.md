@@ -88,7 +88,7 @@ docs/
 - The dashboard is published through the existing Cloudflare tunnel with Cloudflare Access in front, like fleet-cmdb. The worker is never reachable from the tunnel.
 - The worker reaches vSphere, the VMs over SSH, GitHub, Cloudflare, the GCS state bucket and the backup providers. Nothing reaches the worker.
 - This repository is private (checked 2026-11-22), so pull requests may name real hosts.
-- The console itself is deployed the way Shadetree and fleet-cmdb are: GitHub Actions on the self-hosted runner, published through the tunnel behind Access (DEC-02).
+- The console itself is deployed with Kamal, as Shadetree is: GitHub Actions builds the image, and the self-hosted runner runs `kamal deploy` over SSH to the `console` VM, published through the tunnel behind Access (DEC-02, DEC-11).
 
 ## 4. Shared foundations — all phases
 
@@ -180,7 +180,10 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-1.1 Console app and deployment
 
-- A Rails app in `console/` with sign-in (FR-S.3), the audit log (FR-S.4) and integrations (FR-S.5), deployed by GitHub Actions on the self-hosted runner as a web container and a worker container from one image. (DEC-02, DEC-03)
+- A Rails app in `console/` with sign-in (FR-S.3), the audit log (FR-S.4) and integrations (FR-S.5), deployed by Kamal from GitHub Actions as a `web` role and a `worker` role from one image. (DEC-02, DEC-03, DEC-11)
+- `console/config/deploy.yml` is the deploy configuration. Only `web` sits behind kamal-proxy; `worker` has no proxy and no published port. Provider credentials and the decryption key are in the `worker` role's environment only, so a spec over the rendered configuration can show the web container has none (AC-1.3).
+- A deploy never interrupts a run that is applying changes: it refuses to start while one is running, pauses new runs while it runs, and the old worker finishes its current run on shutdown (DEC-11).
+- The app and its PostgreSQL share the Docker network `kamal` on the `console` VM, created with a fixed subnet by the Ansible postgres tasks, as for Shadetree (DEC-11).
 
 ### FR-1.2 Instances, imported
 
@@ -384,3 +387,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-08 | The agent is opt-in per VM and needs a pasted fleet-cmdb pre-registration token; an operator API may replace the token later | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
+| DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |

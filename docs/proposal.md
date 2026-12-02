@@ -196,7 +196,7 @@ For VMs that already exist, the Agents page links to fleet-cmdb's dashboard appr
 
 ## Data model and app structure
 
-The console follows the stack of your other two apps: Rails 8.1 on PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, deployed as containers by GitHub Actions on the self-hosted runner. Live run logs stream to the browser with Turbo Streams over Solid Cable. Styling uses Tailwind, as Shadetree does, because the console needs more custom components than fleet-cmdb's dashboard.
+The console follows the stack of your other two apps: Rails 8.1 on PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, deployed with Kamal from GitHub Actions on the self-hosted runner, as a web and a worker container (ADR 0011). Live run logs stream to the browser with Turbo Streams over Solid Cable. Styling uses Tailwind, as Shadetree does, because the console needs more custom components than fleet-cmdb's dashboard.
 
 Core records:
 

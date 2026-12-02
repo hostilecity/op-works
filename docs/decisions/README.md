@@ -14,3 +14,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0008](0008-agent-enrollment-through-fleet-cmdb.md) | Agent enrollment with a pre-registration token (opt-in; operator API later) (proposed) | DEC-08 |
 | [0009](0009-service-catalog-from-ansible-roles.md) | Services are Ansible roles with closed inputs (proposed) | DEC-09 |
 | [0010](0010-one-terraform-root-per-project.md) | One Terraform root and state per project; application config lives with the application (proposed) | DEC-10 |
+| [0011](0011-console-deploys-with-kamal.md) | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted (proposed) | DEC-11 |
