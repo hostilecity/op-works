@@ -20,7 +20,7 @@ class SessionsController < ApplicationController
     redirect_to safe_return_path?(return_to) ? return_to : root_path, notice: "Signed in as #{operator.email}."
   rescue OperatorSignIn::Refused => e
     logger.info("[sign_in] refused: #{e.message}")
-    reset_session
+    end_session
     redirect_to sign_in_path, alert: REFUSED
   end
 

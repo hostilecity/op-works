@@ -39,11 +39,22 @@ RSpec.describe "Operator sign-in", type: :request do
     expect(response).to redirect_to(sign_in_path)
     sign_in_with_google
     expect(response).to redirect_to("/instances?project=fleet")
+  end
 
-    delete sign_out_path
-    get "//evil.example/instances"
-    sign_in_with_google
-    expect(response).to redirect_to(root_path)
+  describe "which paths are kept for after sign-in (safe_return_path?)" do
+    def safe?(path) = ApplicationController.new.send(:safe_return_path?, path)
+
+    it "keeps a path on this site" do
+      expect(safe?("/instances?project=fleet")).to be(true)
+      expect(safe?("/")).to be(true)
+    end
+
+    it "refuses another site, a scheme, a backslash trick, the sign-in round trip itself and anything long" do
+      [ "//evil.example/x", "/\\evil.example/x", "/\\/evil.example", "https://evil.example/", "evil.example/x",
+        "/sign_in", "/sign_in?x=1", "/auth/google_oauth2/callback", "/#{'a' * 512}", nil, 42 ].each do |path|
+        expect(safe?(path)).to be(false), path.inspect
+      end
+    end
   end
 
   it "keeps one record per Google account across sign-ins" do
@@ -202,12 +213,29 @@ RSpec.describe "Operator sign-in", type: :request do
       expect(response).to redirect_to(sign_in_path)
     end
 
-    it "issues a new session cookie at sign-in" do
-      get "/sign_in"
-      before = cookies[COOKIE]
+    it "starts a new session at sign-in, so a session planted before it is not reused (session fixation)" do
+      get "/instances" # writes return_to, so the session exists before sign-in
+      planted = session.id.to_s
+      expect(planted).to be_present
       sign_in_with_google
-      expect(cookies[COOKIE]).to be_present
-      expect(cookies[COOKIE]).not_to eq(before)
+      expect(session.id.to_s).to be_present
+      expect(session.id.to_s).not_to eq(planted)
+    end
+
+    it "revokes the earlier session when signing in again from the same browser" do
+      sign_in_with_google
+      first = OperatorSession.sole
+      sign_in_with_google
+      expect(OperatorSession.exists?(first.id)).to be(false) # revoked, then cleared by the new sign-in
+      expect(OperatorSession.sole.revoked_at).to be_nil
+    end
+
+    it "revokes the session when a later sign-in in the same browser is refused" do
+      sign_in_with_google
+      sign_in_with_google(email: "stranger@example.com")
+      expect(OperatorSession.sole.revoked_at).to be_present
+      get "/"
+      expect(response).to redirect_to(sign_in_path)
     end
   end
 

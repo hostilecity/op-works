@@ -1,5 +1,5 @@
 # Encryption at rest for operator second-factor keys (P1-ACCESS, ADR 0006), as in fleet-cmdb. Active Record encryption
-# with one key from SECOND_FACTOR_KEY, so a database dump or backup alone does not reveal any TOTP key, and recovery
+# with a key from SECOND_FACTOR_KEY, used only by the second-factor attributes (SecondFactorKeyProvider), so a database dump or backup alone does not reveal any TOTP key, and recovery
 # codes are stored as HMACs keyed from it, so a dump cannot be brute forced offline either.
 #
 # It is its own key: not SECRET_KEY_BASE (changing that signs everyone out but must not destroy every second factor),
@@ -10,7 +10,9 @@ Rails.application.configure do
   key = ENV["SECOND_FACTOR_KEY"].presence
   key ||= "EXAMPLE-development-and-test-encryption-key-not-secret" unless Rails.env.production?
 
-  config.active_record.encryption.primary_key = key
+  # No global primary key (R67-1): only SecondFactorKeyProvider uses this key, so a new `encrypts` elsewhere cannot fall
+  # back to it and fails until it is given its own key.
+  config.x.second_factor.encryption_key = key
   # The salt only stretches the key above; it need not be secret, and the key is already random.
   config.active_record.encryption.key_derivation_salt = "homelab-cloud console active record encryption"
   # No deterministic encryption is used: nothing is looked up by an encrypted value.

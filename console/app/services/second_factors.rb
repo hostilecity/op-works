@@ -70,9 +70,17 @@ module SecondFactors
     StepUp.new(operator_session:, code:, purpose:, fresh:, now:).call
   end
 
-  # Where this session stands, without checking a code: for drawing the code box.
+  # Where this session stands, without checking a code: for drawing the code box. A plain read with no transaction and
+  # no row lock (R67-9), so a page that shows the box never waits behind a check; it gives the same answer as a check
+  # with no code (spec/services/second_factors_spec.rb), and the check itself still decides under the lock.
   def status(operator_session, now: Time.current)
-    step_up(operator_session:, code: nil, purpose: "approve", now:)
+    purpose = "approve"
+    factor = SecondFactor.find_by(operator_id: operator_session.operator_id)
+    return Result.new(status: :not_enrolled, purpose:) unless factor
+    return Result.new(status: :locked, purpose:, locked_until: factor.locked_until) if factor.locked?(now)
+    return Result.new(status: :passed, purpose:, valid_until: window_ends_at(operator_session)) if window_open?(operator_session, now:)
+
+    Result.new(status: operator_session.second_factor_passed_at ? :expired : :code_required, purpose:)
   end
 
   # Starts setting up (or moving to a new phone): a new key for this session only, shown once by the caller and
@@ -107,7 +115,7 @@ module SecondFactors
       secret = operator_session.pending_second_factor_secret
       next [ :expired, nil ] unless secret.present? && fresh_sign_in?(operator_session, now:)
       next [ :locked, nil ] if factor&.locked?(now)
-      next [ :expired, nil ] if factor && !operator_session.second_factor_replacement_approved_at
+      next [ :expired, nil ] if factor && !replacement_approved?(operator_session, now:)
 
       step = Totp.matching_step(secret, code.to_s.gsub(/\s/, "").first(16), now:)
       next [ :wrong, nil ] unless step
@@ -133,8 +141,11 @@ module SecondFactors
 
   # The lost-authenticator recovery (ADR 0006): from the server console only, never the web. Removes the operator's
   # authenticator and recovery codes, and ends every step-up window and pending setup. Returns the operator.
+  #
+  # Operators are keyed by Google account, so one email can have two (a Google account deleted and made again). The
+  # reset is for the one that signed in last: that is who is locked out (R67-6).
   def reset!(email)
-    operator = Operator.find_by(email: OperatorAllowlistEntry.normalize(email)) or raise NotEnrolled, "no operator has signed in as #{email}"
+    operator = Operator.latest_for_email(email) or raise NotEnrolled, "no operator has signed in as #{email}"
 
     Operator.transaction do
       operator.lock!

@@ -12,7 +12,7 @@ class OperatorSession < ApplicationRecord
 
   belongs_to :operator
 
-  encrypts :pending_second_factor_secret
+  encrypts :pending_second_factor_secret, key_provider: SecondFactorKeyProvider.instance
 
   def self.digest(token) = OpenSSL::Digest::SHA256.hexdigest(token)
 

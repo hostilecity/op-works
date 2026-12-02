@@ -13,7 +13,8 @@ module SecondFactors
       raise ArgumentError, "unknown second factor purpose #{purpose.inspect}" unless PURPOSES.key?(purpose.to_s)
 
       @session = operator_session
-      @code = code.to_s.strip
+      # Spaces and hyphens are how apps and the printed codes group digits ("123 456", "ABCDE-FGHIJ"): not part of a code.
+      @code = code.to_s.gsub(/[[:space:]-]/, "")
       @purpose = purpose.to_s
       @fresh = fresh
       @now = now

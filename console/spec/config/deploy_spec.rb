@@ -56,6 +56,17 @@ RSpec.describe "config/deploy.yml" do
     expect(with_origin.role("web").env("console.lan").clear).to include("ORIGIN_HOST" => "console-origin.example.com")
   end
 
+  it "gives the sign-in secrets to web only: the worker boots without them (P1-ACCESS, AC-1.3)" do
+    config = rendered("GOOGLE_CLIENT_ID" => "client", "GOOGLE_CLIENT_SECRET" => "x", "SECOND_FACTOR_KEY" => "x")
+    web = config.role("web").env("console.lan")
+    worker = config.role("worker").env("console.lan")
+    expect(web.secret_keys).to contain_exactly("SECRET_KEY_BASE", "DATABASE_PASSWORD", "GOOGLE_CLIENT_SECRET", "SECOND_FACTOR_KEY")
+    expect(web.clear).to include("GOOGLE_CLIENT_ID" => "client")
+    expect(worker.secret_keys).to contain_exactly("SECRET_KEY_BASE", "DATABASE_PASSWORD")
+    expect(worker.clear).to include("CONSOLE_ROLE" => "worker")
+    expect(worker.clear).not_to include("GOOGLE_CLIENT_ID")
+  end
+
   it "keeps values out of the file: secrets are only named" do
     expect(env("web").secret_keys).to include("SECRET_KEY_BASE", "DATABASE_PASSWORD")
     expect(File.read(Rails.root.join("config/deploy.yml"))).not_to match(/(SECRET_KEY_BASE|PASSWORD):\s*["']?\w/)

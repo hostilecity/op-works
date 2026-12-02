@@ -22,6 +22,14 @@ RSpec.describe "Console access", type: :request do
     expect(console_routes.pluck(:name)).to include("pages#overview", "pages#instances", "second_factors#show", "second_factors#enrol", *PUBLIC)
   end
 
+  it "has no mounted app outside the enumeration (Action Cable, engines), so nothing escapes the redirect" do
+    mounted = Rails.application.routes.routes.select { |route| route.defaults[:controller].nil? }.map { |route| route.path.spec.to_s }
+    expect(mounted).to eq([]), "mounted outside the controller routes: #{mounted.join(', ')}"
+    expect(ActionCable.server.config.mount_path).to be_nil
+    get "/cable"
+    expect(response).to have_http_status(:not_found)
+  end
+
   it "answers /up signed out" do
     get "/up"
     expect(response).to have_http_status(:ok)

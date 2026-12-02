@@ -55,11 +55,12 @@ class ApplicationController < ActionController::Base
   end
 
   def start_session(operator)
-    reset_session # a new cookie on sign-in, so a planted session cannot be reused
+    end_session # a new session on sign-in, so a planted one cannot be reused, and the browser's earlier one is revoked
     _record, token = OperatorSession.start!(operator)
     session[:operator_session_token] = token
   end
 
+  # Revokes the server-side session this cookie points to, if any, then drops the cookie's contents.
   def end_session
     token = session[:operator_session_token]
     OperatorSession.find_by(token_digest: OperatorSession.digest(token))&.revoke! if token.present?

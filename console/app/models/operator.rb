@@ -8,6 +8,12 @@ class Operator < ApplicationRecord
   validates :google_uid, presence: true
   validates :email, presence: true, length: { maximum: 254 }
 
+  # The operator with this email who signed in last. One email can belong to two Google accounts over time (an account
+  # deleted and made again gets a new subject id), so lookups by email pick the current one, never an arbitrary row.
+  def self.latest_for_email(email)
+    where(email: OperatorAllowlistEntry.normalize(email)).order(arel_table[:last_signed_in_at].desc.nulls_last, id: :desc).first
+  end
+
   def allowlisted? = OperatorAllowlistEntry.allowed?(email)
 
   def display_name = name.presence || email

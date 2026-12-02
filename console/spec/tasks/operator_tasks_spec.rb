@@ -37,6 +37,8 @@ RSpec.describe "Operator tasks" do
     expect(run("operators:list")).to eq("someone@example.com  never signed in\n")
     Operator.create!(email: "someone@example.com", google_uid: "1", last_signed_in_at: Time.utc(2026, 12, 2, 14, 5))
     expect(run("operators:list")).to eq("someone@example.com  last signed in 2026-12-02T14:05:00Z\n")
+    Operator.create!(email: "someone@example.com", google_uid: "2", last_signed_in_at: Time.utc(2026, 11, 1)) # an older account
+    expect(run("operators:list")).to eq("someone@example.com  last signed in 2026-12-02T14:05:00Z\n")
     expect(run("operators:disallow", env: { "EMAIL" => "someone@example.com" })).to eq("Removed someone@example.com.\n")
     expect(OperatorAllowlistEntry.count).to eq(0)
   end

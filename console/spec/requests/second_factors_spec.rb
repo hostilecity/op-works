@@ -190,6 +190,18 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
       expect(transactions[2]).to equal(transactions[3])
     end
 
+    it "draws a refusal only after the transaction holding the factor lock has ended (R67-9)" do
+      open_at_render = []
+      allow_any_instance_of(SecondFactorsController).to receive(:second_factor_refused).and_wrap_original do |original, *args|
+        open_at_render << ActiveRecord::Base.connection.open_transactions
+        original.call(*args)
+      end
+      post verify_second_factor_path, params: { second_factor_code: "000000" }
+      post recovery_codes_path, params: { second_factor_code: "000000" }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(open_at_render).to eq([ 1, 1 ]) # only the test's own transaction
+    end
+
     it "makes new recovery codes after a code, and shows them once" do
       get new_recovery_codes_path
       expect(page.text).to include("You get 10 new codes, shown once. The old ones stop working.")

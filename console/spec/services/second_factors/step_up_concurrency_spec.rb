@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# A code is accepted once (P3-S09, Q30, threat model H5), even when two requests bring it at the same moment: the
+# A code is accepted once (FR-S.2), even when two requests bring it at the same moment: the
 # check locks the operator's factor row. Runs outside the test transaction so each thread commits on its own connection.
 RSpec.describe SecondFactors::StepUp do
   self.use_transactional_tests = false
@@ -9,7 +9,6 @@ RSpec.describe SecondFactors::StepUp do
     SecondFactor.where(operator_id: @operator.id).destroy_all
     OperatorSession.where(operator_id: @operator.id).delete_all
     @operator.delete
-  ensure
   end
 
   it "lets only one of four requests with the same code through" do

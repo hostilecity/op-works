@@ -5,7 +5,7 @@ class SecondFactor < ApplicationRecord
   belongs_to :operator
   has_many :recovery_codes, class_name: "SecondFactorRecoveryCode", dependent: :delete_all
 
-  encrypts :secret
+  encrypts :secret, key_provider: SecondFactorKeyProvider.instance
 
   validates :secret, :enrolled_at, presence: true
 

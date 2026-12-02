@@ -31,11 +31,11 @@ class SecondFactorsController < ApplicationController
     return redirect_to(setup_second_factor_path) unless @factor
 
     result = with_factor_locked do
-      require_second_factor!(purpose: "replace_second_factor", fresh: true).tap do |checked|
+      check_second_factor(purpose: "replace_second_factor").tap do |checked|
         SecondFactors.approve_replacement!(Current.operator_session) if checked.passed?
       end
     end
-    return unless result.passed?
+    return second_factor_refused(result) unless result.passed?
 
     flash[:notice] = "Recovery code used. You have #{result.codes_left} left." if result.recovery
     redirect_to setup_second_factor_path
@@ -67,17 +67,24 @@ class SecondFactorsController < ApplicationController
   def create_recovery_codes
     return redirect_to(account_path) unless @factor
 
+    result = nil
     @codes = with_factor_locked do
-      result = require_second_factor!(purpose: "replace_recovery_codes", fresh: true)
+      result = check_second_factor(purpose: "replace_recovery_codes")
       SecondFactors.replace_recovery_codes!(current_operator) if result.passed?
     end
-    return unless @codes
+    return second_factor_refused(result) unless @codes
 
     @new_codes = true
     render :recovery_codes
   end
 
   private
+
+  # The code check alone, always asking for a code; a refusal is rendered by the caller after the transaction, so no
+  # page is drawn while the locks are held (R67-9).
+  def check_second_factor(purpose:)
+    @second_factor_result = SecondFactors.step_up(operator_session: Current.operator_session, code: params[SecondFactorRequired::PARAM], purpose:, fresh: true)
+  end
 
   # The code check and what it allows happen in one transaction that holds the operator and factor locks, taken in
   # the same order as setting up, replacing, and resetting: a replacement or reset in another

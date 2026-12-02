@@ -37,7 +37,7 @@ bin/rails operators:allow EMAIL=you@example.com     # the first operator; also o
 bin/rails second_factor:reset EMAIL=you@example.com # a lost authenticator and lost recovery codes; never from the web
 ```
 
-The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACTOR_KEY` (`openssl rand -hex 32`; it encrypts the authenticator keys, so losing it means resetting every operator). The worker runs with `CONSOLE_ROLE=worker` and has none of them. In development and tests Google is never contacted.
+The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACTOR_KEY` (`openssl rand -hex 32`; it encrypts the authenticator keys, so losing it means resetting every operator). The worker runs with `CONSOLE_ROLE=worker` and has none of them. Tests never contact Google. In development without `GOOGLE_CLIENT_ID`, "Sign in with Google" signs you in locally as `DEV_OPERATOR_EMAIL` (default `dev@example.com`) after `bin/rails operators:allow EMAIL=dev@example.com`; set real Google credentials to sign in with Google instead.
 
 ## CI
 

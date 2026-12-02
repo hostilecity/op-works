@@ -5,14 +5,14 @@ require "rails_helper"
 class RetireProbeController < ApplicationController
   include ConfirmsName
 
-  def form
-    render inline: <<~ERB, layout: "application"
-      <%= form_with url: "/retire-probe", method: :post do %><%= render "shared/confirm_name", name: "stg-fleet", button: "Retire" %><% end %>
-    ERB
-  end
+  FORM = <<~ERB.freeze
+    <%= form_with url: "/retire-probe", method: :post do %><%= render "shared/confirm_name", name: "stg-fleet", button: "Retire" %><% end %>
+  ERB
+
+  def form = render(inline: FORM, layout: "application")
 
   def create
-    return refuse_unconfirmed_name("stg-fleet") unless name_confirmed?("stg-fleet")
+    return refuse_unconfirmed_name("stg-fleet", inline: FORM, layout: "application") unless name_confirmed?("stg-fleet")
 
     render plain: "retired"
   end
@@ -43,13 +43,18 @@ RSpec.describe "Typing the name to confirm", :signed_in, type: :request do
     expect(box.at_css("button[type=submit][data-confirm-name-target=button]").text).to eq("Retire")
   end
 
-  it "refuses on the server unless the name is typed exactly" do
-    [ nil, "", "stg-flee", "STG-FLEET", "stg-fleet-2" ].each do |typed|
+  it "refuses on the server unless the name is typed exactly, showing the form again with the reason" do
+    [ nil, "", "stg-flee", "STG-FLEET", "stg-fleet-2", "stg fleet" ].each do |typed|
       post "/retire-probe", params: { confirm_name: typed }
       expect(response).to have_http_status(:unprocessable_content), typed.inspect
-      expect(response.body).to eq("Nothing was done: type stg-fleet exactly to confirm.")
+      expect(response.media_type).to eq("text/html")
+      expect(page.at_css("#confirm_name_error[role=alert]").text).to include("Nothing was done: type stg-fleet exactly to confirm.")
+      expect(page.at_css("input#confirm_name")["aria-invalid"]).to eq("true")
     end
-    post "/retire-probe", params: { confirm_name: " stg-fleet " }
+  end
+
+  it "ignores surrounding whitespace of any kind, as the button's script does" do
+    post "/retire-probe", params: { confirm_name: "\u00a0 stg-fleet\t" }
     expect(response.body).to eq("retired")
   end
 end

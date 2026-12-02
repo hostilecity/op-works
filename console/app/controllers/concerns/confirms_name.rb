@@ -4,16 +4,22 @@
 #   class InstancesController < ApplicationController
 #     include ConfirmsName
 #     def retire
-#       return refuse_unconfirmed_name(@instance.name) unless name_confirmed?(@instance.name)
+#       return refuse_unconfirmed_name(@instance.name, action: :retire) unless name_confirmed?(@instance.name)
 #       ...
 module ConfirmsName
   PARAM = :confirm_name
 
   private
 
-  def name_confirmed?(expected) = expected.present? && params[PARAM].to_s.strip == expected.to_s
+  # Leading and trailing whitespace of any kind (a pasted no-break space too) is ignored, as the button's script does.
+  def name_confirmed?(expected)
+    expected.present? && params[PARAM].to_s.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "") == expected.to_s
+  end
 
-  def refuse_unconfirmed_name(expected)
-    render plain: "Nothing was done: type #{expected} exactly to confirm.", status: :unprocessable_content
+  # Shows the form again with the reason, as HTML with 422, so Turbo renders it in place (R67-7). Nothing was done.
+  # render_options say what to render, as for render (action: :retire).
+  def refuse_unconfirmed_name(expected, **render_options)
+    @confirm_name_error = "Nothing was done: type #{expected} exactly to confirm."
+    render(**render_options, status: :unprocessable_content)
   end
 end

@@ -18,11 +18,11 @@ namespace :operators do
 
   desc "List the allowlist and when each operator last signed in"
   task list: :environment do
-    operators = Operator.all.index_by(&:email)
+    last_sign_in = Operator.group(:email).maximum(:last_signed_in_at) # the latest, if one email has had two Google accounts
     entries = OperatorAllowlistEntry.order(:email)
     puts "The allowlist is empty. Add the first operator with operators:allow EMAIL=..." if entries.none?
     entries.each do |entry|
-      last = operators[entry.email]&.last_signed_in_at
+      last = last_sign_in[entry.email]
       puts "#{entry.email}  #{last ? "last signed in #{last.utc.iso8601}" : 'never signed in'}"
     end
   end

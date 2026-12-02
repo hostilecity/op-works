@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Two submits of one pending key at once (review of #165): only one sets up the factor and gets recovery codes; the
+# Two submits of one pending key at once: only one sets up the factor and gets recovery codes; the
 # other finds the key consumed. Runs outside the test transaction so each thread commits on its own connection.
 RSpec.describe "SecondFactors.complete_enrolment! under concurrency" do
   self.use_transactional_tests = false
@@ -9,7 +9,6 @@ RSpec.describe "SecondFactors.complete_enrolment! under concurrency" do
     SecondFactor.where(operator_id: @operator.id).destroy_all
     OperatorSession.where(operator_id: @operator.id).delete_all
     @operator.delete
-  ensure
   end
 
   it "lets one of four submits of the same key through, and issues one set of recovery codes" do

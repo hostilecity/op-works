@@ -106,6 +106,31 @@ RSpec.describe SecondFactors do
       expect(factor.last_used_step).to be_nil # a recovery code is not a TOTP step
     end
 
+    it "accepts a code typed with the spaces or hyphen an app shows, as setting up does" do
+      code = totp_code(secret, at: now)
+      expect(step_up(" #{code[0, 3]} #{code[3, 3]} ").status).to eq(:passed)
+      expect(step_up("#{code[0, 3]}-#{code[3, 3]}", fresh: true).status).to eq(:reused) # the same code, so accepted once
+    end
+
+    it "reports where a session stands, as a check with no code would, without a transaction or row lock (R67-9)" do
+      other = OperatorSession.start!(create(:operator), now:).first
+      states = lambda do |session|
+        [ described_class.status(session, now:).to_h, step_up(nil, session:).to_h ]
+      end
+      expect(states.(other).map { |r| r[:status] }).to eq(%i[not_enrolled not_enrolled])
+      expect(states.(operator_session).uniq.size).to eq(1)
+      step_up(totp_code(secret, at: now))
+      expect(states.(operator_session).uniq.size).to eq(1)
+      expect(described_class.status(operator_session.reload, now: now + 6.minutes).status).to eq(:expired)
+      factor.update!(locked_until: now + 10.minutes)
+      expect(described_class.status(operator_session, now:)).to have_attributes(status: :locked, locked_until: now + 10.minutes)
+
+      statements = []
+      counter = ->(*, payload) { statements << payload[:sql] }
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { described_class.status(operator_session, now:) }
+      expect(statements.grep(/FOR UPDATE|SAVEPOINT|BEGIN/)).to be_empty
+    end
+
     it "rejects an unknown purpose" do
       expect { step_up("123456", purpose: "anything") }.to raise_error(ArgumentError, /unknown second factor purpose/)
     end
@@ -232,13 +257,22 @@ RSpec.describe SecondFactors do
   end
 
   describe ".reset! (the console reset)" do
-    it "removes the factor and its codes, ends every window and pending key, and audits it as the system" do
+    it "removes the factor and its codes, and ends every window and pending key" do
       step_up(totp_code(secret, at: now))
       described_class.reset!(" #{operator.email.upcase} ")
       expect(SecondFactor.count).to eq(0)
       expect(SecondFactorRecoveryCode.count).to eq(0)
       expect(operator_session.reload.second_factor_passed_at).to be_nil
       expect(step_up("123456").status).to eq(:not_enrolled)
+    end
+
+    it "resets the operator who signed in last when one email has had two Google accounts" do
+      stale = create(:operator, email: "twice@example.com", last_signed_in_at: now - 30.days)
+      live = create(:operator, email: "twice@example.com", last_signed_in_at: now - 1.day)
+      enrol_second_factor(live)
+      expect(described_class.reset!("Twice@Example.com")).to eq(live)
+      expect(live.reload.second_factor).to be_nil
+      expect(stale.reload.second_factor).to be_nil # it never had one; nothing else touched
     end
 
     it "says when there is nothing to reset" do

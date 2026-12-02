@@ -23,14 +23,14 @@
         <% end %>
         <div class="flex flex-wrap gap-2">
           <%= link_to "Make new recovery codes", new_recovery_codes_path, class: "btn-outline" %>
-          <%= link_to "Move to a new phone", setup_second_factor_path, class: "btn-outline" %>
+          <%= link_to "Move to a new phone", setup_second_factor_path, class: "btn-outline", data: { turbo_prefetch: false } %>
         </div>
         <p class="hint">Both ask for a code first. Lost your phone and your recovery codes? On the console VM, run
           <code class="font-mono text-xs">bin/rails second_factor:reset EMAIL=<%= current_operator.email %></code>, then set up again here. It can't be done from the web.</p>
       <% else %>
         <%= status(:warn, "Not set up") %>
         <p class="hint">Approvals need a code from an authenticator app. Setting one up starts with a fresh Google sign-in, so a session left open on another computer can't add its own.</p>
-        <%= link_to "Set up an authenticator app", setup_second_factor_path, class: "btn self-start" %>
+        <%= link_to "Set up an authenticator app", setup_second_factor_path, class: "btn self-start", data: { turbo_prefetch: false } %>
       <% end %>
     </section>
   </div>
