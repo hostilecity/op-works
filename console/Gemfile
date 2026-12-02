@@ -31,8 +31,8 @@ gem "solid_cable"
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
 
-# Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]
-gem "thruster", require: false
+# Deploys (ADR 0011): run by the Deploy workflow; CI checks config/deploy.yml with `kamal config`.
+gem "kamal", "~> 2.12", group: :development, require: false
 
 group :development, :test do
   # Specs (ADR 0002, NFR-4)

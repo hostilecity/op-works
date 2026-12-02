@@ -1,6 +1,7 @@
 # Console CI (P1-APP, NFR-4).
 # Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
-# coverage) against PostgreSQL, on GitHub-hosted runners only: no workflow in this repository
+# coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
+# (ADR 0011), on GitHub-hosted runners only: no workflow in this repository
 # runs on the self-hosted runner (it must never run pull-request code, issue #50).
 #
 # Require the "Console CI" job in branch protection. It always runs and passes when console/
@@ -77,13 +78,87 @@ jobs:
       - name: Run bin/ci
         run: bin/ci
 
+  image:
+    name: Image and Kamal config
+    needs: changes
+    if: needs.changes.outputs.console == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: console
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          working-directory: console
+          bundler-cache: true
+
+      - name: Render config/deploy.yml with dummy settings
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          REGISTRY_USERNAME: ci
+          KAMAL_REGISTRY_PASSWORD: not-used-here
+          DEPLOY_USER: deploy
+          SSH_CONFIG: /dev/null
+          DEPLOY_HOST: console.lan
+          APP_HOST: console.example.com
+          TRUSTED_PROXIES: 172.30.9.0/24
+          SECRET_KEY_BASE: not-used-here
+          DATABASE_PASSWORD: not-used-here
+          TLS_CERT_FILE: /dev/null
+          TLS_KEY_FILE: /dev/null
+        run: bundle exec kamal config --version "$GITHUB_SHA" > /dev/null
+
+      - name: Build the image
+        run: docker build --label service=console -t console:ci .
+
+      # The deployment's flags (config/deploy.yml): no capabilities, read-only root, in-memory tmp/ and log/.
+      - name: Run web and worker as Kamal would, and check /up, hosts and the worker
+        run: |
+          flags=(--network host --cap-drop ALL --security-opt no-new-privileges --read-only
+            --tmpfs /tmp --tmpfs /rails/tmp:uid=1000,gid=1000 --tmpfs /rails/log:uid=1000,gid=1000
+            -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
+            -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com)
+          docker run -d --name web "${flags[@]}" console:ci
+          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && break; sleep 1; done
+          docker logs web | tail -20
+          test "$(docker exec web id -u)" = 1000
+          # /up answers on any host (kamal-proxy checks the container's own address); pages only on APP_HOST.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:3000/up)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:3000/)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/)" = 200
+          docker run -d --name worker "${flags[@]}" console:ci bin/jobs
+          sleep 15
+          docker logs worker | tail -20
+          test "$(docker inspect -f '{{.State.Running}}' worker)" = true
+
   result:
     name: Console CI
-    needs: [changes, test]
+    needs: [changes, test, image]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Fail if the console check failed
-        if: needs.changes.result != 'success' || (needs.test.result != 'success' && needs.test.result != 'skipped')
+        if: >-
+          needs.changes.result != 'success' ||
+          (needs.test.result != 'success' && needs.test.result != 'skipped') ||
+          (needs.image.result != 'success' && needs.image.result != 'skipped')
         run: exit 1
       - run: echo "Console CI passed (or console/ was not changed)."

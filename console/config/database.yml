@@ -85,20 +85,23 @@ test:
 # for a full overview on how database connection configuration can be specified.
 #
 production:
+  # Settings from the environment Kamal renders (config/deploy.yml); PGHOST is PostgreSQL on the
+  # console VM's kamal network.
   primary: &primary_production
     <<: *default
-    database: console_production
-    username: console
-    password: <%= ENV["CONSOLE_DATABASE_PASSWORD"] %>
+    host: <%= ENV.fetch("PGHOST", "localhost") %>
+    database: <%= ENV.fetch("DATABASE_NAME", "console_production") %>
+    username: <%= ENV.fetch("DATABASE_USER", "console") %>
+    password: <%= ENV["DATABASE_PASSWORD"] %>
   cache:
     <<: *primary_production
-    database: console_production_cache
+    database: <%= ENV.fetch("DATABASE_NAME", "console_production") %>_cache
     migrations_paths: db/cache_migrate
   queue:
     <<: *primary_production
-    database: console_production_queue
+    database: <%= ENV.fetch("DATABASE_NAME", "console_production") %>_queue
     migrations_paths: db/queue_migrate
   cable:
     <<: *primary_production
-    database: console_production_cable
+    database: <%= ENV.fetch("DATABASE_NAME", "console_production") %>_cable
     migrations_paths: db/cable_migrate
