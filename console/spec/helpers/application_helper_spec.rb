@@ -12,6 +12,10 @@ RSpec.describe ApplicationHelper do
       end
     end
 
+    it "escapes its words" do
+      expect(helper.status(:ok, "<b>x</b>")).to end_with("&lt;b&gt;x&lt;/b&gt;</span>")
+    end
+
     it "refuses an unknown status" do
       expect { helper.status(:maybe, "x") }.to raise_error(KeyError)
     end

@@ -28,6 +28,9 @@ module Console
     # Common ones are `templates`, `generators`, or `middleware`, for example.
     config.autoload_lib(ignore: %w[assets tasks])
 
+    # Console settings that are not secrets (config/console.yml), read once at boot.
+    config.x.console = config_for(:console)
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files

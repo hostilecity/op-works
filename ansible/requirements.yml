@@ -1,3 +1,5 @@
 # Collections the playbook needs. Install with: ansible-galaxy collection install -r requirements.yml
+# Pinned, so a new release changes nothing until it is reviewed here.
 collections:
   - name: community.docker
+    version: "5.4.1"

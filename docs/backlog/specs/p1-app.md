@@ -15,6 +15,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - Ready for Kamal ([ADR 0011](../../decisions/0011-console-deploys-with-kamal.md)): a `console/Dockerfile` that runs as a non-root user with a read-only-friendly file system and listens on plain HTTP port 3000; a `/up` route that answers 200 without a host check (the health check kamal-proxy uses; `/health` is the richer one, P1-DEPLOY); a worker command (`bin/jobs`); and `console/config/deploy.yml` with the `web` and `worker` roles, checked in CI with `kamal config` using dummy settings.
 - The deploy file is written as in Shadetree (`config/deploy.yml` there): settings from the environment, secrets from `.kamal/secrets`, never values in the file.
 - The app is not published before P1-ACCESS: P1-DEPLOY is blocked by it.
+- Deferred from this issue: the account element in the top bar (P1-ACCESS adds the account menu), and tables and status icons on real pages (the helpers and styles exist; P1-IMPORT renders the first table).
 
 ## Acceptance criteria
 

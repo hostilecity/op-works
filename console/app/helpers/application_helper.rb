@@ -51,13 +51,13 @@ module ApplicationHelper
     current_page?(public_send(path_helper))
   end
 
-  def projects
-    Rails.application.config_for(:console).fetch(:projects)
-  end
+  def projects = Rails.configuration.x.console.fetch(:projects)
 
   # The project chosen in the picker, or nil for all projects. Only known names are accepted.
   def current_project
+    return @current_project if defined?(@current_project)
+
     name = params[:project].presence
-    name if projects.include?(name)
+    @current_project = (name if projects.include?(name))
   end
 end
