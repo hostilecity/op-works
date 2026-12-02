@@ -165,7 +165,7 @@ SHADETREE_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansi
 
 Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the playbook's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The playbook now also creates the `_cable` databases Shadetree uses (four per environment).
 
-In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172.30.5.0/24` and delete the `DB_NETWORK` variable. The first Kamal deploy then replaces the old container, with a short outage (Shadetree's runbook). Cloudflare's tunnel keeps its origin `https://<vm>:443`; its TLS server name must be the VM's name (`ORIGIN_HOST`), which the Origin CA certificate covers. Shadetree's 2 GB VMs run two app containers during a deploy: see its runbook for sizing before production.
+In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172.30.5.0/24` and delete the `DB_NETWORK` variable. The first Kamal deploy then replaces the old container, with a short outage (Shadetree's runbook). Cloudflare's tunnel keeps its origin `https://<vm>:443`; its TLS server name must be the VM's name (`ORIGIN_HOST`), which the Origin CA certificate covers. Shadetree runs two app containers during a deploy: production has 4 GB for that, staging 2 GB.
 
 ---
 
