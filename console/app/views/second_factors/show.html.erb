@@ -1,0 +1,37 @@
+<%# Your account (FR-S.3, FR-S.2; mockup account.html, cards Signed in, A and D). %>
+<% content_for :title, "Your account" %>
+<% content_for :actions do %>
+  <%= button_to "Sign out", sign_out_path, method: :delete, class: "text-action ml-auto cursor-pointer", form_class: "ml-auto" %>
+<% end %>
+<div class="flex flex-wrap gap-4">
+  <div class="flex min-w-0 flex-[1_1_520px] flex-col gap-4">
+    <section class="card flex flex-col gap-3" aria-labelledby="signed_in_heading">
+      <h2 id="signed_in_heading" class="text-base font-medium">Signed in</h2>
+      <div><%= current_operator.email %></div>
+      <p class="hint">Google account. Signed in <%= clock(Current.operator_session.created_at) %>. This session ends after <%= ActiveSupport::Duration.build(OperatorSession.idle_timeout.to_i).inspect %> idle or <%= ActiveSupport::Duration.build(OperatorSession.absolute_timeout.to_i).inspect %>, whichever comes first.</p>
+    </section>
+
+    <section class="card flex flex-col gap-3" aria-labelledby="second_factor_heading">
+      <h2 id="second_factor_heading" class="text-base font-medium">Second factor</h2>
+      <% if @factor %>
+        <%= status(:ok, "On: authenticator app") %>
+        <p class="hint">Set up <%= clock(@factor.enrolled_at) %>.
+          <% if @factor.last_accepted_at %>Last code accepted <%= clock(@factor.last_accepted_at) %>.<% end %>
+          <%= @codes.count { |code| code.used_at.nil? } %> of <%= @codes.size %> recovery codes left.<% if @last_recovery_use %> Last one used <%= clock(@last_recovery_use) %>.<% end %></p>
+        <% if @factor.locked? %>
+          <%= status(:fail, "Locked until #{clock(@factor.locked_until)} after #{SecondFactors::MAX_FAILURES} wrong codes.") %>
+        <% end %>
+        <div class="flex flex-wrap gap-2">
+          <%= link_to "Make new recovery codes", new_recovery_codes_path, class: "btn-outline" %>
+          <%= link_to "Move to a new phone", setup_second_factor_path, class: "btn-outline" %>
+        </div>
+        <p class="hint">Both ask for a code first. Lost your phone and your recovery codes? On the console VM, run
+          <code class="font-mono text-xs">bin/rails second_factor:reset EMAIL=<%= current_operator.email %></code>, then set up again here. It can't be done from the web.</p>
+      <% else %>
+        <%= status(:warn, "Not set up") %>
+        <p class="hint">Approvals need a code from an authenticator app. Setting one up starts with a fresh Google sign-in, so a session left open on another computer can't add its own.</p>
+        <%= link_to "Set up an authenticator app", setup_second_factor_path, class: "btn self-start" %>
+      <% end %>
+    </section>
+  </div>
+</div>

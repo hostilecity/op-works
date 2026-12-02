@@ -1,0 +1,10 @@
+<% content_for :title, "Make new recovery codes" %>
+<p><%= link_to "← Your account", account_path, class: "text-primary" %></p>
+<section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="new_codes_heading">
+  <h2 id="new_codes_heading" class="text-base font-medium">Make new recovery codes</h2>
+  <p>You get 10 new codes, shown once. The old ones stop working.</p>
+  <%= form_with url: recovery_codes_path, method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
+    <%= render "second_factors/prompt", result: second_factor_result, ask: true %>
+    <div class="flex gap-2"><button class="btn" type="submit">Make new codes</button><%= link_to "Cancel", account_path, class: "btn-outline" %></div>
+  <% end %>
+</section>

@@ -10,6 +10,7 @@ Same rule as fleet-cmdb FR-S.3.
 
 - `audit_events` table with a trigger that refuses update, delete and truncate.
 - A read-only audit view filterable by actor, action and target.
+- Record what P1-ACCESS left for this issue, as fleet-cmdb does: sign-ins, allowlist changes (the `operators:*` tasks, with the system as actor), and every second-factor event (set up, moved to a new phone, new recovery codes, each step-up attempt accepted or refused with its purpose, a recovery code used, a lock, the console reset). The hooks are the methods in `app/services/second_factors.rb`, `second_factors/step_up.rb`, `operator_sign_in.rb` and `operator_allowlist_entry.rb`.
 
 ## Acceptance criteria
 

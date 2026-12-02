@@ -1,0 +1,19 @@
+<%# An action that needs a second factor was asked for without a good one (SecondFactorRequired). %>
+<% content_for :title, "Nothing was done" %>
+<% turbo_exempts_page_from_cache %>
+<% result = second_factor_result %>
+<section class="card flex max-w-2xl flex-col gap-3">
+  <p>This needs a recent second factor, and the server checks it on every request.</p>
+  <% case result.status %>
+  <% when :not_enrolled %>
+    <p>You have no second factor. <%= link_to "Set up an authenticator app", account_path, class: "text-primary" %>; it takes about two minutes.</p>
+  <% when :locked %>
+    <%= status(:fail, "Too many wrong codes. Try again at #{clock(result.locked_until)}.") %>
+  <% when :wrong %>
+    <%= status(:fail, "That code didn't match. #{pluralize(result.attempts_left, 'try', plural: 'tries')} left.") %>
+  <% when :reused %>
+    <%= status(:fail, "That code was already used. Wait for the next one.") %>
+  <% else %>
+    <p>Go back to the page and type a code from your authenticator app with the request.</p>
+  <% end %>
+</section>

@@ -122,6 +122,9 @@ jobs:
           TRUSTED_PROXIES: 172.30.9.0/24
           SECRET_KEY_BASE: not-used-here
           DATABASE_PASSWORD: not-used-here
+          GOOGLE_CLIENT_ID: not-used-here
+          GOOGLE_CLIENT_SECRET: not-used-here
+          SECOND_FACTOR_KEY: not-used-here
           TLS_CERT_FILE: /dev/null
           TLS_KEY_FILE: /dev/null
         run: bundle exec kamal config --version "$GITHUB_SHA" > /dev/null
@@ -136,15 +139,20 @@ jobs:
             --tmpfs /tmp --tmpfs /rails/tmp:uid=1000,gid=1000 --tmpfs /rails/log:uid=1000,gid=1000
             -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
             -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com)
-          docker run -d --name web "${flags[@]}" console:ci
+          docker run -d --name web "${flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
+            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" console:ci
           for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && break; sleep 1; done
           docker logs web | tail -20
           test "$(docker exec web id -u)" = 1000
-          # /up answers on any host (kamal-proxy checks the container's own address); pages only on APP_HOST.
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:3000/up)" = 200
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: other.example' http://127.0.0.1:3000/)" = 403
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/)" = 200
-          docker run -d --name worker "${flags[@]}" console:ci bin/jobs
+          # /up answers on any host (kamal-proxy checks the container's own address); pages only on APP_HOST, and
+          # only after sign-in (P1-ACCESS).
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:3000$2"; }
+          test "$(code other.example /up)" = 200
+          test "$(code other.example /)" = 403
+          test "$(code console.example.com /)" = 302
+          test "$(code console.example.com /sign_in)" = 200
+          # The worker boots without web's sign-in settings.
+          docker run -d --name worker "${flags[@]}" -e CONSOLE_ROLE=worker console:ci bin/jobs
           sleep 15
           docker logs worker | tail -20
           test "$(docker inspect -f '{{.State.Running}}' worker)" = true

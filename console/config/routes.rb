@@ -2,6 +2,25 @@ Rails.application.routes.draw do
   # Health check for the load balancer and deploys (NFR-3 extends it in P1-DEPLOY).
   get "up" => "rails/health#show", as: :rails_health_check
 
+  # Sign-in (P1-ACCESS, ADR 0006). Signed out, only these, the OAuth request phase (POST /auth/google_oauth2, handled
+  # by OmniAuth) and /up answer; every other route sends the visitor here.
+  get "sign_in" => "sessions#new", as: :sign_in
+  get "auth/google_oauth2/callback" => "sessions#create", as: :auth_callback
+  get "auth/failure" => "sessions#failure"
+  delete "sign_out" => "sessions#destroy", as: :sign_out
+
+  # Your account and second factor (mockup account.html). Setting up shows a key once, after a fresh Google sign-in;
+  # moving to a new phone and new recovery codes each ask for a code first. No route removes a second factor: a lost
+  # authenticator without recovery codes is reset on the console VM (bin/rails second_factor:reset).
+  scope "account", controller: "second_factors" do
+    get "", action: :show, as: :account
+    get "second-factor/setup", action: :setup, as: :setup_second_factor
+    post "second-factor/setup", action: :enrol
+    post "second-factor/verify", action: :verify, as: :verify_second_factor
+    get "recovery-codes/new", action: :new_recovery_codes, as: :new_recovery_codes
+    post "recovery-codes", action: :create_recovery_codes, as: :recovery_codes
+  end
+
   root "pages#overview"
   get "instances" => "pages#instances"
   get "images" => "pages#images"

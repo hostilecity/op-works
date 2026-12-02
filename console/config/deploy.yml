@@ -15,6 +15,8 @@
   # Settings both roles read, set only when given so the app's defaults apply.
   plain = %w[APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL]
   shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD]
+  # Only web signs operators in and checks their codes (P1-ACCESS): the Google client and the second-factor key.
+  web_secrets = %w[GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY]
   clear = { "APP_REVISION" => required.("DEPLOY_SHA") }
   present.(plain).each { clear[_1] = ENV[_1] }
 
@@ -59,6 +61,10 @@ servers:
 <% hardened.merge("memory" => ENV.fetch("WEB_MEMORY", "512m")).each do |key, value| %>
       <%= key %>: <%= value.to_json %>
 <% end %>
+    env:
+      clear:
+        GOOGLE_CLIENT_ID: <%= ENV["GOOGLE_CLIENT_ID"].to_s.to_json %>
+      secret: <%= present.(web_secrets).to_json %>
   worker:
     hosts:
       - <%= required.("DEPLOY_HOST") %>
@@ -68,6 +74,10 @@ servers:
 <% hardened.merge("memory" => ENV.fetch("WORKER_MEMORY", "1g"), "volume" => "console_worker:/rails/storage").each do |key, value| %>
       <%= key %>: <%= value.to_json %>
 <% end %>
+    env:
+      clear:
+        # The worker signs no one in, so it boots without web's settings (config/initializers/omniauth.rb, encryption.rb).
+        CONSOLE_ROLE: worker
 
 proxy:
   # kamal-proxy serves its certificate, and routes, only for the console's names: the Access host and

@@ -1,0 +1,29 @@
+<%# The code box (mockup account.html, card E), inside the form of the action it protects, so one submit checks the
+    code and does the action. The code goes in second_factor_code. ask: true always asks for a code (an action with
+    fresh: true); otherwise an open window is shown as passed. %>
+<%# locals: (result:, ask: false, label: "Second factor code", id: "second_factor_code") %>
+<% state = ask && result.status == :passed ? :code_required : result.status %>
+<div class="flex flex-col gap-2">
+  <% case state %>
+  <% when :not_enrolled %>
+    <div role="alert"><%= status(:warn, "You have no second factor.") %> <%= link_to "Set one up", account_path, class: "text-primary" %> first.</div>
+  <% when :locked %>
+    <div role="alert"><%= status(:fail, "Too many wrong codes. Try again at #{clock(result.locked_until)}.") %></div>
+  <% when :passed %>
+    <div role="status"><%= status(:ok, "Code accepted. No code needed until #{clock(result.valid_until)}.") %></div>
+  <% else %>
+    <% refused = state.in?(%i[wrong reused]) %>
+    <% if state == :expired && request.post? %>
+      <div role="alert"><%= status(:fail, "Nothing was done: your 5-minute window ran out. Type a new code.") %></div>
+    <% end %>
+    <label for="<%= id %>"><%= label %></label>
+    <%= text_field_tag SecondFactorRequired::PARAM, nil, id:, class: "field-input", autocomplete: "one-time-code", maxlength: 16, required: true,
+          spellcheck: false, autocapitalize: "characters", "aria-invalid": (refused ? "true" : nil), "aria-describedby": "#{id}_hint" %>
+    <% if state == :wrong %>
+      <div role="alert"><%= status(:fail, "That code didn't match. #{pluralize(result.attempts_left, 'try', plural: 'tries')} left.") %></div>
+    <% elsif state == :reused %>
+      <div role="alert"><%= status(:fail, "That code was already used. Wait for the next one.") %></div>
+    <% end %>
+    <p class="hint" id="<%= id %>_hint">Or a recovery code.<%= " After a code is accepted, this session isn't asked again for #{SecondFactors::STEP_UP_WINDOW.in_minutes.to_i} minutes." unless ask %></p>
+  <% end %>
+</div>

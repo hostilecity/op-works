@@ -60,3 +60,11 @@ group :test do
   # Line coverage; bin/ci fails below COVERAGE_MINIMUM (NFR-4)
   gem "simplecov", require: false
 end
+
+# Operator sign-in (P1-ACCESS, ADR 0006), as in fleet-cmdb: Google OAuth with a POST-only, CSRF-protected request
+# phase. No passwords anywhere.
+gem "omniauth", "~> 2.1"
+gem "omniauth-google-oauth2", "~> 1.2"
+gem "omniauth-rails_csrf_protection", "~> 2.0"
+# QR code matrix for the TOTP key, drawn by the server as inline SVG: no runtime dependencies, no external service.
+gem "rqrcode_core", "~> 2.1"

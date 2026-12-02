@@ -1,0 +1,6 @@
+<% if flash[:alert] %>
+  <div role="alert" class="notice-alert"><%= status(:fail, "") %><span><%= flash[:alert] %></span></div>
+<% end %>
+<% if flash[:notice] %>
+  <div role="status" class="notice-info"><span><%= flash[:notice] %></span></div>
+<% end %>

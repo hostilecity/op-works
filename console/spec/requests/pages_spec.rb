@@ -2,7 +2,7 @@ require "rails_helper"
 
 # P1-APP: the console's layout (FR-S.6) on every area, the project picker (FR-S.7) and the
 # security headers (NFR-1).
-RSpec.describe "Console pages" do
+RSpec.describe "Console pages", :signed_in do
   areas = {
     "/" => "Overview",
     "/instances" => "Instances",

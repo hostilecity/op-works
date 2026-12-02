@@ -2,6 +2,8 @@
 
 CI.run do
   step "Setup", "bin/setup --skip-server"
+  # The stylesheet must build: a broken @apply would otherwise surface only in the image build.
+  step "Assets: Tailwind CSS", "bin/rails tailwindcss:build"
 
   # In GitHub Actions, offenses also become annotations on the pull request.
   step "Style: Ruby", "bin/rubocop#{' --format progress --format github' if ENV['GITHUB_ACTIONS']}"

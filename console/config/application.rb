@@ -28,6 +28,10 @@ module Console
     # Common ones are `templates`, `generators`, or `middleware`, for example.
     config.autoload_lib(ignore: %w[assets tasks])
 
+    # No Turbo Native navigation routes: the console is a browser app, and every route it has requires sign-in except
+    # the few spec/requests/access_spec.rb lists (P1-ACCESS).
+    config.turbo.draw_routes = false
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files
