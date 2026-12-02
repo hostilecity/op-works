@@ -1,0 +1,111 @@
+# Kamal: zero-downtime deploys of the console to its VM (ADR 0011), written as Shadetree's. The Deploy
+# workflow (P1-DEPLOY) builds the image on a GitHub-hosted runner, pushes it to the GitHub Container
+# Registry, then runs `kamal deploy --skip-push --version <sha>` from the self-hosted runner. Console CI
+# renders this file with dummy settings (`kamal config`). Nothing here is a secret: values come from the
+# environment the workflow sets, and secrets from .kamal/secrets.
+#
+# Two roles from one image. web runs Puma behind kamal-proxy, which terminates TLS with the Cloudflare
+# Origin CA certificate and moves traffic to a new container once /up answers. worker runs bin/jobs
+# with no proxy and no published port, so the tunnel can't reach it; provider credentials go to it
+# alone (servers.worker.env.secret), never to web (AC-1.3).
+<%
+  required = ->(name) { ENV.fetch(name) { raise "set #{name} (see .github/workflows/deploy.yml)" } }
+  present = ->(names) { names.select { ENV[_1].to_s != "" } }
+
+  # Settings both roles read, set only when given so the app's defaults apply.
+  plain = %w[APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL]
+  shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD]
+  clear = { "APP_REVISION" => required.("DEPLOY_SHA") }
+  present.(plain).each { clear[_1] = ENV[_1] }
+
+  # Hardening for every role (Kamal applies root-level options to all roles, so each role repeats them):
+  # no capabilities, no privilege gain, a read-only root file system with in-memory /tmp, tmp/, log/.
+  hardened = {
+    "cap-drop" => "ALL",
+    "security-opt" => "no-new-privileges",
+    "read-only" => true,
+    "tmpfs" => [ "/tmp:size=128m", "/rails/tmp:size=64m,uid=1000,gid=1000", "/rails/log:size=16m,uid=1000,gid=1000" ]
+  }
+%>
+service: console
+image: <%= ENV.fetch("IMAGE", "hostilecity/op-works-console") %>
+
+# A new web container may take a while to boot (the entrypoint runs db:prepare with the old release
+# still serving).
+deploy_timeout: <%= ENV.fetch("DEPLOY_TIMEOUT", "300") %>
+drain_timeout: 30
+
+registry:
+  server: <%= ENV.fetch("REGISTRY_SERVER", "ghcr.io") %>
+<% unless ENV.fetch("REGISTRY_SERVER", "ghcr.io").start_with?("localhost", "127.0.0.1") %>
+  username: <%= required.("REGISTRY_USERNAME") %>
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+<% end %>
+
+builder:
+  arch: amd64
+
+ssh:
+  user: <%= required.("DEPLOY_USER") %>
+  config: <%= required.("SSH_CONFIG") %>
+  log_level: <%= ENV["SSH_LOG_LEVEL"].to_s == "" ? "fatal" : ENV["SSH_LOG_LEVEL"] %>
+
+servers:
+  web:
+    hosts:
+      - <%= required.("DEPLOY_HOST") %>
+    options:
+<% hardened.merge("memory" => ENV.fetch("WEB_MEMORY", "512m")).each do |key, value| %>
+      <%= key %>: <%= value.to_json %>
+<% end %>
+  worker:
+    hosts:
+      - <%= required.("DEPLOY_HOST") %>
+    cmd: bin/jobs
+    proxy: false
+    options:
+<% hardened.merge("memory" => ENV.fetch("WORKER_MEMORY", "1g"), "volume" => "console_worker:/rails/storage").each do |key, value| %>
+      <%= key %>: <%= value.to_json %>
+<% end %>
+
+proxy:
+  # kamal-proxy serves its certificate, and routes, only for the console's names: the Access host and
+  # the tunnel's origin (the connector's TLS server name); any other Host gets 404.
+  hosts:
+<% [ required.("APP_HOST"), ENV.fetch("ORIGIN_HOST", required.("DEPLOY_HOST")) ].uniq.each do |host| %>
+    - <%= host %>
+<% end %>
+  app_port: 3000
+  ssl:
+    certificate_pem: TLS_CERT
+    private_key_pem: TLS_KEY
+  # The tunnel connector is the client: pass on the visitor's X-Forwarded-For (trusted from the kamal
+  # network only, TRUSTED_PROXIES) and Host.
+  forward_headers: true
+  healthcheck:
+    path: /up
+    interval: 2
+    timeout: 5
+  run:
+    http_port: <%= ENV.fetch("PUBLISH_HTTP_PORT", "80") %>
+    https_port: <%= ENV.fetch("PUBLISH_PORT", "443") %>
+    # It holds the origin key and faces the LAN: only the capability to bind ports 80 and 443.
+    options:
+      cap-drop: ALL
+      cap-add: NET_BIND_SERVICE
+      security-opt: no-new-privileges
+
+logging:
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+env:
+  clear:
+<% clear.each do |name, value| %>
+    <%= name %>: <%= value.to_s.to_json %>
+<% end %>
+  # Steps that run Kamal without the secrets (the clean-up's registry logout) still need a list.
+  secret: <%= present.(shared_secrets).to_json %>

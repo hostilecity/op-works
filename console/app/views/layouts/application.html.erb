@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title><%= content_for(:title) ? "#{yield(:title)} · Homelab Cloud" : "Homelab Cloud" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="application-name" content="Homelab Cloud">
+    <%= csrf_meta_tags %>
+    <%= csp_meta_tag %>
+    <%= yield :head %>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <%= stylesheet_link_tag :app, "data-turbo-track": "reload" %>
+    <%= javascript_importmap_tags %>
+  </head>
+
+  <body class="bg-white font-sans text-sm text-ink">
+    <div class="flex min-h-screen flex-col">
+      <%= render "shared/top_bar" %>
+      <div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+        <%= render "shared/nav" %>
+        <main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+          <div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">
+            <h1 class="mr-4 text-[22px] font-normal"><%= yield :title %></h1>
+            <%= yield :actions %>
+          </div>
+          <%= yield %>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,79 @@
+# Infrastructure CI (P1-APP, NFR-4): checks that need no credentials and touch nothing.
+#   Terraform: fmt -check over tf-config/, and validate in every project root (init -backend=false,
+#              so no state is read).
+#   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
+#   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles.
+# GitHub-hosted runners only; no credentials or secrets are used.
+name: Infra CI
+
+on:
+  pull_request:
+    paths:
+      - 'tf-config/**'
+      - 'images/**'
+      - 'ansible/**'
+      - '.github/workflows/infra-ci.yml'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: Terraform fmt and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: terraform fmt -check
+        run: terraform -chdir=tf-config fmt -check -recursive -diff
+      - name: terraform validate (every project root)
+        run: |
+          for root in tf-config/projects/*/; do
+            echo "== $root"
+            terraform -chdir="$root" init -backend=false -input=false >/dev/null
+            terraform -chdir="$root" validate
+          done
+
+  packer:
+    name: Packer validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-packer@main
+      - name: packer init and validate
+        working-directory: images
+        run: |
+          packer init .
+          packer validate -syntax-only .
+
+  ansible:
+    name: ansible-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ansible-lint (min profile)
+        working-directory: ansible
+        run: |
+          pip install ansible-lint
+          ansible-galaxy collection install -r requirements.yml
+          ansible-lint --profile min

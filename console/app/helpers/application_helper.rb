@@ -1,0 +1,63 @@
+module ApplicationHelper
+  # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon.
+  NAV = [
+    [ "Overview", :root_path, :overview ],
+    [ "Instances", :instances_path, :instances ],
+    [ "Images", :images_path, :images ],
+    [ "Services", :services_path, :services ],
+    [ "Backups", :backups_path, :backups ],
+    [ "Activity", :activity_path, :activity ]
+  ].freeze
+
+  # Stroke icons drawn inline, so the page needs no icon font or extra request.
+  ICONS = {
+    overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    instances: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    images: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+    services: '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    backups: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>',
+    activity: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
+    bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    down: '<path d="M6 9l6 6 6-6"/>'
+  }.freeze
+
+  def icon(name, size: 20)
+    paths = ICONS.fetch(name)
+    tag.svg(paths.html_safe, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+            "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
+  end
+
+  STATUS_COLORS = { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)" }.freeze
+
+  # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn or :fail.
+  def status(kind, text)
+    color = STATUS_COLORS.fetch(kind)
+    mark = case kind
+    when :ok then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M7 12.5l3 3 7-7", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round")
+    when :fail then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M12 7v6M12 16.5v.5", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round")
+    when :warn then tag.path(d: "M12 2.5L22.5 20.5H1.5z", fill: color) + tag.path(d: "M12 9.5v5M12 17.3v.3", fill: "none", stroke: "#202124", "stroke-width": "2.2", "stroke-linecap": "round")
+    end
+    tag.span(class: "inline-flex items-center gap-1.5 whitespace-nowrap") do
+      tag.svg(mark, width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true") + text
+    end
+  end
+
+  def current_nav?(path_helper)
+    current_page?(public_send(path_helper))
+  end
+
+  def projects
+    Rails.application.config_for(:console).fetch(:projects)
+  end
+
+  # The project chosen in the picker, or nil for all projects. Only known names are accepted.
+  def current_project
+    name = params[:project].presence
+    name if projects.include?(name)
+  end
+end

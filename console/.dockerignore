@@ -1,0 +1,24 @@
+# Kept out of the image: version control, secrets, local state and build inputs that aren't code.
+/.git/
+/.gitignore
+/.bundle
+/.env*
+/.kamal
+/config/*.key
+/config/credentials/*.key
+/log/*
+!/log/.keep
+/tmp/*
+!/tmp/.keep
+/tmp/pids/*
+!/tmp/pids/.keep
+/storage/*
+!/storage/.keep
+/coverage
+/spec
+/node_modules/
+/app/assets/builds/*
+!/app/assets/builds/.keep
+/public/assets
+/.dockerignore
+/Dockerfile*

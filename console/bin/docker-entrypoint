@@ -1,0 +1,15 @@
+#!/bin/bash -e
+
+# jemalloc lowers memory use and latency.
+if [ -z "${LD_PRELOAD+x}" ]; then
+    LD_PRELOAD=$(find /usr/lib -name libjemalloc.so.2 -print -quit)
+    export LD_PRELOAD
+fi
+
+# Only the web role prepares the database, so a worker never races it with migrations.
+if [ "$*" == "bundle exec puma -C config/puma.rb" ] || [ "$*" == "./bin/rails server" ]; then
+  ./bin/rails db:prepare
+fi
+
+# exec, so the command (Puma or bin/jobs) is PID 1 and gets Docker's TERM directly.
+exec "${@}"
