@@ -9,7 +9,7 @@ module "shadetree" {
   placement  = module.placement.placement
   network_id = module.placement.network_ids.public
   num_cpus   = 1
-  memory     = 2048
+  memory     = 4096 # two app containers (1 GB cap each) run during a Kamal deploy, beside Postgres
   disk_gb    = 40
   guest_id   = "debian11_64Guest"
   ovf_path   = var.local_ovf_path
