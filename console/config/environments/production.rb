@@ -24,17 +24,15 @@ Rails.application.configure do
   # All access comes through the Cloudflare tunnel and kamal-proxy, which terminates TLS (ADR 0011).
   config.assume_ssl = true
 
-  # Only kamal-proxy may say who the visitor is: TRUSTED_PROXIES is the kamal Docker network's subnet
-  # (comma-separated CIDRs). Without it every visitor would share the proxy's address.
-  if ENV["TRUSTED_PROXIES"].present?
-    config.action_dispatch.trusted_proxies = ENV["TRUSTED_PROXIES"].split(",").map { |cidr| IPAddr.new(cidr.strip) }
+  # Only the two hops in front of the console may say who the visitor is: TRUSTED_PROXIES lists the kamal network's
+  # subnet and the tunnel connector's address on lb (lib/trusted_proxies.rb).
+  require Rails.root.join("lib/trusted_proxies").to_s
+  if (proxies = TrustedProxies.parse(ENV["TRUSTED_PROXIES"]))
+    config.action_dispatch.trusted_proxies = proxies
   end
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   config.force_ssl = true
-
-  # Skip http-to-https redirect for the default health check endpoint.
-  # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
 
   # Log to STDOUT with the current request id as a default log tag.
   config.log_tags = [ :request_id ]
@@ -61,7 +59,7 @@ Rails.application.configure do
   # config.action_mailer.raise_delivery_errors = false
 
   # Set host to be used by links generated in mailer templates.
-  config.action_mailer.default_url_options = { host: "example.com" }
+  config.action_mailer.default_url_options = { host: ENV.fetch("APP_HOST", "localhost"), protocol: "https" }
 
   # Specify outgoing SMTP server. Remember to add smtp/* credentials via bin/rails credentials:edit.
   # config.action_mailer.smtp_settings = {
@@ -84,9 +82,12 @@ Rails.application.configure do
 
   # Only answer for the console's own names (DNS rebinding protection): APP_HOST, the name behind
   # Cloudflare Access, and ORIGIN_HOST, the tunnel's origin. /up answers on any host, because
-  # kamal-proxy checks it on the container's own address.
+  # kamal-proxy checks it on the container's own address. Without APP_HOST the app refuses to boot,
+  # rather than answering for any host (R62-3); only the image build runs without it.
   if ENV["APP_HOST"].present?
     config.hosts.concat([ ENV["APP_HOST"], ENV["ORIGIN_HOST"] ].compact_blank)
     config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+  elsif !ENV["SECRET_KEY_BASE_DUMMY"]
+    raise "Set APP_HOST: the console answers only for its own name in production"
   end
 end

@@ -1,8 +1,10 @@
 # Console CI (P1-APP, NFR-4).
 # Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
-# (ADR 0011), on GitHub-hosted runners only: no workflow in this repository
-# runs on the self-hosted runner (it must never run pull-request code, issue #50).
+# (ADR 0011), on GitHub-hosted runners only. Pull-request code never runs on the self-hosted runner (issue #50);
+# the only job planned there is P1-DEPLOY's `kamal deploy`, for merges to main, in a protected environment.
+#
+# Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
 # Require the "Console CI" job in branch protection. It always runs and passes when console/
 # was not touched, so path filtering never leaves a required check pending.
@@ -19,7 +21,8 @@ permissions:
 
 concurrency:
   group: console-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled; every commit on main is checked to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -28,7 +31,7 @@ jobs:
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
     steps:
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name == 'pull_request'
         with:
@@ -66,11 +69,11 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           working-directory: console # reads console/.ruby-version
           bundler-cache: true
@@ -101,58 +104,65 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           working-directory: console
           bundler-cache: true
 
-      - name: Render config/deploy.yml with dummy settings
-        env:
-          DEPLOY_SHA: ${{ github.sha }}
-          REGISTRY_USERNAME: ci
-          KAMAL_REGISTRY_PASSWORD: not-used-here
-          DEPLOY_USER: deploy
-          SSH_CONFIG: /dev/null
-          DEPLOY_HOST: console.lan
-          APP_HOST: console.example.com
-          TRUSTED_PROXIES: 172.30.9.0/24
-          SECRET_KEY_BASE: not-used-here
-          DATABASE_PASSWORD: not-used-here
-          GOOGLE_CLIENT_ID: not-used-here
-          GOOGLE_CLIENT_SECRET: not-used-here
-          SECOND_FACTOR_KEY: not-used-here
-          TLS_CERT_FILE: /dev/null
-          TLS_KEY_FILE: /dev/null
+      # Dummy settings for config/deploy.yml, used by every step below.
+      - name: Set the deploy settings Kamal renders
+        run: |
+          {
+            echo "DEPLOY_SHA=$GITHUB_SHA"; echo "REGISTRY_USERNAME=ci"; echo "KAMAL_REGISTRY_PASSWORD=not-used-here"
+            echo "DEPLOY_USER=deploy"; echo "SSH_CONFIG=/dev/null"; echo "DEPLOY_HOST=console.lan"
+            echo "APP_HOST=console.example.com"; echo "TRUSTED_PROXIES=172.30.9.0/24"
+            echo "SECRET_KEY_BASE=not-used-here"; echo "DATABASE_PASSWORD=not-used-here"
+            echo "GOOGLE_CLIENT_ID=not-used-here"; echo "GOOGLE_CLIENT_SECRET=not-used-here"; echo "SECOND_FACTOR_KEY=not-used-here"
+            echo "TLS_CERT_FILE=/dev/null"; echo "TLS_KEY_FILE=/dev/null"
+          } >> "$GITHUB_ENV"
+
+      - name: Render config/deploy.yml
         run: bundle exec kamal config --version "$GITHUB_SHA" > /dev/null
 
       - name: Build the image
         run: docker build --label service=console -t console:ci .
 
-      # The deployment's flags (config/deploy.yml): no capabilities, read-only root, in-memory tmp/ and log/.
-      - name: Run web and worker as Kamal would, and check /up, hosts and the worker
+      # Each role starts with the options Kamal renders for it (bin/kamal-docker-flags: hardening, tmpfs sizes, memory),
+      # so a change to deploy.yml is what is tested. Only the network differs: the host's, to reach the PostgreSQL service.
+      - name: Run web and worker as Kamal would, and check /up, hosts, HTTPS and the worker
         run: |
-          flags=(--network host --cap-drop ALL --security-opt no-new-privileges --read-only
-            --tmpfs /tmp --tmpfs /rails/tmp:uid=1000,gid=1000 --tmpfs /rails/log:uid=1000,gid=1000
-            -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
+          mapfile -t web_flags < <(bin/kamal-docker-flags web)
+          mapfile -t worker_flags < <(bin/kamal-docker-flags worker)
+          printf 'web: %s\n' "${web_flags[*]}"; printf 'worker: %s\n' "${worker_flags[*]}"
+          for flag in --read-only "--cap-drop ALL" "--security-opt no-new-privileges"; do
+            [[ " ${web_flags[*]} " == *" $flag "* && " ${worker_flags[*]} " == *" $flag "* ]] || { echo "::error::both roles must run with $flag"; exit 1; }
+          done
+          env_flags=(--network host -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
             -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com)
-          docker run -d --name web "${flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
+          docker run -d --name web "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
             -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" console:ci
-          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && break; sleep 1; done
+          up=no
+          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && { up=yes; break; }; sleep 1; done
           docker logs web | tail -20
+          [ "$up" = yes ] || { echo "::error::the web container never answered /up"; exit 1; }
           test "$(docker exec web id -u)" = 1000
-          # /up answers on any host (kamal-proxy checks the container's own address); pages only on APP_HOST, and
-          # only after sign-in (P1-ACCESS).
-          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:3000$2"; }
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:3000$2"; }
+          # /up answers on any host and over plain HTTP, as kamal-proxy checks it; pages only on APP_HOST, and only
+          # after sign-in (P1-ACCESS).
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/up)" = 200
           test "$(code other.example /up)" = 200
           test "$(code other.example /)" = 403
           test "$(code console.example.com /)" = 302
           test "$(code console.example.com /sign_in)" = 200
+          # HSTS on pages, and an outdated browser is turned away (allow_browser).
+          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/ | grep -qi '^strict-transport-security: max-age='
+          test "$(code console.example.com / -A 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko')" = 406
           # The worker boots without web's sign-in settings.
-          docker run -d --name worker "${flags[@]}" -e CONSOLE_ROLE=worker console:ci bin/jobs
+          docker run -d --name worker "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker console:ci bin/jobs
           sleep 15
           docker logs worker | tail -20
           test "$(docker inspect -f '{{.State.Running}}' worker)" = true

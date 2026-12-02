@@ -3,16 +3,15 @@
 #              so no state is read).
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles.
-# GitHub-hosted runners only; no credentials or secrets are used.
+# GitHub-hosted runners only; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to
+# versions, so CI changes only when this file does; Dependabot proposes updates (.github/dependabot.yml).
+#
+# Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
+# filtering never leaves a required check pending.
 name: Infra CI
 
 on:
   pull_request:
-    paths:
-      - 'tf-config/**'
-      - 'images/**'
-      - 'ansible/**'
-      - '.github/workflows/infra-ci.yml'
   push:
     branches: [main]
 
@@ -21,19 +20,48 @@ permissions:
 
 concurrency:
   group: infra-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled; every commit on main is checked to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+  PACKER_VERSION: "1.16.3"
+  ANSIBLE_LINT_VERSION: "26.11.1"
 
 jobs:
+  changes:
+    name: Detect infra changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists PR files through the API
+    outputs:
+      terraform: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.terraform }}
+      packer: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.packer }}
+      ansible: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.ansible }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            terraform: ['tf-config/**', '.github/workflows/infra-ci.yml']
+            packer: ['images/**', '.github/workflows/infra-ci.yml']
+            ansible: ['ansible/**', '.github/workflows/infra-ci.yml']
+
   terraform:
     name: Terraform fmt and validate
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
       - name: terraform fmt -check
         run: terraform -chdir=tf-config fmt -check -recursive -diff
@@ -47,13 +75,17 @@ jobs:
 
   packer:
     name: Packer validate
+    needs: changes
+    if: needs.changes.outputs.packer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: hashicorp/setup-packer@main
+      - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: ${{ env.PACKER_VERSION }}
       - name: packer init and validate
         working-directory: images
         run: |
@@ -62,18 +94,35 @@ jobs:
 
   ansible:
     name: ansible-lint
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: ansible-lint (min profile)
         working-directory: ansible
         run: |
-          pip install ansible-lint
+          pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile min
+
+  result:
+    name: Infra CI
+    needs: [changes, terraform, packer, ansible]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any infra check failed
+        if: >-
+          needs.changes.result != 'success' ||
+          contains(fromJSON('["failure","cancelled"]'), needs.terraform.result) ||
+          contains(fromJSON('["failure","cancelled"]'), needs.packer.result) ||
+          contains(fromJSON('["failure","cancelled"]'), needs.ansible.result)
+        run: exit 1
+      - run: echo "Infra CI passed (or nothing it checks changed)."

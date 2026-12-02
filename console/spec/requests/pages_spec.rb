@@ -41,6 +41,8 @@ RSpec.describe "Console pages", :signed_in do
     expect(response.body).to include(%(<option selected="selected" value="shadetree">shadetree</option>))
     expect(response.body).to include(%(href="/images?project=shadetree"))
     expect(response.body).to include("Project: <span class=\"chip\">shadetree</span>")
+    nav = Nokogiri::HTML(response.body).at_css("nav[aria-label=Main]")
+    expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Instances") # the query string doesn't lose the mark
   end
 
   it "ignores a project that does not exist" do
@@ -48,7 +50,8 @@ RSpec.describe "Console pages", :signed_in do
 
     expect(response.body).to include(%(<option selected="selected" value="">All projects</option>))
     expect(response.body).not_to include("Project: <span")
-    expect(response.body).not_to include("<script>\"")
+    expect(response.body).not_to include("project=")
+    expect(response.body).not_to include("&lt;script&gt;")
   end
 
   it "shows the Instances actions, with Request VM not yet available" do
@@ -66,7 +69,20 @@ RSpec.describe "Console pages", :signed_in do
     expect(csp).to include("frame-ancestors 'none'")
     expect(csp).to include("object-src 'none'")
     expect(csp).to match(/script-src 'self' 'nonce-[^']+'/)
+    expect(csp).to match(/style-src 'self' 'nonce-[^']+'/) # Turbo's progress bar is a nonced <style>
     expect(response.body).not_to match(/\son[a-z]+="/) # no inline event handlers
+
+    # Every script and module preload carries the header's nonce, or the browser would block the page's JavaScript.
+    nonce = csp[/script-src 'self' 'nonce-([^']+)'/, 1]
+    scripts = Nokogiri::HTML(response.body).css("script, link[rel=modulepreload]")
+    expect(scripts).not_to be_empty
+    expect(scripts.map { |tag| tag["nonce"] }).to all(eq(nonce))
+  end
+
+  it "turns away an outdated browser (allow_browser)" do
+    get "/", headers: { "User-Agent" => "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko" }
+
+    expect(response).to have_http_status(:not_acceptable)
   end
 
   it "answers the health check" do

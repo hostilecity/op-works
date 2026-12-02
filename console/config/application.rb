@@ -32,6 +32,9 @@ module Console
     # the few spec/requests/access_spec.rb lists (P1-ACCESS).
     config.turbo.draw_routes = false
 
+    # Console settings that are not secrets (config/console.yml), read once at boot.
+    config.x.console = config_for(:console)
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files

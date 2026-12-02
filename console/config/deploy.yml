@@ -1,6 +1,7 @@
 # Kamal: zero-downtime deploys of the console to its VM (ADR 0011), written as Shadetree's. The Deploy
 # workflow (P1-DEPLOY) builds the image on a GitHub-hosted runner, pushes it to the GitHub Container
-# Registry, then runs `kamal deploy --skip-push --version <sha>` from the self-hosted runner. Console CI
+# Registry, then runs `kamal deploy --skip-push --version <sha>` from the self-hosted runner, for merges to main only
+# and in a protected environment (no pull-request code runs there, issue #50). Console CI
 # renders this file with dummy settings (`kamal config`). Nothing here is a secret: values come from the
 # environment the workflow sets, and secrets from .kamal/secrets.
 #
@@ -9,7 +10,7 @@
 # with no proxy and no published port, so the tunnel can't reach it; provider credentials go to it
 # alone (servers.worker.env.secret), never to web (AC-1.3).
 <%
-  required = ->(name) { ENV.fetch(name) { raise "set #{name} (see .github/workflows/deploy.yml)" } }
+  required = ->(name) { ENV.fetch(name) { raise "set #{name} (the Deploy workflow, P1-DEPLOY, sets it)" } }
   present = ->(names) { names.select { ENV[_1].to_s != "" } }
 
   # Settings both roles read, set only when given so the app's defaults apply.
@@ -19,6 +20,9 @@
   web_secrets = %w[GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY]
   clear = { "APP_REVISION" => required.("DEPLOY_SHA") }
   present.(plain).each { clear[_1] = ENV[_1] }
+  # The tunnel's origin: the name kamal-proxy routes besides APP_HOST, and that the app must answer to (R62-4).
+  origin = ENV["ORIGIN_HOST"].presence || required.("DEPLOY_HOST")
+  clear["ORIGIN_HOST"] = origin
 
   # Hardening for every role (Kamal applies root-level options to all roles, so each role repeats them):
   # no capabilities, no privilege gain, a read-only root file system with in-memory /tmp, tmp/, log/.
@@ -83,15 +87,15 @@ proxy:
   # kamal-proxy serves its certificate, and routes, only for the console's names: the Access host and
   # the tunnel's origin (the connector's TLS server name); any other Host gets 404.
   hosts:
-<% [ required.("APP_HOST"), ENV.fetch("ORIGIN_HOST", required.("DEPLOY_HOST")) ].uniq.each do |host| %>
+<% [ required.("APP_HOST"), origin ].uniq.each do |host| %>
     - <%= host %>
 <% end %>
   app_port: 3000
   ssl:
     certificate_pem: TLS_CERT
     private_key_pem: TLS_KEY
-  # The tunnel connector is the client: pass on the visitor's X-Forwarded-For (trusted from the kamal
-  # network only, TRUSTED_PROXIES) and Host.
+  # The tunnel connector is the client: pass on the visitor's X-Forwarded-For and Host. The app trusts it
+  # from TRUSTED_PROXIES only: the kamal network and lb's address (lib/trusted_proxies.rb).
   forward_headers: true
   healthcheck:
     path: /up
