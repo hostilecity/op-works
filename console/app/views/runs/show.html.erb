@@ -1,0 +1,42 @@
+<%# A run's page (P1-RUNS; mockup run.html): its header and state, what it was given, its summary and its log. The header
+    and the log follow the run live (Turbo Streams over Action Cable) while it runs. %>
+<% content_for :title, @run.title %>
+<%= turbo_stream_from @run, :state %>
+<%= turbo_stream_from @run, :log %>
+<p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
+<%= render "runs/header", run: @run %>
+<div class="flex flex-wrap gap-4">
+  <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
+    <% if @run.summary.present? %>
+      <section class="card flex flex-col gap-2" aria-labelledby="summary_heading">
+        <h2 id="summary_heading" class="text-base font-medium">Summary</h2>
+        <pre class="whitespace-pre-wrap font-mono text-xs"><%= @run.summary %></pre>
+      </section>
+    <% end %>
+    <section class="card flex flex-col gap-2 p-0" aria-labelledby="log_heading">
+      <h2 id="log_heading" class="px-6 pt-5 text-base font-medium">Log</h2>
+      <ol id="run_<%= @run.id %>_log" class="max-h-[70vh] overflow-auto bg-[#202124] px-4 py-3 font-mono text-xs leading-5 text-[#e8eaed]" aria-live="polite" aria-label="Log lines">
+        <%= render partial: "runs/log_line", collection: @lines, as: :line %>
+      </ol>
+      <% if @lines.empty? %><p class="hint px-6 pb-4"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
+    </section>
+  </div>
+  <section class="card flex min-w-0 flex-[1_1_300px] flex-col gap-3 self-start" aria-labelledby="details_heading">
+    <h2 id="details_heading" class="text-base font-medium">Details</h2>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+      <dt class="text-muted">Job type</dt><dd class="font-mono text-xs"><%= @run.job_type %></dd>
+      <% @run.parameters.each do |name, value| %>
+        <dt class="text-muted"><%= name.humanize %></dt>
+        <dd class="font-mono text-xs"><%= name == "plan_run" ? link_to("##{value}", run_path(value), class: "text-primary") : value %></dd>
+      <% end %>
+      <% if @run.secret_names.any? %>
+        <dt class="text-muted">Secrets</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd>
+      <% end %>
+      <dt class="text-muted">Commit</dt><dd class="font-mono text-xs"><%= @run.commit_sha&.first(12) || "—" %></dd>
+      <dt class="text-muted">Started by</dt><dd><%= @run.started_by_label %></dd>
+      <dt class="text-muted">Queued</dt><dd><%= clock(@run.created_at) %></dd>
+      <dt class="text-muted">Worker</dt><dd class="font-mono text-xs"><%= @run.worker || "—" %></dd>
+    </dl>
+    <p class="hint">Secrets appear by name only; the worker masks every value it injects.</p>
+  </section>
+</div>

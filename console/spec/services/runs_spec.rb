@@ -1,0 +1,84 @@
+require "rails_helper"
+
+# P1-RUNS acceptance, part 1: only the listed job types exist, and a parameter that fails its schema is refused before
+# the job is queued (FR-S.1, ADR 0003).
+RSpec.describe Runs do
+  include ActiveJob::TestHelper
+
+  let(:operator) { create(:operator) }
+
+  # Every job type arrives in a later issue; these examples make one available to see what start! does then.
+  def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
+
+  it "has exactly the seven job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
+    expect(described_class.job_types).to eq(%w[plan apply image_build service_check service_apply backup_apply restore_test])
+    expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
+    expect(described_class.job_classes.values).to all(be < RunJob)
+    expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
+    expect(described_class.job_classes.values.map { |job| job.parameter_schema.names }).to all(be_present)
+  end
+
+  it "refuses a job type that isn't listed, and the database refuses one too" do
+    expect { described_class.start!(job_type: "shell", parameters: {}, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type is not a job type")
+    expect do
+      Run.transaction(requires_new: true) do
+        Run.connection.execute("INSERT INTO runs (job_type, started_by_type, started_by_label, created_at, updated_at) VALUES ('shell', 'system', 'system', now(), now())")
+      end
+    end.to raise_error(ActiveRecord::StatementInvalid, /runs_job_type_listed/)
+  end
+
+  it "refuses a job type whose work arrives in a later issue, saying which, with nothing queued" do
+    expect { described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type plan is not available until P1-DRIFT")
+    expect(Run.count).to eq(0)
+    expect(enqueued_jobs).to be_empty
+  end
+
+  describe "parameters" do
+    before { described_class.job_classes.each_value { available(_1) } }
+
+    def refused(job_type, parameters, **options)
+      runs, jobs = Run.count, enqueued_jobs.size
+      expect { described_class.start!(job_type:, parameters:, actor: operator, **options) }.to raise_error(Runs::Refused) { |e| yield e.errors }
+      expect([ Run.count, enqueued_jobs.size ]).to eq([ runs, jobs ]) # nothing created, nothing queued
+    end
+
+    it "refuses an unknown parameter, a missing one, and values of the wrong kind, before anything is queued" do
+      refused("plan", { project: "fleet", command: "rm -rf /" }) { expect(_1).to eq("command" => "is not a parameter of this job type") }
+      refused("plan", {}) { expect(_1).to eq("project" => "is required") }
+      refused("plan", { project: "nonexistent" }) { expect(_1).to eq("project" => "is not a project") }
+      refused("plan", { project: [ "fleet" ] }) { expect(_1).to eq("project" => "is not a project") }
+      refused("service_check", { instance: "web; rm -rf /", role: "Postgres" }) do
+        expect(_1.keys).to eq(%w[instance role])
+        expect(_1.values).to all(include("lowercase letters"))
+      end
+      refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13") }
+      refused("plan", "project=fleet") { expect(_1).to eq("parameters" => "must be a set of named values") }
+      refused("plan", { project: "fleet" }, commit_sha: "main") { expect(_1).to eq("commit_sha" => "must be a full commit id") }
+    end
+
+    it "lets an apply name only a succeeded plan run" do
+      refused("apply", { project: "fleet", plan_run: "12abc" }) { expect(_1).to eq("plan_run" => "is not a plan run") }
+      plan = described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+      refused("apply", { project: "fleet", plan_run: plan.id }) { expect(_1).to eq("plan_run" => "must be a succeeded plan run") }
+      clear_enqueued_jobs
+      plan.update_columns(state: "succeeded")
+      apply = described_class.start!(job_type: "apply", parameters: { project: "fleet", plan_run: plan.id.to_s }, actor: operator)
+      expect(apply.parameters).to eq("project" => "fleet", "plan_run" => plan.id)
+    end
+
+    it "creates the run and queues its own job class once committed, with secrets by name only" do
+      run = described_class.start!(job_type: "plan", parameters: { "project" => "fleet" }, actor: operator, commit_sha: "a" * 40, secret_names: %w[vsphere_password vsphere_password])
+      expect(run).to have_attributes(job_type: "plan", state: "queued", parameters: { "project" => "fleet" }, project: "fleet",
+                                     secret_names: [ "vsphere_password" ], started_by_type: "operator", started_by_label: operator.email)
+      expect(Runs::PlanJob).to have_been_enqueued.with(run.id).on_queue("runs")
+    end
+
+    it "records the system as the starter of a scheduled run" do
+      run = described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: Audit::SYSTEM)
+      expect(run).to have_attributes(started_by_type: "system", started_by_id: nil, started_by_label: "system")
+      expect { described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: "cron") }.to raise_error(ArgumentError)
+    end
+  end
+end

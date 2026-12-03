@@ -166,6 +166,11 @@ jobs:
           sleep 15
           docker logs worker | tail -20
           test "$(docker inspect -f '{{.State.Running}}' worker)" = true
+          # The worker's tools run as the container's user, at the versions the Dockerfile pins (P1-RUNS).
+          docker exec worker terraform version
+          docker exec worker packer version
+          docker exec worker ansible-playbook --version
+          docker exec worker restic version
 
   result:
     name: Console CI

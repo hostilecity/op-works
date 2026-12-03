@@ -26,7 +26,9 @@ Rails.application.routes.draw do
   get "images" => "pages#images"
   get "services" => "pages#services"
   get "backups" => "pages#backups"
-  get "activity" => "pages#activity"
+  # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
+  get "activity" => "runs#index"
+  resources :runs, only: :show
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
   get "activity/audit" => "audit_events#index", as: :audit_log
 end

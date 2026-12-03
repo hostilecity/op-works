@@ -33,8 +33,8 @@ module Console
     # No Turbo Native navigation routes: the console is a browser app, and every route it has requires sign-in except
     # the few spec/requests/access_spec.rb lists (P1-ACCESS).
     config.turbo.draw_routes = false
-    # Nor Action Cable at /cable until something streams (R67-2): P1-RUNS mounts it with an authenticated connection.
-    config.action_cable.mount_path = nil
+    # Action Cable at /cable carries live run logs (P1-RUNS); ApplicationCable::Connection refuses anyone not signed in.
+    config.action_cable.mount_path = "/cable"
 
     # Request ids are always the server's own (lib/server_request_id.rb): audit events and logs carry them.
     config.middleware.insert_before ActionDispatch::RequestId, ServerRequestId

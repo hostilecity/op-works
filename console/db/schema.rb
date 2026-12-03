@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -68,6 +68,47 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
     t.index ["google_uid"], name: "index_operators_on_google_uid", unique: true
   end
 
+  create_table "run_log_lines", force: :cascade do |t|
+    t.bigint "run_id", null: false
+    t.integer "position", null: false
+    t.string "stream", limit: 8, default: "out", null: false
+    t.text "text", null: false
+    t.datetime "created_at", default: -> { "clock_timestamp()" }, null: false
+    t.index ["run_id", "position"], name: "index_run_log_lines_on_run_id_and_position", unique: true
+    t.check_constraint "stream::text = ANY (ARRAY['out'::character varying, 'console'::character varying]::text[])", name: "run_log_lines_stream_valid"
+  end
+
+  create_table "runs", force: :cascade do |t|
+    t.string "job_type", limit: 32, null: false
+    t.string "state", limit: 32, default: "queued", null: false
+    t.jsonb "parameters", default: {}, null: false
+    t.string "secret_names", default: [], null: false, array: true
+    t.string "project", limit: 64
+    t.string "commit_sha", limit: 40
+    t.string "started_by_type", limit: 32, null: false
+    t.bigint "started_by_id"
+    t.string "started_by_label", limit: 254, null: false
+    t.text "summary"
+    t.string "failure_reason", limit: 64
+    t.integer "exit_status"
+    t.datetime "started_at"
+    t.datetime "finished_at"
+    t.datetime "heartbeat_at"
+    t.string "worker", limit: 255
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
+    t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
+    t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
+    t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
+    t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
+    t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "runs_started_by_type_valid"
+    t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'waiting_for_approval'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])", name: "runs_state_valid"
+  end
+
   create_table "second_factor_recovery_codes", force: :cascade do |t|
     t.bigint "second_factor_id", null: false
     t.string "code_digest", limit: 64, null: false
@@ -91,6 +132,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
   end
 
   add_foreign_key "operator_sessions", "operators"
+  add_foreign_key "run_log_lines", "runs", on_delete: :cascade
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
 

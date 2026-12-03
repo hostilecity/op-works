@@ -13,6 +13,8 @@ module Audit
     SECOND_FACTOR_RECOVERY_CODE_USED = "second_factor.recovery_code_used"
     SECOND_FACTOR_LOCKED = "second_factor.locked"
     SECOND_FACTOR_RESET = "second_factor.reset"
+    RUN_STARTED = "run.started"
+    RUN_FINISHED = "run.finished"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -25,7 +27,9 @@ module Audit
       SECOND_FACTOR_STEP_UP_FAILED => "Step-up refused",
       SECOND_FACTOR_RECOVERY_CODE_USED => "Recovery code used",
       SECOND_FACTOR_LOCKED => "Approvals locked",
-      SECOND_FACTOR_RESET => "Second factor reset"
+      SECOND_FACTOR_RESET => "Second factor reset",
+      RUN_STARTED => "Run started",
+      RUN_FINISHED => "Run finished"
     }.freeze
 
     ALL = LABELS.keys.freeze

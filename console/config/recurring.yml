@@ -1,15 +1,9 @@
-# examples:
-#   periodic_cleanup:
-#     class: CleanSoftDeletedRecordsJob
-#     queue: background
-#     args: [ 1000, { batch_size: 500 } ]
-#     schedule: every hour
-#   periodic_cleanup_with_command:
-#     command: "SoftDeletedRecord.due.delete_all"
-#     priority: 2
-#     schedule: at 5am every day
-
+# Solid Queue's scheduled jobs, run by the worker (bin/jobs).
 production:
   clear_solid_queue_finished_jobs:
     command: "SolidQueue::Job.clear_finished_in_batches(sleep_between_batches: 0.3)"
     schedule: every hour at minute 12
+  # A run whose worker stopped is ended as interrupted within a couple of minutes (NFR-2).
+  recover_interrupted_runs:
+    class: RecoverInterruptedRunsJob
+    schedule: every minute
