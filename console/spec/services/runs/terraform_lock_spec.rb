@@ -36,7 +36,7 @@ RSpec.describe Runs::TerraformLock do
     other_worker { |other| expect(other_takes?(other)).to be(true) }
   end
 
-  it "warns, never raises, when the lock was already gone or can't be released, so the apply's own ending stands (review R71-10)" do
+  it "warns, never raises, when the lock was already gone or can't be released, so the apply's own ending stands (review R71-11)" do
     allow(Rails.logger).to receive(:warn)
     described_class.hold("fleet") { ActiveRecord::Base.connection.execute("SELECT pg_advisory_unlock_all()") }
     expect(Rails.logger).to have_received(:warn).with("[runs] the fleet Terraform lock was not held at release")

@@ -21,7 +21,7 @@ RSpec.describe ApplicationCable::Connection, type: :channel do
     expect(connection.operator_session).to eq(OperatorSession.authenticate(token))
   end
 
-  describe "a connection that outlives its session (review R71-7)" do
+  describe "a connection that outlives its session (review R71-6)" do
     let!(:session_and_token) { OperatorSession.start!(operator) }
     let(:record) { session_and_token.first }
     let(:internal) { "action_cable/#{record.to_gid_param}" }

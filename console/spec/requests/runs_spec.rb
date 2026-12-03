@@ -55,7 +55,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(page.text).to include("The log starts when the worker picks this run up.")
   end
 
-  it "shows the newest lines of a long log, saying how many earlier ones are hidden, as an accessible log (review R71-11)" do
+  it "shows the newest lines of a long log, saying how many earlier ones are hidden, as an accessible log (review R71-12, R71-14)" do
     stub_const("RunsController::LOG_TAIL", 2)
     run = make_run(state: "running", started_at: 1.minute.ago)
     RunLog.new(run).out_lines(%w[one two three four])

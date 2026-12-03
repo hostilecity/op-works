@@ -4,7 +4,7 @@ module ApplicationCable
   # or the connection is refused. Streams are named by signed Turbo stream names, so a page can only follow what it was
   # rendered with.
   #
-  # An open connection doesn't outlive its session (review R71-7). It is identified by the session, so signing out and
+  # An open connection doesn't outlive its session (review R71-6). It is identified by the session, so signing out and
   # removing the operator from the allowlist close it at once (OperatorSession.disconnect), and every stream re-checks
   # the session each minute (SessionCheck), which catches idle and absolute timeouts.
   class Connection < ActionCable::Connection::Base

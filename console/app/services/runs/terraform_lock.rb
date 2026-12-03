@@ -18,7 +18,7 @@ module Runs
       end
     end
 
-    # A failed unlock is logged, never raised: raising here would hide how the apply itself ended (review R71-10). The
+    # A failed unlock is logged, never raised: raising here would hide how the apply itself ended (review R71-11). The
     # lock was lost only if the connection was replaced mid-apply, and then PostgreSQL released it with that session.
     def release(connection, key, project)
       Rails.logger.warn("[runs] the #{project} Terraform lock was not held at release") unless call(connection, "pg_advisory_unlock", key)

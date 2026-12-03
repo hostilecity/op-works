@@ -157,7 +157,7 @@ RSpec.describe RunJob do
     expect(lines).to include("started")
   end
 
-  it "interrupts running tools when the worker stops, ending the run as interrupted (review R71-8)" do
+  it "interrupts running tools when the worker stops, ending the run as interrupted (review R71-4)" do
     with_test_tools
     executes { |command| command.run(%w[sleep 30], chdir: workspace) }
     stopper = Thread.new do
@@ -208,7 +208,7 @@ RSpec.describe RunJob do
     expect(output.string).not_to include(secret) # the worker's log neither (review R71-3)
   end
 
-  it "ends the run as failed when its secrets can't be masked, before running anything" do
+  it "ends the run as failed when its secrets can't be fetched or masked, before running anything (review R71-8)" do
     allow_any_instance_of(Runs::PlanJob).to receive(:secrets_for).and_return("pin" => "1234")
     allow_any_instance_of(Runs::PlanJob).to receive(:execute) { raise "must not run" }
     Runs::PlanJob.perform_now(run.id)

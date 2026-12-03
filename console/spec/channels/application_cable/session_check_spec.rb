@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Every live stream re-checks its session each minute and closes when it has ended (review R71-7).
+# Every live stream re-checks its session each minute and closes when it has ended (review R71-6).
 RSpec.describe ApplicationCable::SessionCheck, type: :channel do
   let(:operator) { create(:operator) }
   let(:session_and_token) { OperatorSession.start!(operator) }

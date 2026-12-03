@@ -2,7 +2,7 @@
 # the run is running. Read-only: runs are started by the features that need them (Runs.start!), never from here.
 class RunsController < ApplicationController
   PER_PAGE = 50
-  # A run's page shows the newest lines of its log, so a long log still loads quickly (review R71-11).
+  # A run's page shows the newest lines of its log, so a long log still loads quickly (review R71-12).
   LOG_TAIL = 2_000
 
   def index
