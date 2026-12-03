@@ -16,17 +16,23 @@ module Runs
 
   # Ends a run as failed with a reason, from inside a job.
   class Failure < Error
-    attr_reader :reason
+    attr_reader :reason, :exit_status
 
-    def initialize(reason, message = reason.to_s.humanize)
+    def initialize(reason, message = reason.to_s.humanize, exit_status: nil)
       @reason = reason
+      @exit_status = exit_status
       super(message)
     end
   end
 
+  # The run was ended while its job was still working (recovered as interrupted, or cancelled): the job stops quietly.
+  class Ended < Error; end
+
   HEARTBEAT_EVERY = 15.seconds
   # A running run with no heartbeat for this long has lost its worker (NFR-2).
   STALE_AFTER = 90.seconds
+  # A queued run that never got its job (the worker crashed between saving it and queueing it) is ended after this.
+  UNQUEUED_AFTER = 15.minutes
 
   module_function
 
@@ -53,25 +59,41 @@ module Runs
 
     run = Run.create!(job_type: job_type.to_s, parameters: values, project: values["project"], commit_sha:,
                       secret_names: Array(secret_names).map(&:to_s).uniq.sort, **Run.starter_columns(actor))
-    # Queued once the run is committed, so the worker never looks for a run that does not exist yet.
-    ActiveRecord.after_all_transactions_commit { job.perform_later(run.id) }
+    # Queued once the run is committed, so the worker never looks for a run that does not exist yet. The queue is another
+    # database, so the two can't commit together: the job's id is kept, and a run that never got one is ended
+    # (recover_interrupted!).
+    ActiveRecord.after_all_transactions_commit { run.update_columns(queued_job_id: job.perform_later(run.id).job_id) }
     run
   end
 
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
+  #
+  # Also ends a queued run that never got its job (review R71-13). Returns how many runs it ended.
   def recover_interrupted!(now: Time.current)
-    stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER)
-    stale.pluck(:id).count do |id|
-      Run.transaction do
-        run = Run.lock.find(id)
-        next false unless run.running? && (run.heartbeat_at.nil? || run.heartbeat_at < now - STALE_AFTER)
-
-        RunLog.new(run).console("Interrupted: the worker stopped while this run was running (last heartbeat #{run.heartbeat_at&.utc&.iso8601 || 'never'}).")
-        run.finish!("failed", reason: "interrupted", actor: Audit::SYSTEM, now:)
-        true
+    stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER).pluck(:id)
+    unqueued = Run.where(state: "queued", queued_job_id: nil).where(created_at: ...(now - UNQUEUED_AFTER)).pluck(:id)
+    ended = stale.count do |id|
+      end_run(id, now:, reason: "interrupted", note: lambda { |run|
+        "Interrupted: the worker stopped while this run was running (last heartbeat #{run.heartbeat_at&.utc&.iso8601 || 'never'})."
+      }) { |run| run.running? && (run.heartbeat_at.nil? || run.heartbeat_at < now - STALE_AFTER) }
+    end
+    ended + unqueued.count do |id|
+      end_run(id, now:, reason: "not_queued", note: ->(_) { "Not queued: the worker stopped before this run's job was queued." }) do |run|
+        run.queued? && run.queued_job_id.nil?
       end
+    end
+  end
+
+  # Ends one run under its row lock if it is still in the state the block expects. finish! checks the state again.
+  def end_run(id, now:, reason:, note:)
+    Run.transaction do
+      run = Run.lock.find(id)
+      next false unless yield(run)
+
+      RunLog.new(run).console(note.(run))
+      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state)
     end
   end
 end

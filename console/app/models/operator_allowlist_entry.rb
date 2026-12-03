@@ -1,6 +1,6 @@
 # An email address allowed to sign in to the dashboard (FR-S.3, ADR 0006). Managed from the command line
 # (bin/rails operators:allow, operators:disallow). Removing an entry signs that
-# operator out on their next request.
+# operator out on their next request and closes their live-update connections.
 class OperatorAllowlistEntry < ApplicationRecord
   EMAIL_FORMAT = /\A[^@\s]+@[^@\s]+\.[^@\s]+\z/
 
@@ -25,6 +25,7 @@ class OperatorAllowlistEntry < ApplicationRecord
       entry = lock.find_by(email: normalize(email)) or return false
       entry.destroy!
       Audit.record(actor:, action: Audit::Actions::OPERATOR_DISALLOWED, target: entry, changes: { "email" => [ entry.email, nil ] })
+      OperatorSession.disconnect(OperatorSession.where(operator: Operator.where(email: entry.email), revoked_at: nil))
       true
     end
   end

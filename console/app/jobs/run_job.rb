@@ -1,6 +1,6 @@
 # Base of every job type's Solid Queue job (P1-RUNS, FR-S.1, ADR 0003). A subclass names its job type, declares its typed
-# parameters, and implements execute(run, log). This class claims the run, keeps its heartbeat, gives the job the
-# secrets it injects (masked in the log), and ends the run: succeeded, or failed with a reason.
+# parameters, and implements execute(run, log). This class claims the run, gives the job the secrets it injects (masked
+# in the log) and a tool runner that keeps the run's heartbeat, and ends the run: succeeded, or failed with a reason.
 #
 #   class Runs::PlanJob < RunJob
 #     job_type "plan"
@@ -9,8 +9,6 @@
 #   end
 class RunJob < ApplicationJob
   queue_as :runs
-  # A run is never retried by the queue: a failed run ends as failed, and a new run is a new decision.
-  discard_on StandardError
 
   class << self
     # arrives_in: the issue that implements it; until then Runs.start! refuses the type before anything is queued.
@@ -25,27 +23,33 @@ class RunJob < ApplicationJob
 
     def parameter(name, kind, **options) = parameter_schema.define(name, kind, **options)
 
+    # A check across parameters, once each is valid: the block returns { "name" => "message" } or nothing.
+    def validate_parameters(&block) = parameter_schema.cross_check = block
+
     def parameter_schema = (@parameter_schema ||= Runs::Parameters.new)
   end
 
+  # Never raises: a run ends as succeeded or failed, and is never retried by the queue (a new run is a new decision). An
+  # unexpected exception is logged by its class only, here and in the worker's own log, since a message can carry a
+  # value (review R71-3).
   def perform(run_id)
-    run = Run.find(run_id)
-    return unless run.claim!(worker: "#{Socket.gethostname}:#{Process.pid}")
+    @run = Run.find(run_id)
+    return unless @run.claim!(worker: "#{Socket.gethostname}:#{Process.pid}")
 
-    log = RunLog.new(run, secrets: secrets_for(run))
-    heartbeat = start_heartbeat(run)
+    log = nil
     begin
-      execute(run, log)
-      run.finish!("succeeded")
+      log = RunLog.new(@run, secrets: secrets_for(@run))
+      execute(@run, log)
+      @run.finish!("succeeded")
+    rescue Runs::Ended
+      nil # ended elsewhere (recovered or cancelled); that is already recorded
     rescue Runs::Failure => e
-      log.console("Failed: #{e.message}")
-      run.finish!("failed", reason: e.reason)
+      (log || RunLog.new(@run)).console("Failed: #{e.message}")
+      @run.finish!("failed", reason: e.reason, exit_status: e.exit_status)
     rescue StandardError => e
-      log.console("Failed: #{e.class}") # the class only: an exception message can carry a value
-      run.finish!("failed", reason: "error")
-      raise
-    ensure
-      heartbeat&.kill
+      (log || RunLog.new(@run)).console("Failed: #{e.class}")
+      Rails.logger.error("[runs] run #{@run.id} (#{@run.job_type}) failed: #{e.class}")
+      @run.finish!("failed", reason: "error")
     end
   end
 
@@ -58,15 +62,7 @@ class RunJob < ApplicationJob
 
   private
 
-  def command(log, **options) = Runs::Command.new(log, **options)
-
-  # A sign of life every HEARTBEAT_EVERY while the run is running (Runs.recover_interrupted!).
-  def start_heartbeat(run)
-    Thread.new do
-      loop do
-        sleep Runs::HEARTBEAT_EVERY
-        ActiveRecord::Base.connection_pool.with_connection { run.beat! }
-      end
-    end
-  end
+  # A tool runner for this run: it sends the run's heartbeat while the tool runs (Runs.recover_interrupted!) and stops the
+  # tool if the run is ended elsewhere. Work that takes long outside a command must call @run.beat! itself.
+  def command(log, **options) = Runs::Command.new(log, on_tick: -> { @run.beat! }, **options)
 end

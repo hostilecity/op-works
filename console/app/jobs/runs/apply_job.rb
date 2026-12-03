@@ -7,6 +7,12 @@ module Runs
     parameter :project, :project
     parameter :plan_run, :run, type: "plan", state: %w[succeeded]
 
-    limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 3.hours
+    # The plan must be for the same project, so the apply holds the right root (review R71-9).
+    validate_parameters do |values|
+      { "plan_run" => "is a plan for another project" } unless Run.find(values["plan_run"]).project == values["project"]
+    end
+
+    # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
+    limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 8.hours
   end
 end

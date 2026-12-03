@@ -7,6 +7,8 @@ module Runs
 
     Spec = Data.define(:name, :kind, :options)
 
+    attr_accessor :cross_check
+
     def initialize = @specs = {}
 
     def define(name, kind, **options)
@@ -21,9 +23,11 @@ module Runs
 
     # [values, errors]: values are the normalised parameters when errors is empty.
     def validate(raw)
-      return [ {}, { "parameters" => "must be a set of named values" } ] unless raw.respond_to?(:to_h)
+      # Request parameters are allowed through unfiltered: this schema is the filter (review R71-15).
+      raw = raw.to_unsafe_h if raw.is_a?(ActionController::Parameters)
+      return [ {}, { "parameters" => "must be a set of named values" } ] unless raw.is_a?(Hash)
 
-      raw = raw.to_h.transform_keys(&:to_s)
+      raw = raw.transform_keys(&:to_s)
       errors = (raw.keys - names).to_h { |name| [ name, "is not a parameter of this job type" ] }
       values = {}
       @specs.each_value do |spec|
@@ -34,6 +38,7 @@ module Runs
         value, error = check(spec, raw[spec.name])
         error ? errors[spec.name] = error : values[spec.name] = value
       end
+      errors.merge!(cross_check.call(values).to_h) if cross_check && errors.empty?
       [ values, errors ]
     end
 

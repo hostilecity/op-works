@@ -13,6 +13,9 @@ RSpec.describe RunJob do
 
   def lines = run.log_lines.pluck(:text)
 
+  # sleep, sh and env stand in for long-running tools and tools that start children; the real list stays as it is.
+  def with_test_tools = stub_const("Runs::Command::TOOLS", Runs::Command::TOOLS + %w[sleep sh env])
+
   # What a job type's execute does, for this example.
   def executes(&block)
     allow_any_instance_of(Runs::PlanJob).to receive(:secrets_for).and_return("vsphere_password" => secret)
@@ -35,24 +38,47 @@ RSpec.describe RunJob do
 
   it "masks every secret value it injects, in the command line and the output, and never stores it (acceptance)" do
     executes do |command|
-      command.run([ "git", "-c", "user.name=#{secret}", "config", "--get", "user.name" ], chdir: workspace)
-      command.run([ "git", "-c", "user.name=before-#{secret}-after", "config", "--get", "user.name" ], chdir: workspace)
+      command.run([ "git", "rev-parse", "--sq-quote", secret ], chdir: workspace)
+      command.run([ "git", "rev-parse", "--sq-quote", "before-#{secret}-after" ], chdir: workspace)
     end
     Runs::PlanJob.perform_now(run.id)
 
-    expect(lines).to include("$ git -c user.name=[vsphere_password] config --get user.name", "[vsphere_password]", "before-[vsphere_password]-after")
+    expect(lines).to include("$ git rev-parse --sq-quote [vsphere_password]", " '[vsphere_password]'", " 'before-[vsphere_password]-after'")
     expect(RunLogLine.where("text LIKE ?", "%#{secret}%")).to be_empty
     expect(AuditEvent.all.map { |e| e.attributes.to_json }.join).not_to include(secret)
   end
 
-  it "masks a multi-line secret line by line, the longest first, and leaves values too short to mask" do
-    masker = RunLog::Masker.new("key" => "-----BEGIN KEY-----\nAAAABBBB\n-----END KEY-----", "short" => "abc", "outer" => "AAAABBBBCC")
-    expect(masker.call("x AAAABBBBCC -----BEGIN KEY----- AAAABBBB abc")).to eq("x [outer] [key] [key] abc")
+  describe RunLog::Masker do
+    it "masks a multi-line secret line by line, and a secret inside a longer one with both names" do
+      masker = described_class.new("key" => "-----BEGIN KEY-----\nAAAABBBB\n-----END KEY-----", "outer" => "AAAABBBBCC")
+      expect(masker.call("x AAAABBBBCC -----BEGIN KEY----- AAAABBBB")).to eq("x [key+outer] [key] [key]")
+    end
+
+    it "masks the forms tools print a value in: URL-encoded, base64 (both alphabets) and JSON-escaped (review R71-5)" do
+      value = "p@ss w/rd\"?>~"
+      masker = described_class.new("pw" => value)
+      [ CGI.escape(value), ERB::Util.url_encode(value), Base64.strict_encode64(value), Base64.urlsafe_encode64(value, padding: false), value.to_json[1...-1] ].each do |form|
+        expect(masker.call("a=#{form};")).to eq("a=[pw];"), form
+      end
+    end
+
+    it "masks overlapping matches of two secrets together, leaving no piece of either" do
+      masker = described_class.new("left" => "abcdef123", "right" => "123xyz789")
+      expect(masker.call("<abcdef123xyz789>")).to eq("<[left+right]>")
+      expect(masker.call("aaaaaaa")).to eq("aaaaaaa")
+      expect(described_class.new("rep" => "aaaaaa").call("aaaaaaaa!")).to eq("[rep]!")
+    end
+
+    it "refuses a value too short to mask, rather than leak it or hide ordinary words" do
+      expect { described_class.new("pin" => "12345") }.to raise_error(ArgumentError, /pin is shorter than 6/)
+      expect(described_class.new({}).call("as is")).to eq("as is")
+    end
   end
 
   it "runs the tool with an empty environment, without a shell, from the run's workspace" do
     ENV["CONSOLE_LEAK_CHECK"] = "leaked"
-    executes { |command| command.run([ "git", "-c", "alias.env=!env", "env" ], env: { "TF_VAR_example" => "given" }, chdir: workspace) }
+    with_test_tools
+    executes { |command| command.run(%w[env], env: { "TF_VAR_example" => "given" }, chdir: workspace) }
     Runs::PlanJob.perform_now(run.id)
     env = lines.grep(/\A[A-Za-z_]+=/).to_h { _1.split("=", 2) }
     expect(env).to include("TF_VAR_example" => "given", "HOME" => workspace, "LANG" => "C.UTF-8")
@@ -69,27 +95,123 @@ RSpec.describe RunJob do
     end
   end
 
+  it "refuses git options that set configuration or run another program, and an environment that isn't strings (review R71-15)" do
+    command = Runs::Command.new(RunLog.new(run))
+    [ %w[git -c alias.x=!id x], %w[git -calias.x=!id x], %w[git --config-env=core.pager=X log], %w[git -C /etc status],
+      %w[git --exec-path=/tmp status], %w[git fetch --upload-pack=id origin], %w[git push --receive-pack=id], %w[git fetch -u id] ].each do |argv|
+      expect { command.run(argv, chdir: workspace) }.to raise_error(ArgumentError, /git options/), argv.inspect
+    end
+    expect { command.run(%w[git status], env: { "A" => 1 }, chdir: workspace) }.to raise_error(ArgumentError, /environment/)
+    expect(run.log_lines).to be_empty
+  end
+
   it "ends the run failed with exit_status when a command fails, and logs why" do
     executes { |command| command.run(%w[git no-such-command], chdir: workspace) }
     Runs::PlanJob.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "exit_status")
+    expect(run.exit_status).to eq(1)
     expect(lines.last(2)).to eq([ "Exited with status 1.", "Failed: git exited with status 1" ])
-    expect(AuditEvent.where(action: "run.finished").sole.changeset).to eq("state" => %w[running failed], "reason" => "exit_status")
+    expect(AuditEvent.where(action: "run.finished").sole.changeset).to include("state" => %w[running failed], "reason" => "exit_status")
+  end
+
+  it "lets a job accept a failing command when it asks to" do
+    executes { |command, _run, log| log.out("status #{command.run(%w[git no-such-command], chdir: workspace, allow_failure: true)}") }
+    Runs::PlanJob.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(lines).to include("status 1")
   end
 
   it "stops a command that runs past its timeout, even when it prints nothing" do
-    executes { |command| command.run([ "git", "-c", "alias.wait=!sleep 30", "wait" ], chdir: workspace) }
+    with_test_tools
+    executes { |command| command.run(%w[sleep 30], chdir: workspace) }
     allow_any_instance_of(Runs::PlanJob).to receive(:command) { |_job, log, **| Runs::Command.new(log, timeout: 0.5.seconds) }
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Runs::PlanJob.perform_now(run.id)
-    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 15
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
-    expect(lines.last).to eq("Failed: git ran longer than 0.5 seconds and was stopped")
+    expect(lines.last).to eq("Failed: sleep ran longer than 0.5 seconds and was stopped")
+  end
+
+  it "ends what the tool started too: a background child neither holds the run open nor outlives it (review R71-4)" do
+    with_test_tools
+    executes { |command, _run, log| command.run([ "sh", "-c", "sleep 60 & echo child $!" ], chdir: workspace) }
+    stub_const("Runs::Command::GRACE", 0.5)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Runs::PlanJob.perform_now(run.id)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+    expect(run.reload.state).to eq("succeeded")
+    child = lines.grep(/\Achild \d+\z/).sole.split.last.to_i
+    # Gone, or a zombie waiting for this container's init to reap it: either way, no longer running.
+    state = File.read("/proc/#{child}/stat").split[2] rescue "gone"
+    expect(state).to eq("Z").or eq("gone")
+  end
+
+  it "stops waiting for a child that ignores TERM and holds the output, then kills it" do
+    with_test_tools
+    executes { |command| command.run([ "sh", "-c", "trap '' TERM; sleep 60 & echo started" ], chdir: workspace) }
+    stub_const("Runs::Command::GRACE", 0.3)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Runs::PlanJob.perform_now(run.id)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+    expect(run.reload.state).to eq("succeeded")
+    expect(lines).to include("started")
+  end
+
+  it "interrupts running tools when the worker stops, ending the run as interrupted (review R71-8)" do
+    with_test_tools
+    executes { |command| command.run(%w[sleep 30], chdir: workspace) }
+    stopper = Thread.new do
+      sleep 0.05 until Runs::Command.instance_variable_get(:@running).any?
+      SolidQueue::Worker.lifecycle_hooks[:stop].each(&:call) # registered by config/initializers/solid_queue.rb
+    end
+    Runs::PlanJob.perform_now(run.id)
+    stopper.join
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
+    expect(lines.last).to eq("Failed: the worker stopped sleep")
+  end
+
+  it "stops the tool quietly when the run was ended elsewhere, and leaves the run as it was ended" do
+    with_test_tools
+    stub_const("Runs::HEARTBEAT_EVERY", 0.1.seconds)
+    executes do |command, run|
+      run.class.where(id: run.id).update_all(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
+      command.run(%w[sleep 30], chdir: workspace)
+    end
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Runs::PlanJob.perform_now(run.id)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 10
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
+    expect(lines).to eq([ "$ sleep 30" ])
+    expect(AuditEvent.where(action: "run.finished")).to be_empty
+  end
+
+  it "writes the log and beats from the job's own thread only, on one database connection (review R71-1)" do
+    threads = []
+    stub_const("Runs::Command::BATCH", 20)
+    allow_any_instance_of(RunLog).to receive(:out_lines).and_wrap_original { |original, *args| threads << Thread.current; original.call(*args) }
+    executes { |command| command.run(%w[git help -a], chdir: workspace) }
+    Runs::PlanJob.perform_now(run.id)
+    expect(threads.uniq).to eq([ Thread.current ])
+    expect(lines.size).to be > Runs::Command::BATCH # several batches
   end
 
   it "ends the run failed with error on an unexpected exception, logging only its class (a message can carry a value)" do
     executes { |*| raise ArgumentError, "connection failed: password=#{secret}" }
-    expect { Runs::PlanJob.perform_now(run.id) }.not_to raise_error # discarded: a run is never retried by the queue
+    output = StringIO.new
+    logger = ActiveSupport::Logger.new(output)
+    allow(Rails).to receive(:logger).and_return(logger)
+    allow(ActiveJob::Base).to receive(:logger).and_return(logger)
+    expect { Runs::PlanJob.perform_now(run.id) }.not_to raise_error # a run is never retried by the queue
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(lines).to eq([ "Failed: ArgumentError" ])
+    expect(output.string).to include("failed: ArgumentError")
+    expect(output.string).not_to include(secret) # the worker's log neither (review R71-3)
+  end
+
+  it "ends the run as failed when its secrets can't be masked, before running anything" do
+    allow_any_instance_of(Runs::PlanJob).to receive(:secrets_for).and_return("pin" => "1234")
+    allow_any_instance_of(Runs::PlanJob).to receive(:execute) { raise "must not run" }
+    Runs::PlanJob.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
     expect(lines).to eq([ "Failed: ArgumentError" ])
   end
@@ -105,25 +227,28 @@ RSpec.describe RunJob do
 
   it "beats while a run is running, and stops when it ends" do
     stub_const("Runs::HEARTBEAT_EVERY", 0.05.seconds)
+    stub_const("Runs::Command::POLL", 0.01)
     beats = []
     allow_any_instance_of(Run).to receive(:beat!).and_wrap_original { |original, *args| beats << Time.current; original.call(*args) }
-    executes { |command| command.run([ "git", "-c", "alias.wait=!sleep 0.4", "wait" ], chdir: workspace) }
+    with_test_tools
+    executes { |command| command.run(%w[sleep 0.6], chdir: workspace) }
     Runs::PlanJob.perform_now(run.id)
     count = beats.size
     expect(count).to be >= 3
     sleep 0.2
-    expect(beats.size).to eq(count) # the heartbeat thread ended with the run
+    expect(beats.size).to eq(count) # beats come from the running command only
   end
 
   it "keeps a heartbeat while running" do
     run.update_columns(state: "running", heartbeat_at: 1.hour.ago)
-    run.beat!(now: Time.current)
+    expect(run.beat!(now: Time.current)).to be(true)
     expect(run.reload.heartbeat_at).to be_within(1.second).of(Time.current)
     run.update_columns(state: "succeeded")
+    expect(run.beat!).to be(false)
     expect { run.beat! }.not_to(change { run.reload.heartbeat_at })
   end
 
-  it "tells open pages: the log line by line and the header on each change of state" do
+  it "tells open pages: the log a batch at a time and the header on each change of state" do
     executes { |command| command.run(%w[git --version], chdir: workspace) }
     expect { Runs::PlanJob.perform_now(run.id) }
       .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :log ])).exactly(3).times

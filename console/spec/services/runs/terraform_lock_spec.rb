@@ -36,6 +36,19 @@ RSpec.describe Runs::TerraformLock do
     other_worker { |other| expect(other_takes?(other)).to be(true) }
   end
 
+  it "warns, never raises, when the lock was already gone or can't be released, so the apply's own ending stands (review R71-10)" do
+    allow(Rails.logger).to receive(:warn)
+    described_class.hold("fleet") { ActiveRecord::Base.connection.execute("SELECT pg_advisory_unlock_all()") }
+    expect(Rails.logger).to have_received(:warn).with("[runs] the fleet Terraform lock was not held at release")
+
+    connection = ActiveRecord::Base.connection
+    allow(connection).to receive(:select_value).and_call_original
+    allow(connection).to receive(:select_value).with(/pg_advisory_unlock/).and_raise(ActiveRecord::ConnectionNotEstablished)
+    expect { described_class.hold("fleet") { raise "terraform failed" } }.to raise_error("terraform failed")
+    expect(Rails.logger).to have_received(:warn).with("[runs] the fleet Terraform lock could not be released: ActiveRecord::ConnectionNotEstablished")
+    connection.execute("SELECT pg_advisory_unlock_all()")
+  end
+
   it "queues applies for one project behind each other in Solid Queue too" do
     run = Run.create!(job_type: "apply", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(Audit::SYSTEM))
     expect(Runs::ApplyJob.new(run.id).concurrency_key).to eq("Runs::ApplyJob/apply:fleet")

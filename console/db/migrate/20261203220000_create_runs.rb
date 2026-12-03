@@ -14,7 +14,8 @@ class CreateRuns < ActiveRecord::Migration[8.1]
       t.bigint :started_by_id
       t.string :started_by_label, null: false, limit: 254 # who it was then, as in the audit log
       t.text :summary # a plan or diff summary
-      t.string :failure_reason, limit: 64 # interrupted, not_available, exit_status, error, locked
+      t.string :failure_reason, limit: 64 # interrupted, not_queued, exit_status, error, locked
+      t.string :queued_job_id, limit: 64 # the Active Job id once queued; a run that never got one is ended (Runs.recover_interrupted!)
       t.integer :exit_status
       t.datetime :started_at
       t.datetime :finished_at
@@ -35,6 +36,8 @@ class CreateRuns < ActiveRecord::Migration[8.1]
     add_check_constraint :runs, "(started_by_type = 'system') = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     add_check_constraint :runs, "jsonb_typeof(parameters) = 'object'", name: "runs_parameters_is_object"
     add_check_constraint :runs, "state <> 'failed' OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
+    add_check_constraint :runs, "failure_reason IS NULL OR failure_reason IN ('interrupted', 'not_queued', 'exit_status', 'error', 'locked')",
+                         name: "runs_failure_reason_known"
 
     create_table :run_log_lines do |t|
       t.references :run, null: false, foreign_key: { on_delete: :cascade }, index: false

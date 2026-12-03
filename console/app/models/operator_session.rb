@@ -27,8 +27,22 @@ class OperatorSession < ApplicationRecord
   def self.authenticate(token, now: Time.current)
     return nil if token.blank?
 
-    session = includes(:operator).find_by(token_digest: digest(token.to_s))
+    authenticate_session(includes(:operator).find_by(token_digest: digest(token.to_s)), now:)
+  end
+
+  # The session, re-read, if it is still live and its operator still allowlisted; otherwise nil.
+  def self.authenticate_session(session, now: Time.current)
+    session = find_by(id: session&.id)
     session if session&.live?(now) && session.operator.allowlisted?
+  end
+
+  # Closes the live-update connections of these sessions (sign-out, removal from the allowlist), once the change that
+  # ended them has committed.
+  def self.disconnect(sessions)
+    ids = sessions.map(&:id)
+    ActiveRecord.after_all_transactions_commit do
+      where(id: ids).find_each { ActionCable.server.remote_connections.where(operator_session: _1).disconnect(reconnect: false) }
+    end
   end
 
   def self.idle_timeout = Rails.configuration.x.sessions.idle_timeout
@@ -44,6 +58,9 @@ class OperatorSession < ApplicationRecord
   end
 
   def revoke!(now = Time.current)
-    update!(revoked_at: now) if revoked_at.nil?
+    return unless revoked_at.nil?
+
+    update!(revoked_at: now)
+    self.class.disconnect([ self ])
   end
 end

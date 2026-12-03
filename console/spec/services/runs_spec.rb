@@ -68,17 +68,62 @@ RSpec.describe Runs do
       expect(apply.parameters).to eq("project" => "fleet", "plan_run" => plan.id)
     end
 
+    it "refuses an apply of another project's plan (review R71-9)" do
+      plan = Run.create!(job_type: "plan", parameters: { "project" => "shadetree" }, project: "shadetree", state: "succeeded", **Run.starter_columns(operator))
+      refused("apply", { project: "fleet", plan_run: plan.id }) { expect(_1).to eq("plan_run" => "is a plan for another project") }
+    end
+
+    it "takes request parameters as they come: the schema is the filter (review R71-15)" do
+      parameters = ActionController::Parameters.new(project: "fleet")
+      expect(described_class.start!(job_type: "plan", parameters:, actor: operator).parameters).to eq("project" => "fleet")
+      refused("plan", ActionController::Parameters.new(project: "fleet", extra: "x")) { expect(_1).to eq("extra" => "is not a parameter of this job type") }
+    end
+
     it "creates the run and queues its own job class once committed, with secrets by name only" do
       run = described_class.start!(job_type: "plan", parameters: { "project" => "fleet" }, actor: operator, commit_sha: "a" * 40, secret_names: %w[vsphere_password vsphere_password])
       expect(run).to have_attributes(job_type: "plan", state: "queued", parameters: { "project" => "fleet" }, project: "fleet",
                                      secret_names: [ "vsphere_password" ], started_by_type: "operator", started_by_label: operator.email)
       expect(Runs::PlanJob).to have_been_enqueued.with(run.id).on_queue("runs")
+      expect(run.reload.queued_job_id).to eq(enqueued_jobs.last["job_id"])
+    end
+
+    it "queues nothing until the transaction that started the run commits" do
+      Run.transaction do
+        described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+        expect(enqueued_jobs).to be_empty
+      end
+      expect(enqueued_jobs.size).to eq(1)
     end
 
     it "records the system as the starter of a scheduled run" do
       run = described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: Audit::SYSTEM)
       expect(run).to have_attributes(started_by_type: "system", started_by_id: nil, started_by_label: "system")
       expect { described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: "cron") }.to raise_error(ArgumentError)
+    end
+  end
+
+  describe "recovery of a run that never got its job (review R71-13)" do
+    let(:now) { Time.current }
+
+    def queued(**attributes) = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator), **attributes)
+
+    it "ends a queued run with no job after a while as not_queued, and leaves a queued run with a job, or a recent one" do
+      lost = queued(created_at: now - 20.minutes)
+      waiting = queued(created_at: now - 20.minutes, queued_job_id: SecureRandom.uuid)
+      recent = queued(created_at: now - 1.minute)
+      expect(described_class.recover_interrupted!(now:)).to eq(1)
+      expect(lost.reload).to have_attributes(state: "failed", failure_reason: "not_queued")
+      expect(lost.log_lines.sole.text).to start_with("Not queued:")
+      expect(AuditEvent.where(action: "run.finished").sole.changeset).to eq("state" => %w[queued failed], "reason" => "not_queued")
+      expect([ waiting.reload.state, recent.reload.state ]).to eq(%w[queued queued])
+    end
+
+    it "never flips a run that already ended: finish! applies only from the state it expects (review R71-2)" do
+      run = queued(state: "running", started_at: now, heartbeat_at: now - 5.minutes)
+      expect(described_class.recover_interrupted!(now:)).to eq(1)
+      expect(run.reload.finish!("succeeded")).to be(false) # the job finishing after recovery ended its run
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
+      expect(AuditEvent.where(action: "run.finished").count).to eq(1)
     end
   end
 end

@@ -90,6 +90,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_220000) do
     t.string "started_by_label", limit: 254, null: false
     t.text "summary"
     t.string "failure_reason", limit: 64
+    t.string "queued_job_id", limit: 64
     t.integer "exit_status"
     t.datetime "started_at"
     t.datetime "finished_at"
@@ -102,6 +103,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_220000) do
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying, 'not_queued'::character varying, 'exit_status'::character varying, 'error'::character varying, 'locked'::character varying]::text[]))", name: "runs_failure_reason_known"
     t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "runs_started_by_type_valid"

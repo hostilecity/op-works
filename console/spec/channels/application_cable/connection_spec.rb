@@ -18,6 +18,34 @@ RSpec.describe ApplicationCable::Connection, type: :channel do
     _, token = OperatorSession.start!(operator)
     connect_with("operator_session_token" => token)
     expect(connection.current_operator).to eq(operator)
+    expect(connection.operator_session).to eq(OperatorSession.authenticate(token))
+  end
+
+  describe "a connection that outlives its session (review R71-7)" do
+    let!(:session_and_token) { OperatorSession.start!(operator) }
+    let(:record) { session_and_token.first }
+    let(:internal) { "action_cable/#{record.to_gid_param}" }
+
+    it "is closed at once when the session is signed out" do
+      expect { record.revoke! }.to have_broadcasted_to(internal).with(type: "disconnect", reconnect: false)
+      expect { record.revoke! }.not_to have_broadcasted_to(internal) # already ended
+    end
+
+    it "is closed at once when the operator is removed from the allowlist, once that commits" do
+      ended = OperatorSession.start!(create(:operator, email: operator.email)).first.tap(&:revoke!)
+      expect { OperatorAllowlistEntry.disallow!(operator.email) }
+        .to have_broadcasted_to(internal).with(type: "disconnect", reconnect: false)
+        .and(not_to_broadcast("action_cable/#{ended.to_gid_param}"))
+    end
+
+    def not_to_broadcast(stream) = have_broadcasted_to(stream).exactly(0).times
+
+    it "knows whether its session still holds, re-read each time" do
+      connect_with("operator_session_token" => session_and_token.last)
+      expect(connection.session_live?).to be(true)
+      record.update_columns(last_seen_at: 2.days.ago)
+      expect(connection.session_live?).to be(false)
+    end
   end
 
   it "refuses no cookie, a cookie without a session, a wrong token, a revoked or expired session, and a removed operator" do

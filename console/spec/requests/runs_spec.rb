@@ -55,6 +55,18 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(page.text).to include("The log starts when the worker picks this run up.")
   end
 
+  it "shows the newest lines of a long log, saying how many earlier ones are hidden, as an accessible log (review R71-11)" do
+    stub_const("RunsController::LOG_TAIL", 2)
+    run = make_run(state: "running", started_at: 1.minute.ago)
+    RunLog.new(run).out_lines(%w[one two three four])
+    get run_path(run)
+    log = page.at_css("#run_#{run.id}_log")
+    expect(log.css("li").map(&:text)).to eq(%w[three four])
+    expect(log.attributes.transform_values(&:value)).to include("role" => "log", "tabindex" => "0").and(satisfy { !_1.key?("aria-live") })
+    expect(page.text).to include("2 earlier lines not shown; the newest 2 are below.")
+    expect(page.at_css("[aria-live=polite] #run_#{run.id}_header")).to be_present
+  end
+
   it "has no way to start, change or delete a run from the web" do
     routes = Rails.application.routes.routes.select { %w[runs].include?(_1.defaults[:controller]) }.map { [ _1.verb, _1.defaults[:action] ] }
     expect(routes).to contain_exactly(%w[GET index], %w[GET show])

@@ -3,19 +3,28 @@ module ApplicationCable
   # session as every page: the session cookie's token must name a live session of an operator still on the allowlist,
   # or the connection is refused. Streams are named by signed Turbo stream names, so a page can only follow what it was
   # rendered with.
+  #
+  # An open connection doesn't outlive its session (review R71-7). It is identified by the session, so signing out and
+  # removing the operator from the allowlist close it at once (OperatorSession.disconnect), and every stream re-checks
+  # the session each minute (SessionCheck), which catches idle and absolute timeouts.
   class Connection < ActionCable::Connection::Base
-    identified_by :current_operator
+    identified_by :operator_session
 
     def connect
-      self.current_operator = find_operator or reject_unauthorized_connection
+      self.operator_session = find_session or reject_unauthorized_connection
     end
+
+    def current_operator = operator_session.operator
+
+    # The session as it stands now: still live, and its operator still allowlisted.
+    def session_live? = OperatorSession.authenticate_session(operator_session).present?
 
     private
 
-    def find_operator
+    def find_session
       session = cookies.encrypted[Rails.application.config.session_options.fetch(:key)]
       token = session.is_a?(Hash) && session["operator_session_token"]
-      token.is_a?(String) && OperatorSession.authenticate(token)&.operator
+      OperatorSession.authenticate(token) if token.is_a?(String)
     end
   end
 end

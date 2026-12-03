@@ -4,6 +4,7 @@ class Run < ApplicationRecord
   FINISHED = %w[succeeded failed cancelled].freeze
   FAILURE_REASONS = {
     "interrupted" => "The worker stopped while it was running",
+    "not_queued" => "The worker stopped before its job was queued",
     "exit_status" => "A command exited with an error",
     "locked" => "Another apply holds the Terraform root",
     "error" => "The worker hit an error"
@@ -47,19 +48,26 @@ class Run < ApplicationRecord
     claimed
   end
 
-  def beat!(now: Time.current) = Run.where(id:, state: "running").update_all(heartbeat_at: now)
+  # The heartbeat. Returns false once the run is no longer running (ended elsewhere), so its job can stop.
+  def beat!(now: Time.current) = Run.where(id:, state: "running").update_all(heartbeat_at: now).positive?
 
-  # Ends the run, records it in the audit log and tells open pages. actor: who ended it (the starter, or the system for
-  # an interrupted run).
-  def finish!(state, reason: nil, exit_status: nil, actor: starter, now: Time.current)
+  # Ends the run if it is still in the state from (running, or queued for a run that never started), records it in the
+  # audit log and tells open pages. Returns false, changing nothing, when the run was already ended elsewhere: a run
+  # recovered as interrupted is never turned back into a success by its late job (review R71-2). actor: who ended it.
+  def finish!(state, reason: nil, exit_status: nil, actor: starter, now: Time.current, from: "running")
     raise ArgumentError, "#{state} is not a finished state" unless FINISHED.include?(state)
 
-    Run.transaction do
-      update!(state:, failure_reason: reason, exit_status:, finished_at: now)
+    finished = Run.transaction do
+      updated = Run.where(id:, state: from).update_all(state:, failure_reason: reason, exit_status:, finished_at: now, updated_at: now)
+      next false if updated.zero?
+
+      reload
       Audit.record(actor:, action: Audit::Actions::RUN_FINISHED, target: self,
-                   changes: { "state" => [ "running", state ], "reason" => reason, "exit_status" => exit_status }.compact)
+                   changes: { "state" => [ from, state ], "reason" => reason, "exit_status" => exit_status }.compact)
+      true
     end
-    broadcast_state
+    broadcast_state if finished
+    finished
   end
 
   def starter = started_by_type == "system" ? Audit::SYSTEM : Operator.find(started_by_id)

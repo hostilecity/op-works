@@ -16,31 +16,39 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y libjemalloc2 && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
-# The worker's tools at pinned versions (P1-RUNS, ADR 0003): Terraform and Packer from HashiCorp's signed apt repository
-# (the key is checked against its published fingerprint, rotated 10 September 2026), restic from Debian, Ansible in its
-# own virtualenv. Both roles share the image; only the worker runs them. A version change is a reviewed edit here.
+# The worker's tools at pinned versions (P1-RUNS, ADR 0003): Terraform and Packer from HashiCorp's signed apt repository,
+# restic from Debian, Ansible in its own virtualenv. Both roles share the image; only the worker runs them. A version
+# change is a reviewed edit here (and in config/ansible-requirements.txt).
+#   - The HashiCorp keyring must hold exactly one key, whose primary fingerprint is the one HashiCorp published after the
+#     10 September 2026 rotation; any other or extra key stops the build (review R71-7).
+#   - That repository is trusted for terraform and packer only (apt preferences), never for another package name.
+#   - Ansible and every Python package it needs are installed by hash.
 ARG TERRAFORM_VERSION=1.17.3
 ARG PACKER_VERSION=1.16.3
 ARG RESTIC_VERSION=0.18.0
-ARG ANSIBLE_CORE_VERSION=2.22.1
 ARG HASHICORP_FINGERPRINT=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+COPY config/ansible-requirements.txt /tmp/ansible-requirements.txt
 RUN set -eux; \
     . /etc/os-release; test "$VERSION_CODENAME" = trixie; \
     apt-get update -qq; \
     apt-get install --no-install-recommends -y ca-certificates curl git gnupg openssh-client python3-venv; \
-    curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg; \
-    gpg --show-keys --with-colons /usr/share/keyrings/hashicorp.gpg | awk -F: '$1 == "fpr" { print $10 }' | grep -qx "$HASHICORP_FINGERPRINT"; \
+    curl -fsSL -o /tmp/hashicorp.asc https://apt.releases.hashicorp.com/gpg; \
+    gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg /tmp/hashicorp.asc; \
+    keys="$(gpg --show-keys --with-colons /usr/share/keyrings/hashicorp.gpg)"; \
+    test "$(printf '%s\n' "$keys" | grep -c '^pub:')" = 1; \
+    test "$(printf '%s\n' "$keys" | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; exit }')" = "$HASHICORP_FINGERPRINT"; \
     echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com trixie main" > /etc/apt/sources.list.d/hashicorp.list; \
+    printf 'Package: *\nPin: origin apt.releases.hashicorp.com\nPin-Priority: -1\n\nPackage: terraform packer\nPin: origin apt.releases.hashicorp.com\nPin-Priority: 500\n' > /etc/apt/preferences.d/hashicorp; \
     apt-get update -qq; \
     apt-get install --no-install-recommends -y "terraform=${TERRAFORM_VERSION}-*" "packer=${PACKER_VERSION}-*" "restic=${RESTIC_VERSION}-*"; \
-    apt-mark hold terraform packer restic; \
+    test "$(dpkg-query -W -f='${Version}' restic | cut -d- -f1)" = "$RESTIC_VERSION"; \
     python3 -m venv /opt/ansible; \
-    /opt/ansible/bin/pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}"; \
+    /opt/ansible/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/ansible-requirements.txt; \
     ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-galaxy /usr/local/bin/; \
     apt-get purge -y gnupg curl; apt-get autoremove -y; \
-    rm -rf /var/lib/apt/lists /var/cache/apt/archives; \
+    rm -rf /var/lib/apt/lists /var/cache/apt/archives /tmp/hashicorp.asc /tmp/ansible-requirements.txt; \
     terraform version | grep -q "Terraform v${TERRAFORM_VERSION}"; packer version | grep -q "v${PACKER_VERSION}"; \
-    restic version | grep -q "restic ${RESTIC_VERSION}"; ansible --version | grep -q "core ${ANSIBLE_CORE_VERSION}"
+    restic version | grep -q "restic ${RESTIC_VERSION}"; HOME=/tmp ansible --version | grep -q "core 2.22.1"
 
 # The bootsnap cache lives outside tmp/, which the deployment mounts as an in-memory tmpfs: precompiled here, read-only
 # at runtime, so containers don't recompile at boot or spend the tmpfs and memory limit on it.

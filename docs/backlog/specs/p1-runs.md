@@ -22,6 +22,16 @@ Implementation details for the GitHub issue with this key. The issue states only
 - One apply per Terraform root: `ApplyJob` has a Solid Queue concurrency limit per project, and `Runs::TerraformLock` (a PostgreSQL advisory lock) guards inside the worker. P2-APPROVE-APPLY wraps the apply in it.
 - Live logs and states stream over Action Cable at `/cable`. `ApplicationCable::Connection` accepts only a live session of an allowlisted operator, and pages subscribe to signed Turbo stream names.
 - Tools in the image: Terraform 1.17.3 and Packer 1.16.3 from HashiCorp's apt repository (the key is checked against the fingerprint published after the 10 September 2026 rotation), restic 0.18.0 from Debian trixie, and ansible-core 2.22.1 in a virtualenv. The build checks each version, and CI runs each tool in the worker container.
+- After the independent review (PR #71):
+  - Each run uses one database connection. A reader thread only queues output; the job's thread writes it in batches and sends the heartbeat.
+  - A tool runs in its own process group, which is ended when the tool exits or times out, so a child can't hold the run open or outlive it. When the worker stops, its tools get SIGINT first, and the run ends `interrupted`.
+  - `finish!` applies only from the state it expects, so a job that finishes after recovery can't flip the run back. A queued run that never got its job is ended `not_queued` after 15 minutes.
+  - Masking also covers URL-encoded, base64 and JSON-escaped forms, and overlapping matches. A secret value shorter than 6 characters is refused. A secret split across lines or cut by the 4,000-character line limit can't be matched, which is a known limit.
+  - A log keeps at most 50,000 lines, and a run's page shows the newest 2,000.
+  - git options that set configuration or run programs are refused.
+  - An apply's plan must be for the same project.
+  - Live-update connections close when the session is signed out or the operator is removed from the allowlist, and every stream re-checks its session each minute.
+  - The image installs ansible-core and its dependencies from hash-pinned wheels, and pins apt to HashiCorp's repository for Terraform and Packer only.
 - Activity's Runs tab lists the newest 50; filters arrive with P1-OVERVIEW. Starting, cancelling and approving runs from the web arrive with the features that need them.
 
 ## Acceptance criteria

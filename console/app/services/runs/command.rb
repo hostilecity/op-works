@@ -1,45 +1,158 @@
 module Runs
-  # Runs one tool for a run (Terraform, Packer, Ansible, restic) and streams its output into the run's log (FR-S.1).
-  # The command is an argv array, never a string, so nothing reaches a shell. The environment starts empty: only PATH,
-  # HOME, LANG and what the job passes (the secrets it injects, which RunLog masks) reach the process.
+  # Runs one tool for a run (Terraform, Packer, Ansible, restic, git) and streams its output into the run's log (FR-S.1).
+  #
+  # - The command is an argv array from code, never a string, so nothing reaches a shell; git options that would run
+  #   another program are refused (review R71-15).
+  # - The environment starts empty: only PATH, HOME, LANG and what the job passes (the secrets it injects, which RunLog
+  #   masks) reach the process.
+  # - One database connection per run (review R71-1): a reader thread only moves output lines onto a queue; this thread
+  #   writes them to the log in batches and sends the run's heartbeat (on_tick) while the tool runs.
+  # - The timeout is hard (review R71-4): the tool runs in its own process group, which is ended when the tool exits or
+  #   the time is up, so a child that keeps the output open cannot outlive it.
+  # - When the worker stops, every running tool gets SIGINT first (interrupt_all), so Terraform can stop cleanly.
   class Command
     TOOLS = %w[terraform packer ansible-playbook ansible-galaxy restic git].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
+    # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
+    GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./
+    BATCH = 200 # lines written per insert
+    POLL = 0.2 # seconds between checks for output, the clock and the run
+    GRACE = 5 # seconds for the group to end after TERM, and for the last output after the tool exits
 
-    def initialize(log, timeout: 2.hours)
-      @log = log
-      @timeout = timeout
+    @running = {} # process group id => Command, for interrupt_all
+    @lock = Mutex.new
+
+    class << self
+      # SIGINT to every running tool's process group: Solid Queue calls this when the worker is told to stop
+      # (config/initializers/solid_queue.rb), so Terraform finishes its current step and saves state.
+      def interrupt_all
+        @lock.synchronize { @running.dup }.each do |pgid, command|
+          command.interrupted = true
+          signal("INT", pgid)
+        end
+      end
+
+      def track(pgid, command) = @lock.synchronize { @running[pgid] = command }
+
+      def untrack(pgid) = @lock.synchronize { @running.delete(pgid) }
+
+      # Signals a process group that may already be gone.
+      def signal(name, pgid)
+        Process.kill(name, -pgid)
+        true
+      rescue Errno::ESRCH, Errno::EPERM
+        false
+      end
     end
 
-    # Returns the exit status. Raises Runs::Failure (exit_status) when it is not zero, unless allow_failure.
-    def run(argv, env: {}, chdir:, allow_failure: false)
-      raise ArgumentError, "a command is an array of strings" unless argv.is_a?(Array) && argv.all?(String) && argv.any?
-      raise ArgumentError, "#{argv.first} is not a worker tool" unless TOOLS.include?(argv.first)
+    attr_writer :interrupted
 
+    # on_tick: called at least every tick_every while a tool runs; when it returns false (the run was ended elsewhere),
+    # the tool is stopped and Runs::Ended is raised.
+    def initialize(log, timeout: 2.hours, on_tick: nil, tick_every: Runs::HEARTBEAT_EVERY)
+      @log = log
+      @timeout = timeout
+      @on_tick = on_tick
+      @tick_every = tick_every
+    end
+
+    # Returns the exit status. Raises Runs::Failure (exit_status, with the status) when it is not zero, unless
+    # allow_failure; Runs::Failure (interrupted) when the worker stopped it; Runs::Failure (error) on the timeout.
+    def run(argv, env: {}, chdir:, allow_failure: false)
+      check!(argv, env)
       @log.console("$ #{argv.join(' ')}")
       status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir)
       @log.console(status.zero? ? "Finished." : "Exited with status #{status}.")
-      raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}") unless status.zero? || allow_failure
+      raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted
+      raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}", exit_status: status) unless status.zero? || allow_failure
 
       status
     end
 
     private
 
-    # Output is read on its own thread, so a command that hangs without printing still meets the deadline.
+    def check!(argv, env)
+      raise ArgumentError, "a command is an array of strings" unless argv.is_a?(Array) && argv.all?(String) && argv.any?
+      raise ArgumentError, "#{argv.first} is not a worker tool" unless TOOLS.include?(argv.first)
+      raise ArgumentError, "git options that run other programs are refused" if argv.first == "git" && argv.drop(1).any? { _1.match?(GIT_REFUSED) }
+      raise ArgumentError, "the environment is a hash of strings" unless env.is_a?(Hash) && env.all? { |k, v| k.is_a?(String) && v.is_a?(String) }
+    end
+
     def spawn(argv, env, chdir)
       Open3.popen2e(env, *argv, chdir:, unsetenv_others: true, pgroup: true) do |stdin, output, waiter|
         stdin.close
-        reader = Thread.new { ActiveRecord::Base.connection_pool.with_connection { output.each_line { |line| @log.out(line.chomp) } } }
-        unless waiter.join(@timeout)
-          Process.kill("TERM", -waiter.pid)
-          waiter.join(10) || Process.kill("KILL", -waiter.pid)
-          reader.join
-          raise Runs::Failure.new("error", "#{argv.first} ran longer than #{@timeout.inspect} and was stopped")
+        pgid = waiter.pid
+        self.class.track(pgid, self)
+        begin
+          follow(argv.first, output, waiter, pgid)
+        ensure
+          self.class.signal("KILL", pgid) # nothing the tool started outlives the run
+          self.class.untrack(pgid)
         end
-        reader.join
-        waiter.value.exitstatus || 128 + waiter.value.termsig.to_i
       end
+    end
+
+    # The run's own thread: writes output, beats, enforces the deadline, and ends the group once the tool has exited.
+    def follow(tool, output, waiter, pgid)
+      lines = Queue.new
+      reader = Thread.new do
+        output.each_line { |line| lines << line.chomp }
+      rescue IOError
+        nil # closed below: a child kept the output open after the tool exited
+      ensure
+        lines << :eof
+      end
+      clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+      deadline = clock.() + @timeout
+      next_tick = clock.() + @tick_every
+      exited_at = nil
+
+      loop do
+        batch, eof = drain(lines)
+        @log.out_lines(batch) if batch.any?
+        break if eof
+
+        now = clock.()
+        if now >= next_tick
+          next_tick = now + @tick_every
+          stop!(pgid, waiter, reader, output) && raise(Runs::Ended) if @on_tick && !@on_tick.call
+        end
+        if now >= deadline
+          stop!(pgid, waiter, reader, output)
+          raise Runs::Failure.new("error", "#{tool} ran longer than #{@timeout.inspect} and was stopped")
+        end
+        next if waiter.alive?
+
+        # The tool exited but its output is still open: a child holds it. End the group, then stop waiting.
+        exited_at ||= (self.class.signal("TERM", pgid) && now) || now
+        output.close if now - exited_at > GRACE && !output.closed?
+      end
+      reader.join
+      waiter.value.exitstatus || 128 + waiter.value.termsig.to_i
+    end
+
+    # Up to BATCH lines, waiting up to POLL for the first. [lines, eof].
+    def drain(lines)
+      batch = []
+      item = lines.pop(timeout: POLL)
+      while item
+        return [ batch, true ] if item == :eof
+
+        batch << item
+        break if batch.size >= BATCH
+
+        item = lines.pop(timeout: 0)
+      end
+      [ batch, false ]
+    end
+
+    # TERM, a grace period, then KILL; then stop reading.
+    def stop!(pgid, waiter, reader, output)
+      self.class.signal("TERM", pgid)
+      waiter.join(GRACE) || self.class.signal("KILL", pgid)
+      output.close unless output.closed?
+      reader.join(GRACE)
+      true
     end
   end
 end
