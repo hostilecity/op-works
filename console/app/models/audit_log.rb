@@ -87,8 +87,8 @@ class AuditLog
     scope = filter_actor(AuditEvent.all)
     scope = scope.where(action:) if action
     scope = scope.where("audit_events.target_label ILIKE ?", like(target)) if target
-    scope = scope.where(occurred_at: from.beginning_of_day.utc..) if from
-    scope = scope.where(occurred_at: ...(to + 1).beginning_of_day.utc) if to
+    scope = scope.where(occurred_at: from.in_time_zone("UTC")..) if from # whole UTC days, whatever Time.zone is
+    scope = scope.where(occurred_at: ...(to + 1).in_time_zone("UTC")) if to
     scope
   end
 
@@ -126,20 +126,18 @@ class AuditLog
     Page.new(events:, newer: { after: Cursor.of(events.first).to_param }, older: { before: Cursor.of(events.last).to_param })
   end
 
+  # The email filter matches the email the operator had when it happened (actor_label), as the Who column shows it.
   def filter_actor(scope)
-    case actor_type
-    when "system" then scope.where(actor_type: "system")
-    when "operator" then actor ? scope.where(actor_type: "operator", actor_id: operators_named(actor)) : scope.where(actor_type: "operator")
-    else actor ? scope.where(actor_type: "operator", actor_id: operators_named(actor)) : scope
-    end
-  end
+    return scope.where(actor_type: "system") if actor_type == "system"
 
-  # Case-insensitive substring match on the email, as a subquery: operators are few.
-  def operators_named(text) = Operator.where("operators.email ILIKE ?", like(text)).select(:id)
+    scope = scope.where(actor_type: "operator") if actor_type == "operator" || actor
+    actor ? scope.where("audit_events.actor_label ILIKE ?", like(actor)) : scope
+  end
 
   def like(text) = "%#{ActiveRecord::Base.sanitize_sql_like(text)}%"
 
-  def text(value) = value.to_s.squish.first(MAX_TEXT).presence
+  # A NUL byte can't reach PostgreSQL (review R70-5): it is dropped, like surrounding space.
+  def text(value) = value.to_s.delete("\0").squish.first(MAX_TEXT).presence
 
   def date(field, value)
     return nil if value.nil?

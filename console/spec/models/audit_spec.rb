@@ -17,25 +17,47 @@ RSpec.describe Audit do
 
   it "records the system as an actor with no id" do
     event = AuditEvent.transaction { described_class.record(actor: Audit::SYSTEM, action: Audit::Actions::OPERATOR_ALLOWED, target_label: "x@example.com") }
-    expect(event).to have_attributes(actor_type: "system", actor_id: nil, target_type: nil, target_label: "x@example.com")
+    expect(event).to have_attributes(actor_type: "system", actor_id: nil, actor_label: "system", target_type: nil, target_label: "x@example.com")
+  end
+
+  it "keeps who the actor was then, after their email changes (R70-8)" do
+    event = record
+    operator.update!(email: "renamed@example.com")
+    expect(event.reload.actor_label).to eq(operator.email_previously_was)
+  end
+
+  it "times each event when it is written, not when its transaction began (R70-7)" do
+    first, second = AuditEvent.transaction do
+      a = described_class.record(actor: operator, action: Audit::Actions::OPERATOR_SIGNED_IN)
+      sleep 0.01
+      [ a, described_class.record(actor: operator, action: Audit::Actions::OPERATOR_SIGNED_IN) ]
+    end
+    expect(second.reload.occurred_at).to be > first.reload.occurred_at
   end
 
   it "records secrets by name only, never their values (acceptance)" do
     event = record(changes: { "url" => [ "https://esxi.lan", "https://esxi.lan:443" ] }, secrets: [ "api_token", :api_token, "password" ])
     expect(event.changeset).to eq("url" => [ "https://esxi.lan", "https://esxi.lan:443" ])
     expect(event.secrets_changed).to eq(%w[api_token password])
-    expect(event.attributes.to_json).not_to include("hunter2")
   end
 
   it "refuses a changeset key that looks like a secret outside production, and filters it in production" do
-    [ "api_token", "apiKey", "client-secret", "password", "private_key", "authorization", "recovery_code", { "nested" => { "access_key" => 1 } } ].each do |key|
+    [ "api_token", "apiKey", "client-secret", "password", "private_key", "authorization", "recovery_code", "recovery_codes", "code", "codes",
+      "key", "seed", "pin", "passphrase", "totp_secret", "sessionCookie", { "nested" => { "access_key" => 1 } } ].each do |key|
       changes = key.is_a?(Hash) ? key : { key => [ nil, "hunter2" ] }
       expect { record(changes:) }.to raise_error(Audit::SecretInChangeset), key.inspect
     end
 
     allow(Rails.env).to receive(:production?).and_return(true)
-    event = record(changes: { "list" => [ { "token" => "hunter2" } ], "codes_issued" => 10 })
-    expect(event.changeset).to eq("list" => [ { "token" => "[FILTERED]" } ], "codes_issued" => 10)
+    event = record(changes: { "list" => [ { "token" => "hunter2" } ], "recovery_codes" => %w[ABCDE-FGHIJ], "codes_issued" => 10 })
+    expect(event.changeset).to eq("list" => [ { "token" => "[FILTERED]" } ], "recovery_codes" => "[FILTERED]", "codes_issued" => 10)
+    expect(event.attributes.to_json).not_to include("hunter2", "ABCDE-FGHIJ")
+  end
+
+  it "lets through keys that only look like secrets, and counts of secret things (R70-3)" do
+    changes = { "image_digest" => [ "sha256:a", "sha256:b" ], "hotplug" => true, "rootpath" => "/", "codes_issued" => 10, "codes_left" => 9,
+                "valid_until" => "x", "monkey" => 1 }
+    expect(record(changes:).changeset).to eq(changes.as_json)
   end
 
   it "refuses outside a transaction, an unknown action, and an actor that is not an operator or the system" do

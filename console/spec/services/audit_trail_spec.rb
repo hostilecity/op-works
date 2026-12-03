@@ -33,6 +33,13 @@ RSpec.describe "The audit trail of sign-in and the second factor" do
       sign_in_with_google(name: "New Name")
       signed_in = AuditEvent.where(action: "operator.signed_in").order(:id)
       expect(signed_in.map(&:changeset)).to eq([ {}, { "name" => [ "First Name", "New Name" ] } ])
+
+      allow_operator("renamed@example.com")
+      sign_in_with_google(name: "New Name", email: "renamed@example.com") # the same Google account, a new address
+      last = AuditEvent.where(action: "operator.signed_in").order(:id).last
+      expect(last.changeset).to eq("email" => [ "operator@example.com", "renamed@example.com" ])
+      expect(last.actor_label).to eq("renamed@example.com")
+      expect(signed_in.first.actor_label).to eq("operator@example.com") # earlier events keep who it was then
       expect(signed_in.map(&:actor_id).uniq).to eq([ Operator.sole.id ])
       expect(signed_in.map(&:request_id)).to all(be_present)
     end

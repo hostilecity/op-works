@@ -30,7 +30,7 @@ module Audit
 
     actor_type, actor_id = actor_columns(actor)
     AuditEvent.create!(
-      actor_type:, actor_id:, action:,
+      actor_type:, actor_id:, actor_label: actor == SYSTEM ? "system" : actor.email, action:,
       target_type: target&.class&.name, target_id: target&.id,
       target_label: (target_label || target.try(:audit_label))&.to_s&.first(254),
       changeset: Scrubber.call(changes.as_json, mode: secret_mode),

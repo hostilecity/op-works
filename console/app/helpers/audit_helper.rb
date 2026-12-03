@@ -1,5 +1,7 @@
 # How the audit log shows an event's details (mockup audit.html): before and after values, facts, and secrets by name.
 module AuditHelper
+  # Actions whose reason is a refusal, shown in red. Elsewhere a reason is just a fact.
+  REFUSALS = [ Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED ].freeze
   REASONS = { "wrong" => "Wrong code", "reused" => "Code already used", "locked" => "Approvals locked" }.freeze
 
   # The audit log's address with these filters. Built as a plain query string: Rails' URL helpers treat a parameter
@@ -9,18 +11,18 @@ module AuditHelper
     query.empty? ? audit_log_path : "#{audit_log_path}?#{query.to_query}"
   end
 
-  def audit_actor(event, operators)
-    return "system" if event.system?
-
-    operators[event.actor_id]&.email || "operator ##{event.actor_id}"
-  end
+  # Who it was when it happened (actor_label), not who they are now.
+  def audit_actor(event) = event.actor_label
 
   # One line of parts joined by " · ".
   def audit_details(event)
     changes = event.changeset.dup
     parts = []
-    purpose = SecondFactors::PURPOSES.fetch(changes.delete("purpose"), nil) if changes.key?("purpose")
-    reason = changes.delete("reason")
+    if changes.key?("purpose")
+      recorded = changes.delete("purpose")
+      purpose = SecondFactors::PURPOSES.fetch(recorded, recorded) # a purpose no longer known is shown as recorded
+    end
+    reason = changes.delete("reason") if REFUSALS.include?(event.action)
     parts << status(:fail, REASONS.fetch(reason, reason.to_s.humanize)) if reason
     parts << (event.action == Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED ? status(:ok, "For #{purpose}") : "for #{purpose}") if purpose
     changes.each { |key, value| parts << audit_change(key, value) }

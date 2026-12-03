@@ -1,7 +1,7 @@
 <%# The audit log (FR-S.4; mockup audit.html). %>
 <% content_for :title, "Activity" %>
 <%= render "shared/activity_tabs" %>
-<p class="hint">Every sign-in, approval, run start and end, integration change and setting change, newest first. Nothing here, and nothing in the database, can change or delete an entry. Secrets appear by name only.</p>
+<p class="hint">Sign-ins, allowlist changes and second-factor events, newest first; approvals, runs, integration and setting changes join as they arrive. The console has no way to change or delete an entry, and the database refuses it too. Secrets appear by name only.</p>
 
 <%= form_with url: audit_log_path, method: :get, id: "audit_filters", class: "card flex flex-wrap items-end gap-3", data: { turbo_action: "replace" } do %>
   <% field = ->(name, label, &block) { tag.label(class: "flex flex-col gap-1 text-xs text-muted") { safe_join([ label, capture(&block) ]) } } %>
@@ -34,7 +34,7 @@
           <% @page.events.each do |event| %>
             <tr id="<%= dom_id(event) %>">
               <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= event.occurred_at.utc.iso8601 %>"><%= event.occurred_at.utc.strftime("%-d %b %Y %H:%M:%S") %></time></td>
-              <td><%= audit_actor(event, @operators) %></td>
+              <td><%= audit_actor(event) %></td>
               <td><%= event.label %></td>
               <td><%= event.target_label || "—" %></td>
               <td><%= audit_details(event) %></td>

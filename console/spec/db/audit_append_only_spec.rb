@@ -37,10 +37,10 @@ RSpec.describe "audit_events is append-only in the database" do
 
   it "sets the time by the database clock and enforces the actor's shape" do
     expect(event.reload.occurred_at).to be_within(5.seconds).of(Time.current)
-    expect { attempt("INSERT INTO audit_events (actor_type, action) VALUES ('host', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /check constraint/)
-    expect { attempt("INSERT INTO audit_events (actor_type, actor_id, action) VALUES ('host', 1, 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_type_valid/)
-    expect { attempt("INSERT INTO audit_events (actor_type, actor_id, action) VALUES ('system', 1, 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_id_matches_type/)
-    expect { attempt("INSERT INTO audit_events (actor_type, action) VALUES ('operator', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_id_matches_type/)
+    expect { attempt("INSERT INTO audit_events (actor_type, actor_label, action) VALUES ('host', 'x', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /check constraint/)
+    expect { attempt("INSERT INTO audit_events (actor_type, actor_id, actor_label, action) VALUES ('host', 1, 'x', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_type_valid/)
+    expect { attempt("INSERT INTO audit_events (actor_type, actor_id, actor_label, action) VALUES ('system', 1, 'x', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_id_matches_type/)
+    expect { attempt("INSERT INTO audit_events (actor_type, actor_label, action) VALUES ('operator', 'x', 'operator.signed_in')") }.to raise_error(ActiveRecord::StatementInvalid, /actor_id_matches_type/)
   end
 
   it "keeps the trigger in db/schema.rb, so every database built from it is guarded" do

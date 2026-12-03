@@ -48,6 +48,16 @@ RSpec.describe "The audit log", :signed_in, type: :request do
     expect(rows.sole[4]).to eq("for approving a run · locked until: not a time") # shown as recorded when it isn't a time
   end
 
+  it "shows a purpose it no longer knows as recorded, and a reason in red only on a refusal (R70-9)" do
+    add(Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, actor: operator, changes: { "purpose" => "retired_purpose" })
+    add(Audit::Actions::OPERATOR_DISALLOWED, changes: { "reason" => "left the team" })
+    get log_path(action: Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED)
+    expect(rows.sole[4]).to eq("For retired_purpose")
+    get log_path(action: Audit::Actions::OPERATOR_DISALLOWED)
+    expect(rows.sole[4]).to eq("reason: left the team")
+    expect(page.css("tbody svg")).to be_empty
+  end
+
   describe "filters" do
     before do
       other = create(:operator, email: "alex@example.com")
@@ -72,9 +82,22 @@ RSpec.describe "The audit log", :signed_in, type: :request do
       expect(actions(actor_type: "system", actor: "alex")).to eq([ "Second factor reset", "Operator allowed" ]) # the system has no email
     end
 
-    it "treats the wildcard characters of a search as text" do
+    it "treats the wildcard characters of a search as text, and drops a NUL byte (R70-5)" do
       expect(actions(target: "%")).to eq([])
       expect(actions(actor: "_")).to eq([])
+      expect(actions(target: "alex\0@")).to eq([ "Second factor set up", "Operator allowed" ])
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "matches the email an operator had at the time, as Who shows it (R70-8)" do
+      Operator.find_by!(email: "alex@example.com").update!(email: "alexandra@example.com")
+      expect(actions(actor: "alex@example.com")).to eq([ "Second factor set up" ])
+      expect(actions(actor: "alexandra")).to eq([])
+      expect(rows).to eq([])
+    end
+
+    it "keeps to whole UTC days whatever the app's time zone (R70-12)" do
+      Time.use_zone("Pacific/Kiritimati") { expect(actions(from: "2026-12-01", to: "2026-12-01")).to eq([ "Second factor set up" ]) }
     end
 
     it "ignores unknown values and drops blank fields from the address, so a filtered view can be bookmarked" do
@@ -157,6 +180,17 @@ RSpec.describe "The audit log", :signed_in, type: :request do
       expect(rows).to be_empty
       expect(page.at_css("a[rel=prev]")["href"]).to eq(log_path(action: "operator.allowed"))
     end
+  end
+
+  it "records the server's own request id, never one the client sent (R70-6)" do
+    forged = { "X-Request-Id" => "forged-request-id" }
+    OmniAuth.config.mock_auth[:google_oauth2] = google_auth
+    post "/auth/google_oauth2", headers: forged
+    follow_redirect!(headers: forged) # the callback records the sign-in
+    event = AuditEvent.sole
+    expect(event.action).to eq("operator.signed_in")
+    expect(event.request_id).to match(/\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
+    expect(response.headers["X-Request-Id"]).to eq(event.request_id) # the id logs and the response carry
   end
 
   it "is read-only: no route writes to the audit log" do

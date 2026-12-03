@@ -11,7 +11,6 @@ class AuditEventsController < ApplicationController
 
     @log = AuditLog.new(query.with_indifferent_access)
     @page = @log.page
-    @operators = Operator.where(id: @page.events.filter_map { |event| event.actor_id unless event.system? }.uniq).index_by(&:id)
     render status: (@log.valid? ? :ok : :unprocessable_content)
   end
 end

@@ -8,6 +8,9 @@ class CreateAuditEvents < ActiveRecord::Migration[8.1]
     create_table :audit_events do |t|
       t.string :actor_type, null: false, limit: 32
       t.bigint :actor_id
+      # Who it was when it happened ("system", or the operator's email then), so the log and its Who filter read the same
+      # after an operator's email changes.
+      t.string :actor_label, null: false, limit: 254
       t.string :action, null: false, limit: 64
       t.string :target_type, limit: 64
       t.bigint :target_id
@@ -19,13 +22,13 @@ class CreateAuditEvents < ActiveRecord::Migration[8.1]
       t.string :secrets_changed, array: true, null: false, default: []
       # ActionDispatch::RequestId accepts incoming X-Request-Id values up to 255 characters.
       t.string :request_id, limit: 255
-      # Server clock, set by the database, never by the caller.
-      t.datetime :occurred_at, null: false, default: -> { "CURRENT_TIMESTAMP" }
+      # Server clock, set by the database, never by the caller: the moment of the insert (clock_timestamp), not the
+      # transaction's start, so a write after a lock wait is timed after it.
+      t.datetime :occurred_at, null: false, default: -> { "clock_timestamp()" }
     end
 
     add_index :audit_events, %i[occurred_at id], order: { occurred_at: :desc, id: :desc }, name: "index_audit_events_newest_first"
     add_index :audit_events, %i[actor_type actor_id occurred_at], name: "index_audit_events_on_actor"
-    add_index :audit_events, %i[target_type target_id occurred_at], name: "index_audit_events_on_target"
     add_index :audit_events, %i[action occurred_at]
 
     add_check_constraint :audit_events, "actor_type IN ('operator', 'system')", name: "audit_events_actor_type_valid"

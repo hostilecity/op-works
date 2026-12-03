@@ -17,6 +17,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
   create_table "audit_events", force: :cascade do |t|
     t.string "actor_type", limit: 32, null: false
     t.bigint "actor_id"
+    t.string "actor_label", limit: 254, null: false
     t.string "action", limit: 64, null: false
     t.string "target_type", limit: 64
     t.bigint "target_id"
@@ -24,11 +25,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
     t.jsonb "changeset", default: {}, null: false
     t.string "secrets_changed", default: [], null: false, array: true
     t.string "request_id", limit: 255
-    t.datetime "occurred_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
+    t.datetime "occurred_at", default: -> { "clock_timestamp()" }, null: false
     t.index ["action", "occurred_at"], name: "index_audit_events_on_action_and_occurred_at"
     t.index ["actor_type", "actor_id", "occurred_at"], name: "index_audit_events_on_actor"
     t.index ["occurred_at", "id"], name: "index_audit_events_newest_first", order: :desc
-    t.index ["target_type", "target_id", "occurred_at"], name: "index_audit_events_on_target"
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"

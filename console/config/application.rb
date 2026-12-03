@@ -18,6 +18,8 @@ require "action_cable/engine"
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
 
+require_relative "../lib/server_request_id"
+
 module Console
   class Application < Rails::Application
     # Initialize configuration defaults for originally generated Rails version.
@@ -33,6 +35,9 @@ module Console
     config.turbo.draw_routes = false
     # Nor Action Cable at /cable until something streams (R67-2): P1-RUNS mounts it with an authenticated connection.
     config.action_cable.mount_path = nil
+
+    # Request ids are always the server's own (lib/server_request_id.rb): audit events and logs carry them.
+    config.middleware.insert_before ActionDispatch::RequestId, ServerRequestId
 
     # Console settings that are not secrets (config/console.yml), read once at boot.
     config.x.console = config_for(:console)
