@@ -28,6 +28,15 @@ module Console
     # Common ones are `templates`, `generators`, or `middleware`, for example.
     config.autoload_lib(ignore: %w[assets tasks])
 
+    # No Turbo Native navigation routes: the console is a browser app, and every route it has requires sign-in except
+    # the few spec/requests/access_spec.rb lists (P1-ACCESS).
+    config.turbo.draw_routes = false
+    # Nor Action Cable at /cable until something streams (R67-2): P1-RUNS mounts it with an authenticated connection.
+    config.action_cable.mount_path = nil
+
+    # Console settings that are not secrets (config/console.yml), read once at boot.
+    config.x.console = config_for(:console)
+
     # Configuration for the application, engines, and railties goes here.
     #
     # These settings can be overridden in specific environments using the files

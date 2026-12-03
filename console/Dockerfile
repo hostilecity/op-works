@@ -13,10 +13,13 @@ FROM docker.io/library/ruby:$RUBY_VERSION-slim AS base
 WORKDIR /rails
 
 RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y curl libjemalloc2 postgresql-client && \
+    apt-get install --no-install-recommends -y libjemalloc2 && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
+# The bootsnap cache lives outside tmp/, which the deployment mounts as an in-memory tmpfs: precompiled here, read-only
+# at runtime, so containers don't recompile at boot or spend the tmpfs and memory limit on it.
 ENV RAILS_ENV="production" \
+    BOOTSNAP_CACHE_DIR="/rails/vendor/bootsnap" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
     BUNDLE_WITHOUT="development:test"
@@ -54,6 +57,7 @@ RUN groupadd --system --gid 1000 rails && \
     chown -R rails:rails log storage tmp && \
     chmod 755 "${BUNDLE_PATH}"
 USER 1000:1000
+ENV BOOTSNAP_READONLY="1"
 
 # Prepares the database before Puma starts; the worker command (bin/jobs) runs without it.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]

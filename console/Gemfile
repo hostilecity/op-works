@@ -31,8 +31,8 @@ gem "solid_cable"
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
 
-# Deploys (ADR 0011): run by the Deploy workflow; CI checks config/deploy.yml with `kamal config`.
-gem "kamal", "~> 2.12", group: :development, require: false
+# Deploys (ADR 0011): run by the Deploy workflow. In the test group too, so a spec can check the roles deploy.yml renders.
+gem "kamal", "~> 2.12", group: %i[development test], require: false
 
 group :development, :test do
   # Specs (ADR 0002, NFR-4)
@@ -60,3 +60,11 @@ group :test do
   # Line coverage; bin/ci fails below COVERAGE_MINIMUM (NFR-4)
   gem "simplecov", require: false
 end
+
+# Operator sign-in (P1-ACCESS, ADR 0006), as in fleet-cmdb: Google OAuth with a POST-only, CSRF-protected request
+# phase. No passwords anywhere.
+gem "omniauth", "~> 2.1"
+gem "omniauth-google-oauth2", "~> 1.2"
+gem "omniauth-rails_csrf_protection", "~> 2.0"
+# QR code matrix for the TOTP key, drawn by the server as inline SVG: no runtime dependencies, no external service.
+gem "rqrcode_core", "~> 2.1"

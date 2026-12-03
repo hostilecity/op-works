@@ -1,0 +1,47 @@
+<%# Setting up, or moving to a new phone (mockup account.html, cards A and B). The key is on this page only:
+    no-store keeps it out of the HTTP cache, turbo_exempts_page_from_cache keeps it out of Turbo's snapshots. %>
+<% content_for :title, @factor ? "Move to a new phone" : "Set up an authenticator app" %>
+<% turbo_exempts_page_from_cache %>
+<p><%= link_to "← Your account", account_path, class: "text-primary" %></p>
+<% case @step %>
+<% when :replace %>
+  <section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="replace_heading">
+    <h2 id="replace_heading" class="text-base font-medium">First, a code from your current authenticator</h2>
+    <p>Type a code from your current app, or a recovery code. After a fresh Google sign-in you get a new key to scan; the old app stops working as soon as the new one is checked, and you get 10 new recovery codes.</p>
+    <%= form_with url: verify_second_factor_path, method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
+      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Code from your current app, or a recovery code" %>
+      <div class="flex gap-2"><button class="btn" type="submit">Continue</button><%= link_to "Cancel", account_path, class: "btn-outline" %></div>
+    <% end %>
+  </section>
+<% when :reauth %>
+  <section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="reauth_heading">
+    <h2 id="reauth_heading" class="text-base font-medium">First, sign in with Google again as <%= current_operator.email %></h2>
+    <p>This shows that whoever is setting up still controls the Google account, not just this browser session.</p>
+    <div class="flex gap-2">
+      <%= button_to "Sign in with Google again", "/auth/google_oauth2", method: :post, params: { intent: "second_factor", login_hint: current_operator.email }, class: "btn", form: { data: { turbo: false } } %>
+      <%= link_to "Cancel", account_path, class: "btn-outline" %>
+    </div>
+    <p class="hint">Google may sign you in without asking for your password; it can't be made to ask (ADR 0006). The sign-in must be for the same account, within the last <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes.</p>
+  </section>
+<% else %>
+  <section class="card flex max-w-3xl flex-col gap-3" aria-labelledby="scan_heading">
+    <div class="flex items-center justify-between gap-2"><h2 id="scan_heading" class="text-base font-medium">Set up your authenticator</h2><span class="hint">Homelab Cloud: <%= current_operator.email %></span></div>
+    <div class="flex flex-wrap items-start gap-5">
+      <div class="w-42 rounded border border-line"><%= SecondFactors::QrCode.svg(SecondFactors::Totp.provisioning_uri(@secret, account: current_operator.email), label: "QR code of the key shown as text beside it") %></div>
+      <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-2.5">
+        <p>1. Scan this with your authenticator app, or type the key (time-based, 6 digits, 30 seconds):</p>
+        <span class="font-mono text-[15px]" id="totp_key"><%= SecondFactors::Totp.display_secret(@secret) %></span>
+        <%= form_with url: setup_second_factor_path, method: :post, class: "flex flex-col gap-2.5", data: { turbo: false } do %>
+          <label for="second_factor_code">2. Enter the 6-digit code it shows</label>
+          <%= text_field_tag SecondFactorRequired::PARAM, nil, id: "second_factor_code", class: "field-input w-40", inputmode: "numeric", autocomplete: "one-time-code",
+                maxlength: 7, required: true, placeholder: "123456", "aria-invalid": (@wrong_code ? "true" : nil), "aria-describedby": (@wrong_code ? "enrol_error enrol_hint" : "enrol_hint") %>
+          <% if @wrong_code %>
+            <p class="text-fail" id="enrol_error">That code doesn't match. Check that your phone sets its time automatically, then type the newest code. Nothing is set up until a code matches.</p>
+          <% end %>
+          <button class="btn self-start" type="submit">Turn on</button>
+        <% end %>
+        <p class="hint" id="enrol_hint">The key is shown once and works for <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes after the Google sign-in. It's stored encrypted and never shown again; leaving this page makes a new one.</p>
+      </div>
+    </div>
+  </section>
+<% end %>

@@ -1,0 +1,19 @@
+<%# Recovery codes, shown once (mockup account.html, card C). %>
+<% content_for :title, "Recovery codes" %>
+<% turbo_exempts_page_from_cache %>
+<section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="codes_heading">
+  <h2 id="codes_heading" class="text-base font-medium">Recovery codes, shown once</h2>
+  <% if @new_codes %>
+    <%= status(:ok, "New recovery codes made. The old ones no longer work.") %>
+  <% else %>
+    <%= status(:ok, @replaced ? "Moved to your new phone. The old app no longer works." : "Second factor is on") %>
+  <% end %>
+  <p>Keep these somewhere safe. Each one works once in place of a code, if you lose your phone.</p>
+  <ol id="recovery_codes" class="list-decimal columns-2 pl-6 font-mono text-[15px] leading-[1.9]">
+    <% @codes.each do |code| %><li><%= SecondFactors::RecoveryCodes.display(code) %></li><% end %>
+  </ol>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="btn-outline" data-controller="print" data-action="print#print">Print</button>
+    <%= link_to "I've saved them", account_path, class: "btn" %>
+  </div>
+</section>

@@ -1,0 +1,15 @@
+<%# Typing the name to confirm a destructive action (FR-S.3; mockup account.html, card F). The button is enabled by the
+    confirm-name controller once the text matches; the server checks it again (ConfirmsName). Without script the button
+    stays enabled and only the server check applies. %>
+<%# locals: (name:, button:) %>
+<div class="flex flex-col gap-2" data-controller="confirm-name" data-confirm-name-expected-value="<%= name %>">
+  <label for="confirm_name">Type <code class="font-mono text-xs"><%= name %></code> to confirm</label>
+  <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "field-input", autocomplete: "off", spellcheck: false, required: true,
+        "aria-invalid": (@confirm_name_error ? "true" : nil), "aria-describedby": (@confirm_name_error ? "confirm_name_error" : nil),
+        data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
+  <% if @confirm_name_error %>
+    <div role="alert" id="confirm_name_error"><%= status(:fail, @confirm_name_error) %></div>
+  <% end %>
+  <p class="hint">The button stays off until the name matches, and the server checks it again.</p>
+  <div><button type="submit" class="btn-danger" data-confirm-name-target="button"><%= button %></button></div>
+</div>

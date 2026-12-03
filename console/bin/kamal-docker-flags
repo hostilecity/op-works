@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# Prints the docker run options Kamal renders for a role from config/deploy.yml (hardening, tmpfs and memory limits,
+# volumes), one per line, so Console CI starts the image exactly as the deployment does (R62-5). Settings come from the
+# environment, as for `kamal config`.
+#
+#   bin/kamal-docker-flags web
+require "bundler/setup"
+require "kamal"
+require "shellwords"
+
+role_name = ARGV.fetch(0) { abort "Usage: bin/kamal-docker-flags ROLE" }
+config = Kamal::Configuration.create_from(config_file: Pathname.new(File.expand_path("../config/deploy.yml", __dir__)), version: ENV.fetch("DEPLOY_SHA", "ci"))
+role = config.role(role_name) or abort "No role #{role_name} in config/deploy.yml"
+puts Shellwords.split(role.option_args.join(" "))

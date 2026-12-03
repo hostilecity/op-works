@@ -23,7 +23,8 @@ module ApplicationHelper
     bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
-    down: '<path d="M6 9l6 6 6-6"/>'
+    down: '<path d="M6 9l6 6 6-6"/>',
+    google: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11.5h8.5"/>'
   }.freeze
 
   def icon(name, size: 20)
@@ -47,17 +48,21 @@ module ApplicationHelper
     end
   end
 
+  # A time as operators read it on every page: "2 Dec 14:05 UTC". The console VM and its operators may be in different
+  # zones, so it says which.
+  def clock(time) = time&.utc&.strftime("%-d %b %H:%M UTC")
+
   def current_nav?(path_helper)
     current_page?(public_send(path_helper))
   end
 
-  def projects
-    Rails.application.config_for(:console).fetch(:projects)
-  end
+  def projects = Rails.configuration.x.console.fetch(:projects)
 
   # The project chosen in the picker, or nil for all projects. Only known names are accepted.
   def current_project
+    return @current_project if defined?(@current_project)
+
     name = params[:project].presence
-    name if projects.include?(name)
+    @current_project = (name if projects.include?(name))
   end
 end

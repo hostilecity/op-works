@@ -23,6 +23,7 @@
             <h1 class="mr-4 text-[22px] font-normal"><%= yield :title %></h1>
             <%= yield :actions %>
           </div>
+          <%= render "shared/flash" %>
           <%= yield %>
         </main>
       </div>

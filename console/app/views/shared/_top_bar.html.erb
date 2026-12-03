@@ -20,5 +20,21 @@
   <div class="ml-auto flex items-center gap-1">
     <button type="button" class="inline-flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover" aria-label="Help"><%= icon(:help) %></button>
     <button type="button" class="inline-flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover" aria-label="Notifications"><%= icon(:bell) %></button>
+    <% if current_operator %>
+      <%# The account menu (mockup account.html): a disclosure, so it needs no script. %>
+      <details class="relative ml-1.5">
+        <summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: <%= current_operator.email %>">
+          <%= current_operator.display_name.first.upcase %>
+        </summary>
+        <div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+          <div class="px-4 py-2">
+            <div class="truncate font-medium"><%= current_operator.email %></div>
+            <div class="text-xs text-muted"><%= SecondFactor.exists?(operator: current_operator) ? "Second factor on" : "Second factor not set up" %></div>
+          </div>
+          <%= link_to "Your account", account_path, class: "nav-link md:pl-4" %>
+          <%= button_to "Sign out", sign_out_path, method: :delete, class: "nav-link w-full cursor-pointer md:pl-4" %>
+        </div>
+      </details>
+    <% end %>
   </div>
 </header>

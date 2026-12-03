@@ -1,7 +1,69 @@
+# Base for every console controller. Sign-in is required by default (FR-S.3, ADR 0006, P1-ACCESS): a controller that
+# must be public opts out with allow_unauthenticated_access. The allowlist is re-checked on every request, and sessions
+# end after an idle timeout and an absolute timeout. Ported from fleet-cmdb.
 class ApplicationController < ActionController::Base
+  # require_second_factor, for approvals and other actions that need a recent second factor (FR-S.2).
+  include SecondFactorRequired
+
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
   allow_browser versions: :modern
 
   # Changes to the importmap will invalidate the etag for HTML responses
   stale_when_importmap_changes
+
+  before_action :require_operator!
+
+  helper_method :current_operator
+
+  def self.allow_unauthenticated_access(**options)
+    skip_before_action :require_operator!, **options
+  end
+
+  private
+
+  def current_operator = Current.operator
+
+  def require_operator!
+    Current.operator = operator_from_session
+    return if Current.operator
+
+    # A page asked for while signed out (a link to a run waiting for approval) is shown after sign-in.
+    session[:return_to] = request.fullpath if request.get? && safe_return_path?(request.fullpath)
+    redirect_to sign_in_path
+  end
+
+  # Only a path on this site: no scheme, no host, no protocol-relative "//", and not too long.
+  def safe_return_path?(path)
+    path.is_a?(String) && path.length <= 512 && path.match?(%r{\A/(?![/\\])}) && !path.start_with?("/sign_in", "/auth/")
+  end
+
+  # The operator for this request's session token, or nil. Sessions live server-side (OperatorSession), so signing
+  # out revokes them even if a copy of the cookie is replayed.
+  def operator_from_session
+    token = session[:operator_session_token] or return nil
+
+    operator_session = OperatorSession.authenticate(token)
+    unless operator_session
+      reset_session
+      flash[:alert] = "Your session has ended. Sign in again."
+      return nil
+    end
+
+    operator_session.record_activity!
+    Current.operator_session = operator_session
+    operator_session.operator
+  end
+
+  def start_session(operator)
+    end_session # a new session on sign-in, so a planted one cannot be reused, and the browser's earlier one is revoked
+    _record, token = OperatorSession.start!(operator)
+    session[:operator_session_token] = token
+  end
+
+  # Revokes the server-side session this cookie points to, if any, then drops the cookie's contents.
+  def end_session
+    token = session[:operator_session_token]
+    OperatorSession.find_by(token_digest: OperatorSession.digest(token))&.revoke! if token.present?
+    reset_session
+  end
 end

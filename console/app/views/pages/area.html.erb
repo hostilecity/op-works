@@ -2,7 +2,7 @@
 <% if action_name == "instances" %>
   <% content_for :actions do %>
     <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
-    <%= link_to request.fullpath, class: "text-action" do %><%= icon(:refresh, size: 18) %>Refresh<% end %>
+    <%= link_to url_for(project: current_project), class: "text-action" do %><%= icon(:refresh, size: 18) %>Refresh<% end %>
   <% end %>
 <% end %>
 <% if current_project %>

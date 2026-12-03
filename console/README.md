@@ -23,11 +23,22 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 
 - `Dockerfile`: runs as uid 1000 with code and gems owned by root, so the root file system can be read-only; Puma listens on plain HTTP port 3000. The entrypoint runs `db:prepare` for the web role only.
 - `config/deploy.yml`: the `web` role (behind kamal-proxy, health check `/up`) and the `worker` role (`bin/jobs`, no proxy, no published port, its own data volume), both with the same hardening flags. Settings come from the environment and secrets from `.kamal/secrets`; nothing in either file is a value.
-- In production the app answers only on `APP_HOST` and `ORIGIN_HOST`, except `/up`, which kamal-proxy checks on the container's own address. `TRUSTED_PROXIES` (the kamal network's subnet) is the only source allowed to name the visitor's address.
+- In production the app answers only on `APP_HOST` and `ORIGIN_HOST`, except `/up`, which kamal-proxy checks on the container's own address; it refuses to boot without `APP_HOST`. `TRUSTED_PROXIES` lists the two hops allowed to name the visitor's address: the kamal network's subnet and the tunnel connector's address on `lb` (`lib/trusted_proxies.rb`).
 - The deploy itself, `/health` and the pause around running applies are P1-DEPLOY (#22).
 
-Nothing here signs anyone in yet (P1-ACCESS, #18), so the app must not be published until that lands; P1-DEPLOY (#22) waits for it.
+## Sign-in and the second factor (P1-ACCESS)
+
+Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals will need a fresh code from an authenticator app, checked on the server (`require_second_factor`). It works as in fleet-cmdb: sessions end after 2 hours idle or 12 hours, a code opens a 5-minute window, and 5 wrong codes lock approvals for 15 minutes.
+
+On the console VM:
+
+```sh
+bin/rails operators:allow EMAIL=you@example.com     # the first operator; also operators:list, operators:disallow
+bin/rails second_factor:reset EMAIL=you@example.com # a lost authenticator and lost recovery codes; never from the web
+```
+
+The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACTOR_KEY` (`openssl rand -hex 32`; it encrypts the authenticator keys, so losing it means resetting every operator). The worker runs with `CONSOLE_ROLE=worker` and has none of them. Tests never contact Google. In development without `GOOGLE_CLIENT_ID`, "Sign in with Google" signs you in locally as `DEV_OPERATOR_EMAIL` (default `dev@example.com`) after `bin/rails operators:allow EMAIL=dev@example.com`; set real Google credentials to sign in with Google instead.
 
 ## CI
 
-`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the deployment's flags to check `/up`, host checks and that the worker stays up. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
