@@ -1,0 +1,8 @@
+<%# Activity's tabs (mockup audit.html): Runs (P1-RUNS, P1-OVERVIEW) and the audit log (P1-AUDIT). %>
+<nav aria-label="Activity" class="-mt-2 flex gap-1 border-b border-line">
+  <% [ [ "Runs", activity_path ], [ "Audit log", audit_log_path ] ].each do |label, path| %>
+    <% current = current_page?(path) %>
+    <%= link_to label, path, class: [ "px-4 py-2.5 font-medium no-underline", current ? "border-b-3 border-primary text-primary" : "text-muted hover:text-ink" ],
+          "aria-current": (current ? "page" : nil) %>
+  <% end %>
+</nav>

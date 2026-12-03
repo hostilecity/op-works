@@ -124,6 +124,8 @@ module SecondFactors
       replacing = factor.persisted?
       factor.update!(secret:, last_used_step: step, enrolled_at: now, last_accepted_at: now, failed_attempts: 0, failures_started_at: nil)
       codes = RecoveryCodes.issue!(factor, now:)
+      Audit.record(actor: operator, action: replacing ? Audit::Actions::SECOND_FACTOR_REPLACED : Audit::Actions::SECOND_FACTOR_ENROLLED,
+                   target: operator, changes: { "method" => METHOD, "codes_issued" => codes.size })
       # Windows opened with the old authenticator end, in every session; this one starts its own with the code just checked.
       operator.operator_sessions.where.not(id: operator_session.id).update_all(CLEARED_SESSION_STATE)
       operator_session.update!(**CLEARED_SESSION_STATE, second_factor_passed_at: now)
@@ -135,12 +137,15 @@ module SecondFactors
   def replace_recovery_codes!(operator, now: Time.current)
     Operator.transaction do
       factor = SecondFactor.lock.find_by!(operator:)
-      RecoveryCodes.issue!(factor, now:)
+      RecoveryCodes.issue!(factor, now:).tap do |codes|
+        Audit.record(actor: operator, action: Audit::Actions::SECOND_FACTOR_RECOVERY_CODES_REPLACED, target: operator, changes: { "codes_issued" => codes.size })
+      end
     end
   end
 
   # The lost-authenticator recovery (ADR 0006): from the server console only, never the web. Removes the operator's
-  # authenticator and recovery codes, and ends every step-up window and pending setup. Returns the operator.
+  # authenticator and recovery codes, and ends every step-up window and pending setup, and records it with the system as
+  # the actor. Returns the operator.
   #
   # Operators are keyed by Google account, so one email can have two (a Google account deleted and made again). The
   # reset is for the one that signed in last: that is who is locked out (R67-6).
@@ -152,6 +157,8 @@ module SecondFactors
       factor = SecondFactor.lock.find_by(operator:) or raise NotEnrolled, "#{operator.email} has no second factor"
       factor.destroy!
       operator.operator_sessions.update_all(CLEARED_SESSION_STATE)
+      Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SECOND_FACTOR_RESET, target: operator,
+                   changes: { "second_factor" => [ METHOD, nil ], "source" => "bin/rails second_factor:reset on the console VM" })
     end
     operator
   end

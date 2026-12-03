@@ -1,0 +1,176 @@
+require "rails_helper"
+
+# The audit log page (P1-AUDIT, FR-S.4; mockup audit.html): read-only, filterable, bookmarkable, paged by keyset.
+RSpec.describe "The audit log", :signed_in, type: :request do
+  def page = Nokogiri::HTML(response.body)
+
+  # The log at this query; built as a query string, since URL helpers drop a parameter called action.
+  def log_path(**query) = query.empty? ? audit_log_path : "#{audit_log_path}?#{query.to_query}"
+
+  # Only what each example adds: signing in already recorded the operator being allowed and signing in.
+  before { delete_committed_audit_events }
+
+  def rows = page.css("tbody tr").map { |tr| tr.css("td").map { |td| td.text.squish } }
+
+  def add(action, actor: Audit::SYSTEM, label: "x@example.com", changes: {}, secrets: [], at: nil)
+    event = AuditEvent.transaction { Audit.record(actor:, action:, target_label: label, changes:, secrets:) }
+    event.class.connection.execute("SET session_replication_role = replica") if at
+    AuditEvent.where(id: event.id).update_all(occurred_at: at) if at
+    event
+  ensure
+    event&.class&.connection&.execute("SET session_replication_role = origin") if at
+  end
+
+  it "lists the newest first under Activity, with who, action, target and details, secrets by name only" do
+    add(Audit::Actions::OPERATOR_ALLOWED, label: "alex@example.com", changes: { "email" => [ nil, "alex@example.com" ] }, at: 1.hour.ago)
+    add(Audit::Actions::OPERATOR_SIGNED_IN, actor: operator, label: "operator@example.com", changes: { "url" => [ "a", "b" ] }, secrets: [ "api_token" ])
+    get audit_log_path
+    expect(response).to have_http_status(:ok)
+    expect(page.at_css("h1").text).to eq("Activity")
+    expect(page.at_css("nav[aria-label=Activity] a[aria-current=page]").text).to eq("Audit log")
+    expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.strip).to eq("Activity")
+    expect(rows.map { |r| r[1..4] }).to eq([
+      [ "operator@example.com", "Signed in", "operator@example.com", "url: a → b · secrets changed: api_token" ],
+      [ "system", "Operator allowed", "alex@example.com", "email: — → alex@example.com" ]
+    ])
+    expect(page.at_css("tbody time")["datetime"]).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/)
+  end
+
+  it "shows a step-up's purpose and reason in words" do
+    add(Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED, actor: operator, changes: { "purpose" => "approve", "reason" => "wrong", "attempts_left" => 4 })
+    add(Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, actor: operator, changes: { "purpose" => "approve", "method" => "authenticator app", "valid_until" => "2026-12-03T14:27:00Z" })
+    add(Audit::Actions::SECOND_FACTOR_LOCKED, actor: operator, changes: { "purpose" => "approve", "locked_until" => "not a time" })
+    get log_path(action: Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED)
+    expect(rows.sole[4]).to eq("Wrong code · for approving a run · attempts left: 4")
+    get log_path(action: Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED)
+    expect(rows.sole[4]).to eq("For approving a run · method: authenticator app · window until 14:27 UTC")
+    get log_path(action: Audit::Actions::SECOND_FACTOR_LOCKED)
+    expect(rows.sole[4]).to eq("for approving a run · locked until: not a time") # shown as recorded when it isn't a time
+  end
+
+  describe "filters" do
+    before do
+      other = create(:operator, email: "alex@example.com")
+      add(Audit::Actions::OPERATOR_ALLOWED, label: "alex@example.com", at: Time.utc(2026, 11, 30, 23, 59))
+      add(Audit::Actions::SECOND_FACTOR_ENROLLED, actor: other, label: "alex@example.com", at: Time.utc(2026, 12, 1, 0, 0))
+      add(Audit::Actions::SECOND_FACTOR_RESET, label: "operator@example.com", at: Time.utc(2026, 12, 2, 12, 0))
+    end
+
+    def actions(**params)
+      get log_path(**params)
+      rows.map { |r| r[2] }
+    end
+
+    it "filters by who, operator email, action, target and whole UTC days" do
+      expect(actions(actor_type: "system")).to eq([ "Second factor reset", "Operator allowed" ])
+      expect(actions(actor_type: "operator", actor: "ALEX")).to eq([ "Second factor set up" ])
+      expect(actions(actor: "alex")).to eq([ "Second factor set up" ])
+      expect(actions(action: "second_factor.reset")).to eq([ "Second factor reset" ])
+      expect(actions(target: "alex@")).to eq([ "Second factor set up", "Operator allowed" ])
+      expect(actions(from: "2026-12-01", to: "2026-12-01")).to eq([ "Second factor set up" ])
+      expect(actions(to: "2026-11-30")).to eq([ "Operator allowed" ])
+      expect(actions(actor_type: "system", actor: "alex")).to eq([ "Second factor reset", "Operator allowed" ]) # the system has no email
+    end
+
+    it "treats the wildcard characters of a search as text" do
+      expect(actions(target: "%")).to eq([])
+      expect(actions(actor: "_")).to eq([])
+    end
+
+    it "ignores unknown values and drops blank fields from the address, so a filtered view can be bookmarked" do
+      get log_path(actor_type: "", actor: "", action: "", target: "alex", from: "", to: "")
+      expect(response).to redirect_to(log_path(target: "alex"))
+      get log_path(actor_type: "", action: "")
+      expect(response).to redirect_to(audit_log_path)
+      expect(actions(actor_type: "host", action: "operator.flew").size).to eq(3) # unknown values are ignored: everything
+      get audit_log_path, params: { target: [ "a", "b" ] }
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "keeps the filters in the form and offers Clear" do
+      get log_path(actor_type: "system", action: "second_factor.reset", target: "op")
+      form = page.at_css("form#audit_filters")
+      expect(form.at_css("select#actor_type option[selected]")["value"]).to eq("system")
+      expect(form.at_css("select#action option[selected]")["value"]).to eq("second_factor.reset")
+      expect(form.at_css("input#target")["value"]).to eq("op")
+      expect(form.at_css("a[href='#{audit_log_path}']").text).to eq("Clear")
+    end
+
+    it "refuses a date that isn't one, and To before From, with no table" do
+      get log_path(from: "2026-02-30")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#from_error").text).to include("“2026-02-30” is not a real date")
+      expect(page.at_css("input#from")["aria-invalid"]).to eq("true")
+      expect(page.at_css("table")).to be_nil
+
+      get log_path(from: "tomorrow")
+      expect(page.at_css("#from_error").text).to include("“tomorrow” is not a date")
+
+      get log_path(from: "2026-12-02", to: "2026-12-01")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#to_error").text).to include("To is before From.")
+    end
+
+    it "says when nothing matches" do
+      get log_path(target: "nobody")
+      expect(page.text).to include("No entries match these filters.")
+    end
+  end
+
+  describe "pages" do
+    before do
+      base = Time.utc(2026, 12, 1, 12)
+      (AuditLog::PER_PAGE * 2 + 5).times { |i| add(Audit::Actions::OPERATOR_ALLOWED, label: "user#{i}@example.com", at: base + i.minutes) }
+    end
+
+    def labels = rows.map { |r| r[3] }
+
+    it "pages older and newer by keyset, keeping the filters, with no page numbers" do
+      get log_path(action: "operator.allowed")
+      expect(labels.size).to eq(AuditLog::PER_PAGE)
+      expect(labels.first).to eq("user104@example.com")
+      expect(page.at_css("span[aria-disabled]").text).to eq("← Newer")
+      older = page.at_css("a[rel=next]")["href"]
+      expect(older).to include("action=operator.allowed", "before=")
+
+      get older
+      expect(labels.first).to eq("user54@example.com")
+      get page.at_css("a[rel=next]")["href"]
+      expect(labels).to eq((0..4).map { |i| "user#{4 - i}@example.com" })
+      expect(page.at_css("a[rel=next]")).to be_nil
+
+      get page.at_css("a[rel=prev]")["href"]
+      expect(labels.first).to eq("user54@example.com")
+      get page.at_css("a[rel=prev]")["href"]
+      expect(labels.first).to eq("user104@example.com") # back on a full first page
+    end
+
+    it "starts from the newest for a cursor that is malformed, impossible, or both directions at once" do
+      [ { before: "nonsense" }, { before: "2026-02-30T00:00:00Z,1" }, { before: "2026-13-01T00:00:00Z,1" }, { before: "2026-12-01T12:00:00Z,1", after: "2026-12-01T12:00:00Z,1" }, { after: "2026-12-01T12:00:00Z,0" } ].each do |cursor|
+        get log_path(action: "operator.allowed", **cursor)
+        expect(labels.first).to eq("user104@example.com"), cursor.inspect
+      end
+    end
+
+    it "leads back to the first page from a hand-made cursor past the oldest entry" do
+      get log_path(action: "operator.allowed", before: "2000-01-01T00:00:00.000000Z,1")
+      expect(rows).to be_empty
+      expect(page.at_css("a[rel=prev]")["href"]).to eq(log_path(action: "operator.allowed"))
+    end
+  end
+
+  it "is read-only: no route writes to the audit log" do
+    routes = Rails.application.routes.routes.select { |r| r.defaults[:controller] == "audit_events" }
+    expect(routes.map { |r| [ r.verb, r.defaults[:action] ] }).to eq([ %w[GET index] ])
+    expect(AuditEventsController.action_methods.to_a).to eq([ "index" ])
+  end
+
+  it "shows an empty log plainly" do
+    delete_all = -> { ActiveRecord::Base.connection.execute("SET session_replication_role = replica"); AuditEvent.delete_all }
+    delete_all.()
+    get audit_log_path
+    expect(page.text).to include("Nothing has been recorded yet.")
+  ensure
+    ActiveRecord::Base.connection.execute("SET session_replication_role = origin")
+  end
+end

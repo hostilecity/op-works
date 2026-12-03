@@ -52,8 +52,10 @@ module ApplicationHelper
   # zones, so it says which.
   def clock(time) = time&.utc&.strftime("%-d %b %H:%M UTC")
 
+  # The area's own page, or a page under it (Activity's audit log is /activity/audit).
   def current_nav?(path_helper)
-    current_page?(public_send(path_helper))
+    path = public_send(path_helper)
+    current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
 
   def projects = Rails.configuration.x.console.fetch(:projects)

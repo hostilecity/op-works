@@ -6,6 +6,7 @@ RSpec.describe "SecondFactors.complete_enrolment! under concurrency" do
   self.use_transactional_tests = false
 
   after do
+    delete_committed_audit_events(actor_type: "operator", actor_id: @operator.id)
     SecondFactor.where(operator_id: @operator.id).destroy_all
     OperatorSession.where(operator_id: @operator.id).delete_all
     @operator.delete

@@ -16,5 +16,8 @@ class Operator < ApplicationRecord
 
   def allowlisted? = OperatorAllowlistEntry.allowed?(email)
 
+  # What the audit log calls this operator.
+  def audit_label = email
+
   def display_name = name.presence || email
 end

@@ -27,4 +27,6 @@ Rails.application.routes.draw do
   get "services" => "pages#services"
   get "backups" => "pages#backups"
   get "activity" => "pages#activity"
+  # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
+  get "activity/audit" => "audit_events#index", as: :audit_log
 end

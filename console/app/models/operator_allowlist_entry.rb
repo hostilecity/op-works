@@ -10,14 +10,24 @@ class OperatorAllowlistEntry < ApplicationRecord
 
   def self.allowed?(email) = exists?(email: normalize(email))
 
-  def self.allow!(email) = create!(email: normalize(email))
+  # Each change is recorded with its actor: Audit::SYSTEM for the operators:* tasks on the console VM.
+  def self.allow!(email, actor: Audit::SYSTEM)
+    transaction(requires_new: true) do
+      entry = create!(email: normalize(email))
+      Audit.record(actor:, action: Audit::Actions::OPERATOR_ALLOWED, target: entry, changes: { "email" => [ nil, entry.email ] })
+      entry
+    end
+  end
 
   # Returns false when the email was not on the list.
-  def self.disallow!(email)
+  def self.disallow!(email, actor: Audit::SYSTEM)
     transaction(requires_new: true) do
       entry = lock.find_by(email: normalize(email)) or return false
       entry.destroy!
+      Audit.record(actor:, action: Audit::Actions::OPERATOR_DISALLOWED, target: entry, changes: { "email" => [ entry.email, nil ] })
       true
     end
   end
+
+  def audit_label = email
 end

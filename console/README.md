@@ -39,6 +39,10 @@ bin/rails second_factor:reset EMAIL=you@example.com # a lost authenticator and l
 
 The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACTOR_KEY` (`openssl rand -hex 32`; it encrypts the authenticator keys, so losing it means resetting every operator). The worker runs with `CONSOLE_ROLE=worker` and has none of them. Tests never contact Google. In development without `GOOGLE_CLIENT_ID`, "Sign in with Google" signs you in locally as `DEV_OPERATOR_EMAIL` (default `dev@example.com`) after `bin/rails operators:allow EMAIL=dev@example.com`; set real Google credentials to sign in with Google instead.
 
+## Audit log (P1-AUDIT)
+
+`Audit.record` is the only way to write the append-only log (`app/models/audit.rb`). Call it inside the transaction that makes the change. Name secrets in `secrets:`, never in `changes:`. The database refuses UPDATE, DELETE and TRUNCATE on `audit_events` (`db/triggers`). Operators read it under Activity → Audit log.
+
 ## CI
 
 `.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.

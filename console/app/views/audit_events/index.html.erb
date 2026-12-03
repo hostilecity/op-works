@@ -1,0 +1,52 @@
+<%# The audit log (FR-S.4; mockup audit.html). %>
+<% content_for :title, "Activity" %>
+<%= render "shared/activity_tabs" %>
+<p class="hint">Every sign-in, approval, run start and end, integration change and setting change, newest first. Nothing here, and nothing in the database, can change or delete an entry. Secrets appear by name only.</p>
+
+<%= form_with url: audit_log_path, method: :get, id: "audit_filters", class: "card flex flex-wrap items-end gap-3", data: { turbo_action: "replace" } do %>
+  <% field = ->(name, label, &block) { tag.label(class: "flex flex-col gap-1 text-xs text-muted") { safe_join([ label, capture(&block) ]) } } %>
+  <%= field.(:actor_type, "Who") { select_tag :actor_type, options_for_select([ [ "Anyone", "" ] ] + AuditLog::ACTOR_TYPES.map { |value, label| [ label, value ] }, @log.actor_type), class: "field-input w-36" } %>
+  <%= field.(:actor, "Operator email") { search_field_tag :actor, @log.actor, class: "field-input w-52", placeholder: "any", maxlength: AuditLog::MAX_TEXT } %>
+  <%= field.(:action, "Action") { select_tag :action, options_for_select([ [ "Any action", "" ] ] + Audit::Actions::LABELS.map { |value, label| [ label, value ] }, @log.action), class: "field-input w-56" } %>
+  <%= field.(:target, "Target") { search_field_tag :target, @log.target, class: "field-input w-48", placeholder: "email or name", maxlength: AuditLog::MAX_TEXT } %>
+  <% %i[from to].each do |name| %>
+    <% error = @log.errors[name] %>
+    <%= field.(name, "#{name.to_s.capitalize} (UTC)") do %>
+      <%= date_field_tag name, @log.raw(name), class: "field-input w-40", "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "#{name}_error" : nil) %>
+    <% end %>
+  <% end %>
+  <button type="submit" class="btn">Apply</button>
+  <% if @log.filtered? %><%= link_to "Clear", audit_log_path, class: "text-action" %><% end %>
+  <% @log.errors.each do |name, message| %>
+    <p id="<%= name %>_error" role="alert" class="basis-full"><%= status(:fail, message) %></p>
+  <% end %>
+<% end %>
+
+<% if @log.valid? %>
+  <% if @page.events.empty? %>
+    <section class="card"><p><%= @log.filtered? ? "No entries match these filters." : "Nothing has been recorded yet." %>
+      <% if @log.filtered? %><%= link_to "Clear", audit_log_path, class: "text-primary" %><% end %></p></section>
+  <% else %>
+    <section class="card overflow-x-auto p-0">
+      <table class="data-table min-w-[860px]">
+        <thead><tr><th scope="col">When (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Details</th></tr></thead>
+        <tbody>
+          <% @page.events.each do |event| %>
+            <tr id="<%= dom_id(event) %>">
+              <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= event.occurred_at.utc.iso8601 %>"><%= event.occurred_at.utc.strftime("%-d %b %Y %H:%M:%S") %></time></td>
+              <td><%= audit_actor(event, @operators) %></td>
+              <td><%= event.label %></td>
+              <td><%= event.target_label || "—" %></td>
+              <td><%= audit_details(event) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </section>
+  <% end %>
+  <nav aria-label="Pages" class="flex items-center justify-end gap-2">
+    <span class="hint"><%= AuditLog::PER_PAGE %> per page</span>
+    <% if @page.newer %><%= link_to "← Newer", audit_log_query_path(@log.filter_params.merge(@page.newer)), class: "text-action", rel: "prev" %><% else %><span class="text-action opacity-45" aria-disabled="true">← Newer</span><% end %>
+    <% if @page.older %><%= link_to "Older →", audit_log_query_path(@log.filter_params.merge(@page.older)), class: "text-action", rel: "next" %><% else %><span class="text-action opacity-45" aria-disabled="true">Older →</span><% end %>
+  </nav>
+<% end %>
