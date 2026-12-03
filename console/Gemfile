@@ -66,5 +66,9 @@ end
 gem "omniauth", "~> 2.1"
 gem "omniauth-google-oauth2", "~> 1.2"
 gem "omniauth-rails_csrf_protection", "~> 2.0"
+# Database functions and triggers as versioned SQL files, dumped into db/schema.rb (the audit log's append-only
+# trigger, P1-AUDIT), as in fleet-cmdb.
+gem "fx", "~> 0.11"
+
 # QR code matrix for the TOTP key, drawn by the server as inline SVG: no runtime dependencies, no external service.
 gem "rqrcode_core", "~> 2.1"

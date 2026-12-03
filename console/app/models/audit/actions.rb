@@ -1,0 +1,35 @@
+module Audit
+  # Every audit action, with the words the audit log shows for it (FR-S.4). Later features add theirs here: approvals
+  # (P1-RUNS), integration changes (P1-INTEGRATIONS), settings.
+  module Actions
+    OPERATOR_SIGNED_IN = "operator.signed_in"
+    OPERATOR_ALLOWED = "operator.allowed"
+    OPERATOR_DISALLOWED = "operator.disallowed"
+    SECOND_FACTOR_ENROLLED = "second_factor.enrolled"
+    SECOND_FACTOR_REPLACED = "second_factor.replaced"
+    SECOND_FACTOR_RECOVERY_CODES_REPLACED = "second_factor.recovery_codes_replaced"
+    SECOND_FACTOR_STEP_UP_PASSED = "second_factor.step_up_passed"
+    SECOND_FACTOR_STEP_UP_FAILED = "second_factor.step_up_failed"
+    SECOND_FACTOR_RECOVERY_CODE_USED = "second_factor.recovery_code_used"
+    SECOND_FACTOR_LOCKED = "second_factor.locked"
+    SECOND_FACTOR_RESET = "second_factor.reset"
+
+    LABELS = {
+      OPERATOR_SIGNED_IN => "Signed in",
+      OPERATOR_ALLOWED => "Operator allowed",
+      OPERATOR_DISALLOWED => "Operator removed",
+      SECOND_FACTOR_ENROLLED => "Second factor set up",
+      SECOND_FACTOR_REPLACED => "Moved to a new phone",
+      SECOND_FACTOR_RECOVERY_CODES_REPLACED => "Recovery codes replaced",
+      SECOND_FACTOR_STEP_UP_PASSED => "Step-up passed",
+      SECOND_FACTOR_STEP_UP_FAILED => "Step-up refused",
+      SECOND_FACTOR_RECOVERY_CODE_USED => "Recovery code used",
+      SECOND_FACTOR_LOCKED => "Approvals locked",
+      SECOND_FACTOR_RESET => "Second factor reset"
+    }.freeze
+
+    ALL = LABELS.keys.freeze
+
+    def self.label(action) = LABELS.fetch(action, action)
+  end
+end

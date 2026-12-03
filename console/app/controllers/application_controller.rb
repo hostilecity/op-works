@@ -11,6 +11,8 @@ class ApplicationController < ActionController::Base
   # Changes to the importmap will invalidate the etag for HTML responses
   stale_when_importmap_changes
 
+  # The request id goes with every audit event this request records (P1-AUDIT), to tie an event to its log lines.
+  before_action { Current.request_id = request.request_id }
   before_action :require_operator!
 
   helper_method :current_operator

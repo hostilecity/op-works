@@ -10,9 +10,29 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_200100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "audit_events", force: :cascade do |t|
+    t.string "actor_type", limit: 32, null: false
+    t.bigint "actor_id"
+    t.string "actor_label", limit: 254, null: false
+    t.string "action", limit: 64, null: false
+    t.string "target_type", limit: 64
+    t.bigint "target_id"
+    t.string "target_label", limit: 254
+    t.jsonb "changeset", default: {}, null: false
+    t.string "secrets_changed", default: [], null: false, array: true
+    t.string "request_id", limit: 255
+    t.datetime "occurred_at", default: -> { "clock_timestamp()" }, null: false
+    t.index ["action", "occurred_at"], name: "index_audit_events_on_action_and_occurred_at"
+    t.index ["actor_type", "actor_id", "occurred_at"], name: "index_audit_events_on_actor"
+    t.index ["occurred_at", "id"], name: "index_audit_events_newest_first", order: :desc
+    t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
+    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
+    t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|
     t.string "email", limit: 254, null: false
@@ -73,4 +93,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_200100) do
   add_foreign_key "operator_sessions", "operators"
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
+
+  create_function :audit_events_append_only, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.audit_events_append_only()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        RAISE EXCEPTION 'audit_events is append-only: % is not allowed', TG_OP
+          USING ERRCODE = 'insufficient_privilege';
+      END;
+      $function$
+  SQL
+
+  create_trigger :audit_events_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only()
+  SQL
+
+  create_trigger :audit_events_no_update_or_delete, sql_definition: <<-SQL
+      CREATE TRIGGER audit_events_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_events FOR EACH ROW EXECUTE FUNCTION audit_events_append_only()
+  SQL
 end

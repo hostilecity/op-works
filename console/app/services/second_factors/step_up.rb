@@ -61,13 +61,19 @@ module SecondFactors
       match.update!(used_at: @now) if kind == :recovery
       @session.update!(second_factor_passed_at: @now)
       valid_until = @now + STEP_UP_WINDOW
+      audit(Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, "method" => kind == :totp ? "authenticator app" : "recovery code", "valid_until" => valid_until.utc.iso8601)
       return result(:passed, valid_until:) unless kind == :recovery
 
-      result(:passed, valid_until:, recovery: true, codes_left: factor.recovery_codes.unused.count)
+      codes_left = factor.recovery_codes.unused.count
+      audit(Audit::Actions::SECOND_FACTOR_RECOVERY_CODE_USED, "codes_left" => codes_left)
+      result(:passed, valid_until:, recovery: true, codes_left:)
     end
 
     def refuse(factor, reason)
-      return result(:locked, locked_until: factor.locked_until) if reason == :locked
+      if reason == :locked
+        audit(Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED, "reason" => "locked", "attempts_left" => 0)
+        return result(:locked, locked_until: factor.locked_until)
+      end
 
       if factor.failures_started_at.nil? || factor.failures_started_at <= @now - FAILURE_PERIOD
         factor.assign_attributes(failed_attempts: 1, failures_started_at: @now)
@@ -77,7 +83,17 @@ module SecondFactors
       attempts_left = [ MAX_FAILURES - factor.failed_attempts, 0 ].max
       factor.locked_until = @now + LOCK_PERIOD if attempts_left.zero?
       factor.save!
-      attempts_left.zero? ? result(:locked, locked_until: factor.locked_until) : result(reason, attempts_left:)
+      audit(Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED, "reason" => reason.to_s, "attempts_left" => attempts_left)
+      return result(reason, attempts_left:) unless attempts_left.zero?
+
+      audit(Audit::Actions::SECOND_FACTOR_LOCKED, "locked_until" => factor.locked_until.utc.iso8601)
+      result(:locked, locked_until: factor.locked_until)
+    end
+
+    # Every attempt with a code is recorded, accepted or not, with what it was for (P1-AUDIT), inside the check's
+    # transaction: a refusal's counter and its event commit together.
+    def audit(action, changes)
+      Audit.record(actor: @session.operator, action:, target: @session.operator, changes: { "purpose" => @purpose, **changes })
     end
 
     def result(status, **fields) = Result.new(status:, purpose: @purpose, **fields)

@@ -5,6 +5,9 @@
     <%= link_to url_for(project: current_project), class: "text-action" do %><%= icon(:refresh, size: 18) %>Refresh<% end %>
   <% end %>
 <% end %>
+<% if action_name == "activity" %>
+  <%= render "shared/activity_tabs" %>
+<% end %>
 <% if current_project %>
   <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
 <% end %>

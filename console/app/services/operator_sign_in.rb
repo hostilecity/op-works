@@ -36,7 +36,11 @@ class OperatorSignIn
       # winner's row. Then lock it so the update is serialised.
       operator = Operator.create_or_find_by!(google_uid: uid) { |new_operator| new_operator.email = email }
       operator.lock!
+      first_sign_in = operator.last_signed_in_at.nil?
       operator.update!(email:, name: @auth.dig("info", "name").to_s.squish.truncate(255).presence, last_signed_in_at: Time.current)
+      # A changed name or email (edited in the Google account) is recorded with its before and after values.
+      edits = first_sign_in ? {} : operator.saved_changes.slice("email", "name")
+      Audit.record(actor: operator, action: Audit::Actions::OPERATOR_SIGNED_IN, target: operator, changes: edits)
       operator
     end
   end
