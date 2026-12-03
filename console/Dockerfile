@@ -23,13 +23,13 @@ ARG TERRAFORM_VERSION=1.17.3
 ARG PACKER_VERSION=1.16.3
 ARG RESTIC_VERSION=0.18.0
 ARG ANSIBLE_CORE_VERSION=2.22.1
-ARG HASHICORP_KEY_FINGERPRINT=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+ARG HASHICORP_FINGERPRINT=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
 RUN set -eux; \
     . /etc/os-release; test "$VERSION_CODENAME" = trixie; \
     apt-get update -qq; \
     apt-get install --no-install-recommends -y ca-certificates curl git gnupg openssh-client python3-venv; \
     curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg; \
-    gpg --show-keys --with-colons /usr/share/keyrings/hashicorp.gpg | awk -F: '$1 == "fpr" { print $10 }' | grep -qx "$HASHICORP_KEY_FINGERPRINT"; \
+    gpg --show-keys --with-colons /usr/share/keyrings/hashicorp.gpg | awk -F: '$1 == "fpr" { print $10 }' | grep -qx "$HASHICORP_FINGERPRINT"; \
     echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com trixie main" > /etc/apt/sources.list.d/hashicorp.list; \
     apt-get update -qq; \
     apt-get install --no-install-recommends -y "terraform=${TERRAFORM_VERSION}-*" "packer=${PACKER_VERSION}-*" "restic=${RESTIC_VERSION}-*"; \

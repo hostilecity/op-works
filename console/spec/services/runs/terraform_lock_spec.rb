@@ -7,8 +7,9 @@ RSpec.describe Runs::TerraformLock do
   def other_takes?(other) = other.exec_params("SELECT pg_try_advisory_lock(hashtext($1))", [ "terraform:fleet" ]).getvalue(0, 0) == "t"
 
   def other_worker
-    config = ActiveRecord::Base.connection_db_config.configuration_hash
-    connection = PG.connect(dbname: config[:database], host: config[:host], user: config[:username], password: config[:password], port: config[:port])
+    # The same server and database as the test connection, whether it came from database.yml or DATABASE_URL.
+    params = ActiveRecord::Base.connection.raw_connection.conninfo_hash.slice(:host, :port, :dbname, :user, :password).compact
+    connection = PG.connect(**params)
     yield connection
   ensure
     connection&.close
