@@ -4,13 +4,33 @@
   "root_module": {
    "module_calls": {
     "fleet": {
-     "source": "../../modules/vm"
+     "source": "../../modules/vm",
+     "expressions": {
+      "fleet_agent": {
+       "constant_value": true
+      }
+     }
     },
     "sandbox": {
-     "source": "../../modules/vm"
+     "source": "../../modules/vm",
+     "module": {
+      "variables": {
+       "fleet_agent": {
+        "default": false,
+        "description": "Provisioned with the fleet agent"
+       }
+      }
+     }
     },
     "newbox": {
-     "source": "../../modules/vm"
+     "source": "../../modules/vm",
+     "expressions": {
+      "fleet_agent": {
+       "references": [
+        "var.newbox_agent"
+       ]
+      }
+     }
     },
     "placement": {
      "source": "../../modules/placement"

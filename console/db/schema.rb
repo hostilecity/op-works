@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -77,6 +77,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "drift", default: [], null: false
+    t.boolean "fleet_agent"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"

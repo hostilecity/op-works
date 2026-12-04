@@ -38,12 +38,12 @@
                 <span class="font-mono text-xs"><%= instance.dns_name || "—" %></span>
                 <% if instance.ipv4 %><div class="hint font-mono text-xs"><%= instance.ipv4 %></div><% end %>
               </td>
-              <td>—</td><td>—</td><td>—</td><td>—</td>
+              <td>—</td><td>—</td><td>—</td><td><%= instance_agent(instance) %></td>
             </tr>
           <% end %>
         </tbody>
       </table>
     </div>
   </section>
-  <p class="hint">Image, services, backup and agent fill in with their phases (P3, P4, P5, P1-AGENTS).</p>
+  <p class="hint">Image, services and backup fill in with their phases (P3, P4, P5). Agent is what each instance file declares; live enrollment is fleet-cmdb's to show.</p>
 <% end %>

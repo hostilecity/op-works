@@ -76,9 +76,31 @@
           <tr><th scope="row">Address</th><td class="font-mono text-xs break-all"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(" · ").presence || "—" %></td></tr>
           <tr><th scope="row">OS</th><td><%= @instance.os || "—" %><% if @instance.guest_id %> <span class="hint">(declared to vSphere as <%= @instance.guest_id %>)</span><% end %></td></tr>
           <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>
-          <tr><th scope="row">Image and services</th><td class="hint">With their phases (P3, P4); backup and agent too (P5, P1-AGENTS)</td></tr>
+          <tr><th scope="row">Image and services</th><td class="hint">With their phases (P3, P4); backup too (P5)</td></tr>
         </tbody>
       </table>
+    </section>
+    <section class="card flex flex-col gap-3" aria-labelledby="agent_heading">
+      <h2 id="agent_heading" class="text-base font-medium">Agent</h2>
+      <% case @instance.fleet_agent %>
+      <% when true %>
+        <p><%= status(:ok, "Provisioned with the fleet agent") %></p>
+        <p class="hint">As its instance file declares (<span class="font-mono">fleet_agent = true</span>). Enrollment and liveness are fleet-cmdb's to show.</p>
+        <% if (url = fleet_cmdb_host_url(@instance)) %>
+          <p><%= fleet_cmdb_link("Find #{@instance.name} in fleet-cmdb", url) %></p>
+        <% end %>
+      <% when false %>
+        <p><span class="inline-flex items-center gap-1.5"><%= icon(:minus_circle, size: 16) %><strong>No agent</strong></span></p>
+        <p class="hint">Provisioned without the fleet agent. To add it, follow fleet-cmdb's own install and approval flow; the console shows no install commands.</p>
+        <% if (url = fleet_cmdb_install_url) %>
+          <p><%= fleet_cmdb_link("fleet-cmdb's install guide", url) %></p>
+        <% end %>
+      <% else %>
+        <p class="hint"><%= @instance.in_git ? "Its instance file doesn't declare fleet_agent as a literal true or false, so the console can't tell whether it has the agent." : "It is no longer in git, so its instance file can't say whether it has the agent." %></p>
+      <% end %>
+      <% if @instance.fleet_agent != nil && fleet_cmdb_url("/").nil? %>
+        <p class="hint">fleet-cmdb links appear once fleet_cmdb_dashboard_url is set in config/console.yml.</p>
+      <% end %>
     </section>
   </div>
 </div>

@@ -7,11 +7,11 @@ RSpec.describe Runs::TerraformPlan do
   it "lists each vm module in git or state, with what vSphere reports and what the plan would do" do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [] },
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: true },
       { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: nil,
-        memory_mb: nil, disk_gb: nil, ipv4: nil, dns_name: nil, guest_id: nil, drift: [] },
+        memory_mb: nil, disk_gb: nil, ipv4: nil, dns_name: nil, guest_id: nil, drift: [], fleet_agent: nil },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [] }
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: false }
     ])
   end
 
@@ -34,7 +34,7 @@ RSpec.describe Runs::TerraformPlan do
     vm = ->(address, name) { { "address" => address, "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "name" => name, "power_state" => "on" } } ] } }
     json = {
       "configuration" => { "root_module" => { "module_calls" => {
-        "spike" => { "source" => "../../modules/vm", "for_each_expression" => {} }, "pair" => { "source" => "../../modules/vm", "count_expression" => {} },
+        "spike" => { "source" => "../../modules/vm", "for_each_expression" => {}, "expressions" => { "fleet_agent" => { "constant_value" => true } } }, "pair" => { "source" => "../../modules/vm", "count_expression" => {} },
         "idle" => { "source" => "../../modules/vm", "for_each_expression" => {} } } } },
       "prior_state" => { "values" => { "root_module" => { "child_modules" => [ vm.('module.spike["spike-01"]', "spike-01"), vm.("module.pair[0]", "pair-0") ] } } },
       "resource_changes" => [
@@ -42,6 +42,8 @@ RSpec.describe Runs::TerraformPlan do
         { "module_address" => "module.pair[0]", "change" => { "actions" => [ "delete" ] } }
       ]
     }
+    agents = described_class.new(json).instances.to_h { [ _1.name, _1.fleet_agent ] }
+    expect(agents).to include("spike-01" => true, "spike-02" => true, "0" => nil)
     found = described_class.new(json).instances.to_h { [ _1.name, _1.to_h.slice(:address, :in_git, :in_state, :planned_action) ] }
     expect(found).to eq(
       "0" => { address: "module.pair[0]", in_git: false, in_state: true, planned_action: "delete" },
@@ -63,7 +65,7 @@ RSpec.describe Runs::TerraformPlan do
     json["configuration"]["root_module"]["module_calls"].delete("sandbox")
     json["prior_state"]["values"]["root_module"]["child_modules"].first["resources"].first["values"]["default_ip_address"] = ""
     instances = described_class.new(json).instances.index_by(&:name)
-    expect(instances["sandbox"]).to have_attributes(in_git: false, in_state: true)
+    expect(instances["sandbox"]).to have_attributes(in_git: false, in_state: true, fleet_agent: nil)
     expect(instances["fleet"].ipv4).to be_nil
   end
 end

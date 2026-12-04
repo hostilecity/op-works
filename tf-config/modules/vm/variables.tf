@@ -75,3 +75,10 @@ variable "dns_name" {
   type        = string
   default     = null
 }
+
+variable "fleet_agent" {
+  description = "Provisioned with the fleet agent (FR-1.3, ADR 0008). A record for the console, which reads it from the plan; enrollment itself is the cloud-init module's fleet_token, used only at creation. Keep it a literal true or false."
+  type        = bool
+  default     = false
+  nullable    = false
+}
