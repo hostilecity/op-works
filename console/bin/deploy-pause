@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Pauses or resumes the console's runs around a deploy (P1-DEPLOY, DEC-11). Called by .kamal/hooks/pre-deploy (pause),
+# .kamal/hooks/post-deploy (resume) and the Deploy workflow's clean-up after a failed deploy (resume).
+#
+#   bin/deploy-pause pause|resume
+#
+# Calls https://ORIGIN_HOST on the console VM (DEPLOY_HOST, PUBLISH_PORT) over the LAN, not through Access, trusting
+# only Cloudflare's Origin CA (config/tls) and sending DEPLOY_TOKEN from a mode-0600 file, never on a command line.
+# KAMAL_VERSION, set by Kamal, is the release being deployed.
+#
+# pause fails the deploy when the console answers 409 (an apply, image build or restore is running: deploy again
+# later) or refuses the token. It warns and lets the deploy go on when no console answers or the running release has
+# no pause yet (the first deploy). resume only ever warns: the new worker clears a pause older than an hour.
+set -euo pipefail
+
+action="${1:-}"
+[[ "$action" == pause || "$action" == resume ]] || { echo "usage: bin/deploy-pause pause|resume" >&2; exit 2; }
+fail() { if [ "$action" = pause ]; then echo "::error::$*" >&2; exit 1; else echo "::warning::$*" >&2; exit 0; fi; }
+
+origin="${ORIGIN_HOST:-${DEPLOY_HOST:-}}"
+[[ "$origin" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "${DEPLOY_HOST:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || fail "set DEPLOY_HOST (and ORIGIN_HOST) to host names"
+port="${PUBLISH_PORT:-443}"
+[[ "$port" =~ ^[0-9]{1,5}$ ]] || fail "PUBLISH_PORT must be a port number"
+token="${DEPLOY_TOKEN:-}"
+[ "${#token}" -ge 32 ] || fail "set DEPLOY_TOKEN (at least 32 characters) for the deploy"
+revision="${KAMAL_VERSION:-}"
+[[ "$revision" =~ ^[0-9a-f]{7,64}$ ]] || revision=""
+
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+(umask 077 && printf 'Authorization: Bearer %s\n' "$token" > "$dir/headers")
+cat "$(dirname "$0")/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
+
+set +e
+code="$(curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-to "$origin:443:$DEPLOY_HOST:$port" \
+  -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${revision:+?revision=$revision}" 2> "$dir/error")"
+status=$?
+set -e
+body="$(head -c 2000 "$dir/body" 2> /dev/null || true)"
+
+if [ "$status" -ne 0 ]; then
+  if [ "$action" = pause ] && [[ "$status" =~ ^(6|7)$ ]]; then
+    echo "::warning::no console answered on $DEPLOY_HOST:$port ($(head -c 200 "$dir/error")): deploying without a pause (the first deploy?)"
+    exit 0
+  fi
+  fail "couldn't reach the console to $action runs (curl exit $status: $(head -c 200 "$dir/error"))"
+fi
+case "$code" in
+  200) echo "Runs ${action}d: $body" ;;
+  409) fail "the console refused the deploy: a run is applying changes, so the deploy waits for it. Run the deploy again once it has finished. $body" ;;
+  404)
+    if [ "$action" = pause ]; then
+      echo "::warning::the running console has no deploy pause (404: an older release, or DEPLOY_TOKEN unset on web): deploying without one"
+    else
+      echo "::warning::the console has no deploy pause to resume (404)"
+    fi ;;
+  401) fail "the console refused DEPLOY_TOKEN (401): set the same value as the web role's DEPLOY_TOKEN" ;;
+  *) fail "the console answered HTTP $code to $action: $body" ;;
+esac

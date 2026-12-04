@@ -26,6 +26,9 @@ module Runs
   end
 
   # The run was ended while its job was still working (recovered as interrupted, or cancelled): the job stops quietly.
+  # A deploy has paused runs (DeployPause): the job waits and tries again.
+  class Paused < Error; end
+
   class Ended < Error; end
 
   HEARTBEAT_EVERY = 15.seconds
@@ -80,6 +83,7 @@ module Runs
         "Interrupted: the worker stopped while this run was running (last heartbeat #{run.heartbeat_at&.utc&.iso8601 || 'never'})."
       }) { |run| run.running? && (run.heartbeat_at.nil? || run.heartbeat_at < now - STALE_AFTER) }
     end
+    DeployPause.clear_stale!(now:)
     ended + unqueued.count do |id|
       end_run(id, now:, reason: "not_queued", note: ->(_) { "Not queued: the worker stopped before this run's job was queued." }) do |run|
         run.queued? && run.queued_job_id.nil?

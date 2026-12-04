@@ -51,6 +51,21 @@ Every change is a run of one of seven job types (`plan`, `apply`, `image_build`,
 
 Settings → Integrations holds one integration per provider: ESXi host, GitHub, Cloudflare, state bucket and fleet-cmdb. Credentials are sealed to the worker. Both roles need `CREDENTIALS_PUBLIC_KEY`, and only the worker gets `CREDENTIALS_PRIVATE_KEY`: make a pair with `bin/rails credentials:keypair`. A web container started with the private key refuses to boot. Development and test use a fixed example pair that protects nothing. Saving needs an authenticator code and starts a connection test on the worker (`integration_check`). Specs stub every provider request with WebMock, and no spec reaches a real host.
 
+## Deploy (P1-DEPLOY)
+
+`.github/workflows/deploy.yml` deploys with Kamal once Console CI has passed on main for a commit that changes `console/`. A re-run of an earlier run is the rollback. `/health` reports the database, the worker's heartbeat and a deploy's pause. `bin/deploy-pause`, run by the Kamal hooks, pauses runs during a deploy, and the deploy is refused while an apply, image build or restore runs.
+
+One-time setup, in this order:
+
+1. Create the VM: set `console_image_ovf` (and `console_fleet_token` to enroll its agent) and apply `tf-config/projects/platform` by hand.
+2. Run the Ansible playbook with `CONSOLE_DB_PASSWORD` set. It installs Docker and PostgreSQL, and creates the `kamal` network with the subnet `172.30.9.0/24`.
+3. In GitHub, create the protected environment `console` with:
+   - **variables:** `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`, `APP_HOST`, `ORIGIN_HOST`, `TRUSTED_PROXIES` (`172.30.9.0/24` plus lb's LAN address), `GOOGLE_CLIENT_ID`, `CREDENTIALS_PUBLIC_KEY`, and for alerts `SMTP_ADDRESS`, `SMTP_USERNAME`, `MAIL_FROM` and `ALERT_EMAIL`. Optional: `WORKER_STOP_TIMEOUT` (seconds, 3 hours by default), `DB_HOST`, `DB_NAME`, `DB_USER`.
+   - **secrets:** `SSH_PRIVATE_KEY`, `TLS_CERT` and `TLS_KEY` (the Cloudflare Origin CA certificate for `ORIGIN_HOST`), `SECRET_KEY_BASE`, `DATABASE_PASSWORD` (the same as `CONSOLE_DB_PASSWORD`), `GOOGLE_CLIENT_SECRET`, `SECOND_FACTOR_KEY`, `DEPLOY_TOKEN` (`openssl rand -hex 32`), `CREDENTIALS_PRIVATE_KEY` and `SMTP_PASSWORD`.
+4. Point the tunnel's public hostname (`APP_HOST`, behind Access) at `https://ORIGIN_HOST`.
+
+The first deploy warns that no console answered the pause: there is none yet. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
+
 ## CI
 
 `.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.

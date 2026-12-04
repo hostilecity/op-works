@@ -36,8 +36,12 @@ class Run < ApplicationRecord
   end
 
   # queued -> running, by exactly one worker. Returns false if the run was not queued (cancelled, or claimed already).
+  # Raises Runs::Paused while a deploy has paused runs (DeployPause); the run stays queued.
   def claim!(worker:, now: Time.current)
     claimed = Run.transaction do
+      DeployPause.take_lock(shared: true)
+      raise Runs::Paused if DeployPause.paused?(now:)
+
       updated = Run.where(id:, state: "queued").update_all(state: "running", started_at: now, heartbeat_at: now, worker:, updated_at: now)
       next false if updated.zero?
 

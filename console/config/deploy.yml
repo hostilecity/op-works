@@ -18,10 +18,17 @@
   plain = %w[APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL CREDENTIALS_PUBLIC_KEY]
   shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD]
   # Only web signs operators in and checks their codes (P1-ACCESS): the Google client and the second-factor key.
-  web_secrets = %w[GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY]
+  # DEPLOY_TOKEN authenticates the deploy hooks' calls to /deploy/pause and /deploy/resume (P1-DEPLOY).
+  web_secrets = %w[GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY DEPLOY_TOKEN]
   # Only the worker opens integration credentials (ADR 0003, AC-1.3): the private key is its secret alone. Provider
   # credentials themselves are never in the environment; they are sealed in the database (CredentialBox).
-  worker_secrets = %w[CREDENTIALS_PRIVATE_KEY]
+  # The worker alone sends alert mail (P1-DEPLOY, Alerts): the SMTP password is its secret, the rest plain settings.
+  worker_secrets = %w[CREDENTIALS_PRIVATE_KEY SMTP_PASSWORD]
+  worker_plain = %w[SMTP_ADDRESS SMTP_PORT SMTP_USERNAME MAIL_FROM ALERT_EMAIL]
+  # A stopping worker finishes its current run (P1-DEPLOY): Docker waits WORKER_STOP_TIMEOUT seconds before KILL, and
+  # Solid Queue gives up two minutes earlier, so a run still going is recorded as interrupted, not cut off.
+  worker_stop_timeout = Integer(ENV.fetch("WORKER_STOP_TIMEOUT", "10800"))
+  raise "WORKER_STOP_TIMEOUT must be at least 600 seconds" if worker_stop_timeout < 600
   clear = { "APP_REVISION" => required.("DEPLOY_SHA") }
   present.(plain).each { clear[_1] = ENV[_1] }
   # The tunnel's origin: the name kamal-proxy routes besides APP_HOST, and that the app must answer to (R62-4).
@@ -78,6 +85,7 @@ servers:
       - <%= required.("DEPLOY_HOST") %>
     cmd: bin/jobs
     proxy: false
+    stop_timeout: <%= worker_stop_timeout %>
     options:
 <% hardened.merge("memory" => ENV.fetch("WORKER_MEMORY", "1g"), "volume" => "console_worker:/rails/storage").each do |key, value| %>
       <%= key %>: <%= value.to_json %>
@@ -86,6 +94,10 @@ servers:
       clear:
         # The worker signs no one in, so it boots without web's settings (config/initializers/omniauth.rb, encryption.rb).
         CONSOLE_ROLE: worker
+        SOLID_QUEUE_SHUTDOWN_TIMEOUT: "<%= worker_stop_timeout - 120 %>"
+<% present.(worker_plain).each do |name| %>
+        <%= name %>: <%= ENV[name].to_json %>
+<% end %>
       secret: <%= present.(worker_secrets).to_json %>
 
 proxy:

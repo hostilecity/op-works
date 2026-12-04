@@ -38,7 +38,8 @@ jobs:
           filters: |
             console:
               - 'console/**'
-              - '.github/workflows/console-ci.yml'
+              # Every workflow: spec/config/workflows_spec.rb keeps pull-request code off the self-hosted runner (#50).
+              - '.github/workflows/**'
 
   test:
     name: bin/ci

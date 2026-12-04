@@ -9,7 +9,9 @@ module Runs
   #   writes them to the log in batches and sends the run's heartbeat (on_tick) while the tool runs.
   # - The timeout is hard (review R71-4): the tool runs in its own process group, which is ended when the tool exits or
   #   the time is up, so a child that keeps the output open cannot outlive it.
-  # - When the worker stops, every running tool gets SIGINT first (interrupt_all), so Terraform can stop cleanly.
+  # - When the worker stops (a deploy), its current run is left to finish (P1-DEPLOY). Only if it is still running
+  #   STOP_MARGIN before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
+  #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
     TOOLS = %w[terraform packer ansible-playbook ansible-galaxy restic git].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
@@ -22,9 +24,20 @@ module Runs
     @running = {} # process group id => Command, for interrupt_all
     @lock = Mutex.new
 
+    STOP_MARGIN = 60 # seconds before the shutdown timeout at which running tools are interrupted
+
     class << self
-      # SIGINT to every running tool's process group: Solid Queue calls this when the worker is told to stop
-      # (config/initializers/solid_queue.rb), so Terraform finishes its current step and saves state.
+      # Called when the worker is told to stop (config/initializers/solid_queue.rb): returns at once, and interrupts the
+      # tools still running when only STOP_MARGIN of the shutdown timeout is left. The process exits sooner, ending the
+      # thread, if every job finishes first.
+      def interrupt_before(shutdown_timeout)
+        Thread.new do
+          sleep([ shutdown_timeout.to_f - STOP_MARGIN, 0 ].max)
+          interrupt_all
+        end
+      end
+
+      # SIGINT to every running tool's process group, so Terraform finishes its current step and saves state.
       def interrupt_all
         @lock.synchronize { @running.dup }.each do |pgid, command|
           command.interrupted = true

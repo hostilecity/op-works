@@ -10,9 +10,20 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "alerts", force: :cascade do |t|
+    t.string "key", limit: 128, null: false
+    t.string "subject", limit: 255, null: false
+    t.datetime "first_raised_at", null: false
+    t.datetime "last_sent_at"
+    t.datetime "resolved_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_alerts_on_key", unique: true
+  end
 
   create_table "audit_events", force: :cascade do |t|
     t.string "actor_type", limit: 32, null: false
@@ -32,6 +43,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000000) do
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
+
+  create_table "deploy_pauses", force: :cascade do |t|
+    t.datetime "paused_at", null: false
+    t.string "revision", limit: 64
+    t.check_constraint "id = 1", name: "deploy_pauses_single_row"
+  end
+
+  create_table "heartbeats", primary_key: "name", id: { type: :string, limit: 32 }, force: :cascade do |t|
+    t.datetime "beat_at", null: false
   end
 
   create_table "integrations", force: :cascade do |t|

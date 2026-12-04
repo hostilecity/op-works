@@ -1,6 +1,15 @@
 Rails.application.routes.draw do
   # Health check for the load balancer and deploys (NFR-3 extends it in P1-DEPLOY).
   get "up" => "rails/health#show", as: :rails_health_check
+  # The console's health (P1-DEPLOY, NFR-3): database, worker heartbeat, newest image age, overdue backups.
+  get "health" => "health#show", as: :health
+
+  # The deploy's hooks (P1-DEPLOY): pause runs while two workers overlap, and resume them. Bearer token, no session.
+  scope "deploy", controller: "deploys", as: "deploy" do
+    post "pause"
+    post "resume"
+    get "status"
+  end
 
   # Sign-in (P1-ACCESS, ADR 0006). Signed out, only these, the OAuth request phase (POST /auth/google_oauth2, handled
   # by OmniAuth) and /up answer; every other route sends the visitor here.

@@ -7,3 +7,7 @@ production:
   recover_interrupted_runs:
     class: RecoverInterruptedRunsJob
     schedule: every minute
+  # Alerts by email for what needs the owner (P1-DEPLOY, NFR-3).
+  check_alerts:
+    class: Alerts::CheckJob
+    schedule: every 15 minutes

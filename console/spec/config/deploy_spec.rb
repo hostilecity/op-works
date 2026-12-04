@@ -81,6 +81,39 @@ RSpec.describe "config/deploy.yml" do
     expect(worker.secret_keys.grep(provider)).to eq([ "CREDENTIALS_PRIVATE_KEY" ])
   end
 
+  # P1-DEPLOY: web may only have keys on this list, so a new one fails here until it is reviewed (AC-1.3).
+  WEB_ALLOWED = %w[SECRET_KEY_BASE DATABASE_PASSWORD GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY DEPLOY_TOKEN
+                   APP_REVISION APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL
+                   CREDENTIALS_PUBLIC_KEY GOOGLE_CLIENT_ID].freeze
+  EVERYTHING = {
+    "ORIGIN_HOST" => "origin.example.com", "PGHOST" => "postgres", "DATABASE_NAME" => "console_production", "DATABASE_USER" => "console",
+    "RAILS_LOG_LEVEL" => "info", "CREDENTIALS_PUBLIC_KEY" => "public", "CREDENTIALS_PRIVATE_KEY" => "x", "GOOGLE_CLIENT_ID" => "client",
+    "GOOGLE_CLIENT_SECRET" => "x", "SECOND_FACTOR_KEY" => "x", "DEPLOY_TOKEN" => "x", "SMTP_ADDRESS" => "email-smtp.example.com",
+    "SMTP_PORT" => "587", "SMTP_USERNAME" => "user", "SMTP_PASSWORD" => "x", "MAIL_FROM" => "console@example.com", "ALERT_EMAIL" => "ops@example.com"
+  }.freeze
+
+  it "gives web only the keys on its allowlist, with every setting given (P1-DEPLOY, AC-1.3)" do
+    web = rendered(**EVERYTHING).role("web").env("console.lan")
+    expect(web.secret_keys + web.clear.keys - WEB_ALLOWED).to eq([])
+  end
+
+  it "gives the worker the mail settings and SMTP password, never web" do
+    config = rendered(**EVERYTHING)
+    worker = config.role("worker").env("console.lan")
+    expect(worker.secret_keys).to include("SMTP_PASSWORD")
+    expect(worker.clear).to include("SMTP_ADDRESS" => "email-smtp.example.com", "ALERT_EMAIL" => "ops@example.com", "MAIL_FROM" => "console@example.com")
+    expect(config.role("web").env("console.lan").secret_keys).not_to include("SMTP_PASSWORD")
+  end
+
+  it "lets a stopping worker finish its run: a long stop timeout, and Solid Queue's two minutes inside it (P1-DEPLOY)" do
+    worker = rendered.role("worker")
+    expect(worker.stop_args).to eq([ "-t", 10_800 ])
+    expect(worker.env("console.lan").clear).to include("SOLID_QUEUE_SHUTDOWN_TIMEOUT" => "10680")
+    expect(rendered("WORKER_STOP_TIMEOUT" => "3600").role("worker").env("console.lan").clear).to include("SOLID_QUEUE_SHUTDOWN_TIMEOUT" => "3480")
+    expect { rendered("WORKER_STOP_TIMEOUT" => "60") }.to raise_error(/at least 600 seconds/)
+    expect(config.role("web").stop_args).to eq([]) # web drains through kamal-proxy instead
+  end
+
   it "keeps values out of the file: secrets are only named" do
     expect(env("web").secret_keys).to include("SECRET_KEY_BASE", "DATABASE_PASSWORD")
     expect(File.read(Rails.root.join("config/deploy.yml"))).not_to match(/(SECRET_KEY_BASE|PASSWORD):\s*["']?\w/)
