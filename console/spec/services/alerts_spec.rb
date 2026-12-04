@@ -1,4 +1,5 @@
 require "rails_helper"
+require "net/smtp"
 
 # Alerts by email (P1-DEPLOY, NFR-3).
 RSpec.describe Alerts do
@@ -30,13 +31,20 @@ RSpec.describe Alerts do
     end
   end
 
-  it "logs only without ALERT_EMAIL, and logs a failed delivery instead of raising" do
+  it "logs only without ALERT_EMAIL" do
     ENV["ALERT_EMAIL"] = nil
-    expect { described_class.raise!(key: "k", subject: "S", body: "B") }.not_to change { ActionMailer::Base.deliveries.size }
-    ENV["ALERT_EMAIL"] = "ops@example.com"
-    allow(AlertMailer).to receive(:alert).and_raise(Net::SMTPAuthenticationError.new("535 nope"))
-    expect(Rails.logger).to receive(:error).with(%q([alert] couldn't send "S2": Net::SMTPAuthenticationError))
-    expect { described_class.raise!(key: "k2", subject: "S2", body: "B") }.not_to raise_error
+    expect { expect(described_class.raise!(key: "k", subject: "S", body: "B")).to be(true) }.not_to change { ActionMailer::Base.deliveries.size }
+  end
+
+  it "logs a failed delivery, never raising, and tries again at the next check rather than a day later (R74-6)" do
+    [ Net::SMTPAuthenticationError.new("535 nope"), SocketError.new("getaddrinfo") ].each do |error|
+      allow(AlertMailer).to receive(:alert).and_raise(error)
+      expect(Rails.logger).to receive(:error).with(%([alert] couldn't send "S2": #{error.class}))
+      expect(described_class.raise!(key: "k2", subject: "S2", body: "B")).to be(false)
+      expect(Alert.find_by!(key: "k2").last_sent_at).to be_nil
+    end
+    allow(AlertMailer).to receive(:alert).and_call_original
+    expect(described_class.raise!(key: "k2", subject: "S2", body: "B")).to be(true)
   end
 
   describe Alerts::CheckJob do

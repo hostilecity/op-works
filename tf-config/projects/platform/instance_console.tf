@@ -10,7 +10,7 @@
 # provider plugin caches and run workspaces.
 
 variable "console_image_ovf" {
-  description = "Absolute path to the Packer image (images/output/<version>/<version>.ova) the console VM was created from."
+  description = "Absolute path to the Packer image (images/output/<version>/<version>.ova) the console VM was created from. Keep it as it was at creation: another path shows a change to the VM in every plan."
   type        = string
 }
 

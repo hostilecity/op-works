@@ -10,7 +10,7 @@ module Runs
   # - The timeout is hard (review R71-4): the tool runs in its own process group, which is ended when the tool exits or
   #   the time is up, so a child that keeps the output open cannot outlive it.
   # - When the worker stops (a deploy), its current run is left to finish (P1-DEPLOY). Only if it is still running
-  #   STOP_MARGIN before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
+  #   STOP_MARGIN (up to 10 minutes) before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
   #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
     TOOLS = %w[terraform packer ansible-playbook ansible-galaxy restic git].freeze
@@ -24,15 +24,19 @@ module Runs
     @running = {} # process group id => Command, for interrupt_all
     @lock = Mutex.new
 
-    STOP_MARGIN = 60 # seconds before the shutdown timeout at which running tools are interrupted
+    # Seconds before Solid Queue's shutdown timeout at which running tools are interrupted: time for Terraform to finish
+    # its step, save state and release its lock before Solid Queue gives up on the job (review R74-9). At most half the
+    # timeout, so a short one still lets the run go on first.
+    STOP_MARGIN = 600
 
     class << self
-      # Called when the worker is told to stop (config/initializers/solid_queue.rb): returns at once, and interrupts the
-      # tools still running when only STOP_MARGIN of the shutdown timeout is left. The process exits sooner, ending the
-      # thread, if every job finishes first.
+      # Called when the worker is told to stop (config/initializers/solid_queue.rb): returns the waiting thread at once,
+      # and interrupts the tools still running when only the margin of the shutdown timeout is left. The process exits
+      # sooner, ending the thread, if every job finishes first.
       def interrupt_before(shutdown_timeout)
+        margin = [ STOP_MARGIN, shutdown_timeout.to_f / 2 ].min
         Thread.new do
-          sleep([ shutdown_timeout.to_f - STOP_MARGIN, 0 ].max)
+          sleep(shutdown_timeout.to_f - margin)
           interrupt_all
         end
       end

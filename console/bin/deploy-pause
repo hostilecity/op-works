@@ -8,14 +8,21 @@
 # only Cloudflare's Origin CA (config/tls) and sending DEPLOY_TOKEN from a mode-0600 file, never on a command line.
 # KAMAL_VERSION, set by Kamal, is the release being deployed.
 #
-# pause fails the deploy when the console answers 409 (an apply, image build or restore is running: deploy again
-# later) or refuses the token. It warns and lets the deploy go on when no console answers or the running release has
-# no pause yet (the first deploy). resume only ever warns: the new worker clears a pause older than an hour.
+# pause fails the deploy when the console answers 409 (a run that changes infrastructure is running: deploy again
+# later) or refuses the token. It warns and lets the deploy go on when no console answers, when it is down behind
+# kamal-proxy (502, 503, 504: so a rollback can replace a broken release, review R74-2), or when the running release has
+# no pause yet (the first deploy). DEPLOY_SKIP_PAUSE=true, from Run workflow's skip-pause choice, deploys without one.
+# resume only ever warns: the new worker clears a pause older than the deploy can take.
 set -euo pipefail
 
 action="${1:-}"
 [[ "$action" == pause || "$action" == resume ]] || { echo "usage: bin/deploy-pause pause|resume" >&2; exit 2; }
 fail() { if [ "$action" = pause ]; then echo "::error::$*" >&2; exit 1; else echo "::warning::$*" >&2; exit 0; fi; }
+
+if [ "$action" = pause ] && [ "${DEPLOY_SKIP_PAUSE:-}" = true ]; then
+  echo "::warning::deploying without pausing runs (skip pause was chosen): a run that is applying may be cut off"
+  exit 0
+fi
 
 origin="${ORIGIN_HOST:-${DEPLOY_HOST:-}}"
 [[ "$origin" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "${DEPLOY_HOST:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || fail "set DEPLOY_HOST (and ORIGIN_HOST) to host names"
@@ -36,7 +43,8 @@ code="$(curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-t
   -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${revision:+?revision=$revision}" 2> "$dir/error")"
 status=$?
 set -e
-body="$(head -c 2000 "$dir/body" 2> /dev/null || true)"
+# The console's words, kept from being read as workflow commands (a line starting "::") in the Actions log (R74-16).
+body="$(head -c 2000 "$dir/body" 2> /dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/::/: :/g' || true)"
 
 if [ "$status" -ne 0 ]; then
   if [ "$action" = pause ] && [[ "$status" =~ ^(6|7)$ ]]; then
@@ -55,5 +63,11 @@ case "$code" in
       echo "::warning::the console has no deploy pause to resume (404)"
     fi ;;
   401) fail "the console refused DEPLOY_TOKEN (401): set the same value as the web role's DEPLOY_TOKEN" ;;
+  502 | 503 | 504)
+    if [ "$action" = pause ]; then
+      echo "::warning::the console is down ($code from kamal-proxy): deploying without a pause, so this deploy can replace it"
+    else
+      echo "::warning::the console is down ($code): runs stay paused until it answers or the pause goes stale"
+    fi ;;
   *) fail "the console answered HTTP $code to $action: $body" ;;
 esac

@@ -19,8 +19,8 @@ RSpec.describe DeployPause do
     expect(described_class.paused?).to be(false)
   end
 
-  it "refuses while an apply, image build or restore is running, naming them" do
-    %w[apply image_build restore_test].each do |type|
+  it "refuses while any run that changes infrastructure is running, naming it (R74-4)" do
+    (Runs.job_types - described_class::READ_ONLY_JOB_TYPES).each do |type|
       busy = run(type, "running")
       expect(described_class.pause!(revision: nil)).to have_attributes(paused: false, busy: [ busy ])
       busy.update_columns(state: "succeeded")
@@ -28,8 +28,18 @@ RSpec.describe DeployPause do
     expect(described_class.count).to eq(0)
   end
 
-  it "ignores a flag older than an hour, and the worker clears it" do
-    described_class.pause!(revision: nil, now: 2.hours.ago)
+  it "pauses during read-only runs, and knows every job type" do
+    described_class::READ_ONLY_JOB_TYPES.each { run(_1, "running") }
+    expect(described_class.pause!(revision: nil).paused).to be(true)
+    expect(described_class::READ_ONLY_JOB_TYPES - Runs.job_types).to eq([]) # no stale names
+    expect(Runs.job_types - described_class::READ_ONLY_JOB_TYPES).to include("apply", "service_apply", "backup_apply", "image_build", "restore_test")
+  end
+
+  it "ignores a flag older than the worker's stop timeout and half an hour, and the worker clears it (R74-8)" do
+    expect(described_class.stale_after).to eq(3.5.hours)
+    described_class.pause!(revision: nil, now: 3.hours.ago)
+    expect(described_class.paused?).to be(true)
+    described_class.pause!(revision: nil, now: 4.hours.ago)
     expect(described_class.paused?).to be(false)
     expect(described_class.clear_stale!).to be(true)
     expect(described_class.count).to eq(0)
@@ -49,28 +59,27 @@ RSpec.describe DeployPause do
     self.use_transactional_tests = false
 
     after do
+      delete_committed_audit_events
       Run.delete_all
       described_class.delete_all
       Operator.where(id: operator.id).delete_all
     end
 
-    it "makes a pause wait for it, so no run starts between the pause's check and its flag" do
+    it "makes a pause wait for a real claim, so no run starts between the pause's check and its flag (R74-11)" do
       queued = run("apply", "queued")
-      claimed = Queue.new
-      claimer = Thread.new do
-        Run.connection_pool.with_connection do
-          Run.transaction do
-            described_class.take_lock(shared: true)
-            claimed << :locked
-            sleep 0.3
-            Run.where(id: queued.id).update_all(state: "running")
-          end
-        end
+      inside = Queue.new
+      # The claim is held inside its lock (just after it took it) until the pause has had time to try.
+      allow(described_class).to receive(:paused?).and_wrap_original do |original, **options|
+        inside << :locked
+        sleep 0.3
+        original.call(**options)
       end
-      claimed.pop
+      claimer = Thread.new { Run.connection_pool.with_connection { queued.claim!(worker: "w") } }
+      inside.pop
       result = described_class.pause!(revision: nil)
       claimer.join
-      expect(result.paused).to be(false) # it waited, then saw the apply the claim started
+      expect(queued.reload.state).to eq("running")
+      expect(result.paused).to be(false) # it waited for the claim, then saw the apply it started
     end
   end
 end

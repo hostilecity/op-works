@@ -59,12 +59,12 @@ One-time setup, in this order:
 
 1. Create the VM: set `console_image_ovf` (and `console_fleet_token` to enroll its agent) and apply `tf-config/projects/platform` by hand.
 2. Run the Ansible playbook with `CONSOLE_DB_PASSWORD` set. It installs Docker and PostgreSQL, and creates the `kamal` network with the subnet `172.30.9.0/24`.
-3. In GitHub, create the protected environment `console` with:
+3. In GitHub, create the protected environment `console`. Its deployment branches must be `main` only, so a manual run from another branch can't use a changed copy of the workflow. Give it:
    - **variables:** `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`, `APP_HOST`, `ORIGIN_HOST`, `TRUSTED_PROXIES` (`172.30.9.0/24` plus lb's LAN address), `GOOGLE_CLIENT_ID`, `CREDENTIALS_PUBLIC_KEY`, and for alerts `SMTP_ADDRESS`, `SMTP_USERNAME`, `MAIL_FROM` and `ALERT_EMAIL`. Optional: `WORKER_STOP_TIMEOUT` (seconds, 3 hours by default), `DB_HOST`, `DB_NAME`, `DB_USER`.
    - **secrets:** `SSH_PRIVATE_KEY`, `TLS_CERT` and `TLS_KEY` (the Cloudflare Origin CA certificate for `ORIGIN_HOST`), `SECRET_KEY_BASE`, `DATABASE_PASSWORD` (the same as `CONSOLE_DB_PASSWORD`), `GOOGLE_CLIENT_SECRET`, `SECOND_FACTOR_KEY`, `DEPLOY_TOKEN` (`openssl rand -hex 32`), `CREDENTIALS_PRIVATE_KEY` and `SMTP_PASSWORD`.
 4. Point the tunnel's public hostname (`APP_HOST`, behind Access) at `https://ORIGIN_HOST`.
 
-The first deploy warns that no console answered the pause: there is none yet. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
+The first deploy warns that no console answered the pause: there is none yet. To deploy without pausing runs, choose Run workflow with "skip pause"; a run that is applying may be cut off. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
 
 ## CI
 

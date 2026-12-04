@@ -5,8 +5,8 @@
 class DeploysController < ApplicationController
   allow_unauthenticated_access
   skip_forgery_protection # no cookies are read: the bearer token is the credential
+  rate_limit to: 30, within: 1.minute # before the token check, so failed attempts count too (review R74-15)
   before_action :require_deploy_token!
-  rate_limit to: 30, within: 1.minute
 
   # 409 while an apply, image build or restore is running: the deploy fails, to be run again later.
   def pause
@@ -39,8 +39,8 @@ class DeploysController < ApplicationController
     expected = ENV["DEPLOY_TOKEN"].to_s
     raise ActionController::RoutingError, "Not Found" if expected.length < 32
 
-    given = request.authorization.to_s.delete_prefix("Bearer ")
-    head :unauthorized unless ActiveSupport::SecurityUtils.secure_compare(given, expected)
+    scheme, given = request.authorization.to_s.split(" ", 2)
+    head :unauthorized unless scheme == "Bearer" && ActiveSupport::SecurityUtils.secure_compare(given.to_s, expected)
   end
 
   def status_body

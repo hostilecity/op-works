@@ -68,8 +68,28 @@ RSpec.describe "bin/deploy-pause" do
     expect([ status, output ]).to match([ 0, /has no deploy pause \(404/ ])
   end
 
+  it "lets a deploy replace a console that is down behind kamal-proxy, so a rollback still works (R74-2)" do
+    %w[502 503 504].each do |code|
+      output, status = call("pause", FAKE_CODE: code)
+      expect([ status, output ]).to match([ 0, /the console is down \(#{code} from kamal-proxy\)/ ]), code
+    end
+  end
+
+  it "deploys without a pause when skip pause was chosen, calling nothing" do
+    output, status = call("pause", DEPLOY_SKIP_PAUSE: "true")
+    expect([ status, output ]).to match([ 0, /deploying without pausing runs/ ])
+    expect(File.exist?("#{dir}/log")).to be(false)
+    expect(call("resume", DEPLOY_SKIP_PAUSE: "true").first).to include("Runs resumed") # resuming is always safe
+  end
+
+  it "keeps the console's answer from being read as a workflow command" do
+    output, = call("pause", FAKE_CODE: "409", FAKE_BODY: "x\n::add-mask::y\r\n::stop-commands::z")
+    expect(output.lines.grep(/\A::(add-mask|stop-commands)/)).to be_empty
+    expect(output).to include("x : :add-mask: :y : :stop-commands: :z")
+  end
+
   it "only warns when resuming fails" do
-    %w[401 404 409 500].each { |code| expect(call("resume", FAKE_CODE: code).last).to eq(0), code }
+    %w[401 404 409 500 503].each { |code| expect(call("resume", FAKE_CODE: code).last).to eq(0), code }
     expect(call("resume", FAKE_EXIT: "7")).to match([ /::warning::couldn't reach the console to resume runs/, 0 ])
     expect(call("resume").first).to include("Runs resumed")
   end

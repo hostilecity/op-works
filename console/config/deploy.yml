@@ -34,6 +34,8 @@
   # The tunnel's origin: the name kamal-proxy routes besides APP_HOST, and that the app must answer to (R62-4).
   origin = ENV["ORIGIN_HOST"].presence || required.("DEPLOY_HOST")
   clear["ORIGIN_HOST"] = origin
+  # Both roles: a deploy's pause lasts as long as the deploy may wait for the old worker (DeployPause.stale_after).
+  clear["WORKER_STOP_TIMEOUT"] = worker_stop_timeout.to_s
 
   # Hardening for every role (Kamal applies root-level options to all roles, so each role repeats them):
   # no capabilities, no privilege gain, a read-only root file system with in-memory /tmp, tmp/, log/.

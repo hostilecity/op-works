@@ -8,8 +8,13 @@
 #   apply, image build or restore is running, and the deploy fails, to be run again later. They resume runs after; this
 #   workflow's clean-up resumes them after a failed deploy.
 #
-# When: once Console CI has passed on a push to main whose commit touches console/; or Run workflow on main. A re-run
-# of an earlier run is the rollback: its image is still in the registry, so nothing is built.
+# When: once Console CI has passed on main's newest commit and something under console/ changed since the console's last
+# successful deployment (review R74-3); or Run workflow on main. A re-run of an earlier run is the rollback: its image is
+# still in the registry, so nothing is built. Run workflow's "skip pause" deploys without pausing runs, for a console
+# that can't answer the pause (bin/deploy-pause already goes on when it is down).
+#
+# The "console" environment must allow deployments from main only (Settings, Environments, Deployment branches): a
+# manual run from another branch would otherwise run that branch's copy of this file (review R74-13).
 #
 # This runs on the self-hosted runner, so it never runs for pull requests (issue #50): only after Console CI's runs for
 # pushes to main of this repository, and by hand, in the protected "console" environment. spec/config/workflows_spec.rb
@@ -23,9 +28,16 @@ on:
     types: [ completed ]
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      skip_pause:
+        description: "Deploy without pausing runs (a run that is applying may be cut off)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read # the gate checks which runs made the deployments it reads
+  deployments: read
 
 defaults:
   run:
@@ -61,15 +73,30 @@ jobs:
             *) echo "::error::run this workflow on main, not $GITHUB_REF"; exit 1 ;;
           esac
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve the commit"; exit 1; }
-          if [ "$EVENT" = workflow_run ]; then
-            # Only console changes deploy: the files the merge brought in, against its first parent.
-            parent="$(gh api "repos/$REPO/commits/$sha" -q '.parents[0].sha')"
-            changed="$(gh api --paginate "repos/$REPO/compare/$parent...$sha" -q '.files[].filename')"
-            grep -q '^console/' <<< "$changed" || skip "$sha doesn't change console/"
-            # The first attempt deploys only main's newest commit; a re-run of an earlier one is a rollback.
-            if [ "$ATTEMPT" = 1 ]; then
-              head="$(gh api "repos/$REPO/commits/main" -q .sha)"
-              [ "$sha" = "$head" ] || skip "$sha is no longer main's head ($head)"
+          if [ "$EVENT" = workflow_run ] && [ "$ATTEMPT" = 1 ]; then
+            # Only main's newest commit deploys: an older one's change goes out with the newest, once its CI passes. A
+            # re-run of an earlier run is a rollback, and deploys its commit.
+            head="$(gh api "repos/$REPO/commits/main" -q .sha)"
+            [ "$sha" = "$head" ] || skip "$sha is no longer main's head ($head)"
+            # The console's last successful deployment, counted only if this workflow's successful run made it
+            # (deployments and their statuses can also be written through the API).
+            deployed=""
+            for id in $(gh api "repos/$REPO/deployments?environment=console&per_page=30" -q '.[].id'); do
+              log="$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" -q '[.[] | select(.state == "success") | .log_url // ""] | first // ""')"
+              run="$(sed -n 's#^https://github.com/'"$REPO"'/actions/runs/\([0-9][0-9]*\)/.*#\1#p' <<< "$log")"
+              [ -n "$run" ] || continue
+              if [ "$(gh api "repos/$REPO/actions/runs/$run" -q '[.path, .conclusion] | join(" ")')" = ".github/workflows/deploy.yml success" ]; then
+                deployed="$(gh api "repos/$REPO/deployments/$id" -q .sha)"
+                break
+              fi
+            done
+            if [[ "$deployed" =~ ^[0-9a-f]{40}$ ]]; then
+              # Everything since then, not just this commit's own diff (review R74-3). A diff of 300 files or more is
+              # truncated by the API, so it deploys.
+              changed="$(gh api "repos/$REPO/compare/$deployed...$sha" -q '.files[].filename')"
+              if [ "$(grep -c . <<< "$changed")" -lt 300 ] && ! grep -q '^console/' <<< "$changed"; then
+                skip "nothing under console/ changed since the deployed ${deployed:0:12}"
+              fi
             fi
           fi
           echo "Deploying $sha" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -128,12 +155,9 @@ jobs:
         with:
           ruby-version: '3.3' # the runner's Ruby (Debian 13), so the gems chosen are ones it can install
 
-      - name: Fetch Kamal and its gems
-        run: |
-          version="$(awk '/^    kamal \(/ { gsub(/[()]/, "", $2); print $2 }' console/Gemfile.lock)"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::could not read Kamal's version from console/Gemfile.lock"; exit 1; }
-          gem install --install-dir "$RUNNER_TEMP/fetch" --no-document kamal --version "$version"
-          mkdir kamal-gem-files && cp "$RUNNER_TEMP"/fetch/cache/*.gem kamal-gem-files/
+      - name: Fetch Kamal and its gems, as console/Gemfile.lock pins and checksums them
+        # Exactly the lockfile's versions, each checked against its SHA-256 (review R74-13).
+        run: ruby console/bin/fetch-kamal-gems console/Gemfile.lock kamal-gem-files
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -164,7 +188,7 @@ jobs:
       ORIGIN_HOST: ${{ vars.ORIGIN_HOST || vars.DEPLOY_HOST }}
       PUBLISH_PORT: ${{ vars.PUBLISH_PORT || '443' }}
       PUBLISH_HTTP_PORT: ${{ vars.PUBLISH_HTTP_PORT || '80' }}
-      IMAGE: ${{ github.repository_owner }}/op-works-console
+      IMAGE: ${{ format('{0}/op-works-console', github.repository_owner) }}
       REGISTRY_USERNAME: ${{ github.actor }}
       KAMAL_REGISTRY_PASSWORD: ${{ github.token }}
       WORKER_STOP_TIMEOUT: ${{ vars.WORKER_STOP_TIMEOUT || '10800' }}
@@ -287,7 +311,9 @@ jobs:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
           CREDENTIALS_PRIVATE_KEY: ${{ secrets.CREDENTIALS_PRIVATE_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          DEPLOY_SKIP_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_pause && 'true' || 'false' }}
         run: |
+          [[ "$IMAGE" == "${IMAGE,,}" ]] || { echo "::error::the image name $IMAGE must be lowercase, as the build pushed it"; exit 1; }
           for name in SECRET_KEY_BASE DATABASE_PASSWORD DEPLOY_TOKEN CREDENTIALS_PRIVATE_KEY; do
             [ -n "${!name}" ] || { echo "::error::set the secret $name in the console environment (console/README.md, Deploy)"; exit 1; }
           done
@@ -295,8 +321,8 @@ jobs:
           # The pre-deploy hook pauses runs, or stops here while one is applying (bin/deploy-pause).
           kamal deploy --skip-push --version "$DEPLOY_SHA"
 
-      - name: Resume runs after a failed deploy
-        if: failure()
+      - name: Resume runs after a failed or cancelled deploy
+        if: failure() || cancelled()
         working-directory: console
         env:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

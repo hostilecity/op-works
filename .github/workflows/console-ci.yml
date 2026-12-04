@@ -82,6 +82,10 @@ jobs:
       - name: Run bin/ci
         run: bin/ci
 
+      # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
+      - name: Fetch Kamal's gems as the deploy does
+        run: bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
+
   image:
     name: Image and Kamal config
     needs: changes
