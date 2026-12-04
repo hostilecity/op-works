@@ -136,21 +136,25 @@ RSpec.describe "Instances", :signed_in, type: :request do
       instance(name: "bare", address: "module.bare", fleet_agent: false)
       instance(name: "unsaid", address: "module.unsaid", fleet_agent: nil)
       get instances_path
-      expect(rows.map(&:last)).to eq([ "No agent", "With agent ↗", "—" ])
-      link = page.at_css("a[title='fleet in fleet-cmdb']")
-      expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=fleet", "target" => "_blank", "rel" => "noopener noreferrer")
+      expect(rows.map(&:last)).to eq([ "No agent", "With agentFind in fleet-cmdb ↗ (opens in a new tab)", "—" ])
+      link = page.at_css("tbody a[target='_blank']")
+      expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=fleet", "rel" => "noopener noreferrer")
+      expect(link.at_css("span[aria-hidden='true']").text).to eq("↗")
+      expect(link.at_css("span.sr-only").text).to eq(" (opens in a new tab)")
     end
 
     it "links an instance with the agent to its host, and one without to fleet-cmdb's install guide, never install commands" do
       get instance_path(instance(name: "stg-shadetree", address: "module.stg-shadetree", fleet_agent: true))
       expect(page.text).to include("Provisioned with the fleet agent", "fleet_agent = true")
-      expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Open stg-shadetree in fleet-cmdb ↗")
+      expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Find stg-shadetree in fleet-cmdb ↗ (opens in a new tab)")
       get instance_path(instance(name: "bare", address: "module.bare", fleet_agent: false))
       expect(page.text).to include("No agent", "fleet-cmdb's own install and approval flow")
-      expect(page.at_css("a[href='https://fleet.example.net/agents/install']").text).to eq("fleet-cmdb's install guide ↗")
+      expect(page.at_css("a[href='https://fleet.example.net/agents/install']").text).to eq("fleet-cmdb's install guide ↗ (opens in a new tab)")
       expect(page.text).not_to match(/curl|install\.sh|--token/)
       get instance_path(instance(name: "orphan", address: "module.orphan", in_git: false, fleet_agent: nil))
-      expect(page.text).to include("doesn't say whether it has the agent (it is no longer in git)")
+      expect(page.text).to include("It is no longer in git, so its instance file can't say")
+      get instance_path(instance(name: "computed", address: "module.computed", fleet_agent: nil))
+      expect(page.text).to include("doesn't declare fleet_agent as a literal true or false")
       expect(page.css("a[href^='https://fleet.example.net']")).to be_empty
     end
 
@@ -159,6 +163,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       shown = instance(fleet_agent: true)
       get instances_path
       expect(rows.first.last).to eq("With agent")
+      expect(page.css("tbody a[target='_blank']")).to be_empty
       get instance_path(shown)
       expect(page.text).to include("fleet_cmdb_dashboard_url is set in config/console.yml")
       expect(page.css("a[target='_blank']")).to be_empty

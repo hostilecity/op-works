@@ -15,7 +15,7 @@ variable "console_image_ovf" {
 }
 
 variable "console_fleet_token" {
-  description = "One-time fleet-cmdb pre-registration token for the console VM's agent. Null skips enrollment; used only at creation."
+  description = "One-time fleet-cmdb pre-registration token for the console VM's agent. Null skips enrollment; used only at creation. The console module declares fleet_agent = true: give a token whenever the VM is created, or change that (P1-AGENTS)."
   type        = string
   default     = null
   sensitive   = true

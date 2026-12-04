@@ -34,7 +34,7 @@ RSpec.describe Runs::TerraformPlan do
     vm = ->(address, name) { { "address" => address, "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "name" => name, "power_state" => "on" } } ] } }
     json = {
       "configuration" => { "root_module" => { "module_calls" => {
-        "spike" => { "source" => "../../modules/vm", "for_each_expression" => {} }, "pair" => { "source" => "../../modules/vm", "count_expression" => {} },
+        "spike" => { "source" => "../../modules/vm", "for_each_expression" => {}, "expressions" => { "fleet_agent" => { "constant_value" => true } } }, "pair" => { "source" => "../../modules/vm", "count_expression" => {} },
         "idle" => { "source" => "../../modules/vm", "for_each_expression" => {} } } } },
       "prior_state" => { "values" => { "root_module" => { "child_modules" => [ vm.('module.spike["spike-01"]', "spike-01"), vm.("module.pair[0]", "pair-0") ] } } },
       "resource_changes" => [
@@ -42,6 +42,8 @@ RSpec.describe Runs::TerraformPlan do
         { "module_address" => "module.pair[0]", "change" => { "actions" => [ "delete" ] } }
       ]
     }
+    agents = described_class.new(json).instances.to_h { [ _1.name, _1.fleet_agent ] }
+    expect(agents).to include("spike-01" => true, "spike-02" => true, "0" => nil)
     found = described_class.new(json).instances.to_h { [ _1.name, _1.to_h.slice(:address, :in_git, :in_state, :planned_action) ] }
     expect(found).to eq(
       "0" => { address: "module.pair[0]", in_git: false, in_state: true, planned_action: "delete" },

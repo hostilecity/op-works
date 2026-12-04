@@ -21,7 +21,7 @@ variable "spike_disk_gb" {
 }
 
 variable "spike_fleet_tokens" {
-  description = "One-time fleet-cmdb pre-registration token per spike VM name (#14). Omit a name to skip enrollment."
+  description = "One-time fleet-cmdb pre-registration token per spike VM name (#14). Omit a name to skip enrollment, and then set that VM's fleet_agent to false: the spike module declares every spike VM with the agent (P1-AGENTS)."
   type        = map(string)
   default     = {}
   sensitive   = true

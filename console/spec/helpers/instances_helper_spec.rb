@@ -17,7 +17,7 @@ RSpec.describe InstancesHelper do
   it "builds links only from an https origin with no path or query" do
     expect(with_dashboard("https://fleet.example.net")).to eq("https://fleet.example.net/agents/install")
     expect(with_dashboard("https://fleet.example.net:8443/")).to eq("https://fleet.example.net:8443/agents/install")
-    [ nil, "", "http://fleet.example.net", "javascript:alert(1)", "https://fleet.example.net/app", "https://fleet.example.net?x=1", "https:///x", "https://bad host" ].each do |url|
+    [ nil, "", "http://fleet.example.net", "javascript:alert(1)", "https://fleet.example.net/app", "https://fleet.example.net?x=1", "https:///x", "https://bad host", "https://fleet.example.net#f", "https://user:pass@fleet.example.net" ].each do |url|
       expect(with_dashboard(url)).to be_nil, url.inspect
     end
   end

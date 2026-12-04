@@ -60,10 +60,12 @@ module Runs
                    dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil)
     end
 
-    # As the call declares it (P1-AGENTS): false when it leaves the module's default, nil when an expression decides it.
+    # As the call declares it (P1-AGENTS): its literal, or the module's default when it leaves it out (review R81-3), and
+    # nil when an expression decides it, which the plan can't show.
     def fleet_agent(base)
-      expression = vm_calls.dig(base, "expressions", "fleet_agent") or return false
-      value = expression["constant_value"]
+      call = vm_calls.fetch(base)
+      expression = call.dig("expressions", "fleet_agent")
+      value = expression ? expression["constant_value"] : call.dig("module", "variables", "fleet_agent", "default")
       [ true, false ].include?(value) ? value : nil
     end
 
