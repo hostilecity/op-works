@@ -47,6 +47,10 @@ The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACT
 
 Every change is a run of one of seven job types (`plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`), started only through `Runs.start!` with typed parameters and executed by the worker (`bin/jobs`). Each job type's work arrives with its own issue; until then it is refused before anything is queued. Logs are kept in `run_log_lines` with every injected secret masked, and stream live on the run's page. A run whose worker stops is ended as `interrupted` within about two minutes.
 
+## Integrations (P1-INTEGRATIONS)
+
+Settings → Integrations holds one integration per provider: ESXi host, GitHub, Cloudflare, state bucket and fleet-cmdb. Credentials are sealed to the worker. Both roles need `CREDENTIALS_PUBLIC_KEY`, and only the worker gets `CREDENTIALS_PRIVATE_KEY`: make a pair with `bin/rails credentials:keypair`. A web container started with the private key refuses to boot. Development and test use a fixed example pair that protects nothing. Saving needs an authenticator code and starts a connection test on the worker (`integration_check`). Specs stub every provider request with WebMock, and no spec reaches a real host.
+
 ## CI
 
 `.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.

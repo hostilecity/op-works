@@ -59,6 +59,8 @@ end
 group :test do
   # Line coverage; bin/ci fails below COVERAGE_MINIMUM (NFR-4)
   gem "simplecov", require: false
+  # Connection tests talk to providers over HTTPS; specs stub every request and allow no real one (P1-INTEGRATIONS)
+  gem "webmock", require: false
 end
 
 # Operator sign-in (P1-ACCESS, ADR 0006), as in fleet-cmdb: Google OAuth with a POST-only, CSRF-protected request

@@ -7,7 +7,8 @@ class Run < ApplicationRecord
     "not_queued" => "The worker stopped before its job was queued",
     "exit_status" => "A command exited with an error",
     "locked" => "Another apply holds the Terraform root",
-    "error" => "The worker hit an error"
+    "error" => "The worker hit an error",
+    "check_failed" => "A connection test found a problem"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run

@@ -11,13 +11,13 @@ The console holds the keys to vSphere, Cloudflare, the state bucket, GitHub, the
 ## Decision
 
 - Web and worker run as two containers from one image. The web container has no provider credentials in its environment and cannot decrypt stored ones; only the worker can.
-- The worker runs a fixed set of job types (`plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`) with server-validated, typed parameters. No job type takes a command line, script, path or free text that reaches a shell.
+- The worker runs a fixed set of job types (`plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, `integration_check`) with server-validated, typed parameters. `integration_check` was added by P1-INTEGRATIONS: an integration's connection test must open its credential, which only the worker can do. Its one parameter names a provider from a closed list. No job type takes a command line, script, path or free text that reaches a shell.
 - The worker is reachable from nothing; it pulls jobs from the database queue.
 
 Rejected: one container for both (a web compromise would expose every credential); running Terraform in GitHub Actions on the self-hosted runner (the runner would need the same credentials, and the console would lose live logs and approval control).
 
 ## Consequences
 
-- Credentials are encrypted with a key the web container does not have; the web container stores ciphertext it cannot read.
+- Credentials are encrypted with a key the web container does not have; the web container stores ciphertext it cannot read. P1-INTEGRATIONS does this with sealed boxes: the web container holds only an X25519 public key, so it can seal a credential an operator saves, and only the worker's private key opens one.
 - A spec checks that the web container's configuration contains no provider credential (AC-1.3).
 - Adding a job type is a code change with review, never a setting.

@@ -123,6 +123,7 @@ jobs:
             echo "SECRET_KEY_BASE=not-used-here"; echo "DATABASE_PASSWORD=not-used-here"
             echo "GOOGLE_CLIENT_ID=not-used-here"; echo "GOOGLE_CLIENT_SECRET=not-used-here"; echo "SECOND_FACTOR_KEY=not-used-here"
             echo "TLS_CERT_FILE=/dev/null"; echo "TLS_KEY_FILE=/dev/null"
+            echo "CREDENTIALS_PUBLIC_KEY=not-used-here"; echo "CREDENTIALS_PRIVATE_KEY=not-used-here"
           } >> "$GITHUB_ENV"
 
       - name: Render config/deploy.yml
@@ -141,8 +142,10 @@ jobs:
           for flag in --read-only "--cap-drop ALL" "--security-opt no-new-privileges"; do
             [[ " ${web_flags[*]} " == *" $flag "* && " ${worker_flags[*]} " == *" $flag "* ]] || { echo "::error::both roles must run with $flag"; exit 1; }
           done
+          # A fresh credentials key pair (P1-INTEGRATIONS): the public half for both roles, the private half for the worker.
+          read -r public_key private_key < <(ruby -ropenssl -rbase64 -e 'k = OpenSSL::PKey.generate_key("X25519"); puts [k.raw_public_key, k.raw_private_key].map { Base64.strict_encode64(_1) }.join(" ")')
           env_flags=(--network host -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
-            -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com)
+            -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com -e CREDENTIALS_PUBLIC_KEY="$public_key")
           docker run -d --name web "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
             -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" console:ci
           up=no
@@ -162,7 +165,7 @@ jobs:
           curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/ | grep -qi '^strict-transport-security: max-age='
           test "$(code console.example.com / -A 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko')" = 406
           # The worker boots without web's sign-in settings.
-          docker run -d --name worker "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker console:ci bin/jobs
+          docker run -d --name worker "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" console:ci bin/jobs
           sleep 15
           docker logs worker | tail -20
           test "$(docker inspect -f '{{.State.Running}}' worker)" = true

@@ -41,7 +41,8 @@ module Runs
     {
       "plan" => Runs::PlanJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
-      "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob
+      "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
+      "integration_check" => Runs::IntegrationCheckJob
     }
   end
 

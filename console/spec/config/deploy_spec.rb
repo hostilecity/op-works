@@ -67,6 +67,20 @@ RSpec.describe "config/deploy.yml" do
     expect(worker.clear).not_to include("GOOGLE_CLIENT_ID")
   end
 
+  # AC-1.3: the web container's configuration holds no provider credential and nothing that decrypts one. Credentials are
+  # sealed in the database; only the worker has the private key that opens them (ADR 0003, P1-INTEGRATIONS).
+  it "gives the credentials private key to the worker only, and no provider credential to either role (AC-1.3)" do
+    config = rendered("CREDENTIALS_PUBLIC_KEY" => "public", "CREDENTIALS_PRIVATE_KEY" => "x", "GOOGLE_CLIENT_SECRET" => "x", "SECOND_FACTOR_KEY" => "x")
+    web = config.role("web").env("console.lan")
+    worker = config.role("worker").env("console.lan")
+    expect(worker.secret_keys).to include("CREDENTIALS_PRIVATE_KEY")
+    expect(web.secret_keys).not_to include("CREDENTIALS_PRIVATE_KEY")
+    expect([ web.clear, worker.clear ]).to all(include("CREDENTIALS_PUBLIC_KEY" => "public"))
+    provider = /VSPHERE|CLOUDFLARE|GITHUB|GOOGLE_APPLICATION|GCS|FLEET|TF_VAR|AWS|B2_|PRIVATE/
+    expect(web.secret_keys.grep(provider) + web.clear.keys.grep(provider)).to be_empty
+    expect(worker.secret_keys.grep(provider)).to eq([ "CREDENTIALS_PRIVATE_KEY" ])
+  end
+
   it "keeps values out of the file: secrets are only named" do
     expect(env("web").secret_keys).to include("SECRET_KEY_BASE", "DATABASE_PASSWORD")
     expect(File.read(Rails.root.join("config/deploy.yml"))).not_to match(/(SECRET_KEY_BASE|PASSWORD):\s*["']?\w/)

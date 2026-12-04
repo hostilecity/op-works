@@ -1,0 +1,105 @@
+module Integrations
+  # The worker's HTTPS client for connection tests (FR-S.5):
+  # - certificates verified, or pinned by SHA-256 fingerprint for a self-signed host
+  # - no redirects followed, so a credential is sent only to the address given
+  # - no compression; the body is read as a stream, stopped at MAX_BODY and at an overall deadline (review R73-4)
+  # Every failure, including an answer that isn't the expected JSON, becomes Unreachable with a message fit for the log.
+  class Http
+    class Unreachable < StandardError; end
+
+    Response = Data.define(:status, :headers, :body) do
+      def ok? = status.between?(200, 299)
+
+      def json
+        JSON.parse(body)
+      rescue JSON::ParserError
+        raise Unreachable, "the answer (HTTP #{status}) wasn't JSON"
+      end
+
+      def header(name) = headers[name.downcase]
+    end
+
+    TIMEOUT = 10 # per connect and per read
+    DEADLINE = 30 # for a whole request
+    MAX_BODY = 1_048_576
+
+    # pin: the server certificate's SHA-256 fingerprint ("AB:CD:…"); when given, that certificate alone is accepted.
+    # beat: called before each request, so a run of slow requests still shows the worker alive.
+    def initialize(pin: nil, beat: -> { })
+      @pin = pin
+      @beat = beat
+    end
+
+    def get(url, headers: {}) = request(Net::HTTP::Get, url, headers:)
+
+    def post(url, body:, headers: {}) = request(Net::HTTP::Post, url, headers:, body:)
+
+    # The SHA-256 fingerprint of the certificate a host presents, read on a connection that sends nothing.
+    def self.fingerprint(certificate) = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).upcase.scan(/../).join(":")
+
+    private
+
+    def request(type, url, headers:, body: nil)
+      uri = URI.parse(url)
+      raise Unreachable, "refused to send a credential over plain http" unless uri.is_a?(URI::HTTPS)
+
+      @beat.call
+      request = type.new(uri)
+      { "User-Agent" => "op-works-console", "Accept" => "application/json", "Accept-Encoding" => "identity" }.merge(headers).each { request[_1] = _2 }
+      request.body = body if body
+      connection(uri, verify: @pin.nil?).start do |http|
+        check_pin(http, uri) if @pin
+        deadline = monotonic + DEADLINE
+        http.request(request) { |response| return read(response, deadline) }
+      end
+    rescue OpenSSL::SSL::SSLError => e
+      raise Unreachable, untrusted(uri, e)
+    rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout
+      raise Unreachable, "#{uri.host} didn't answer within #{TIMEOUT} seconds"
+    rescue Net::HTTPBadResponse, Net::ProtocolError, Zlib::Error
+      raise Unreachable, "#{uri.host} gave an answer that isn't HTTP"
+    rescue SocketError, SystemCallError, IOError, EOFError => e
+      raise Unreachable, "couldn't reach #{uri.host} (#{e.class.name.demodulize})"
+    end
+
+    def connection(uri, verify:)
+      http = Net::HTTP.new(uri.host, uri.port)
+      http.use_ssl = true
+      # A pinned host's certificate is checked against the pin before anything is sent (check_pin), not against a CA.
+      http.verify_mode = verify ? OpenSSL::SSL::VERIFY_PEER : OpenSSL::SSL::VERIFY_NONE
+      http.open_timeout = http.read_timeout = http.write_timeout = http.ssl_timeout = TIMEOUT
+      http
+    end
+
+    def check_pin(http, uri)
+      presented = http.peer_cert && self.class.fingerprint(http.peer_cert)
+      return if presented && ActiveSupport::SecurityUtils.secure_compare(presented, @pin)
+
+      raise Unreachable, "#{uri.host}'s certificate (SHA-256 #{presented || 'none'}) isn't the pinned one: nothing was sent"
+    end
+
+    def untrusted(uri, error)
+      return "TLS failed with #{uri.host}" unless error.message.include?("certificate verify failed")
+
+      reason = error.message[/\(([^)]*)\)\z/, 1] || "verify failed"
+      presented = begin
+        connection(uri, verify: false).start { _1.peer_cert&.then { |cert| self.class.fingerprint(cert) } }
+      rescue StandardError
+        nil
+      end
+      "#{uri.host}'s certificate isn't trusted (#{reason})#{"; its SHA-256 fingerprint is #{presented}: pin it if that is your host's" if presented}"
+    end
+
+    def read(response, deadline)
+      body = +""
+      response.read_body do |chunk|
+        body << chunk
+        raise Unreachable, "the answer was longer than #{MAX_BODY} bytes" if body.bytesize > MAX_BODY
+        raise Unreachable, "#{response.uri&.host || 'the host'} took longer than #{DEADLINE} seconds to answer" if monotonic > deadline
+      end
+      Response.new(status: response.code.to_i, headers: response.each_header.to_h, body:)
+    end
+
+    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+end

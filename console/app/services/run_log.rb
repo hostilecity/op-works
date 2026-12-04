@@ -19,6 +19,12 @@ class RunLog
   # The worker's own notes: what it runs, how it ended.
   def console(text) = write(text.to_s.split(/\r?\n/, -1).presence || [ "" ], "console")
 
+  # A secret learnt while the run goes on (a token a test obtains): masked in everything written from now on.
+  def add_secret(name, value) = @masker.add(name, value)
+
+  # The text as it would be written: every secret masked. For anything shown elsewhere (a connection test's results).
+  def mask(text) = @masker.call(text.to_s)
+
   # Replaces every secret value with [NAME], and the forms tools print them in: URL-encoded, base64 and JSON-escaped
   # (review R71-5). Matches are found in every form first and overlapping ones are masked together, so two secrets that
   # share characters leave nothing between them. A multi-line value is masked line by line, since output is read by
@@ -27,12 +33,16 @@ class RunLog
     MIN_LENGTH = 6
 
     def initialize(secrets)
-      @pieces = secrets.flat_map do |name, value|
-        lines = value.to_s.split(/\r?\n/).reject(&:empty?)
-        raise ArgumentError, "the secret #{name} is shorter than #{MIN_LENGTH} characters, too short to mask" if lines.any? { _1.length < MIN_LENGTH }
+      @pieces = []
+      secrets.each { |name, value| add(name, value) }
+    end
 
-        lines.flat_map { |piece| forms(piece).map { [ _1, name.to_s ] } }
-      end.uniq
+    def add(name, value)
+      lines = value.to_s.split(/\r?\n/).reject(&:empty?)
+      raise ArgumentError, "the secret #{name} is shorter than #{MIN_LENGTH} characters, too short to mask" if lines.any? { _1.length < MIN_LENGTH }
+
+      @pieces |= lines.flat_map { |piece| forms(piece).map { [ _1, name.to_s ] } }
+      self
     end
 
     def call(text)

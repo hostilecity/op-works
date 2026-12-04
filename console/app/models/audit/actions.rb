@@ -15,6 +15,7 @@ module Audit
     SECOND_FACTOR_RESET = "second_factor.reset"
     RUN_STARTED = "run.started"
     RUN_FINISHED = "run.finished"
+    INTEGRATION_CHANGED = "integration.changed"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -29,7 +30,8 @@ module Audit
       SECOND_FACTOR_LOCKED => "Approvals locked",
       SECOND_FACTOR_RESET => "Second factor reset",
       RUN_STARTED => "Run started",
-      RUN_FINISHED => "Run finished"
+      RUN_FINISHED => "Run finished",
+      INTEGRATION_CHANGED => "Integration changed"
     }.freeze
 
     ALL = LABELS.keys.freeze

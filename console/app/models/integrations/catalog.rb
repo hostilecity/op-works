@@ -1,0 +1,164 @@
+module Integrations
+  # The providers Settings can hold, one integration each (FR-S.5): the connection details an operator types (checked
+  # here, never free text that reaches a shell), the one credential each needs, and the checker that tests it on the
+  # worker (Runs::IntegrationCheckJob). Backup targets join in Phase 5.
+  module Catalog
+    # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
+    # into the sealed box and a change needs the credential typed again (review R73-1).
+    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination) do
+      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false) = super
+    end
+    Secret = Data.define(:name, :label, :kind, :hint) do
+      def initialize(name:, label:, kind: :password, hint: nil) = super
+    end
+    Provider = Data.define(:key, :label, :fields, :secret, :checker_name, :checks) do
+      def checker = checker_name.constantize
+
+      def field(name) = fields.find { _1.name == name.to_s }
+
+      def destination_fields = fields.select(&:destination)
+
+      # The sealed box's context: a box opens only for this provider and the destination it was saved for, so neither
+      # a save that changes the address nor a direct write to the settings can send the credential elsewhere.
+      def context(settings = {})
+        [ "integration:#{key}", *destination_fields.map { "#{_1.name}=#{settings[_1.name]}" } ].join("|")
+      end
+    end
+
+    HOST = /\A(?=.{1,253}(?::\d{1,5})?\z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?\z/
+    DOMAIN = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
+    REPOSITORY = %r{\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\z}
+    BUCKET = /\A[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\z/
+    PREFIX = %r{\A(?:[A-Za-z0-9._-]+/)+\z}
+    USERNAME = /\A[A-Za-z0-9._@\\-]{1,64}\z/
+
+    PROVIDERS = [
+      Provider.new(
+        key: "vsphere", label: "ESXi host", checker_name: "Integrations::Checks::Vsphere",
+        fields: [
+          Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name, as Terraform's vsphere_server", destination: true),
+          Field.new(name: "user", label: "User", kind: :username, hint: "A dedicated account, not root"),
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For a self-signed host certificate: only this certificate is accepted. A test of an untrusted host shows its fingerprint.")
+        ],
+        secret: Secret.new(name: "password", label: "Password"),
+        checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions" ]
+      ),
+      Provider.new(
+        key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
+        fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
+        secret: Secret.new(name: "token", label: "Fine-grained token",
+                           hint: "This repository only, with contents and pull requests (NFR-1)"),
+        checks: [ "Reads the repository and its pull requests", "Writes to this repository only; its expiry is shown" ]
+      ),
+      Provider.new(
+        key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
+        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The projects' DNS zones, separated by commas") ],
+        secret: Secret.new(name: "api_token", label: "API token", hint: "DNS edit on these zones only (NFR-1)"),
+        checks: [ "The token is active and reads DNS in each zone", "Sees no zone outside these" ]
+      ),
+      Provider.new(
+        key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
+        fields: [
+          Field.new(name: "bucket", label: "Bucket", kind: :bucket),
+          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where the projects' state lives, ending in /")
+        ],
+        secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
+                           hint: "The key file's JSON, for an account limited to this prefix (NFR-1)"),
+        checks: [ "Lists state under the prefix", "Refused a listing outside the prefix" ]
+      ),
+      Provider.new(
+        key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
+        fields: [ Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true) ],
+        secret: Secret.new(name: "api_token", label: "Service credential", hint: "From fleet-cmdb's operator API (its ADR 0033)"),
+        checks: [ "Reads hosts through fleet-cmdb's operator API", "Scopes are fixed by fleet-cmdb when it issues the credential" ]
+      )
+    ].freeze
+
+    BY_KEY = PROVIDERS.index_by(&:key).freeze
+
+    module_function
+
+    def keys = BY_KEY.keys
+
+    def fetch(key) = BY_KEY.fetch(key.to_s)
+
+    # [clean settings, errors by field] for what an operator typed. Every field is required except booleans.
+    def clean(provider, raw)
+      raw = raw.to_unsafe_h if raw.is_a?(ActionController::Parameters)
+      raw = {} if raw.nil?
+      return [ {}, { "settings" => "must be a set of named values" } ] unless raw.is_a?(Hash)
+
+      raw = raw.transform_keys(&:to_s)
+      errors = (raw.keys - provider.fields.map(&:name)).index_with { "is not a setting of #{provider.label}" }
+      values = {}
+      provider.fields.each do |field|
+        value, error = check(field, raw[field.name])
+        error ? errors[field.name] = error : values[field.name] = value
+      end
+      [ values, errors ]
+    end
+
+    def check(field, value)
+      return [ ActiveModel::Type::Boolean.new.cast(value) == true, nil ] if field.kind == :boolean
+      return [ nil, nil ] if field.optional && (value.nil? || (value.is_a?(String) && value.strip.empty?))
+      return [ nil, "can't be blank" ] unless value.is_a?(String) && value.strip.present?
+
+      value = value.strip
+      case field.kind
+      when :host then match(value.downcase, HOST, "must be a host name, optionally with :port")
+      when :username then match(value, USERNAME, "must be a user name: letters, digits and . _ @ \\ -")
+      when :repository then match(value, REPOSITORY, "must be owner/name")
+      when :bucket then match(value, BUCKET, "must be a bucket name")
+      when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
+      when :url then url(value)
+      when :fingerprint then fingerprint(value)
+      when :zones then zones(value)
+      end
+    end
+
+    def match(value, pattern, message) = value.match?(pattern) ? [ value, nil ] : [ nil, message ]
+
+    def url(value)
+      uri = URI.parse(value)
+      ok = uri.is_a?(URI::HTTPS) && uri.host.to_s.downcase.match?(HOST) && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
+      ok ? [ "https://#{uri.host.downcase}#{":#{uri.port}" unless uri.port == 443}#{uri.path.chomp('/')}", nil ] : [ nil, "must be an https:// address with no user, query or fragment" ]
+    rescue URI::InvalidURIError
+      [ nil, "must be an https:// address with no user, query or fragment" ]
+    end
+
+    def fingerprint(value)
+      hex = value.upcase.delete(": ")
+      hex.match?(/\A[0-9A-F]{64}\z/) ? [ hex.scan(/../).join(":"), nil ] : [ nil, "must be a SHA-256 fingerprint: 64 hexadecimal digits" ]
+    end
+
+    def zones(value)
+      list = value.split(/[\s,]+/).map(&:downcase).reject(&:empty?).uniq.sort
+      bad = list.grep_v(DOMAIN)
+      return [ nil, "#{bad.join(', ')} #{bad.one? ? 'is not a domain' : 'are not domains'}" ] if bad.any?
+      return [ nil, "can't be blank" ] if list.empty?
+
+      [ list, nil ]
+    end
+
+    # A credential as typed: refused unless it's sensible for its kind. Returns [value, error].
+    def check_secret(secret, value)
+      return [ nil, nil ] if value.nil? || value == "" # blank keeps the saved one
+      return [ nil, "must be text" ] unless value.is_a?(String)
+      return [ nil, nil ] if value.strip.empty?
+      return [ nil, "is too long" ] if value.bytesize > 16_384
+
+      case secret.kind
+      when :json
+        parsed = JSON.parse(value)
+        ok = parsed.is_a?(Hash) && parsed["type"] == "service_account" && parsed["private_key"].present? && parsed["client_email"].present?
+        ok ? [ value.strip, nil ] : [ nil, "must be a service account key file (JSON with type service_account)" ]
+      else
+        value = value.strip
+        value.length >= 8 && !value.match?(/\s/) ? [ value, nil ] : [ nil, "must be at least 8 characters, with no spaces" ]
+      end
+    rescue JSON::ParserError
+      [ nil, "must be a service account key file (JSON with type service_account)" ]
+    end
+  end
+end
