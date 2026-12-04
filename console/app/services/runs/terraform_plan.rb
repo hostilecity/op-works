@@ -6,7 +6,7 @@ module Runs
   # state and the plan's changes; the call itself is not an instance (review R76-3).
   class TerraformPlan
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
-                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift)
+                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent)
 
     VM_MODULE = %r{(?:\A|/)modules/vm\z}
     ADDRESS = /\Amodule\.([^.\[]+)(?:\["([^"\]]+)"\]|\[(\d+)\])?\z/
@@ -57,7 +57,14 @@ module Runs
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
-                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:)
+                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil)
+    end
+
+    # As the call declares it (P1-AGENTS): false when it leaves the module's default, nil when an expression decides it.
+    def fleet_agent(base)
+      expression = vm_calls.dig(base, "expressions", "fleet_agent") or return false
+      value = expression["constant_value"]
+      [ true, false ].include?(value) ? value : nil
     end
 
     # A vm module instance: its call uses modules/vm, or state shows a VM in it.

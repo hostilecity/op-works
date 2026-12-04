@@ -5,16 +5,17 @@
 module "lb" {
   source = "../../modules/vm"
 
-  name       = "lb"
-  placement  = module.placement.placement
-  network_id = module.placement.network_ids.protected
-  num_cpus   = 1
-  memory     = 1024
-  disk_gb    = 20
-  guest_id   = "debian11_64Guest"
-  ovf_path   = var.local_ovf_path
-  zone_id    = var.cloudflare_zone_id
-  dns_name   = "lb"
+  name        = "lb"
+  placement   = module.placement.placement
+  network_id  = module.placement.network_ids.protected
+  num_cpus    = 1
+  memory      = 1024
+  disk_gb     = 20
+  guest_id    = "debian11_64Guest"
+  ovf_path    = var.local_ovf_path
+  zone_id     = var.cloudflare_zone_id
+  dns_name    = "lb"
+  fleet_agent = true
 }
 
 output "loadbalancer-ipv4" {

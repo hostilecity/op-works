@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -41,7 +41,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.index ["actor_type", "actor_id", "occurred_at"], name: "index_audit_events_on_actor"
     t.index ["occurred_at", "id"], name: "index_audit_events_newest_first", order: :desc
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
-    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
+    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
   end
 
@@ -77,10 +77,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "drift", default: [], null: false
+    t.boolean "fleet_agent"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
-    t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying, 'update'::character varying, 'create'::character varying, 'delete'::character varying, 'replace'::character varying]::text[]))", name: "instances_planned_action_known"
+    t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
   end
 
   create_table "integrations", force: :cascade do |t|
@@ -101,8 +102,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.check_constraint "(credential_box IS NULL) = (credential_set_at IS NULL)", name: "integrations_credential_has_time"
     t.check_constraint "jsonb_typeof(check_results) = 'array'::text", name: "integrations_check_results_is_array"
     t.check_constraint "jsonb_typeof(settings) = 'object'::text", name: "integrations_settings_is_object"
-    t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying, 'failed'::character varying]::text[]))", name: "integrations_check_state_valid"
-    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying]::text[])", name: "integrations_provider_known"
+    t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying::text, 'failed'::character varying::text]))", name: "integrations_check_state_valid"
+    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying::text, 'github'::character varying::text, 'cloudflare'::character varying::text, 'state_bucket'::character varying::text, 'fleet_cmdb'::character varying::text])", name: "integrations_provider_known"
   end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|
@@ -146,7 +147,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.text "text", null: false
     t.datetime "created_at", default: -> { "clock_timestamp()" }, null: false
     t.index ["run_id", "position"], name: "index_run_log_lines_on_run_id_and_position", unique: true
-    t.check_constraint "stream::text = ANY (ARRAY['out'::character varying, 'console'::character varying]::text[])", name: "run_log_lines_stream_valid"
+    t.check_constraint "stream::text = ANY (ARRAY['out'::character varying::text, 'console'::character varying::text])", name: "run_log_lines_stream_valid"
   end
 
   create_table "runs", force: :cascade do |t|
@@ -174,12 +175,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
-    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying, 'not_queued'::character varying, 'exit_status'::character varying, 'error'::character varying, 'locked'::character varying, 'check_failed'::character varying]::text[]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text]))", name: "runs_failure_reason_known"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying::text, 'apply'::character varying::text, 'image_build'::character varying::text, 'service_check'::character varying::text, 'service_apply'::character varying::text, 'backup_apply'::character varying::text, 'restore_test'::character varying::text, 'integration_check'::character varying::text])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
-    t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "runs_started_by_type_valid"
+    t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'waiting_for_approval'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])", name: "runs_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'waiting_for_approval'::character varying::text, 'succeeded'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])", name: "runs_state_valid"
   end
 
   create_table "second_factor_recovery_codes", force: :cascade do |t|
@@ -223,11 +224,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_220000) do
       $function$
   SQL
 
-  create_trigger :audit_events_no_truncate, sql_definition: <<-SQL
-      CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only()
-  SQL
-
   create_trigger :audit_events_no_update_or_delete, sql_definition: <<-SQL
       CREATE TRIGGER audit_events_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_events FOR EACH ROW EXECUTE FUNCTION audit_events_append_only()
+  SQL
+
+  create_trigger :audit_events_no_truncate, sql_definition: <<-SQL
+      CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only()
   SQL
 end

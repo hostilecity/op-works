@@ -120,4 +120,48 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(response).to have_http_status(:not_found)
     end
   end
+
+  describe "agent (P1-AGENTS, FR-1.3, mockup instances.html and instance.html)" do
+    around do |example|
+      settings = Rails.configuration.x.console
+      saved = settings[:fleet_cmdb_dashboard_url]
+      settings[:fleet_cmdb_dashboard_url] = "https://fleet.example.net/"
+      example.run
+    ensure
+      settings[:fleet_cmdb_dashboard_url] = saved
+    end
+
+    it "says on the list whether each instance has the agent, linking to its host in fleet-cmdb by hostname" do
+      instance(fleet_agent: true)
+      instance(name: "bare", address: "module.bare", fleet_agent: false)
+      instance(name: "unsaid", address: "module.unsaid", fleet_agent: nil)
+      get instances_path
+      expect(rows.map(&:last)).to eq([ "No agent", "With agent ↗", "—" ])
+      link = page.at_css("a[title='fleet in fleet-cmdb']")
+      expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=fleet", "target" => "_blank", "rel" => "noopener noreferrer")
+    end
+
+    it "links an instance with the agent to its host, and one without to fleet-cmdb's install guide, never install commands" do
+      get instance_path(instance(name: "stg-shadetree", address: "module.stg-shadetree", fleet_agent: true))
+      expect(page.text).to include("Provisioned with the fleet agent", "fleet_agent = true")
+      expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Open stg-shadetree in fleet-cmdb ↗")
+      get instance_path(instance(name: "bare", address: "module.bare", fleet_agent: false))
+      expect(page.text).to include("No agent", "fleet-cmdb's own install and approval flow")
+      expect(page.at_css("a[href='https://fleet.example.net/agents/install']").text).to eq("fleet-cmdb's install guide ↗")
+      expect(page.text).not_to match(/curl|install\.sh|--token/)
+      get instance_path(instance(name: "orphan", address: "module.orphan", in_git: false, fleet_agent: nil))
+      expect(page.text).to include("doesn't say whether it has the agent (it is no longer in git)")
+      expect(page.css("a[href^='https://fleet.example.net']")).to be_empty
+    end
+
+    it "shows no fleet-cmdb links until the dashboard's address is set, and says where to set it" do
+      Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = nil
+      shown = instance(fleet_agent: true)
+      get instances_path
+      expect(rows.first.last).to eq("With agent")
+      get instance_path(shown)
+      expect(page.text).to include("fleet_cmdb_dashboard_url is set in config/console.yml")
+      expect(page.css("a[target='_blank']")).to be_empty
+    end
+  end
 end

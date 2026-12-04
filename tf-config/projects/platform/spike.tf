@@ -44,16 +44,17 @@ module "spike" {
   source   = "../../modules/vm"
   for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
-  name       = each.key
-  placement  = module.placement.placement
-  network_id = module.placement.network_ids.public
-  num_cpus   = 1
-  memory     = 2048
-  disk_gb    = var.spike_disk_gb
-  guest_id   = "debian11_64Guest"
-  ovf_path   = var.spike_image_ovf
-  zone_id    = var.cloudflare_zone_id
-  guestinfo  = module.spike_cloud_init[each.key].guestinfo
+  name        = each.key
+  placement   = module.placement.placement
+  network_id  = module.placement.network_ids.public
+  num_cpus    = 1
+  memory      = 2048
+  disk_gb     = var.spike_disk_gb
+  guest_id    = "debian11_64Guest"
+  ovf_path    = var.spike_image_ovf
+  zone_id     = var.cloudflare_zone_id
+  guestinfo   = module.spike_cloud_init[each.key].guestinfo
+  fleet_agent = true
 }
 
 output "spike-ipv4" {

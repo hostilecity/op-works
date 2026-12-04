@@ -4,13 +4,25 @@
   "root_module": {
    "module_calls": {
     "fleet": {
-     "source": "../../modules/vm"
+     "source": "../../modules/vm",
+     "expressions": {
+      "fleet_agent": {
+       "constant_value": true
+      }
+     }
     },
     "sandbox": {
      "source": "../../modules/vm"
     },
     "newbox": {
-     "source": "../../modules/vm"
+     "source": "../../modules/vm",
+     "expressions": {
+      "fleet_agent": {
+       "references": [
+        "var.newbox_agent"
+       ]
+      }
+     }
     },
     "placement": {
      "source": "../../modules/placement"

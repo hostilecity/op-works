@@ -9,6 +9,9 @@ shared:
   # declare debian11_64Guest to vSphere because this ESXi host lists no Debian 12 or 13 ID. Recorded on each of these
   # alone when its first plan finds it (review R76-11).
   imported_os: Debian 13
+  # fleet-cmdb's dashboard, where the console links each host and the agent install guide (P1-AGENTS, FR-1.3). Not
+  # the integration's API address, which is fleet-cmdb's private agent hostname. Blank: no links, and pages say so.
+  fleet_cmdb_dashboard_url: # https://<fleet-cmdb dashboard host>, set by the owner
   imported_instances:
     homealert: [ security ]
     fleet: [ fleet, sandbox ]
