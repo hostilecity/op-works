@@ -1,0 +1,24 @@
+<%# Activity → Runs (P1-RUNS). Filters by type, instance and state arrive with P1-OVERVIEW. %>
+<% content_for :title, "Activity" %>
+<%= render "shared/activity_tabs" %>
+<% if @runs.empty? %>
+  <%= render "shared/empty", what: "Every plan, apply, build and check, with its log. Runs start from the pages that need them, beginning with drift checks (P1-DRIFT).", phase: "Phase 1 (P1-DRIFT)" %>
+<% else %>
+  <section class="card overflow-x-auto p-0">
+    <table class="data-table min-w-[760px]">
+      <thead><tr><th scope="col">Run</th><th scope="col">State</th><th scope="col">Started by</th><th scope="col">Queued (UTC)</th><th scope="col">Took</th></tr></thead>
+      <tbody>
+        <% @runs.each do |run| %>
+          <tr>
+            <td><%= link_to run.title, run_path(run), class: "text-primary" %></td>
+            <td><%= run_state(run) %></td>
+            <td><%= run.started_by_label %></td>
+            <td class="whitespace-nowrap font-mono text-xs"><%= run.created_at.utc.strftime("%-d %b %H:%M:%S") %></td>
+            <td><%= run_duration(run) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </section>
+  <% if @runs.size == RunsController::PER_PAGE %><p class="hint">The newest <%= RunsController::PER_PAGE %> runs.</p><% end %>
+<% end %>

@@ -1,0 +1,7 @@
+<%# The run's state line, replaced live by the worker (Run#broadcast_state). %>
+<section id="run_<%= run.id %>_header" class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State">
+  <span><%= run_state(run) %></span>
+  <% if run.started_at %><span class="hint">Started <%= clock(run.started_at) %></span><% end %>
+  <% if run.finished_at %><span class="hint">Finished <%= clock(run.finished_at) %> · took <%= run_duration(run) %></span><% end %>
+  <% if run.failed? %><span><%= run.failure_text %><%= " (exit status #{run.exit_status})" if run.exit_status %>.</span><% end %>
+</section>

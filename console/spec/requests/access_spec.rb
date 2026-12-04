@@ -22,12 +22,11 @@ RSpec.describe "Console access", type: :request do
     expect(console_routes.pluck(:name)).to include("pages#overview", "pages#instances", "second_factors#show", "second_factors#enrol", *PUBLIC)
   end
 
-  it "has no mounted app outside the enumeration (Action Cable, engines), so nothing escapes the redirect" do
+  it "mounts only Action Cable outside the enumeration, and it refuses anyone not signed in" do
     mounted = Rails.application.routes.routes.select { |route| route.defaults[:controller].nil? }.map { |route| route.path.spec.to_s }
-    expect(mounted).to eq([]), "mounted outside the controller routes: #{mounted.join(', ')}"
-    expect(ActionCable.server.config.mount_path).to be_nil
-    get "/cable"
-    expect(response).to have_http_status(:not_found)
+    expect(mounted).to eq([ "/cable" ]), "mounted outside the controller routes: #{mounted.join(', ')}"
+    # spec/channels/application_cable/connection_spec.rb proves the refusal; here, that it is the connection in use.
+    expect(ActionCable.server.config.connection_class.call).to eq(ApplicationCable::Connection)
   end
 
   it "answers /up signed out" do

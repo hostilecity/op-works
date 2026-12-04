@@ -1,0 +1,20 @@
+# How runs read on Activity and a run's page (P1-RUNS).
+module RunsHelper
+  STATES = {
+    "queued" => [ :warn, "Queued" ], "running" => [ :warn, "Running" ], "waiting_for_approval" => [ :warn, "Waiting for approval" ],
+    "succeeded" => [ :ok, "Succeeded" ], "failed" => [ :fail, "Failed" ], "cancelled" => [ :fail, "Cancelled" ]
+  }.freeze
+
+  def run_state(run)
+    kind, text = STATES.fetch(run.state)
+    text = "#{text}: #{run.failure_reason.humanize(capitalize: false)}" if run.failed? && run.failure_reason
+    status(kind, text)
+  end
+
+  def run_duration(run)
+    return "—" unless run.started_at
+
+    seconds = ((run.finished_at || Time.current) - run.started_at).round
+    seconds < 60 ? "#{seconds}s" : "#{seconds / 60}m #{seconds % 60}s"
+  end
+end

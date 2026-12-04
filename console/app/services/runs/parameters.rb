@@ -1,0 +1,71 @@
+module Runs
+  # A job type's typed parameters (FR-S.1, ADR 0003): closed, validated on the server before a run is queued. Every
+  # value is one of these kinds; there is no free text, command line, script or path, and no parameter a type did not
+  # declare. Values come out normalised (string keys, integers as integers).
+  class Parameters
+    NAME = /\A[a-z][a-z0-9-]{0,62}\z/ # an instance or role name, as Terraform and Ansible use them
+
+    Spec = Data.define(:name, :kind, :options)
+
+    attr_accessor :cross_check
+
+    def initialize = @specs = {}
+
+    def define(name, kind, **options)
+      raise ArgumentError, "unknown parameter kind #{kind.inspect}" unless KINDS.include?(kind)
+
+      @specs[name.to_s] = Spec.new(name: name.to_s, kind:, options:)
+    end
+
+    def names = @specs.keys
+
+    def each(&) = @specs.each_value(&)
+
+    # [values, errors]: values are the normalised parameters when errors is empty.
+    def validate(raw)
+      # Request parameters are allowed through unfiltered: this schema is the filter (review R71-15).
+      raw = raw.to_unsafe_h if raw.is_a?(ActionController::Parameters)
+      return [ {}, { "parameters" => "must be a set of named values" } ] unless raw.is_a?(Hash)
+
+      raw = raw.transform_keys(&:to_s)
+      errors = (raw.keys - names).to_h { |name| [ name, "is not a parameter of this job type" ] }
+      values = {}
+      @specs.each_value do |spec|
+        if !raw.key?(spec.name) || raw[spec.name].nil? || raw[spec.name] == ""
+          errors[spec.name] = "is required" unless spec.options[:optional]
+          next
+        end
+        value, error = check(spec, raw[spec.name])
+        error ? errors[spec.name] = error : values[spec.name] = value
+      end
+      errors.merge!(cross_check.call(values).to_h) if cross_check && errors.empty?
+      [ values, errors ]
+    end
+
+    KINDS = %i[project name choice run].freeze
+
+    private
+
+    def check(spec, value)
+      case spec.kind
+      when :project
+        Rails.configuration.x.console.fetch(:projects).include?(value) ? [ value, nil ] : [ nil, "is not a project" ]
+      when :name
+        value.is_a?(String) && value.match?(NAME) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and hyphens, starting with a letter" ]
+      when :choice
+        spec.options.fetch(:in).include?(value) ? [ value, nil ] : [ nil, "must be one of #{spec.options.fetch(:in).join(', ')}" ]
+      when :run then check_run(spec, value)
+      end
+    end
+
+    # Another run, by id, of the given type and state (an apply names the plan it applies).
+    def check_run(spec, value)
+      id = value.is_a?(Integer) ? value : (Integer(value, 10) if value.is_a?(String) && value.match?(/\A[1-9]\d{0,17}\z/))
+      run = id && Run.find_by(id:, job_type: spec.options.fetch(:type))
+      return [ nil, "is not a #{spec.options.fetch(:type)} run" ] unless run
+      return [ nil, "must be a #{spec.options.fetch(:state).join(' or ')} #{run.job_type} run" ] unless spec.options.fetch(:state).include?(run.state)
+
+      [ run.id, nil ]
+    end
+  end
+end
