@@ -80,15 +80,17 @@ RSpec.describe "Instances", :signed_in, type: :request do
 
     it "tells a hand change in vSphere apart from a merged change not applied yet, with the plan that saw them" do
       run = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded", **Run.starter_columns(operator))
-      drifted = instance(drift: [ memory, cpus, { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.this", "setting" => "Other settings", "names" => %w[comment tags] } ],
+      drifted = instance(drift: [ memory, cpus, { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.this", "setting" => "Other settings", "names" => %w[comment tags] },
+                                   { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.www", "setting" => "Whole resource", "change" => "Deleted outside Terraform" } ],
                          last_plan_run: run, guest_id: "other5xLinux64Guest")
       get instance_path(drifted)
       expect(response).to have_http_status(:ok)
       tables = page.css("table").map { |t| t.css("tr").map { |tr| tr.css("th, td").map { _1.text.squish } } }
       expect(tables[0]).to eq([ [ "Setting", "In state (last apply)", "In vSphere now" ], [ "Memorymodule.fleet.vsphere_virtual_machine.this", "4 GB", "6 GB" ],
-                                [ "Other settingsmodule.fleet.cloudflare_record.this", "comment, tags" ] ])
+                                [ "Other settingsmodule.fleet.cloudflare_record.this", "comment, tags" ],
+                                [ "Whole resourcemodule.fleet.cloudflare_record.www", "Deleted outside Terraform" ] ])
       expect(tables[1]).to eq([ [ "Setting", "In vSphere", "In git" ], [ "CPUsmodule.fleet.vsphere_virtual_machine.this", "2", "4" ] ])
-      expect(page.text).to include("Drifted : 3 differences", "Changed in vSphere, outside Terraform", "In git, not applied yet",
+      expect(page.text).to include("Drifted : 4 differences", "Changed in vSphere, outside Terraform", "In git, not applied yet",
                                    "Checked 4 Dec 14:02 UTC by plan ##{run.id}", "tf-config/projects/fleet/instance_fleet.tf",
                                    "(declared to vSphere as other5xLinux64Guest)", "2 vCPU, 4 GB, 40 GB (as vSphere reports)")
       expect(page.at_css("a[href='#{run_path(run)}']")).to be_present

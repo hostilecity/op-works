@@ -1,11 +1,14 @@
 module Runs
   # What differs for one instance (P1-DRIFT, FR-1.2, AC-1.2), from a plan's JSON:
   # - outside: resource_drift, what changed in vSphere or Cloudflare outside Terraform (before: state, after: refreshed).
-  # - unapplied: resource_changes updates, what git declares that isn't applied yet (before: refreshed, after: config).
+  # - unapplied: resource_changes, what git declares that isn't applied yet (before: refreshed, after: config). The part
+  #   of an update that only puts an outside change back is left out: it is the same difference, already shown.
   #
-  # Values are kept only for the settings named here, shown as people read them. Any other attribute that differs is
-  # listed by name alone: some hold tokens (a VM's extra_config carries its agent's enrollment token), and the plan's
-  # JSON marks only some values sensitive.
+  # Values are kept only for the settings named here, shown as people read them, and never when the plan marks them
+  # sensitive. Any other attribute that differs is listed by name alone: some hold tokens (a VM's extra_config carries
+  # its agent's enrollment token), and the plan's JSON marks only some values sensitive.
+  #
+  # Each entry: { "kind", "resource" (its address), "setting", and "from"/"to", or "names", or "change" }.
   class Drift
     Setting = Data.define(:label, :read)
 
@@ -27,32 +30,70 @@ module Runs
     # Attributes the provider fills in or recomputes on every refresh: never drift on their own.
     IGNORED = %w[id moid uuid change_version default_ip_address guest_ip_addresses power_state reboot_required vmx_path
                  imported vapp_transport modified_on created_on hostname metadata ttl].freeze
+    # What the modules' lifecycle ignore_changes lists (tf-config/modules/vm: cloud-init clears its userdata after the
+    # first boot), so a change there outside Terraform is expected and never put back.
+    IGNORED_OUTSIDE = { "vsphere_virtual_machine" => %w[extra_config] }.freeze
+    REPLACE = [ %w[delete create], %w[create delete] ].freeze
+    WHOLE = { %w[create] => "Would be created", %w[delete] => "Would be deleted" }.freeze
+    QUIET = [ %w[no-op], %w[read] ].freeze
 
     def initialize(plan) = @plan = plan
 
-    # [{ "kind", "resource", "setting", "from", "to" }] for the module instance at this address.
     def for(address)
-      entries(@plan["resource_drift"], address, "outside") + entries(updates, address, "unapplied")
+      outside = changes("resource_drift", address)
+      put_back = outside.to_h { [ _1["address"], _1.dig("change", "before") || {} ] }
+      outside.flat_map { entries(_1, "outside") } + changes("resource_changes", address).flat_map { entries(_1, "unapplied", put_back) }
     end
 
     private
 
-    def updates = Array(@plan["resource_changes"]).select { _1.dig("change", "actions") == [ "update" ] }
+    def changes(key, address)
+      Array(@plan[key]).select { _1["module_address"] == address && _1["mode"] != "data" && !QUIET.include?(_1.dig("change", "actions")) }
+    end
 
-    def entries(changes, address, kind)
-      Array(changes).select { _1["module_address"] == address && _1["mode"] != "data" }.flat_map do |change|
-        before = change.dig("change", "before") || {}
-        after = change.dig("change", "after") || {}
-        unknown = change.dig("change", "after_unknown") || {}
-        named = SETTINGS.fetch(change["type"], {})
-        differing = (before.keys | after.keys).reject { IGNORED.include?(_1) || before[_1] == after[_1] }
-        settings = differing.select { named.key?(_1) }.map do |key|
-          read = named[key].read
-          { "kind" => kind, "resource" => change["type"], "setting" => named[key].label,
-            "from" => read.(before[key]), "to" => unknown[key] == true ? "known after apply" : read.(after[key]) }
-        end
-        others = differing.reject { named.key?(_1) }.sort
-        others.any? ? settings << { "kind" => kind, "resource" => change["type"], "setting" => "Other settings", "names" => others } : settings
+    def entries(change, kind, put_back = {})
+      actions = change.dig("change", "actions")
+      row = { "kind" => kind, "resource" => change["address"] }
+      return [ row.merge("setting" => "Whole resource", "change" => "Deleted outside Terraform") ] if kind == "outside" && actions == %w[delete]
+      return [ whole(row, actions) ] unless actions == %w[update] || REPLACE.include?(actions)
+
+      before, after, unknown = change.fetch("change").values_at("before", "after", "after_unknown").map { _1 || {} }
+      sensitive = change.fetch("change").values_at("before_sensitive", "after_sensitive")
+      restored = put_back.fetch(change["address"], {})
+      ignored = IGNORED + (kind == "outside" ? IGNORED_OUTSIDE.fetch(change["type"], []) : [])
+      differing = (before.keys | after.keys).reject do |key|
+        ignored.include?(key) || (before[key] == after[key] && !marked?(unknown[key])) || (restored.key?(key) && restored[key] == after[key])
+      end
+      named = SETTINGS.fetch(change["type"], {})
+      settings = differing.filter_map { |key| named[key] && setting(row, named[key], key, before, after, unknown, sensitive) }
+      shown = settings.map { _1.delete(:key) }
+      others = (differing - shown).sort
+      (REPLACE.include?(actions) ? [ whole(row, actions) ] : []) + settings + (others.any? ? [ row.merge("setting" => "Other settings", "names" => others) ] : [])
+    end
+
+    def whole(row, actions)
+      text = REPLACE.include?(actions) ? "Would be replaced" : WHOLE.fetch(actions, "Would change")
+      row.merge("setting" => "Whole resource", "change" => text)
+    end
+
+    # A named setting's row, or nil when it reads the same both ways (another part of it changed: listed by name).
+    def setting(row, named, key, before, after, unknown, sensitive)
+      if sensitive.any? { marked?(_1.is_a?(Hash) ? _1[key] : _1) }
+        return row.merge(key:, "setting" => named.label, "from" => "(sensitive)", "to" => "(sensitive)")
+      end
+
+      from = named.read.(before[key])
+      to = marked?(unknown[key]) ? "known after apply" : named.read.(after[key])
+      row.merge(key:, "setting" => named.label, "from" => from, "to" => to) unless from == to
+    end
+
+    # true, or a structure holding true anywhere: how the plan marks sensitive and unknown values.
+    def marked?(value)
+      case value
+      when true then true
+      when Hash then value.values.any? { marked?(_1) }
+      when Array then value.any? { marked?(_1) }
+      else false
       end
     end
   end

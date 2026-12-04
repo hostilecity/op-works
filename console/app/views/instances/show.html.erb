@@ -49,6 +49,8 @@
                     <td><%= row["setting"] %><% if row["resource"] %><div class="hint font-mono text-xs break-all"><%= row["resource"] %></div><% end %></td>
                     <% if row["names"] %>
                       <td colspan="2" class="font-mono text-xs break-all"><%= row["names"].join(", ") %></td>
+                    <% elsif row["change"] %>
+                      <td colspan="2"><%= row["change"] %></td>
                     <% else %>
                       <td class="font-mono text-xs break-all"><%= row["from"] %></td><td class="font-mono text-xs break-all"><%= row["to"] %></td>
                     <% end %>

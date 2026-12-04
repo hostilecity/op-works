@@ -51,10 +51,13 @@ module Runs
       vm = observed.dig(address, "vsphere_virtual_machine") || {}
       record = observed.dig(address, "cloudflare_record") || {}
       action = action(address)
-      Instance.new(name: key || index || base, address:, in_git: in_git?(base, key || index, action), in_state: observed.key?(address),
+      in_git, in_state = in_git?(base, key || index, action), observed.key?(address)
+      # An instance not created yet, or no longer in git, is drifted as a whole: no per-resource rows.
+      drift = in_git && in_state ? Runs::Drift.new(@plan).for(address) : []
+      Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
-                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift: Runs::Drift.new(@plan).for(address))
+                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:)
     end
 
     # A vm module instance: its call uses modules/vm, or state shows a VM in it.
