@@ -22,7 +22,7 @@ module InstancesHelper
     case instance.fleet_agent
     when true
       url = fleet_cmdb_host_url(instance)
-      safe_join([ status(:ok, "With agent"), (tag.div(fleet_cmdb_link("Find in fleet-cmdb", url), class: "text-xs") if url) ].compact)
+      safe_join([ status(:ok, "With agent"), (tag.div(fleet_cmdb_link("Find in fleet-cmdb", url), class: "text-xs whitespace-nowrap") if url) ].compact)
     when false then "No agent"
     else "—"
     end
