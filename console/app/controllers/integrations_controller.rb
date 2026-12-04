@@ -15,18 +15,23 @@ class IntegrationsController < ApplicationController
   def edit; end
 
   def update
-    form = params.fetch(:integration, {})
-    changed = @integration.change!(settings: form.fetch(:settings, {}), secret: form[:secret].to_s, actor: Current.operator)
-    start_check!
+    form = params[:integration].is_a?(ActionController::Parameters) ? params[:integration] : ActionController::Parameters.new
+    changed = Integration.transaction do # the save and its test together, so no older test can speak for the new values
+      @integration.change!(settings: form[:settings], secret: form[:secret], actor: Current.operator).tap { start_check! }
+    end
     redirect_to edit_integration_path(@integration),
                 notice: changed ? "Saved #{@integration.label}. Testing it now." : "Nothing changed. Testing #{@integration.label} again."
   rescue Integrations::Invalid => e
     @errors = e.errors # change! refused before assigning anything
+    typed = form[:settings]
+    @typed = typed.is_a?(ActionController::Parameters) ? typed.to_unsafe_h.select { |_, value| value.is_a?(String) } : {}
     render :edit, status: :unprocessable_content
   end
 
   def test
     return redirect_to(edit_integration_path(@integration), alert: "Save #{@integration.label}'s settings and credential first.") unless @integration.set_up?
+    # One test at a time: repeated presses would queue runs, and repeated wrong sign-ins can lock an account (R73-9).
+    return redirect_to(edit_integration_path(@integration), notice: "A test of #{@integration.label} is already running.") if @integration.status == :checking
 
     start_check!
     redirect_to edit_integration_path(@integration), notice: "Testing #{@integration.label}."
@@ -41,6 +46,7 @@ class IntegrationsController < ApplicationController
   def start_check!
     Integration.transaction do
       run = Runs.start!(job_type: "integration_check", parameters: { integration: @integration.provider }, actor: Current.operator)
+      @integration.save! if @integration.new_record?
       @integration.update!(last_check_run: run)
     end
   end

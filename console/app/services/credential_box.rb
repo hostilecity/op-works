@@ -52,18 +52,19 @@ module CredentialBox
   end
 
   # At boot in production: the worker must have the private key, and any other role (web) must not, since it could then
-  # read every credential. Raises rather than run that way.
+  # read every credential. Both must be a real pair, not the example one, and belong together (review R73-8). Raises
+  # rather than run any other way.
   def check_role!(env)
+    raise NoKey, "Set CREDENTIALS_PUBLIC_KEY (bin/rails credentials:keypair)" if env["CREDENTIALS_PUBLIC_KEY"].blank?
+    raise Error, "CREDENTIALS_PUBLIC_KEY is the public example key; make a pair with bin/rails credentials:keypair" if env["CREDENTIALS_PUBLIC_KEY"].strip == Rails.configuration.x.credentials.example_public_key
+
+    public_key
     if env["CONSOLE_ROLE"] == "worker"
       raise NoKey, "Set CREDENTIALS_PRIVATE_KEY on the worker (bin/rails credentials:keypair)" if env["CREDENTIALS_PRIVATE_KEY"].blank?
-
-      private_key
+      raise Error, "CREDENTIALS_PRIVATE_KEY doesn't belong to CREDENTIALS_PUBLIC_KEY" unless private_key.raw_public_key == public_key.raw_public_key
     elsif env["CREDENTIALS_PRIVATE_KEY"].present?
       raise Error, "CREDENTIALS_PRIVATE_KEY belongs to the worker only (ADR 0003); remove it from this role"
     end
-    raise NoKey, "Set CREDENTIALS_PUBLIC_KEY (bin/rails credentials:keypair)" if env["CREDENTIALS_PUBLIC_KEY"].blank?
-
-    public_key
     true
   end
 

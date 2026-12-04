@@ -23,7 +23,7 @@
           <% else %>
             <div class="flex flex-col gap-1">
               <label for="<%= id %>"><%= field.label %></label>
-              <%= text_field_tag "integration[settings][#{field.name}]", params.dig(:integration, :settings, field.name) || integration_setting_value(@integration, field),
+              <%= text_field_tag "integration[settings][#{field.name}]", (@typed || {})[field.name] || integration_setting_value(@integration, field),
                     id:, class: "field-input max-w-[480px]", spellcheck: false, autocomplete: "off",
                     "aria-invalid": (errors[field.name] ? "true" : nil), "aria-describedby": "#{id}_hint" %>
               <span class="hint" id="<%= id %>_hint"><%= errors[field.name] ? status(:fail, "#{field.label} #{errors[field.name]}") : field.hint %></span>

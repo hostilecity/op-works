@@ -4,11 +4,12 @@
 #
 # Development and test use a fixed, public example pair; it protects nothing.
 Rails.application.configure do
-  example_public = "7Rtfl+fKAWDV/gKCx9DF8ONvwUkOhpMdA2pviREeSxg="
+  # Public, so it protects nothing; production refuses it (CredentialBox.check_role!).
+  config.x.credentials.example_public_key = "7Rtfl+fKAWDV/gKCx9DF8ONvwUkOhpMdA2pviREeSxg="
   example_private = "2ALuLepoIxdf3NfCuR6s7UGftHO2hu400aqR9971+FM="
   local = !Rails.env.production?
 
-  config.x.credentials.public_key = ENV["CREDENTIALS_PUBLIC_KEY"].presence || (example_public if local)
+  config.x.credentials.public_key = ENV["CREDENTIALS_PUBLIC_KEY"].presence || (config.x.credentials.example_public_key if local)
   config.x.credentials.private_key = ENV["CREDENTIALS_PRIVATE_KEY"].presence || (example_private if local)
 
   config.after_initialize do

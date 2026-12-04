@@ -11,7 +11,7 @@ class Integration < ApplicationRecord
 
   # The integration for each provider, in catalog order, saved or not.
   def self.all_providers
-    saved = where(provider: Integrations::Catalog.keys).index_by(&:provider)
+    saved = where(provider: Integrations::Catalog.keys).includes(:last_check_run).index_by(&:provider)
     Integrations::Catalog.keys.map { saved[_1] || new(provider: _1) }
   end
 
@@ -35,14 +35,22 @@ class Integration < ApplicationRecord
     values, errors = Integrations::Catalog.clean(catalog, settings)
     secret_value, secret_error = Integrations::Catalog.check_secret(catalog.secret, secret)
     errors[catalog.secret.name] = secret_error if secret_error
-    errors[catalog.secret.name] = "can't be blank: there is no saved #{catalog.secret.label.downcase}" if secret_value.nil? && !credential? && !secret_error
+    if secret_value.nil? && !secret_error
+      moved = catalog.destination_fields.select { |field| errors[field.name].nil? && values[field.name] != self.settings[field.name] }
+      if !credential?
+        errors[catalog.secret.name] = "can't be blank: there is no saved #{catalog.secret.label.downcase}"
+      elsif moved.any? && persisted?
+        # The saved credential is sent only where it was saved for (review R73-1).
+        errors[catalog.secret.name] = "must be typed again: #{moved.map { _1.label.downcase }.to_sentence} changed, and the saved one is sent only where it was saved for"
+      end
+    end
     raise Integrations::Invalid, errors if errors.any?
 
     transaction do
       before = self.settings
       self.settings = values
       if secret_value
-        self.credential_box = CredentialBox.seal(secret_value, context: catalog.context)
+        self.credential_box = CredentialBox.seal(secret_value, context: catalog.context(values))
         self.credential_set_at = now
         self.credential_expires_at = nil # the next test learns the new credential's expiry
       end
@@ -56,16 +64,25 @@ class Integration < ApplicationRecord
     end
   end
 
-  # Worker only (CredentialBox raises NoKey elsewhere).
-  def credential = CredentialBox.open(credential_box, context: catalog.context)
+  # Worker only (CredentialBox raises NoKey elsewhere). Opens only for the destination in the settings now: a box saved
+  # for another address raises Unreadable.
+  def credential = CredentialBox.open(credential_box, context: catalog.context(settings))
 
-  # Called by the worker when a test ends. results: [{ "ok" => bool, "text" => masked text }].
+  # Called by the worker when a test ends. results: [{ "ok" => bool, "text" => masked text }]. Kept only if this run is
+  # still the integration's latest test, so a test that began before a newer save can't speak for it (review R73-3).
+  # Returns whether it was kept.
   def record_check!(run:, results:, expires_at: nil, now: Time.current)
-    passed = results.any? && results.all? { _1["ok"] }
-    update!(last_check_run: run, last_checked_at: now, last_check_state: passed ? "passed" : "failed", check_results: results,
-            last_success_at: passed ? now : last_success_at, credential_expires_at: expires_at || credential_expires_at)
-    passed
+    passed = self.class.passed?(results)
+    changes = { last_checked_at: now, last_check_state: passed ? "passed" : "failed", check_results: results, updated_at: now }
+    changes[:last_success_at] = now if passed
+    changes[:credential_expires_at] = expires_at if expires_at
+    kept = self.class.where(id:, last_check_run_id: run.id).update_all(changes).positive?
+    reload if kept
+    kept
   end
+
+  # Every check ran and passed; no checks is not a pass.
+  def self.passed?(results) = results.any? && results.all? { _1["ok"] }
 
   # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested.
   def status(now: Time.current)

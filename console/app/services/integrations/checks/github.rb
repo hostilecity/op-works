@@ -20,12 +20,34 @@ module Integrations
         pulls = get("/repos/#{repository}/pulls?per_page=1&state=all")
         pulls.ok? ? passed("Reads its pull requests") : failed("Can't read its pull requests: #{said(pulls, 'message')} (needs pull requests access)")
 
-        writable = get("/user/repos?per_page=100&affiliation=owner,collaborator,organization_member")
-        return failed("Couldn't list the repositories the token reaches: #{said(writable, 'message')}") unless writable.ok?
+        names = writable_repositories
+        return if names.nil?
 
-        names = writable.json.select { _1.dig("permissions", "push") }.map { _1["full_name"] }
         others = names.reject { _1.casecmp?(repository) }
         others.empty? ? passed("Can write to #{repository} only") : failed("Can also write to #{others.first(5).join(', ')}#{' and more' if others.size > 5}: limit the token to #{repository} (NFR-1)")
+      end
+
+      MAX_PAGES = 10
+
+      # Every repository the token can push to, following GitHub's pages (review R73-7); nil after a recorded failure.
+      def writable_repositories
+        names = []
+        path = "/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
+        MAX_PAGES.times do
+          page = get(path)
+          unless page.ok?
+            failed("Couldn't list the repositories the token reaches: #{said(page, 'message')}")
+            return nil
+          end
+
+          names += page.json.select { _1.dig("permissions", "push") }.map { _1["full_name"] }
+          following = page.header("link").to_s[/<#{Regexp.escape(API)}([^>]+)>;\s*rel="next"/, 1]
+          return names unless following
+
+          path = following
+        end
+        failed("Couldn't check every repository the token reaches (over #{MAX_PAGES * 100}): limit it to #{@settings['repository']} (NFR-1)")
+        nil
       end
 
       def expiry(header)

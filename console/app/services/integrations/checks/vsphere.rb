@@ -11,12 +11,12 @@ module Integrations
 
       private
 
-      def http = @http ||= Http.new(verify: !@settings["allow_unverified_tls"])
+      def http = @http ||= Http.new(pin: @settings["certificate_sha256"], beat: @beat)
 
       def checks
         content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")
         about = content.at_xpath("//vim25:about/vim25:fullName", NS)&.text
-        passed("Reached #{@settings['server']}#{" (#{about})" if about}#{', its certificate not verified, as set' if @settings['allow_unverified_tls']}")
+        passed("Reached #{@settings['server']}#{" (#{about})" if about}#{', its certificate the pinned one' if @settings['certificate_sha256']}")
         stop("Signs in as root: use a dedicated account with only the privileges Terraform needs (NFR-1)") if @settings["user"].casecmp?("root")
 
         session_manager = content.at_xpath("//vim25:sessionManager", NS)&.text
@@ -32,6 +32,7 @@ module Integrations
         response = raw_soap("<vim25:Login><vim25:_this type=\"SessionManager\">#{x(session_manager)}</vim25:_this><vim25:userName>#{x(@settings['user'])}</vim25:userName><vim25:password>#{x(@credential)}</vim25:password></vim25:Login>")
         stop("The host refused the sign-in: #{fault(response)}") unless response.ok?
         @cookie = response.header("set-cookie").to_s[/vmware_soap_session="?[^";]+"?/]
+        secret("vsphere_session", @cookie&.split("=", 2)&.last&.delete('"'))
       end
 
       def privileges(authorization_manager, root)

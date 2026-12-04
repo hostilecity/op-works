@@ -3,8 +3,8 @@ module IntegrationsHelper
     passed: [ :ok, "Working" ], failed: [ :fail, "Failed" ], untested: [ :warn, "Not tested since it changed" ]
   }.freeze
 
-  def integration_status(integration)
-    case (state = integration.status)
+  def integration_status(integration, state = integration.status)
+    case state
     when :not_set_up then tag.span("Not set up", class: "chip")
     when :checking then tag.span("Checking", class: "chip")
     when :expiring then status(:warn, "Expires #{integration_day(integration.credential_expires_at)}")

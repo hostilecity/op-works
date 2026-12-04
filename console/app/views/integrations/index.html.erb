@@ -7,12 +7,13 @@
     <thead><tr><th scope="col">Integration</th><th scope="col">Connects to</th><th scope="col">Status</th><th scope="col">Last successful check</th><th scope="col">Credential age</th></tr></thead>
     <tbody>
       <% @integrations.each do |integration| %>
+        <% state = integration.status %>
         <tr>
           <td><%= link_to integration.label, edit_integration_path(integration), class: "text-primary" %></td>
           <td class="font-mono text-xs"><%= integration_summary(integration) %></td>
           <td>
-            <%= integration_status(integration) %>
-            <% if integration.status == :failed && (first = integration.check_results.find { !_1["ok"] }) %>
+            <%= integration_status(integration, state) %>
+            <% if state == :failed && (first = integration.check_results.find { !_1["ok"] }) %>
               <div class="hint"><%= first["text"] %></div>
             <% end %>
           </td>

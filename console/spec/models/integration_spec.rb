@@ -69,13 +69,16 @@ RSpec.describe Integration do
       expect(integration.status).to eq(:checking)
       run.update_columns(state: "succeeded", finished_at: Time.current)
       travel 1.minute
+      stale = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, **Run.starter_columns(operator))
+      expect(integration.record_check!(run: stale, results: [ { "ok" => true, "text" => "old" } ])).to be(false) # not the latest test
       integration.record_check!(run:, results: [ { "ok" => true, "text" => "Reads it" } ], expires_at: 1.year.from_now)
       expect(integration.reload).to have_attributes(status: :passed, last_check_state: "passed", last_success_at: Time.current, credential_expires_at: 1.year.from_now)
       integration.update!(credential_expires_at: 3.days.from_now)
       expect(integration.status).to eq(:expiring)
-      expect(integration.record_check!(run:, results: [ { "ok" => true, "text" => "a" }, { "ok" => false, "text" => "b" } ])).to be(false)
+      expect(integration.record_check!(run:, results: [ { "ok" => true, "text" => "a" }, { "ok" => false, "text" => "b" } ])).to be(true)
       expect(integration.reload).to have_attributes(status: :failed, last_success_at: Time.current)
-      expect(integration.record_check!(run:, results: [])).to be(false) # no checks ran: not a pass
+      integration.record_check!(run:, results: []) # no checks ran: not a pass
+      expect(integration.reload.status).to eq(:failed)
       travel 1.minute
       save_github(secret: "github_pat_#{'c' * 30}")
       expect(github.status).to eq(:untested)

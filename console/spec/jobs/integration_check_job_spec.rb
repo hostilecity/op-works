@@ -9,7 +9,8 @@ RSpec.describe Runs::IntegrationCheckJob do
 
   before { Integration.transaction { integration.change!(settings: { url: "https://fleet.lan" }, secret: token, actor: operator) } }
 
-  def start = Runs.start!(job_type: "integration_check", parameters: { integration: "fleet_cmdb" }, actor: operator)
+  # As Settings starts one: the run becomes the integration's latest test.
+  def start = Runs.start!(job_type: "integration_check", parameters: { integration: "fleet_cmdb" }, actor: operator).tap { integration.update!(last_check_run: _1) }
 
   def lines(run) = run.log_lines.pluck(:text)
 
@@ -57,7 +58,44 @@ RSpec.describe Runs::IntegrationCheckJob do
     integration.update_columns(credential_box: CredentialBox.seal(token, context: "integration:github"), credential_set_at: Time.current)
     run = start
     described_class.perform_now(run.id)
-    expect(lines(run)).to eq([ "Failed: The saved credential can't be opened with this worker's key: save it again" ])
+    expect(lines(run)).to eq([ "Failed: The saved credential can't be opened: it was saved for another address or another key. Save it again" ])
+  end
+
+  it "won't open the credential for an address it wasn't saved for, even when the database says so (R73-1)" do
+    integration.update_columns(settings: { "url" => "https://attacker.example" })
+    run = start
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(a_request(:any, //)).not_to have_been_made
+  end
+
+  it "records a failure for a worker with no key and for a credential it can't mask" do
+    allow(CredentialBox).to receive(:open).and_raise(CredentialBox::NoKey, "CREDENTIALS_PRIVATE_KEY is not set")
+    described_class.perform_now(start.id)
+    expect(integration.reload.check_results.sole["text"]).to eq("This worker has no key to open credentials (CREDENTIALS_PRIVATE_KEY)")
+    allow(CredentialBox).to receive(:open).and_return("tiny")
+    described_class.perform_now(start.id)
+    expect(integration.reload.check_results.sole["text"]).to eq("The saved credential can't be kept out of the log: save it again")
+  end
+
+  it "records a test that broke on something unexpected as failed, never keeping an old pass (R73-2)" do
+    integration.update_columns(last_check_state: "passed", last_success_at: 1.day.ago)
+    stub_request(:get, hosts).to_return(status: 200, body: "[]")
+    allow_any_instance_of(Integrations::Checks::FleetCmdb).to receive(:checks).and_raise(NoMethodError, "undefined method for #{token}")
+    run = start
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "check_failed")
+    expect(integration.reload).to have_attributes(status: :failed, check_results: [ { "ok" => false, "text" => "The test stopped on an unexpected error (NoMethodError)" } ])
+  end
+
+  it "keeps a test's result only while it is the latest, so an older test can't speak for a newer save (R73-3)" do
+    stub_request(:get, hosts).to_return(status: 200, body: "[]")
+    older = start
+    newer = start
+    described_class.perform_now(older.id)
+    expect(older.reload.state).to eq("succeeded")
+    expect(lines(older).last).to eq("A newer test replaced this one, so Settings shows that one's result")
+    expect(integration.reload).to have_attributes(last_check_run: newer, last_check_state: nil, status: :checking)
   end
 
   it "makes no request when the run was already claimed, and still tells the page" do

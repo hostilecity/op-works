@@ -1,7 +1,7 @@
 module Runs
   # An integration's connection test (FR-S.5, ADR 0003 as amended): only the worker can decrypt a credential, so the
-  # test runs here, as a catalog job with one closed parameter. It records the result on the integration and fails the
-  # run (check_failed) when any check fails. The credential is masked in the log, and in the results Settings shows.
+  # test runs here, as a catalog job with one closed parameter. It records the result on the integration (if it is still
+  # the latest test) and fails the run (check_failed) when any check fails. The credential is masked in the log, and in the results Settings shows.
   class IntegrationCheckJob < RunJob
     job_type "integration_check"
     parameter :integration, :choice, in: Integrations::Catalog.keys
@@ -21,18 +21,25 @@ module Runs
       cannot_start(run, integration, "#{integration.label} has no saved credential") unless integration.set_up?
 
       @credential = integration.credential
-      integration.catalog.checker.secrets(@credential, integration.catalog.secret.name)
+      secrets = integration.catalog.checker.secrets(@credential, integration.catalog.secret.name)
+      RunLog::Masker.new(secrets) # refused here, recorded, rather than by RunLog where nothing records it (review R73-2)
+      secrets
+    rescue CredentialBox::NoKey
+      cannot_start(run, integration, "This worker has no key to open credentials (CREDENTIALS_PRIVATE_KEY)")
     rescue CredentialBox::Unreadable
-      cannot_start(run, integration, "The saved credential can't be opened with this worker's key: save it again")
+      cannot_start(run, integration, "The saved credential can't be opened: it was saved for another address or another key. Save it again")
+    rescue ArgumentError, JSON::ParserError, KeyError
+      cannot_start(run, integration, "The saved credential can't be kept out of the log: save it again")
     end
 
     def execute(run, log)
       integration = integration_for(run)
       log.console("Testing #{integration.label}")
       outcome = Integrations::Check.for(integration, credential: @credential, log:, beat: -> { run.beat! }).call
-      passed = integration.record_check!(run:, results: outcome.results, expires_at: outcome.expires_at)
+      kept = integration.record_check!(run:, results: outcome.results, expires_at: outcome.expires_at)
+      log.console("A newer test replaced this one, so Settings shows that one's result") unless kept
       failures = outcome.results.count { !_1["ok"] }
-      raise Runs::Failure.new("check_failed", "#{failures} of #{outcome.results.size} checks failed") unless passed
+      raise Runs::Failure.new("check_failed", "#{failures} of #{outcome.results.size} checks failed") unless Integration.passed?(outcome.results)
     end
 
     private

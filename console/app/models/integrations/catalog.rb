@@ -3,8 +3,10 @@ module Integrations
   # here, never free text that reaches a shell), the one credential each needs, and the checker that tests it on the
   # worker (Runs::IntegrationCheckJob). Backup targets join in Phase 5.
   module Catalog
-    Field = Data.define(:name, :label, :kind, :hint) do
-      def initialize(name:, label:, kind:, hint: nil) = super
+    # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
+    # into the sealed box and a change needs the credential typed again (review R73-1).
+    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination) do
+      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false) = super
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
@@ -14,8 +16,13 @@ module Integrations
 
       def field(name) = fields.find { _1.name == name.to_s }
 
-      # The audit target label and the box's context: a box sealed for one provider opens for no other.
-      def context = "integration:#{key}"
+      def destination_fields = fields.select(&:destination)
+
+      # The sealed box's context: a box opens only for this provider and the destination it was saved for, so neither
+      # a save that changes the address nor a direct write to the settings can send the credential elsewhere.
+      def context(settings = {})
+        [ "integration:#{key}", *destination_fields.map { "#{_1.name}=#{settings[_1.name]}" } ].join("|")
+      end
     end
 
     HOST = /\A(?=.{1,253}(?::\d{1,5})?\z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?\z/
@@ -29,10 +36,10 @@ module Integrations
       Provider.new(
         key: "vsphere", label: "ESXi host", checker_name: "Integrations::Checks::Vsphere",
         fields: [
-          Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name, as Terraform's vsphere_server"),
+          Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name, as Terraform's vsphere_server", destination: true),
           Field.new(name: "user", label: "User", kind: :username, hint: "A dedicated account, not root"),
-          Field.new(name: "allow_unverified_tls", label: "Accept the host's self-signed certificate", kind: :boolean,
-                    hint: "As Terraform's allow_unverified_ssl. The test says when the certificate isn't trusted.")
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For a self-signed host certificate: only this certificate is accepted. A test of an untrusted host shows its fingerprint.")
         ],
         secret: Secret.new(name: "password", label: "Password"),
         checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions" ]
@@ -62,7 +69,7 @@ module Integrations
       ),
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
-        fields: [ Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://") ],
+        fields: [ Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true) ],
         secret: Secret.new(name: "api_token", label: "Service credential", hint: "From fleet-cmdb's operator API (its ADR 0033)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Scopes are fixed by fleet-cmdb when it issues the credential" ]
       )
@@ -79,7 +86,10 @@ module Integrations
     # [clean settings, errors by field] for what an operator typed. Every field is required except booleans.
     def clean(provider, raw)
       raw = raw.to_unsafe_h if raw.is_a?(ActionController::Parameters)
-      raw = (raw || {}).to_h.transform_keys(&:to_s)
+      raw = {} if raw.nil?
+      return [ {}, { "settings" => "must be a set of named values" } ] unless raw.is_a?(Hash)
+
+      raw = raw.transform_keys(&:to_s)
       errors = (raw.keys - provider.fields.map(&:name)).index_with { "is not a setting of #{provider.label}" }
       values = {}
       provider.fields.each do |field|
@@ -91,6 +101,7 @@ module Integrations
 
     def check(field, value)
       return [ ActiveModel::Type::Boolean.new.cast(value) == true, nil ] if field.kind == :boolean
+      return [ nil, nil ] if field.optional && (value.nil? || (value.is_a?(String) && value.strip.empty?))
       return [ nil, "can't be blank" ] unless value.is_a?(String) && value.strip.present?
 
       value = value.strip
@@ -101,6 +112,7 @@ module Integrations
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
       when :url then url(value)
+      when :fingerprint then fingerprint(value)
       when :zones then zones(value)
       end
     end
@@ -115,6 +127,11 @@ module Integrations
       [ nil, "must be an https:// address with no user, query or fragment" ]
     end
 
+    def fingerprint(value)
+      hex = value.upcase.delete(": ")
+      hex.match?(/\A[0-9A-F]{64}\z/) ? [ hex.scan(/../).join(":"), nil ] : [ nil, "must be a SHA-256 fingerprint: 64 hexadecimal digits" ]
+    end
+
     def zones(value)
       list = value.split(/[\s,]+/).map(&:downcase).reject(&:empty?).uniq.sort
       bad = list.grep_v(DOMAIN)
@@ -126,7 +143,9 @@ module Integrations
 
     # A credential as typed: refused unless it's sensible for its kind. Returns [value, error].
     def check_secret(secret, value)
-      return [ nil, nil ] if value.blank? # blank keeps the saved one
+      return [ nil, nil ] if value.nil? || value == "" # blank keeps the saved one
+      return [ nil, "must be text" ] unless value.is_a?(String)
+      return [ nil, nil ] if value.strip.empty?
       return [ nil, "is too long" ] if value.bytesize > 16_384
 
       case secret.kind

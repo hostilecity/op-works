@@ -30,9 +30,10 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.for("github").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
     expect(page.css("tbody tr")[1].text.squish).to include("Not tested since it changed", "200 days rotate")
-    Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: Time.current + 3.days)
+    expires = 3.days.from_now
+    Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
-    expect(page.css("tbody tr")[1].text.squish).to include("Expires #{(Time.current + 3.days).utc.strftime('%-d %b %Y')}")
+    expect(page.css("tbody tr")[1].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
     Integration.for("github").update!(credential_expires_at: Time.current.utc.end_of_day)
     get integrations_path
     expect(page.css("tbody tr")[1].text.squish).to include("Expires today")
@@ -59,13 +60,13 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.at_css("form[action='#{test_integration_path('github')}']")).to be_present
   end
 
-  it "shows a key file as a text area, a checkbox for a yes-or-no setting, and no Test button until it's set up" do
+  it "shows a key file as a text area, an optional fingerprint for ESXi, and no Test button until it's set up" do
     get edit_integration_path("state_bucket")
     expect(page.at_css("textarea#integration_secret")["placeholder"]).to eq("Not saved yet")
     expect(page.text).to include("Save the settings and credential to test them.")
     expect(page.at_css("form[action='#{test_integration_path('state_bucket')}']")).to be_nil
     get edit_integration_path("vsphere")
-    expect(page.at_css("input[type=checkbox]#integration_settings_allow_unverified_tls")).to be_present
+    expect(page.at_css("input#integration_settings_certificate_sha256")).to be_present
   end
 
   it "saves with a code, seals the credential, audits it by name, and starts a test" do
@@ -124,19 +125,44 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Save GitHub's settings and credential first.")
     expect(Run.count).to eq(0)
     save
+    expect { post test_integration_path("github") }.not_to change(Run, :count) # the save's test is still queued (R73-9)
+    expect(flash[:notice]).to eq("A test of GitHub is already running.")
+    Run.update_all(state: "succeeded", finished_at: Time.current)
     expect { post test_integration_path("github") }.to change(Run, :count).by(1)
     expect(flash[:notice]).to eq("Testing GitHub.")
+  end
+
+  it "makes the credential be typed again when its destination changes, so it's never sent elsewhere (R73-1)" do
+    save("fleet_cmdb", settings: { url: "https://fleet.lan" }, secret: "fleet-svc-#{'a' * 20}")
+    box = Integration.for("fleet_cmdb").credential_box
+    save("fleet_cmdb", settings: { url: "https://attacker.example" }, secret: "")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("Service credential must be typed again: api address changed, and the saved one is sent only where it was saved for")
+    expect(Integration.for("fleet_cmdb")).to have_attributes(settings: { "url" => "https://fleet.lan" }, credential_box: box)
+  end
+
+  it "refuses malformed parameters without an error page or a strange save (R73-6)" do
+    patch integration_path("github"), params: { integration: "x", second_factor_code: totp_code(totp_secret) }
+    expect(response).to have_http_status(:unprocessable_content)
+    patch integration_path("github"), params: { integration: { settings: "x", secret: token }, second_factor_code: totp_code(totp_secret, offset: 1) }
+    expect(response).to have_http_status(:unprocessable_content)
+    save(secret: [ token ])
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("Fine-grained token must be text")
+    expect(Integration.count).to eq(0)
   end
 
   it "shows the last test's results, and a test that ended without them" do
     save
     run = Integration.for("github").last_check_run
     run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
+    travel 1.second
     Integration.for("github").record_check!(run:, results: [ { "ok" => true, "text" => "Reads it" }, { "ok" => false, "text" => "Can also write to x/y" } ])
     get edit_integration_path("github")
     results = page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('github'), :check)} li").map { _1.text.squish }
     expect(results).to eq([ "Reads it", "Can also write to x/y" ])
     expect(page.text).to include("Failed: check failed")
+    travel 1.second
     other = Runs.start!(job_type: "integration_check", parameters: { integration: "github" }, actor: operator)
     other.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
     Integration.for("github").update!(last_check_run: other)

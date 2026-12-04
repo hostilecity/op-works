@@ -55,6 +55,18 @@ RSpec.describe Integrations::Check do
       expect(results).to eq([ [ false, "The token can't see hostilecity/op-works: HTTP 404: Not Found" ] ])
     end
 
+    it "follows every page of repositories, and fails when there are too many to check (R73-7)" do
+      repo
+      stub_request(:get, %r{/pulls}).to_return(json([]))
+      first = "https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
+      stub_request(:get, first).to_return(json([ { full_name: "hostilecity/op-works", permissions: { push: true } } ],
+                                               headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
+      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([ { full_name: "hostilecity/other", permissions: { push: true } } ]))
+      expect(results.last.last).to eq("Can also write to hostilecity/other: limit the token to hostilecity/op-works (NFR-1)")
+      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([], headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
+      expect(results.last.last).to eq("Couldn't check every repository the token reaches (over 1000): limit it to hostilecity/op-works (NFR-1)")
+    end
+
     it "reports a listing it couldn't make, and an expiry it can't read" do
       repo(headers: { "github-authentication-token-expiration" => "someday" })
       stub_request(:get, %r{/pulls}).to_return(json([]))
@@ -123,6 +135,11 @@ RSpec.describe Integrations::Check do
       }.to_return(json({ access_token: "ya29.EXAMPLE-token" }))
     end
 
+    it "masks the access token it obtains (R73-10)" do
+      list("projects/", 403, error: { message: "token ya29.EXAMPLE-token can't list" })
+      expect(results.last.last).to end_with("HTTP 403: token [google_access_token] can't list")
+    end
+
     def list(prefix, status, body = {}) = stub_request(:get, "#{listing}?#{URI.encode_www_form(prefix:, maxResults: 1, fields: 'items(name)')}").with(headers: { "Authorization" => "Bearer ya29.EXAMPLE-token" }).to_return(json(body, status:))
 
     it "passes an account that lists only its prefix, signing the token request with the key it never sends" do
@@ -180,7 +197,7 @@ RSpec.describe Integrations::Check do
 
   describe Integrations::Checks::Vsphere do
     let(:provider) { "vsphere" }
-    let(:settings) { { "server" => "esxi.lan", "user" => "svc-console", "allow_unverified_tls" => false } }
+    let(:settings) { { "server" => "esxi.lan", "user" => "svc-console", "certificate_sha256" => nil } }
     let(:credential) { "esxi-pass-<&>-1234" }
     let(:sdk) { "https://esxi.lan/sdk" }
 
@@ -230,11 +247,19 @@ RSpec.describe Integrations::Check do
       expect(results).to eq([ [ false, "esxi.lan's certificate isn't trusted (self-signed certificate)" ] ])
     end
 
-    it "doesn't verify the certificate when the integration accepts a self-signed one" do
-      expect(Integrations::Http).to receive(:new).with(verify: false).and_call_original
+    it "accepts a self-signed host only by its pinned certificate (R73-5)" do
+      pin = ([ "AB" ] * 32).join(":")
+      expect(Integrations::Http).to receive(:new).with(pin:, beat: anything).and_call_original
+      allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED))
-      outcome = described_class.for(Integration.new(provider:, settings: settings.merge("allow_unverified_tls" => true)), credential:, log:).call
-      expect(outcome.results.first["text"]).to eq("Reached esxi.lan (VMware ESXi 8.0.3), its certificate not verified, as set")
+      outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call
+      expect(outcome.results.first["text"]).to eq("Reached esxi.lan (VMware ESXi 8.0.3), its certificate the pinned one")
+    end
+
+    it "masks the session cookie it is given (R73-10)" do
+      soap("Login", body: envelope("<LoginResponse/>"), headers: { "Set-Cookie" => 'vmware_soap_session="session-cookie-52a1"; Path=/' })
+      soap("FetchUserPrivilegeOnEntities", status: 500, body: fault("session session-cookie-52a1 has no privileges"))
+      expect(results.last).to eq([ false, "The host answered HTTP 500: session [vsphere_session] has no privileges" ])
     end
 
     it "still finishes when signing out fails" do
@@ -253,6 +278,17 @@ RSpec.describe Integrations::Check do
       stub_request(:get, %r{fleet.lan}).to_return(json({ error: { message: "credential #{credential} is revoked" } }, status: 403))
       expect(results).to eq([ [ false, "fleet-cmdb refused the credential: HTTP 403: credential [credential] is revoked" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(credential)
+    end
+
+    it "masks the encoded forms of a credential a provider echoes, in the results too" do
+      stub_request(:get, %r{fleet.lan}).to_return(json({ error: { message: "#{CGI.escape(credential)} / #{Base64.strict_encode64(credential)}" } }, status: 403))
+      expect(results.sole.last).to eq("fleet-cmdb refused the credential: HTTP 403: [credential] / [credential]")
+    end
+
+    it "turns an answer that isn't the JSON or HTTP it expects into a failed result" do
+      stub_request(:get, %r{fleet.lan}).to_raise(Net::HTTPBadResponse)
+      expect(results).to eq([ [ false, "fleet.lan gave an answer that isn't HTTP" ] ])
+      expect(Integrations::Http::Response.new(status: 200, headers: {}, body: "<html>").then { |r| (r.json rescue $!.message) }).to eq("the answer (HTTP 200) wasn't JSON")
     end
 
     it "turns an unreachable host into a result" do

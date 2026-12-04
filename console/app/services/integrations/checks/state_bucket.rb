@@ -46,7 +46,7 @@ module Integrations
         response = http.post(TOKEN_URI, body: URI.encode_www_form(grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion:),
                                         headers: { "Content-Type" => "application/x-www-form-urlencoded" })
         stop("Google refused the key: #{said(response, 'error_description')}") unless response.ok?
-        response.json.fetch("access_token")
+        secret("google_access_token", response.json.fetch("access_token"))
       rescue OpenSSL::PKey::PKeyError
         stop("The key file's private key couldn't be read")
       end
