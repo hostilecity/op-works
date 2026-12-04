@@ -1,64 +1,99 @@
 module Runs
-  # What a project's plan says about its instances (P1-IMPORT), read from `terraform show -json`: each vm module call in
-  # git, what refreshed state holds for it (observed in vSphere), and what the plan would do to it.
+  # What a project's plan says about its instances (P1-IMPORT), read from `terraform show -json`: each vm module
+  # instance in git, what refreshed state holds for it (observed in vSphere), and what the plan would do to it.
+  #
+  # A vm module called with for_each or count (platform's spike VMs) is one instance per key, named by its key, from
+  # state and the plan's changes; the call itself is not an instance (review R76-3).
   class TerraformPlan
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id)
 
     VM_MODULE = %r{(?:\A|/)modules/vm\z}
+    ADDRESS = /\Amodule\.([^.\[]+)(?:\["([^"\]]+)"\]|\[(\d+)\])?\z/
 
     def initialize(json) = @plan = json
 
     def self.parse(text) = new(JSON.parse(text))
 
     def instances
-      names = (vm_calls + observed.keys).uniq.sort
-      names.map do |name|
-        vm = observed.dig(name, "vsphere_virtual_machine") || {}
-        record = observed.dig(name, "cloudflare_record") || {}
-        Instance.new(name:, address: "module.#{name}", in_git: vm_calls.include?(name), in_state: observed.key?(name),
-                     planned_action: action(name), power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
-                     disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
-                     dns_name: record["hostname"].presence, guest_id: vm["guest_id"])
-      end
+      addresses = (plain_calls.map { "module.#{_1}" } + observed.keys + changed_addresses).uniq
+      addresses.filter_map { instance(_1) }.sort_by(&:name)
     end
 
-    # "2 to add, 1 to change, 0 to destroy", or "No changes.", as Terraform says it.
+    # As Terraform sums it up: "Plan: 1 to import, 2 to add, 1 to change, 0 to destroy." without "Plan:", or "No changes."
     def summary
       counts = Hash.new(0)
       changes.each do |change|
         actions = change.dig("change", "actions")
+        counts[:import] += 1 if change.dig("change", "importing")
         counts[:add] += 1 if actions.include?("create")
         counts[:change] += 1 if actions == [ "update" ]
         counts[:destroy] += 1 if actions.include?("delete")
+        counts[:forget] += 1 if actions.include?("forget")
       end
-      return "No changes." if counts.values.sum.zero?
+      if counts.values.sum.zero?
+        return output_changes? ? "Changes to outputs only." : "No changes."
+      end
 
-      "#{counts[:add]} to add, #{counts[:change]} to change, #{counts[:destroy]} to destroy."
+      parts = []
+      parts << "#{counts[:import]} to import" if counts[:import].positive?
+      parts += [ "#{counts[:add]} to add", "#{counts[:change]} to change", "#{counts[:destroy]} to destroy" ]
+      parts << "#{counts[:forget]} to forget" if counts[:forget].positive?
+      "#{parts.join(', ')}."
     end
 
     private
 
-    def vm_calls
-      @vm_calls ||= (@plan.dig("configuration", "root_module", "module_calls") || {})
-                    .select { |_, call| call["source"].to_s.match?(VM_MODULE) }.keys
+    def instance(address)
+      base, key, index = address.match(ADDRESS)&.captures
+      return nil unless base && vm_module?(base, address)
+
+      vm = observed.dig(address, "vsphere_virtual_machine") || {}
+      record = observed.dig(address, "cloudflare_record") || {}
+      action = action(address)
+      Instance.new(name: key || index || base, address:, in_git: in_git?(base, key || index, action), in_state: observed.key?(address),
+                   planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
+                   disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
+                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"])
     end
 
-    # module name => { resource type => values }, from the refreshed state the plan started from.
+    # A vm module instance: its call uses modules/vm, or state shows a VM in it.
+    def vm_module?(base, address) = vm_calls.key?(base) || observed.key?(address)
+
+    # Declared in git: a plain call that exists, or an indexed call's key that the plan doesn't delete.
+    def in_git?(base, key, action)
+      call = vm_calls[base] or return false
+      return true unless indexed?(call)
+
+      key && action != "delete"
+    end
+
+    def vm_calls
+      @vm_calls ||= (@plan.dig("configuration", "root_module", "module_calls") || {}).select { |_, call| call["source"].to_s.match?(VM_MODULE) }
+    end
+
+    def plain_calls = vm_calls.reject { |_, call| indexed?(call) }.keys
+
+    def indexed?(call) = call.key?("for_each_expression") || call.key?("count_expression")
+
+    # module instance address => { resource type => values }, from the refreshed state the plan started from.
     def observed
       @observed ||= Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).each_with_object({}) do |child, found|
-        name = child["address"].to_s[/\Amodule\.([^.\[]+)\z/, 1] or next
         resources = Array(child["resources"]).select { _1["mode"] == "managed" }
         vm = resources.find { _1["type"] == "vsphere_virtual_machine" } or next
-        found[name] = { "vsphere_virtual_machine" => vm["values"], "cloudflare_record" => resources.find { _1["type"] == "cloudflare_record" }&.dig("values") }
+        found[child["address"].to_s] = { "vsphere_virtual_machine" => vm["values"], "cloudflare_record" => resources.find { _1["type"] == "cloudflare_record" }&.dig("values") }
       end
     end
 
-    def changes = Array(@plan["resource_changes"]).reject { _1.dig("change", "actions") == [ "no-op" ] || _1.dig("change", "actions") == [ "read" ] }
+    def changed_addresses = changes.filter_map { _1["module_address"] }.select { vm_calls.key?(_1[ADDRESS, 1]) }.uniq
 
-    # The strongest action on any of the module's resources.
-    def action(name)
-      actions = changes.select { _1["module_address"] == "module.#{name}" }.map { _1.dig("change", "actions") }
+    def changes = Array(@plan["resource_changes"]).reject { [ [ "no-op" ], [ "read" ] ].include?(_1.dig("change", "actions")) && !_1.dig("change", "importing") }
+
+    def output_changes? = (@plan["output_changes"] || {}).values.any? { _1["actions"] != [ "no-op" ] }
+
+    # The strongest action on any of the module instance's resources.
+    def action(address)
+      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") }
       return "no-op" if actions.empty?
       return "replace" if actions.any? { _1.include?("create") && _1.include?("delete") }
       return "delete" if actions.any? { _1 == [ "delete" ] }

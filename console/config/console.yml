@@ -5,6 +5,12 @@ shared:
     - fleet
     - shadetree
     - platform
-  # What the VMs imported from before the console run (OQ-5, answered 2026-12-04). They declare debian11_64Guest to
-  # vSphere because this ESXi host lists no Debian 12 or 13 ID. Recorded on each when its first plan finds it.
+  # The six VMs from before the console (P1-IMPORT), by project, and what they run (OQ-5, answered 2026-12-04). They
+  # declare debian11_64Guest to vSphere because this ESXi host lists no Debian 12 or 13 ID. Recorded on each of these
+  # alone when its first plan finds it (review R76-11).
   imported_os: Debian 13
+  imported_instances:
+    homealert: [ security ]
+    fleet: [ fleet, sandbox ]
+    shadetree: [ shadetree, stg-shadetree ]
+    platform: [ lb ]

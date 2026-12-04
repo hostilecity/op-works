@@ -22,6 +22,13 @@ Implementation details for the GitHub issue with this key. The issue states only
   - Plain variable values come from git (ADR 0012): `tf-config/shared.tfvars` and each project's `terraform.auto.tfvars`. Until the owner commits them, the plan fails with Terraform's missing-variable message.
 - **The Instances page** follows the updated mockup (#75): state, size, address (DNS name and IP), the OS, a protected chip and the observed time. Refresh starts a plan for each project, or for the chosen one, unless that project is already planning. Image, services, backup and agent show a dash until their phases.
 - **OQ-5.** All six run Debian 13, recorded on each instance its first plan finds (`imported_os` in `config/console.yml`). They declare `debian11_64Guest`, the closest ID this ESXi host offers.
+- **After the review (#76):**
+  - The worker always verifies the ESXi host's certificate: against the integration's pin, which is checked before Terraform runs and given to it as its only trust root, or else the system's CAs.
+  - Credential-bound variables can't be set from git. Terraform runs with an empty HOME and no CLI configuration.
+  - `init` is serialised on the shared plugin cache. The plan doesn't take the state lock, since it saves nothing.
+  - The plan JSON is deleted once read, and finished runs' workspaces are swept when the worker starts.
+  - `for_each` and `count` vm calls list one instance per key. The OS is set only on the six VMs named in `config/console.yml`. The page reloads when a plan ends.
+- **Not built yet:** the mockup's filter bar arrives with P1-OVERVIEW's filters, and the name links with an instance page in P1-DRIFT.
 - **Protection.** It is set with `bin/rails instances:protect PROJECT=… NAME=…` (and `unprotect`), audited, until the page offers it behind a second factor. The console's own VM is protected when first seen. Plans that destroy a protected instance are refused once plans are reviewed (P2-APPROVE-APPLY).
 
 ## Acceptance criteria

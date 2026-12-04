@@ -7,7 +7,12 @@
 # by Docker's KILL.
 Rails.application.config.after_initialize do
   if defined?(SolidQueue)
-    SolidQueue.on_start { Rails.application.executor.wrap { Runs.recover_interrupted! } }
+    SolidQueue.on_start do
+      Rails.application.executor.wrap do
+        Runs.recover_interrupted!
+        Runs::PlanJob.sweep_workspaces! # plan files a KILL or crash left behind hold credentials (review R76-4)
+      end
+    end
     SolidQueue.on_worker_stop { Runs::Command.interrupt_before(SolidQueue.shutdown_timeout) }
   end
 end

@@ -58,3 +58,9 @@ variable "fleet_server_ca_file" {
   type        = string
   default     = "cloudflare-origin-ecc.pem"
 }
+
+variable "vsphere_allow_unverified_ssl" {
+  description = "Skip checking the ESXi host's certificate. True for hand runs as before; the console's worker always sets false and trusts the pinned certificate instead (ADR 0012)."
+  type        = bool
+  default     = true
+}

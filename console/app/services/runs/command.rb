@@ -101,8 +101,14 @@ module Runs
     def spawn(argv, env, chdir, stdout_to)
       output, writer = IO.pipe
       out = stdout_to ? [ stdout_to, File::WRONLY | File::CREAT | File::TRUNC, 0o600 ] : writer
-      pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: writer)
-      writer.close
+      begin
+        pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: writer)
+      rescue SystemCallError
+        output.close # the tool didn't start: close both ends now, not at GC (review R76-12)
+        raise
+      ensure
+        writer.close
+      end
       waiter = Process.detach(pid)
       self.class.track(pid, self)
       begin

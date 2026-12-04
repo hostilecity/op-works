@@ -1,7 +1,7 @@
 module Runs
   # Records what a project's plan saw on its instances (P1-IMPORT). An instance no longer in git or state is marked
   # removed, not deleted, so its history stays. Protection and the OS are kept: the plan says nothing of either, except
-  # that a VM imported from before the console gets the OS the owner gave (OQ-5, config/console.yml imported_os).
+  # that the six VMs imported from before the console get the OS the owner gave (OQ-5, config/console.yml).
   class InstanceSync
     def initialize(run:, project:, plan:, now:)
       @run = run
@@ -16,6 +16,8 @@ module Runs
         seen.each { record(_1) }
         Instance.where(project: @project, removed_at: nil).where.not(name: seen.map(&:name)).update_all(removed_at: @now, updated_at: @now)
       end
+      # Open Instances pages reload (review R76-10).
+      Turbo::StreamsChannel.broadcast_refresh_to(:instances)
       seen.size
     end
 
@@ -24,9 +26,13 @@ module Runs
     def record(found)
       instance = Instance.find_or_initialize_by(project: @project, name: found.name)
       instance.assign_attributes(**found.to_h.except(:name), observed_at: @now, last_plan_run: @run, removed_at: nil)
-      instance.os ||= Rails.configuration.x.console.fetch(:imported_os) if found.in_state && instance.new_record?
+      instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.protected = true if instance.new_record? && @project == "platform" && found.name == "console" # its own VM (FR-1.2)
       instance.save!
     end
+
+    def console = Rails.configuration.x.console
+
+    def imported?(name) = Array(console.fetch(:imported_instances, {})[@project.to_sym]).include?(name)
   end
 end

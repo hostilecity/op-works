@@ -41,6 +41,14 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect(page.text).to include("Project: platform", "planning platform")
   end
 
+  it "refuses a project that doesn't exist instead of meaning every project, and follows plan ends live (R76-10)" do
+    expect { post refresh_instances_path(project: "nope") }.not_to change(Run, :count)
+    expect(response).to redirect_to(instances_path)
+    expect(flash[:alert]).to eq("There is no project nope.")
+    get instances_path
+    expect(page.at_css("turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name(:instances))
+  end
+
   it "says how to fill the list when there are no instances yet" do
     get instances_path
     expect(page.text).to include("Refresh starts a plan for each project")
@@ -51,7 +59,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
     Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "running", **Run.starter_columns(operator))
     expect { post refresh_instances_path }.to change(Run, :count).by(3)
     expect(Run.where(state: "queued").pluck(:project)).to contain_exactly("homealert", "shadetree", "platform")
-    expect(flash[:notice]).to eq("Planning homealert, shadetree, and platform. The list updates when each plan ends.")
+    expect(flash[:notice]).to eq("Planning homealert, shadetree, and platform. This page reloads when each plan ends.")
     expect { post refresh_instances_path(project: "shadetree") }.not_to change(Run, :count)
     expect(flash[:notice]).to eq("Each project is already planning.")
     expect(response).to redirect_to(instances_path(project: "shadetree"))

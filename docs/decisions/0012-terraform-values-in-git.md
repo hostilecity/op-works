@@ -21,6 +21,11 @@ The console's plan job (P1-IMPORT) runs Terraform on the worker, which has the c
   - The worker passes them as environment variables (`TF_VAR_vsphere_*`, `TF_VAR_cloudflare_api_token`, and `GOOGLE_CREDENTIALS` for the state bucket) from the integrations it alone can open.
   - By hand, `tf-config/bin/tf` passes `shared.tfvars` and then the ignored `terraform.tfvars`, which keeps only the credentials.
 - **Repository credential:** the worker clones `main` with the GitHub integration's token, sent as an HTTP header in the environment, never on a command line.
+- **Where credentials go is never git's to say.**
+  - The worker gives `vsphere_server`, `vsphere_user` and `vsphere_allow_unverified_ssl=false` as `-var` flags after every var file, so they win.
+  - A committed value for any credential-bound variable (`vsphere_server`, `vsphere_user`, `vsphere_password`, `vsphere_allow_unverified_ssl`, `cloudflare_api_token`) fails the run.
+  - The ESXi host's certificate is always verified on the worker: against the integration's pin, given to Terraform as its only trust root (`SSL_CERT_FILE`), or else against the system's CAs. Hand runs keep `allow_unverified_ssl` true by default.
+- **Precedence.** Later wins: the environment (`TF_VAR_*`), then `shared.tfvars`, then the project's `terraform.auto.tfvars` (passed again after `shared.tfvars`, so it beats it), then the worker's `-var` flags. `bin/tf` does the same, with the ignored `terraform.tfvars` last.
 
 Rejected:
 - Plain settings stored in the console's database: unreviewed, and lost when the console is.
@@ -32,4 +37,4 @@ Rejected:
 - Changing an OVA path or a zone is a pull request.
 - The owner moves the plain settings out of `terraform.tfvars` into the committed files once. Until then, the console's plans fail with Terraform's "No value for required variable".
 - An OVF or OVA path is part of the VM's recorded configuration: changing it shows a change to the VM, so it stays as it was at creation.
-- Follow-up: commit each project's `.terraform.lock.hcl`, so the worker and the laptop use the same provider versions. Today none is committed, and the vSphere provider is unpinned.
+- Follow-up: commit each project's `.terraform.lock.hcl`, so the worker and the laptop use the same provider versions. The root `.gitignore` now allows them. Today none is committed, and the vSphere provider is unpinned.

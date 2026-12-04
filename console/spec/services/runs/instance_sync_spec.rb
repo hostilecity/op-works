@@ -8,6 +8,13 @@ RSpec.describe Runs::InstanceSync do
 
   def sync(project: "fleet", with: plan) = described_class.new(run:, project:, plan: with, now: Time.current).call
 
+  it "gives the OS only to the six imported VMs, by project, and reloads open Instances pages (R76-10, R76-11)" do
+    expect { sync }.to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, :instances))
+    expect(Instance.order(:name).pluck(:name, :os)).to eq([ [ "fleet", "Debian 13" ], [ "newbox", nil ], [ "sandbox", "Debian 13" ] ])
+    sync(project: "homealert")
+    expect(Instance.where(project: "homealert").pluck(:os)).to all(be_nil) # fleet and sandbox aren't homealert's
+  end
+
   it "records each instance, giving those already in state the imported OS" do
     freeze_time do
       expect(sync).to eq(3)

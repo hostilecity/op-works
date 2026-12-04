@@ -1,5 +1,6 @@
 <%# Instances (P1-IMPORT, mockup instances.html). Image, services, backup and agent arrive with their phases. %>
 <% content_for :title, "Instances" %>
+<%= turbo_stream_from :instances %>
 <% content_for :actions do %>
   <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
   <%= button_to refresh_instances_path(project: current_project), class: "text-action", form_class: "inline" do %>
