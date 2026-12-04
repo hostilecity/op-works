@@ -15,7 +15,7 @@
 <% else %>
   <section class="card flex flex-col gap-3" aria-labelledby="instances_heading">
     <div class="flex flex-wrap justify-between gap-2">
-      <h2 id="instances_heading" class="text-base font-medium"><%= pluralize(@instances.size, "instance") %></h2>
+      <h2 id="instances_heading" class="text-base font-medium"><%= pluralize(@instances.size, "instance") %><%= " · #{@drifted} drifted" if @drifted.positive? %></h2>
       <span class="hint"><%= @observed_at ? "Observed from vSphere by each project's last plan, #{@observed_at.utc.strftime('%-d %b %H:%M UTC')}" : "Not observed yet" %><%= " · planning #{@planning.to_sentence}" if @planning.any? %></span>
     </div>
     <div class="overflow-x-auto">
@@ -25,11 +25,14 @@
           <% @instances.each do |instance| %>
             <tr>
               <td>
-                <span class="font-medium text-ink"><%= instance.name %></span>
+                <%= link_to instance.name, instance_path(instance), class: "font-medium text-primary" %>
                 <% if instance.protected %><span class="chip ml-1">protected</span><% end %>
                 <div class="hint text-xs"><%= [ instance.os, (instance.project unless current_project) ].compact.join(" · ") %></div>
               </td>
-              <td><%= instance_state(instance) %></td>
+              <td>
+                <%= instance_state(instance) %>
+                <% if instance.in_git && instance.in_state && instance.drift.any? %><div><span class="chip chip-warn mt-1">drifted</span></div><% end %>
+              </td>
               <td><%= instance.size || "—" %></td>
               <td>
                 <span class="font-mono text-xs"><%= instance.dns_name || "—" %></span>

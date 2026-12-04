@@ -20,6 +20,7 @@
         <%= render "shared/nav" %>
         <main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
           <div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">
+            <%= yield :breadcrumb %>
             <h1 class="mr-4 text-[22px] font-normal"><%= yield :title %></h1>
             <%= yield :actions %>
           </div>

@@ -1,0 +1,82 @@
+<%# One instance (P1-DRIFT, mockup instance.html): drift between git, state and vSphere as the project's latest plan
+    saw it, told apart by where it came from, and the instance's details. %>
+<% content_for :title, @instance.name %>
+<%= turbo_stream_from :instances %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<% content_for :actions do %>
+  <%= button_to refresh_instances_path(project: @instance.project, instance_id: @instance.id), class: "text-action", form_class: "inline" do %>
+    <%= icon(:refresh, size: 18) %>Refresh
+  <% end %>
+<% end %>
+<p class="text-muted">Project: <span class="chip"><%= @instance.project %></span></p>
+<div class="flex flex-wrap gap-4">
+  <div class="flex min-w-0 flex-[1_1_520px] flex-col gap-4">
+    <section class="card flex flex-col gap-3" aria-labelledby="drift_heading">
+      <div class="flex flex-wrap justify-between gap-2">
+        <h2 id="drift_heading" class="text-base font-medium">Drift</h2>
+        <span class="hint">
+          <% if @instance.last_plan_run %>
+            Checked <%= @instance.observed_at&.utc&.strftime("%-d %b %H:%M UTC") %> by <%= link_to "plan ##{@instance.last_plan_run_id}", run_path(@instance.last_plan_run_id), class: "text-primary" %>
+          <% end %>
+          <%= " · planning now" if @planning %>
+        </span>
+      </div>
+      <% if !@instance.in_state %>
+        <p><%= status(:warn, "Not created yet") %> <span class="text-ink-soft">: in git, not in vSphere</span></p>
+        <p class="hint">Its instance file is merged; the VM is created when main is applied.</p>
+      <% elsif !@instance.in_git %>
+        <p><%= status(:warn, "No longer in git") %> <span class="text-ink-soft">: in vSphere, not in git</span></p>
+        <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if @instance.protected %></p>
+      <% elsif @instance.drift.empty? %>
+        <p><%= status(:ok, "In step") %> <span class="text-ink-soft">: git, state and vSphere agree</span></p>
+        <p class="hint">Refreshed every hour, and when you press Refresh.</p>
+      <% else %>
+        <p><%= status(:warn, "Drifted") %> <span class="text-ink-soft">: <%= pluralize(@instance.drift.size, "difference") %></span></p>
+        <% [ [ "outside", "Changed in vSphere, outside Terraform", "Someone changed it by hand. A plan would put it back as git says.", "In state (last apply)", "In vSphere now" ],
+             [ "unapplied", "In git, not applied yet", "A merged change waits for its apply.", "In vSphere", "In git" ] ].each do |kind, title, hint, from, to| %>
+          <% rows = @instance.drift_of(kind) %>
+          <% next if rows.empty? %>
+          <h3 class="font-medium"><%= title %></h3>
+          <p class="hint"><%= hint %></p>
+          <div class="overflow-x-auto">
+            <table class="data-table table-fixed">
+              <thead><tr><th scope="col">Setting</th><th scope="col"><%= from %></th><th scope="col"><%= to %></th></tr></thead>
+              <tbody>
+                <% rows.each do |row| %>
+                  <tr>
+                    <td><%= row["setting"] %><% if row["resource"] %><div class="hint font-mono text-xs break-all"><%= row["resource"] %></div><% end %></td>
+                    <% if row["names"] %>
+                      <td colspan="2" class="font-mono text-xs break-all"><%= row["names"].join(", ") %></td>
+                    <% else %>
+                      <td class="font-mono text-xs break-all"><%= row["from"] %></td><td class="font-mono text-xs break-all"><%= row["to"] %></td>
+                    <% end %>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+        <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
+      <% end %>
+    </section>
+  </div>
+  <div class="flex min-w-0 flex-[1_1_340px] flex-col gap-4">
+    <section class="card flex flex-col gap-3" aria-labelledby="details_heading">
+      <h2 id="details_heading" class="text-base font-medium">Details</h2>
+      <table class="data-table table-fixed">
+        <colgroup><col class="w-[38%]"><col></colgroup>
+        <tbody>
+          <tr><th scope="row">Project</th><td><%= @instance.project %><%= " · protected" if @instance.protected %></td></tr>
+          <tr><th scope="row">State</th><td><%= instance_state(@instance) %></td></tr>
+          <tr><th scope="row">Size</th><td><% if @instance.size %><%= @instance.size %> <span class="hint">(as vSphere reports)</span><% else %>—<% end %></td></tr>
+          <tr><th scope="row">Address</th><td class="font-mono text-xs break-all"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(" · ").presence || "—" %></td></tr>
+          <tr><th scope="row">OS</th><td><%= @instance.os || "—" %><% if @instance.guest_id %> <span class="hint">(declared to vSphere as <%= @instance.guest_id %>)</span><% end %></td></tr>
+          <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>
+          <tr><th scope="row">Image and services</th><td class="hint">With their phases (P3, P4); backup and agent too (P5, P1-AGENTS)</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</div>

@@ -75,6 +75,13 @@ module Runs
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
   # Also ends a queued run that never got its job (review R71-13). Returns how many runs it ended.
+  # Starts a read-only plan for each of these projects that isn't already planning (P1-IMPORT, P1-DRIFT): from the
+  # Instances page's Refresh, and every hour (RefreshPlansJob). Returns the runs started.
+  def refresh_plans!(projects:, actor:)
+    busy = Run.where(job_type: "plan", state: %w[queued running], project: projects).distinct.pluck(:project)
+    (projects - busy).map { start!(job_type: "plan", parameters: { project: _1 }, actor:) }
+  end
+
   def recover_interrupted!(now: Time.current)
     stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER).pluck(:id)
     unqueued = Run.where(state: "queued", queued_job_id: nil).where(created_at: ...(now - UNQUEUED_AFTER)).pluck(:id)
