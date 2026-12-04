@@ -9,7 +9,7 @@ How to work on this repository. Most of it is hand-run infrastructure (`tf-confi
 3. **Read only what the spec points to:** the requirement IDs in `docs/requirements.md` and the ADRs in `docs/decisions/`.
 4. **Link the issue in every pull request** (`Closes #N`, or `Refs #N` when more PRs follow) and cite requirement IDs in titles (`FR-2.2: request a VM`).
 5. **If the work changes behaviour, change the files that describe it in the same pull request:** the spec, `docs/requirements.md`, or a new ADR.
-6. **Mockups come first.** Screens are approved in `docs/mockups/console/` before views are built.
+6. **Mockups come first.** Screens are approved in `docs/mockups/console/` before views are built. A pull request that adds or changes a mockup shows screenshots of each changed screen at desktop (1400 px) and phone (390 px) widths. They live on the `pr-screenshots` branch, which is never merged, so images stay out of `main`.
 
 ## Commands
 
