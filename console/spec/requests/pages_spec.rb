@@ -46,7 +46,7 @@ RSpec.describe "Console pages", :signed_in do
   end
 
   it "ignores a project that does not exist" do
-    get "/instances", params: { project: "<script>" }
+    get "/images", params: { project: "<script>" }
 
     expect(response.body).to include(%(<option selected="selected" value="">All projects</option>))
     expect(response.body).not_to include("Project: <span")

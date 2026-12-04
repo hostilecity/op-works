@@ -1,12 +1,18 @@
 # When the worker (bin/jobs) starts, runs left running by a worker that stopped are ended as interrupted (NFR-2): their
 # heartbeat has stopped. A run another worker is still running keeps beating and is left alone.
 #
-# When a worker stops (a deploy, a restart), its running tools are interrupted first (review R71-4). Solid Queue runs
-# stop hooks before it waits for jobs to finish, so each job sees its tool end, records the run as interrupted and
-# returns within the shutdown timeout, instead of being cut off mid-write.
+# When a worker stops (a deploy, a restart), its current run finishes (P1-DEPLOY): Solid Queue waits up to
+# shutdown_timeout (SOLID_QUEUE_SHUTDOWN_TIMEOUT, below Docker's stop timeout in config/deploy.yml). Only a run still
+# going a minute before that has its tools interrupted (review R71-4), so it is recorded as interrupted, not cut off
+# by Docker's KILL.
 Rails.application.config.after_initialize do
   if defined?(SolidQueue)
-    SolidQueue.on_start { Rails.application.executor.wrap { Runs.recover_interrupted! } }
-    SolidQueue.on_worker_stop { Runs::Command.interrupt_all }
+    SolidQueue.on_start do
+      Rails.application.executor.wrap do
+        Runs.recover_interrupted!
+        Runs::PlanJob.sweep_workspaces! # plan files a KILL or crash left behind hold credentials (review R76-4)
+      end
+    end
+    SolidQueue.on_worker_stop { Runs::Command.interrupt_before(SolidQueue.shutdown_timeout) }
   end
 end

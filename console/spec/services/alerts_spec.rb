@@ -1,0 +1,86 @@
+require "rails_helper"
+require "net/smtp"
+
+# Alerts by email (P1-DEPLOY, NFR-3).
+RSpec.describe Alerts do
+  include ActionMailer::TestHelper
+
+  around do |example|
+    saved = ENV["ALERT_EMAIL"]
+    ENV["ALERT_EMAIL"] = "ops@example.com"
+    example.run
+  ensure
+    ENV["ALERT_EMAIL"] = saved
+  end
+
+  it "mails when raised, again only after a day while it holds, and once when it clears" do
+    freeze_time do
+      expect { expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(true) }.to change { ActionMailer::Base.deliveries.size }.by(1)
+      mail = ActionMailer::Base.deliveries.last
+      expect(mail).to have_attributes(to: [ "ops@example.com" ], subject: "[Homelab Cloud] Something broke")
+      expect(mail.body.to_s).to include("Details", "Homelab Cloud: http://example.com/")
+      travel 23.hours
+      expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(false)
+      travel 2.hours
+      expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(true)
+      expect(described_class.resolve!(key: "k", body: "Fine again.")).to be(true)
+      expect(ActionMailer::Base.deliveries.last.subject).to eq("[Homelab Cloud] Resolved: Something broke")
+      expect(described_class.resolve!(key: "k", body: "Fine again.")).to be(false)
+      expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(true) # raised again
+      expect(Alert.sole).to have_attributes(first_raised_at: Time.current, resolved_at: nil)
+    end
+  end
+
+  it "logs only without ALERT_EMAIL" do
+    ENV["ALERT_EMAIL"] = nil
+    expect { expect(described_class.raise!(key: "k", subject: "S", body: "B")).to be(true) }.not_to change { ActionMailer::Base.deliveries.size }
+  end
+
+  it "logs a failed delivery, never raising, and tries again at the next check rather than a day later (R74-6)" do
+    [ Net::SMTPAuthenticationError.new("535 nope"), SocketError.new("getaddrinfo") ].each do |error|
+      allow(AlertMailer).to receive(:alert).and_raise(error)
+      expect(Rails.logger).to receive(:error).with(%([alert] couldn't send "S2": #{error.class}))
+      expect(described_class.raise!(key: "k2", subject: "S2", body: "B")).to be(false)
+      expect(Alert.find_by!(key: "k2").last_sent_at).to be_nil
+    end
+    allow(AlertMailer).to receive(:alert).and_call_original
+    expect(described_class.raise!(key: "k2", subject: "S2", body: "B")).to be(true)
+  end
+
+  describe Alerts::CheckJob do
+    let(:operator) { create(:operator) }
+    let(:integration) { Integration.for("github") }
+
+    before { Integration.transaction { integration.change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'a' * 30}", actor: operator) } }
+
+    def subjects = ActionMailer::Base.deliveries.map(&:subject)
+
+    it "alerts on a failed test, an expiry close by and a credential due for rotation, and clears them" do
+      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "check_failed",
+                        finished_at: Time.current, **Run.starter_columns(operator))
+      integration.update!(last_check_run: run)
+      travel 1.second
+      integration.record_check!(run:, results: [ { "ok" => false, "text" => "Can also write to x/y" } ])
+      described_class.perform_now
+      expect(subjects).to eq([ "[Homelab Cloud] GitHub: its connection test failed" ])
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "Settings, Integrations, GitHub")
+
+      integration.record_check!(run:, results: [ { "ok" => true, "text" => "fine" } ])
+      integration.update!(credential_expires_at: 5.days.from_now, credential_set_at: 200.days.ago)
+      described_class.perform_now
+      expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: GitHub: its connection test failed",
+                                                  "[Homelab Cloud] GitHub: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
+                                                  "[Homelab Cloud] GitHub: its credential is due for rotation")
+    end
+
+    it "says when a failed test left no result" do
+      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "error",
+                        finished_at: Time.current, **Run.starter_columns(operator))
+      integration.update!(last_check_run: run)
+      travel 1.second
+      integration.record_check!(run:, results: [])
+      described_class.perform_now
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("The test ended without a result.")
+    end
+  end
+end

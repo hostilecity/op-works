@@ -29,8 +29,8 @@ RSpec.describe Runs do
   end
 
   it "refuses a job type whose work arrives in a later issue, saying which, with nothing queued" do
-    expect { described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator) }
-      .to raise_error(Runs::Refused, "job_type plan is not available until P1-DRIFT")
+    expect { described_class.start!(job_type: "apply", parameters: { project: "fleet", plan_run: 1 }, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type apply is not available until #{Runs::ApplyJob.arrives_in}")
     expect(Run.count).to eq(0)
     expect(enqueued_jobs).to be_empty
   end

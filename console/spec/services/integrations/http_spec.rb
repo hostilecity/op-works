@@ -82,10 +82,7 @@ RSpec.describe Integrations::Http do
   it "still refuses, without a fingerprint, when the certificate can't be read again" do
     serve(ok) do |url|
       client = described_class.new
-      calls = 0
-      allow(client).to receive(:connection).and_wrap_original do |original, *args, **options|
-        (calls += 1) == 1 ? original.call(*args, **options) : raise(Errno::ECONNREFUSED)
-      end
+      allow(described_class).to receive(:peer_certificate).and_raise(described_class::Unreachable)
       expect { client.get(url) }.to raise_error(described_class::Unreachable, /\Alocalhost's certificate isn't trusted \([^)]+\)\z/)
     end
   end
@@ -100,6 +97,15 @@ RSpec.describe Integrations::Http do
     serve(drip) do |url|
       expect { described_class.new(pin: fingerprint).get(url) }.to raise_error(described_class::Unreachable, /took longer than 0.2 seconds/)
     end
+  end
+
+  it "reads a host's certificate without sending anything, and says when it can't" do
+    serve(ok) do |url|
+      port = URI(url).port
+      expect(described_class.fingerprint(described_class.peer_certificate("localhost", port))).to eq(fingerprint)
+      expect(received).to be_empty
+    end
+    expect { described_class.peer_certificate("localhost", 1) }.to raise_error(described_class::Unreachable, /couldn't read localhost's certificate/)
   end
 
   it "beats before each request" do

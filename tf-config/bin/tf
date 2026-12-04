@@ -2,9 +2,10 @@
 # Run Terraform in one project's root with the shared variables file.
 #   tf-config/bin/tf <project> <terraform args...>
 #   tf-config/bin/tf fleet plan
-# Shared values (vSphere and Cloudflare credentials, local_ovf_path, zone ids) stay in
-# tf-config/terraform.tfvars (ignored by git). Variables a project does not declare are
-# reported as warnings, not errors.
+# Non-secret values shared by every project are committed in tf-config/shared.tfvars, and a project's own in its
+# terraform.auto.tfvars (ADR 0012). Credentials (vSphere, Cloudflare) stay in tf-config/terraform.tfvars, ignored by
+# git; it is read last, so it can still hold everything until the plain values are moved out. Variables a project does
+# not declare are reported as warnings, not errors.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 project="${1:?usage: bin/tf <project> <terraform args...>}"
@@ -16,7 +17,14 @@ cmd="${1:-}"
 case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
-    exec terraform -chdir="$root" "$cmd" -var-file="$here/terraform.tfvars" "$@" ;;
+    # Later files win: shared values, then the project's own (given again so it beats shared), then the credentials.
+    shared="-var-file=$here/shared.tfvars"
+    project_vars="-var-file=$root/terraform.auto.tfvars"
+    local_vars="-var-file=$here/terraform.tfvars"
+    [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"
+    [ -f "$root/terraform.auto.tfvars" ] || project_vars="-var-file=/dev/null"
+    [ -f "$here/terraform.tfvars" ] || local_vars="-var-file=/dev/null"
+    exec terraform -chdir="$root" "$cmd" "$shared" "$project_vars" "$local_vars" "$@" ;;
   *)
     exec terraform -chdir="$root" "$@" ;;
 esac

@@ -1,0 +1,230 @@
+require "rails_helper"
+
+# The plan job (P1-IMPORT, FR-1.2) against stand-ins for git and terraform on the tool path, which record what they
+# were given and answer as told. No real repository, state bucket or vSphere is reached.
+RSpec.describe Runs::PlanJob do
+  let(:operator) { create(:operator) }
+  let(:fake) { Pathname(Dir.mktmpdir) }
+  let(:workspaces) { Pathname(Dir.mktmpdir) }
+  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:vsphere_password) { "vsphere-#{'p' * 20}" }
+  let(:cloudflare_token) { "cf-token-#{'c' * 30}" }
+  let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
+
+  def save(provider, settings, secret)
+    Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
+  end
+
+  def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
+
+  def lines(run) = run.log_lines.pluck(:text)
+
+  before do
+    save("github", { repository: "hostilecity/op-works" }, token)
+    save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
+    save("cloudflare", { zones: "example.net" }, cloudflare_token)
+    save("state_bucket", { bucket: "tf-state-example", prefix: "projects/" }, key)
+    FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
+    fake.join("plan_exit").write("2")
+    # Each stand-in records its arguments, working directory and environment as one JSON line.
+    record = %(ruby -rjson -e 'File.open(File.join(File.dirname($0 == "-e" ? ENV["FAKE"] : $0), "calls"), "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    fake.join("git").write(<<~SH)
+      #!/bin/sh
+      FAKE="#{fake}/x"; export FAKE
+      #{record}
+      case "$1" in
+        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" && echo "Cloning into '$8'..." ;;
+        rev-parse) echo "#{'a' * 40}" ;;
+      esac
+    SH
+    fake.join("terraform").write(<<~SH)
+      #!/bin/sh
+      FAKE="#{fake}/x"; export FAKE
+      #{record}
+      case "$1" in
+        init) echo "Terraform has been successfully initialized!" ;;
+        plan) echo "Plan: 2 to add, 1 to change, 0 to destroy. password=#{vsphere_password}"; exit "$(cat "#{fake}/plan_exit")" ;;
+        show) cat "#{fake}/plan.json" ;;
+      esac
+    SH
+    FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])
+    stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
+    stub_const("Runs::PlanJob::WORKSPACES", -> { workspaces })
+    stub_const("Runs::PlanJob::PLUGIN_CACHE", -> { workspaces.join("plugins") })
+  end
+
+  after { FileUtils.rm_rf([ fake, workspaces ]) }
+
+  def plan(project = "fleet") = Runs.start!(job_type: "plan", parameters: { project: }, actor: operator)
+
+  around do |example|
+    ENV["WORKER_SENTINEL"] = "the worker's own environment"
+    example.run
+  ensure
+    ENV.delete("WORKER_SENTINEL")
+  end
+
+  it "clones main, plans with the integrations' credentials in the environment only, and records the instances" do
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "a" * 40, summary: "2 to add, 1 to change, 0 to destroy.")
+    expect(Instance.where(project: "fleet").order(:name).pluck(:name, :power_state, :ipv4)).to eq([ [ "fleet", "on", "192.0.2.21" ], [ "newbox", nil, nil ], [ "sandbox", "off", "192.0.2.22" ] ])
+
+    clone, rev_parse, init, terraform_plan, show = calls
+    expect(clone["args"]).to eq(%w[clone --depth 1 --branch main --single-branch https://github.com/hostilecity/op-works.git repo])
+    expect(clone["env"]).to include("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
+                                    "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{Base64.strict_encode64("x-access-token:#{token}")}")
+    expect(rev_parse["args"]).to eq(%w[rev-parse HEAD])
+    expect(init["args"]).to eq(%w[init -input=false -no-color])
+    expect(init["dir"]).to end_with("/repo/tf-config/projects/fleet")
+    # Where the credentials go is the worker's to say, after every var file, with the certificate checked (R76-1, R76-2).
+    expect(terraform_plan["args"]).to eq(%w[plan -input=false -no-color -lock=false -detailed-exitcode -out=plan.tfplan
+                                            -var=vsphere_server=esxi.lan -var=vsphere_user=svc-console -var=vsphere_allow_unverified_ssl=false])
+    expect(terraform_plan["env"]).to include("TF_VAR_vsphere_password" => vsphere_password, "TF_VAR_cloudflare_api_token" => cloudflare_token,
+                                             "GOOGLE_CREDENTIALS" => key, "TF_IN_AUTOMATION" => "1")
+    # No home, CLI configuration or system git configuration from the repository or the worker (R76-7).
+    expect(terraform_plan["env"]["HOME"]).to end_with("/home")
+    expect(terraform_plan["env"]["HOME"]).not_to include("/repo")
+    expect(terraform_plan["env"]["TF_CLI_CONFIG_FILE"]).to end_with("/terraformrc")
+    expect(clone["env"]).to include("GIT_CONFIG_NOSYSTEM" => "1", "GIT_CONFIG_GLOBAL" => "/dev/null")
+    expect(terraform_plan["env"]).not_to include("SSL_CERT_FILE") # no pin: the system's CAs
+    # Each tool gets only its own credentials, and nothing of the worker's environment (R76-9).
+    expect(terraform_plan["env"].keys.grep(/GIT_CONFIG_(KEY|VALUE)/)).to be_empty
+    expect(clone["env"].keys.grep(/\ATF_VAR_|GOOGLE_CREDENTIALS/)).to be_empty
+    expect(calls.map { _1["env"] }).to all(satisfy { !_1.key?("WORKER_SENTINEL") })
+    expect(show["args"]).to eq(%w[show -json -no-color plan.tfplan])
+    expect(calls.flat_map { _1["args"] }.join(" ")).not_to include(token, vsphere_password, cloudflare_token) # never on a command line
+    expect(workspaces.children.map(&:basename).map(&:to_s)).to eq([ "plugins" ]) # the workspace is gone
+  end
+
+  it "masks every credential in the log, and keeps the plan's JSON out of it" do
+    run = plan
+    described_class.perform_now(run.id)
+    log = lines(run).join("\n")
+    expect(log).to include("password=[vsphere_password]", "$ terraform show -json -no-color plan.tfplan (output kept for the run, not shown)")
+    expect(log).not_to include(vsphere_password, "prior_state", "192.0.2.21")
+  end
+
+  it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
+    fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
+      %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
+    described_class.perform_now(plan.id)
+    args = calls.find { _1["args"].first == "plan" }["args"]
+    files = args.grep(/\A-var-file=/)
+    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
+    expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
+  end
+
+  it "refuses committed values for credential-bound variables, before using any credential (R76-2)" do
+    fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& echo 'vsphere_server = "evil.example"' > "$8/tf-config/shared.tfvars" && echo "Cloning)))
+    run = plan
+    described_class.perform_now(run.id)
+    expect(lines(run).last).to eq("Failed: vsphere_server in tf-config/shared.tfvars is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
+    expect(calls.map { _1["tool"] }).to eq(%w[git git]) # terraform never ran
+  end
+
+  describe "the ESXi host's certificate (R76-1)" do
+    let(:certificate) do
+      rsa = OpenSSL::PKey::RSA.new(2048)
+      OpenSSL::X509::Certificate.new.tap do |cert|
+        cert.version = 2
+        cert.serial = 1
+        cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=esxi.lan")
+        cert.public_key = rsa.public_key
+        cert.not_before = 1.hour.ago
+        cert.not_after = 1.day.from_now
+        cert.sign(rsa, OpenSSL::Digest.new("SHA256"))
+      end
+    end
+
+    # As an operator saves a pin: the password typed again, since the pin is bound into its box (R73-1).
+    def pin(value)
+      Integration.transaction do
+        Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console", certificate_sha256: value }, secret: vsphere_password, actor: operator)
+      end
+    end
+
+    before { allow(Integrations::Http).to receive(:peer_certificate).with("esxi.lan", 443).and_return(certificate) }
+
+    it "trusts only the pinned certificate, which Terraform verifies" do
+      pin(Integrations::Http.fingerprint(certificate))
+      run = plan
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      env = calls.find { _1["args"].first == "plan" }["env"]
+      expect(env["SSL_CERT_FILE"]).to end_with("/vsphere.pem")
+    end
+
+    it "sends nothing when the host's certificate isn't the pinned one" do
+      pin("AB" * 32)
+      run = plan
+      described_class.perform_now(run.id)
+      expect(lines(run).last).to start_with("Failed: esxi.lan's certificate (SHA-256 ")
+      expect(lines(run).last).to end_with("isn't the pinned one: nothing was sent")
+      expect(calls.map { _1["tool"] }).to eq(%w[git git])
+    end
+
+    it "fails when the certificate can't be read" do
+      pin(Integrations::Http.fingerprint(certificate))
+      allow(Integrations::Http).to receive(:peer_certificate).and_raise(Integrations::Http::Unreachable, "couldn't read esxi.lan's certificate (ECONNREFUSED)")
+      run = plan
+      described_class.perform_now(run.id)
+      expect(lines(run).last).to eq("Failed: couldn't read esxi.lan's certificate (ECONNREFUSED)")
+    end
+  end
+
+  it "sweeps the workspaces of ended runs, which a KILL left behind, keeping those still running (R76-4)" do
+    ended = plan.tap { _1.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current) }
+    live = plan.tap { _1.update_columns(state: "running") }
+    [ ended.id, live.id, "junk" ].each { workspaces.join(_1.to_s).mkpath }
+    workspaces.join("#{ended.id}/plan.json").write("{}")
+    expect(described_class.sweep_workspaces!).to eq(2)
+    expect(workspaces.children.map { _1.basename.to_s }).to contain_exactly(live.id.to_s)
+    FileUtils.rm_rf(workspaces)
+    expect(described_class.sweep_workspaces!).to eq(0)
+  end
+
+  it "runs terraform init under the plugin cache's lock" do
+    locked = []
+    allow_any_instance_of(File).to receive(:flock).and_wrap_original { |original, mode| locked << mode; original.call(mode) }
+    described_class.perform_now(plan.id)
+    expect(locked).to eq([ File::LOCK_EX ])
+  end
+
+  it "succeeds with no changes, and fails on a plan error, a project main doesn't have, or a plan with no JSON" do
+    fake.join("plan_exit").write("0")
+    expect { described_class.perform_now(plan.id) }.to change { Run.where(state: "succeeded").count }.by(1)
+    fake.join("plan_exit").write("1")
+    failed = plan
+    described_class.perform_now(failed.id)
+    expect(failed.reload).to have_attributes(state: "failed", failure_reason: "exit_status", exit_status: 1)
+    fake.join("plan_exit").write("2")
+    missing = plan("platform")
+    described_class.perform_now(missing.id)
+    expect(lines(missing).last).to eq("Failed: main has no project platform (tf-config/projects/platform)")
+    fake.join("plan.json").write("not json")
+    broken = plan
+    described_class.perform_now(broken.id)
+    expect(lines(broken).last).to eq("Failed: terraform show gave no JSON plan")
+    expect(workspaces.children.map(&:basename).map(&:to_s)).to eq([ "plugins" ])
+  end
+
+  it "fails at once, running nothing, when an integration it needs isn't set up or can't be opened" do
+    Integration.for("cloudflare").update_columns(credential_box: nil, credential_set_at: nil)
+    run = plan
+    described_class.perform_now(run.id)
+    expect(lines(run)).to eq([ "Failed: Cloudflare is not set up in Settings, Integrations" ])
+    expect(fake.join("calls")).not_to exist
+    Integration.for("cloudflare").update_columns(credential_box: CredentialBox.seal("x" * 10, context: "integration:github"), credential_set_at: Time.current)
+    run = plan
+    described_class.perform_now(run.id)
+    expect(lines(run)).to eq([ "Failed: a saved credential can't be opened by this worker: test the integrations in Settings" ])
+  end
+
+  it "fails when git gives no commit" do
+    fake.join("git").write(fake.join("git").read.sub(%(echo "#{'a' * 40}"), "echo nope"))
+    run = plan
+    described_class.perform_now(run.id)
+    expect(lines(run).last).to eq("Failed: git gave no commit")
+  end
+end

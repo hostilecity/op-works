@@ -3,8 +3,9 @@ require "rails_helper"
 # P1-ACCESS acceptance: every route except sign-in, the OAuth callback and /up redirects anonymous requests to
 # sign-in (FR-S.3, ADR 0006). Ported from fleet-cmdb's route-enumeration spec.
 RSpec.describe "Console access", type: :request do
-  # Routes that must work signed out: the sign-in page, the OAuth callback and failure, and sign-out.
-  PUBLIC = %w[sessions#new sessions#create sessions#failure sessions#destroy].freeze
+  # Routes that must work signed out: the sign-in page, the OAuth callback and failure, and sign-out; /health, which shows
+  # no names or secrets; and the deploy hooks' routes, which need their bearer token instead (spec/requests/deploys_spec.rb).
+  PUBLIC = %w[sessions#new sessions#create sessions#failure sessions#destroy health#show deploys#pause deploys#resume deploys#status].freeze
 
   def console_routes
     Rails.application.routes.routes.filter_map do |route|
@@ -23,7 +24,7 @@ RSpec.describe "Console access", type: :request do
   end
 
   it "finds the console routes" do
-    expect(console_routes.pluck(:name)).to include("pages#overview", "pages#instances", "second_factors#show", "second_factors#enrol", *PUBLIC)
+    expect(console_routes.pluck(:name)).to include("pages#overview", "instances#index", "second_factors#show", "second_factors#enrol", *PUBLIC)
   end
 
   it "mounts only Action Cable outside the enumeration, and it refuses anyone not signed in" do

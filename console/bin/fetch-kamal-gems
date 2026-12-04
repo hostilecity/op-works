@@ -1,0 +1,58 @@
+#!/usr/bin/env ruby
+# Fetches Kamal and exactly the gems it needs, as Gemfile.lock pins them, and checks each against the lockfile's
+# SHA-256 (review R74-13). Run by the Deploy workflow on a GitHub-hosted runner; the self-hosted runner then installs
+# these files only, with no gem resolved from rubygems.org there.
+#
+#   bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]
+#
+# PLATFORM is the self-hosted runner's (x86_64-linux by default): a gem with no plain Ruby build is fetched for it.
+require "bundler"
+require "digest"
+require "fileutils"
+require "open3"
+
+lockfile_path, output, runner_platform = ARGV
+abort "usage: bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]" unless lockfile_path && output
+runner = Gem::Platform.new(runner_platform || "x86_64-linux")
+
+text = File.read(lockfile_path)
+lockfile = Bundler::LockfileParser.new(text)
+checksums = text[/^CHECKSUMS\n(.*?)(?:\n\n|\z)/m, 1].to_s.lines.to_h do |line|
+  name, sum = line.strip.split(" sha256=")
+  [ name, sum ]
+end
+
+# The plain Ruby variant if there is one (the runner compiles any native extension itself), else the runner's build:
+# GNU libc before musl, as Debian is.
+specs = lockfile.specs.group_by(&:name).transform_values do |all|
+  all.find { _1.platform.to_s == "ruby" } ||
+    all.select { Gem::Platform.new(_1.platform.to_s) === runner }.min_by { _1.platform.to_s.include?("musl") ? 1 : 0 }
+end
+wanted = []
+queue = [ "kamal" ]
+until queue.empty?
+  name = queue.shift
+  next if wanted.include?(name)
+
+  spec = specs[name] or abort "#{name} has no build for #{runner} in #{lockfile_path}"
+  wanted << name
+  queue.concat(spec.dependencies.map(&:name))
+end
+
+FileUtils.mkdir_p(output)
+wanted.sort.each do |name|
+  spec = specs.fetch(name)
+  platform = spec.platform.to_s
+  key = platform == "ruby" ? "#{name} (#{spec.version})" : "#{name} (#{spec.version}-#{platform})"
+  expected = checksums[key] or abort "#{key} has no checksum in #{lockfile_path}"
+
+  Dir.chdir(output) do
+    out, status = Open3.capture2e("gem", "fetch", name, "--version", spec.version.to_s, "--platform", platform)
+    abort "gem fetch #{key} failed:\n#{out}" unless status.success?
+    file = platform == "ruby" ? "#{name}-#{spec.version}.gem" : "#{name}-#{spec.version}-#{platform}.gem"
+    actual = Digest::SHA256.file(file).hexdigest
+    abort "#{file}: SHA-256 #{actual} isn't the lockfile's #{expected}" unless actual == expected
+
+    puts "#{file} sha256=#{actual}"
+  end
+end

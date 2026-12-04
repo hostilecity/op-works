@@ -1,0 +1,85 @@
+require "rails_helper"
+
+# The pause a deploy sets so no run starts while two workers overlap (P1-DEPLOY, DEC-11).
+RSpec.describe DeployPause do
+  let(:operator) { create(:operator) }
+
+  def run(job_type, state, parameters: {}) = Run.create!(job_type:, state:, parameters:, **Run.starter_columns(operator))
+
+  it "pauses when nothing is applying, and resumes" do
+    run("plan", "running", parameters: { "project" => "fleet" })
+    freeze_time do
+      expect(described_class.pause!(revision: "abc1234")).to have_attributes(paused: true, busy: [])
+      expect(described_class.current).to have_attributes(paused_at: Time.current, revision: "abc1234")
+      expect(described_class.pause!(revision: "def5678").paused).to be(true) # again, as a re-run deploy would
+      expect(described_class.count).to eq(1)
+    end
+    expect(described_class.resume!).to be(true)
+    expect(described_class.resume!).to be(false)
+    expect(described_class.paused?).to be(false)
+  end
+
+  it "refuses while any run that changes infrastructure is running, naming it (R74-4)" do
+    (Runs.job_types - described_class::READ_ONLY_JOB_TYPES).each do |type|
+      busy = run(type, "running")
+      expect(described_class.pause!(revision: nil)).to have_attributes(paused: false, busy: [ busy ])
+      busy.update_columns(state: "succeeded")
+    end
+    expect(described_class.count).to eq(0)
+  end
+
+  it "pauses during read-only runs, and knows every job type" do
+    described_class::READ_ONLY_JOB_TYPES.each { run(_1, "running") }
+    expect(described_class.pause!(revision: nil).paused).to be(true)
+    expect(described_class::READ_ONLY_JOB_TYPES - Runs.job_types).to eq([]) # no stale names
+    expect(Runs.job_types - described_class::READ_ONLY_JOB_TYPES).to include("apply", "service_apply", "backup_apply", "image_build", "restore_test")
+  end
+
+  it "ignores a flag older than the worker's stop timeout and half an hour, and the worker clears it (R74-8)" do
+    expect(described_class.stale_after).to eq(3.5.hours)
+    described_class.pause!(revision: nil, now: 3.hours.ago)
+    expect(described_class.paused?).to be(true)
+    described_class.pause!(revision: nil, now: 4.hours.ago)
+    expect(described_class.paused?).to be(false)
+    expect(described_class.clear_stale!).to be(true)
+    expect(described_class.count).to eq(0)
+    described_class.pause!(revision: nil)
+    expect(described_class.clear_stale!).to be(false)
+  end
+
+  it "stops a claim while paused, under the lock claims share" do
+    queued = run("plan", "queued", parameters: { "project" => "fleet" })
+    described_class.pause!(revision: nil)
+    expect { queued.claim!(worker: "w") }.to raise_error(Runs::Paused)
+    expect(queued.reload.state).to eq("queued")
+  end
+
+  # On real, separate connections: in the test transaction every thread would share one, and the lock prove nothing.
+  describe "with a claim in progress", :concurrency do
+    self.use_transactional_tests = false
+
+    after do
+      delete_committed_audit_events
+      Run.delete_all
+      described_class.delete_all
+      Operator.where(id: operator.id).delete_all
+    end
+
+    it "makes a pause wait for a real claim, so no run starts between the pause's check and its flag (R74-11)" do
+      queued = run("apply", "queued")
+      inside = Queue.new
+      # The claim is held inside its lock (just after it took it) until the pause has had time to try.
+      allow(described_class).to receive(:paused?).and_wrap_original do |original, **options|
+        inside << :locked
+        sleep 0.3
+        original.call(**options)
+      end
+      claimer = Thread.new { Run.connection_pool.with_connection { queued.claim!(worker: "w") } }
+      inside.pop
+      result = described_class.pause!(revision: nil)
+      claimer.join
+      expect(queued.reload.state).to eq("running")
+      expect(result.paused).to be(false) # it waited for the claim, then saw the apply it started
+    end
+  end
+end

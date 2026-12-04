@@ -10,6 +10,8 @@
 class RunJob < ApplicationJob
   queue_as :runs
 
+  PAUSED_RETRY = 30.seconds # while a deploy has paused runs (DeployPause)
+
   class << self
     # arrives_in: the issue that implements it; until then Runs.start! refuses the type before anything is queued.
     def job_type(name = nil, arrives_in: nil)
@@ -34,7 +36,11 @@ class RunJob < ApplicationJob
   # value (review R71-3).
   def perform(run_id)
     @run = Run.find(run_id)
-    return unless @run.claim!(worker: "#{Socket.gethostname}:#{Process.pid}")
+    begin
+      return unless @run.claim!(worker: "#{Socket.gethostname}:#{Process.pid}")
+    rescue Runs::Paused
+      return retry_job(wait: PAUSED_RETRY) # a deploy is running: the run stays queued and is tried again
+    end
 
     log = nil
     begin

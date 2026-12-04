@@ -23,7 +23,7 @@ Every VM is one file, `instance_<name>.tf`, calling the shared `tf-config/module
 gcloud auth login
 ```
 
-- Shared values (vSphere and Cloudflare credentials, `local_ovf_path`, zone ids) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with that file:
+- Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as `local_ovf_path`, the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`, such as `cloudflare_zone_id`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
 
 ```
 tf-config/bin/tf fleet init          # again after adding or changing a module

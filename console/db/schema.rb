@@ -10,9 +10,20 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "alerts", force: :cascade do |t|
+    t.string "key", limit: 128, null: false
+    t.string "subject", limit: 255, null: false
+    t.datetime "first_raised_at", null: false
+    t.datetime "last_sent_at"
+    t.datetime "resolved_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_alerts_on_key", unique: true
+  end
 
   create_table "audit_events", force: :cascade do |t|
     t.string "actor_type", limit: 32, null: false
@@ -32,6 +43,42 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000000) do
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
+
+  create_table "deploy_pauses", force: :cascade do |t|
+    t.datetime "paused_at", null: false
+    t.string "revision", limit: 64
+    t.check_constraint "id = 1", name: "deploy_pauses_single_row"
+  end
+
+  create_table "heartbeats", primary_key: "name", id: { type: :string, limit: 32 }, force: :cascade do |t|
+    t.datetime "beat_at", null: false
+  end
+
+  create_table "instances", force: :cascade do |t|
+    t.string "project", limit: 64, null: false
+    t.string "name", limit: 64, null: false
+    t.string "address", limit: 255, null: false
+    t.boolean "in_git", default: false, null: false
+    t.boolean "in_state", default: false, null: false
+    t.string "planned_action", limit: 32
+    t.string "power_state", limit: 32
+    t.integer "num_cpus"
+    t.integer "memory_mb"
+    t.integer "disk_gb"
+    t.string "ipv4", limit: 64
+    t.string "dns_name", limit: 255
+    t.string "guest_id", limit: 64
+    t.string "os", limit: 64
+    t.boolean "protected", default: false, null: false
+    t.datetime "observed_at"
+    t.bigint "last_plan_run_id"
+    t.datetime "removed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
+    t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
+    t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying, 'update'::character varying, 'create'::character varying, 'delete'::character varying, 'replace'::character varying]::text[]))", name: "instances_planned_action_known"
   end
 
   create_table "integrations", force: :cascade do |t|
@@ -155,6 +202,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_000000) do
     t.index ["operator_id"], name: "index_second_factors_on_operator_id", unique: true
   end
 
+  add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "operator_sessions", "operators"
   add_foreign_key "run_log_lines", "runs", on_delete: :cascade

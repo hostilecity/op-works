@@ -3,7 +3,6 @@
 class PagesController < ApplicationController
   AREAS = {
     overview: [ "Overview", "Instances by state, the newest image, last night's backups and what is waiting for your approval.", "Phase 1 (P1-OVERVIEW)" ],
-    instances: [ "Instances", "Every VM in each project's Terraform root, with its state, size, image, services, backup and agent.", "Phase 1 (P1-IMPORT)" ],
     images: [ "Images", "The weekly hardened image builds, their gates and which one new VMs use.", "Phase 3" ],
     services: [ "Services", "The Ansible role catalog, what is installed where, and drift.", "Phase 4" ],
     backups: [ "Backups", "Backup policies, runs, restore tests and offsite targets.", "Phase 5" ]

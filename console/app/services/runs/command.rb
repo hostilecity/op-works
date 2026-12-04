@@ -9,7 +9,9 @@ module Runs
   #   writes them to the log in batches and sends the run's heartbeat (on_tick) while the tool runs.
   # - The timeout is hard (review R71-4): the tool runs in its own process group, which is ended when the tool exits or
   #   the time is up, so a child that keeps the output open cannot outlive it.
-  # - When the worker stops, every running tool gets SIGINT first (interrupt_all), so Terraform can stop cleanly.
+  # - When the worker stops (a deploy), its current run is left to finish (P1-DEPLOY). Only if it is still running
+  #   STOP_MARGIN (up to 10 minutes) before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
+  #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
     TOOLS = %w[terraform packer ansible-playbook ansible-galaxy restic git].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
@@ -22,9 +24,24 @@ module Runs
     @running = {} # process group id => Command, for interrupt_all
     @lock = Mutex.new
 
+    # Seconds before Solid Queue's shutdown timeout at which running tools are interrupted: time for Terraform to finish
+    # its step, save state and release its lock before Solid Queue gives up on the job (review R74-9). At most half the
+    # timeout, so a short one still lets the run go on first.
+    STOP_MARGIN = 600
+
     class << self
-      # SIGINT to every running tool's process group: Solid Queue calls this when the worker is told to stop
-      # (config/initializers/solid_queue.rb), so Terraform finishes its current step and saves state.
+      # Called when the worker is told to stop (config/initializers/solid_queue.rb): returns the waiting thread at once,
+      # and interrupts the tools still running when only the margin of the shutdown timeout is left. The process exits
+      # sooner, ending the thread, if every job finishes first.
+      def interrupt_before(shutdown_timeout)
+        margin = [ STOP_MARGIN, shutdown_timeout.to_f / 2 ].min
+        Thread.new do
+          sleep(shutdown_timeout.to_f - margin)
+          interrupt_all
+        end
+      end
+
+      # SIGINT to every running tool's process group, so Terraform finishes its current step and saves state.
       def interrupt_all
         @lock.synchronize { @running.dup }.each do |pgid, command|
           command.interrupted = true
@@ -58,10 +75,13 @@ module Runs
 
     # Returns the exit status. Raises Runs::Failure (exit_status, with the status) when it is not zero, unless
     # allow_failure; Runs::Failure (interrupted) when the worker stopped it; Runs::Failure (error) on the timeout.
-    def run(argv, env: {}, chdir:, allow_failure: false)
+    #
+    # stdout_to: a path the tool's standard output goes to (mode 0600) instead of the log, for output that is data, not
+    # for reading, and may hold values the log must not (terraform show -json, P1-IMPORT). Errors still reach the log.
+    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil)
       check!(argv, env)
-      @log.console("$ #{argv.join(' ')}")
-      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir)
+      @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}")
+      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to)
       @log.console(status.zero? ? "Finished." : "Exited with status #{status}.")
       raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted
       raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}", exit_status: status) unless status.zero? || allow_failure
@@ -78,17 +98,25 @@ module Runs
       raise ArgumentError, "the environment is a hash of strings" unless env.is_a?(Hash) && env.all? { |k, v| k.is_a?(String) && v.is_a?(String) }
     end
 
-    def spawn(argv, env, chdir)
-      Open3.popen2e(env, *argv, chdir:, unsetenv_others: true, pgroup: true) do |stdin, output, waiter|
-        stdin.close
-        pgid = waiter.pid
-        self.class.track(pgid, self)
-        begin
-          follow(argv.first, output, waiter, pgid)
-        ensure
-          self.class.signal("KILL", pgid) # nothing the tool started outlives the run
-          self.class.untrack(pgid)
-        end
+    def spawn(argv, env, chdir, stdout_to)
+      output, writer = IO.pipe
+      out = stdout_to ? [ stdout_to, File::WRONLY | File::CREAT | File::TRUNC, 0o600 ] : writer
+      begin
+        pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: writer)
+      rescue SystemCallError
+        output.close # the tool didn't start: close both ends now, not at GC (review R76-12)
+        raise
+      ensure
+        writer.close
+      end
+      waiter = Process.detach(pid)
+      self.class.track(pid, self)
+      begin
+        follow(argv.first, output, waiter, pid)
+      ensure
+        self.class.signal("KILL", pid) # nothing the tool started outlives the run
+        self.class.untrack(pid)
+        output.close unless output.closed?
       end
     end
 

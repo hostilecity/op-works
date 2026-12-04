@@ -19,3 +19,7 @@ shadetree_staging
 
 [loadbalancer]
 lb.hostilecity.net
+
+# The Homelab Cloud console's VM (P1-DEPLOY, tf-config/projects/platform/instance_console.tf).
+[console]
+console-vm.hostilecity.net

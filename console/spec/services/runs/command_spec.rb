@@ -1,0 +1,27 @@
+require "rails_helper"
+
+# Runs::Command's own edges (P1-IMPORT; reviews R76-9, R76-12): output kept out of the log, and a tool that can't start.
+RSpec.describe Runs::Command do
+  let(:operator) { create(:operator) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "running", **Run.starter_columns(operator)) }
+  let(:log) { RunLog.new(run) }
+  let(:dir) { Pathname(Dir.mktmpdir) }
+
+  after { FileUtils.rm_rf(dir) }
+
+  before { stub_const("Runs::Command::TOOLS", described_class::TOOLS + %w[sh]) }
+
+  it "sends standard output to a 0600 file, not the log, while errors and the command still reach the log" do
+    out = dir.join("out.json")
+    described_class.new(log).run([ "sh", "-c", "echo '{\"secret\":1}'; echo warning >&2; cat" ], chdir: dir.to_s, stdout_to: out.to_s)
+    expect(out.read).to eq(%({"secret":1}\n)) # stdin is empty: cat ends at once
+    expect(format("%o", out.stat.mode & 0o777)).to eq("600")
+    expect(run.log_lines.pluck(:text)).to eq([ "$ sh -c echo '{\"secret\":1}'; echo warning >&2; cat (output kept for the run, not shown)", "warning", "Finished." ])
+  end
+
+  it "closes both ends of its pipe when the tool can't start" do
+    before_count = Dir.children("/proc/self/fd").size
+    3.times { expect { described_class.new(log).run(%w[sh -c true], chdir: dir.join("missing").to_s) }.to raise_error(Errno::ENOENT) }
+    expect(Dir.children("/proc/self/fd").size).to be <= before_count
+  end
+end

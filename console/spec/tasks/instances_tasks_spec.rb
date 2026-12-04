@@ -1,0 +1,36 @@
+require "rails_helper"
+require "rake"
+
+# bin/rails instances:protect and instances:unprotect (P1-IMPORT, FR-1.2).
+RSpec.describe "instances tasks" do
+  before(:all) { Rails.application.load_tasks if Rake::Task.tasks.none? { _1.name == "instances:protect" } }
+
+  let!(:lb) { Instance.create!(project: "platform", name: "lb", address: "module.lb") }
+
+  def run(name, env)
+    saved = env.keys.index_with { ENV[_1] }
+    env.each { ENV[_1] = _2 }
+    output = StringIO.new
+    stdout, $stdout = $stdout, output
+    Rake::Task[name].tap(&:reenable).invoke
+    output.string
+  ensure
+    $stdout = stdout
+    saved.each { ENV[_1] = _2 }
+  end
+
+  it "protects and unprotects, auditing each change once" do
+    expect(run("instances:protect", "PROJECT" => "platform", "NAME" => "lb")).to eq("lb (platform) is protected.\n")
+    expect(run("instances:protect", "PROJECT" => "platform", "NAME" => "lb")).to eq("No change.\n")
+    expect(lb.reload.protected).to be(true)
+    expect(run("instances:unprotect", "PROJECT" => "platform", "NAME" => "lb")).to eq("lb (platform) is no longer protected.\n")
+    expect(AuditEvent.order(:id).pluck(:action, :target_label, :changeset)).to eq([
+      [ "instance.protected", "lb (platform)", { "protected" => [ false, true ] } ],
+      [ "instance.unprotected", "lb (platform)", { "protected" => [ true, false ] } ]
+    ])
+  end
+
+  it "refuses an instance it doesn't know" do
+    expect { run("instances:protect", "PROJECT" => "platform", "NAME" => "nope") }.to raise_error(SystemExit)
+  end
+end

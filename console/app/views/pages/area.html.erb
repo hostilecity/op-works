@@ -1,10 +1,4 @@
 <% content_for :title, @title %>
-<% if action_name == "instances" %>
-  <% content_for :actions do %>
-    <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
-    <%= link_to url_for(project: current_project), class: "text-action" do %><%= icon(:refresh, size: 18) %>Refresh<% end %>
-  <% end %>
-<% end %>
 <% if current_project %>
   <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
 <% end %>

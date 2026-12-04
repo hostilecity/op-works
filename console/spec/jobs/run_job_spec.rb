@@ -157,17 +157,56 @@ RSpec.describe RunJob do
     expect(lines).to include("started")
   end
 
-  it "interrupts running tools when the worker stops, ending the run as interrupted (review R71-4)" do
+  it "lets a stopping worker's run go on, interrupting its tools only near the shutdown timeout (P1-DEPLOY, R71-4)" do
     with_test_tools
+    stub_const("Runs::Command::STOP_MARGIN", 0.1)
+    allow(SolidQueue).to receive(:shutdown_timeout).and_return(0.7)
     executes { |command| command.run(%w[sleep 30], chdir: workspace) }
+    stopped_at = nil
     stopper = Thread.new do
       sleep 0.05 until Runs::Command.instance_variable_get(:@running).any?
+      stopped_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       SolidQueue::Worker.lifecycle_hooks[:stop].each(&:call) # registered by config/initializers/solid_queue.rb
     end
     Runs::PlanJob.perform_now(run.id)
     stopper.join
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - stopped_at).to be >= 0.5 # not interrupted at once
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
     expect(lines.last).to eq("Failed: the worker stopped sleep")
+  end
+
+  it "doesn't interrupt a run that finishes before the shutdown timeout" do
+    with_test_tools
+    executes { |command| command.run(%w[sleep 0.3], chdir: workspace) }
+    waiter = nil
+    stopper = Thread.new do
+      sleep 0.02 until Runs::Command.instance_variable_get(:@running).any?
+      waiter = Runs::Command.interrupt_before(60) # what the stop hook starts, with a minute to go
+    end
+    Runs::PlanJob.perform_now(run.id)
+    stopper.join
+    expect(run.reload.state).to eq("succeeded")
+    expect(waiter).to be_alive # still waiting: nothing was interrupted
+  ensure
+    waiter&.kill # so it can't interrupt a later example's tool (review R74-10)
+  end
+
+  it "keeps half a short shutdown timeout for the run before interrupting" do
+    allow(Runs::Command).to receive(:interrupt_all)
+    expect(Runs::Command).to receive(:sleep).with(30.0)
+    Runs::Command.interrupt_before(60).join
+    expect(Runs::Command).to have_received(:interrupt_all)
+  end
+
+  it "waits while a deploy has paused runs, staying queued and trying again (P1-DEPLOY)" do
+    DeployPause.pause!(revision: "abc1234")
+    executes { |*| raise "must not run" }
+    expect { Runs::PlanJob.perform_now(run.id) }.to have_enqueued_job(Runs::PlanJob).with(run.id).at(a_value_within(1.second).of(RunJob::PAUSED_RETRY.from_now))
+    expect(run.reload.state).to eq("queued")
+    DeployPause.resume!
+    executes { |command| command.run(%w[git --version], chdir: workspace) }
+    Runs::PlanJob.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
   end
 
   it "stops the tool quietly when the run was ended elsewhere, and leaves the run as it was ended" do

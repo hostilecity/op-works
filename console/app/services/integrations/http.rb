@@ -34,8 +34,16 @@ module Integrations
 
     def post(url, body:, headers: {}) = request(Net::HTTP::Post, url, headers:, body:)
 
-    # The SHA-256 fingerprint of the certificate a host presents, read on a connection that sends nothing.
+    # A certificate's SHA-256 fingerprint, as "AB:CD:…".
     def self.fingerprint(certificate) = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).upcase.scan(/../).join(":")
+
+    # The certificate a host presents, read on a TLS connection that sends nothing. Raises Unreachable.
+    # Unverified on purpose: it only reads the certificate, to compare it with a pin before anything is sent.
+    def self.peer_certificate(host, port = 443)
+      new.send(:connection, URI::HTTPS.build(host:, port:), verify: false).start { _1.peer_cert } or raise Unreachable, "#{host} presented no certificate"
+    rescue OpenSSL::SSL::SSLError, SocketError, SystemCallError, IOError, Net::OpenTimeout => e
+      raise Unreachable, "couldn't read #{host}'s certificate (#{e.class.name.demodulize})"
+    end
 
     private
 
@@ -83,8 +91,8 @@ module Integrations
 
       reason = error.message[/\(([^)]*)\)\z/, 1] || "verify failed"
       presented = begin
-        connection(uri, verify: false).start { _1.peer_cert&.then { |cert| self.class.fingerprint(cert) } }
-      rescue StandardError
+        self.class.fingerprint(self.class.peer_certificate(uri.host, uri.port))
+      rescue Unreachable
         nil
       end
       "#{uri.host}'s certificate isn't trusted (#{reason})#{"; its SHA-256 fingerprint is #{presented}: pin it if that is your host's" if presented}"

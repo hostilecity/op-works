@@ -16,6 +16,11 @@ module Audit
     RUN_STARTED = "run.started"
     RUN_FINISHED = "run.finished"
     INTEGRATION_CHANGED = "integration.changed"
+    DEPLOY_PAUSED = "deploy.paused"
+    DEPLOY_REFUSED = "deploy.refused"
+    DEPLOY_RESUMED = "deploy.resumed"
+    INSTANCE_PROTECTED = "instance.protected"
+    INSTANCE_UNPROTECTED = "instance.unprotected"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -31,7 +36,12 @@ module Audit
       SECOND_FACTOR_RESET => "Second factor reset",
       RUN_STARTED => "Run started",
       RUN_FINISHED => "Run finished",
-      INTEGRATION_CHANGED => "Integration changed"
+      INTEGRATION_CHANGED => "Integration changed",
+      DEPLOY_PAUSED => "Runs paused for a deploy",
+      DEPLOY_REFUSED => "Deploy refused: a run was applying",
+      DEPLOY_RESUMED => "Runs resumed after a deploy",
+      INSTANCE_PROTECTED => "Instance protected",
+      INSTANCE_UNPROTECTED => "Instance no longer protected"
     }.freeze
 
     ALL = LABELS.keys.freeze

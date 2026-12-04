@@ -1,0 +1,171 @@
+{
+ "format_version": "1.2",
+ "configuration": {
+  "root_module": {
+   "module_calls": {
+    "fleet": {
+     "source": "../../modules/vm"
+    },
+    "sandbox": {
+     "source": "../../modules/vm"
+    },
+    "newbox": {
+     "source": "../../modules/vm"
+    },
+    "placement": {
+     "source": "../../modules/placement"
+    }
+   }
+  }
+ },
+ "prior_state": {
+  "values": {
+   "root_module": {
+    "child_modules": [
+     {
+      "address": "module.fleet",
+      "resources": [
+       {
+        "address": "module.fleet.vsphere_virtual_machine.this",
+        "mode": "managed",
+        "type": "vsphere_virtual_machine",
+        "name": "this",
+        "values": {
+         "name": "fleet",
+         "num_cpus": 2,
+         "memory": 4096,
+         "disk": [
+          {
+           "size": 40,
+           "label": "disk0"
+          }
+         ],
+         "default_ip_address": "192.0.2.21",
+         "power_state": "on",
+         "guest_id": "debian11_64Guest"
+        }
+       },
+       {
+        "address": "module.fleet.cloudflare_record.this",
+        "mode": "managed",
+        "type": "cloudflare_record",
+        "name": "this",
+        "values": {
+         "hostname": "fleet-vm.example.net",
+         "name": "fleet-vm"
+        }
+       },
+       {
+        "address": "module.fleet.data.vsphere_network.x",
+        "mode": "data",
+        "type": "vsphere_network",
+        "name": "x",
+        "values": {}
+       }
+      ]
+     },
+     {
+      "address": "module.sandbox",
+      "resources": [
+       {
+        "address": "module.sandbox.vsphere_virtual_machine.this",
+        "mode": "managed",
+        "type": "vsphere_virtual_machine",
+        "name": "this",
+        "values": {
+         "name": "sandbox",
+         "num_cpus": 2,
+         "memory": 4096,
+         "disk": [
+          {
+           "size": 40,
+           "label": "disk0"
+          }
+         ],
+         "default_ip_address": "192.0.2.22",
+         "power_state": "off",
+         "guest_id": "debian11_64Guest"
+        }
+       },
+       {
+        "address": "module.sandbox.cloudflare_record.this",
+        "mode": "managed",
+        "type": "cloudflare_record",
+        "name": "this",
+        "values": {
+         "hostname": "sandbox-vm.example.net",
+         "name": "sandbox-vm"
+        }
+       },
+       {
+        "address": "module.sandbox.data.vsphere_network.x",
+        "mode": "data",
+        "type": "vsphere_network",
+        "name": "x",
+        "values": {}
+       }
+      ]
+     },
+     {
+      "address": "module.placement",
+      "resources": [
+       {
+        "mode": "data",
+        "type": "vsphere_datacenter",
+        "name": "dc",
+        "values": {}
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "module.fleet.vsphere_virtual_machine.this",
+   "module_address": "module.fleet",
+   "change": {
+    "actions": [
+     "no-op"
+    ]
+   }
+  },
+  {
+   "address": "module.sandbox.vsphere_virtual_machine.this",
+   "module_address": "module.sandbox",
+   "change": {
+    "actions": [
+     "update"
+    ]
+   }
+  },
+  {
+   "address": "module.newbox.vsphere_virtual_machine.this",
+   "module_address": "module.newbox",
+   "change": {
+    "actions": [
+     "create"
+    ]
+   }
+  },
+  {
+   "address": "module.newbox.cloudflare_record.this",
+   "module_address": "module.newbox",
+   "change": {
+    "actions": [
+     "create"
+    ]
+   }
+  },
+  {
+   "address": "module.placement.data.vsphere_datacenter.dc",
+   "module_address": "module.placement",
+   "change": {
+    "actions": [
+     "read"
+    ]
+   }
+  }
+ ]
+}

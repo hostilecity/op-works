@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Before Kamal boots the new release (P1-DEPLOY): pause runs, or stop the deploy while one is applying.
+exec "$(dirname "$0")/../../bin/deploy-pause" pause
