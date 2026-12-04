@@ -1,5 +1,7 @@
 <%# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): live for the project in the picker, or every project. %>
 <% content_for :title, "Overview" %>
+<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :runs %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
@@ -15,7 +17,7 @@
 <div class="flex flex-wrap gap-4">
   <%= tile.("Instances", @instances.size) do %>
     <% if @instances.empty? %>
-      <span class="hint">None yet. Each project's plan finds its VMs: press Refresh on Instances.</span>
+      <span class="hint">None yet. Each project's plan finds its VMs: press Refresh above.</span>
     <% else %>
       <span class="flex flex-col gap-1">
         <% @instances.map { instance_state_of(_1) }.tally.sort_by { |(_, text), count| [ -count, text ] }.each do |(kind, text), count| %>

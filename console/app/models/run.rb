@@ -19,8 +19,9 @@ class Run < ApplicationRecord
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
-  # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW).
-  after_create_commit { Turbo::StreamsChannel.broadcast_refresh_to(:runs) }
+  # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes
+  # (the hourly plans: create, claim, finish) reaches open pages as one refresh (review R83-3).
+  after_create_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:runs) }
 
   def finished? = FINISHED.include?(state)
 
@@ -85,6 +86,6 @@ class Run < ApplicationRecord
   # The run's header on open pages (runs/_header), replaced live by the worker.
   def broadcast_state
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })
-    Turbo::StreamsChannel.broadcast_refresh_to(:runs)
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
   end
 end

@@ -46,6 +46,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(page.css("tbody tr td:first-child a").pluck("href")).to eq(runs.first(5).map { run_path(_1) })
     expect(page.css("main a[href='/activity']").map(&:text)).to eq([ "All activity →" ])
     expect(page.css("turbo-cable-stream-source").size).to eq(2)
+    expect(page.at_css("meta[name='turbo-refresh-method']")["content"]).to eq("morph")
+    expect(page.at_css("meta[name='turbo-refresh-scroll']")["content"]).to eq("preserve")
   end
 
   it "keeps to the project in the picker, and Refresh plans it and comes back here" do

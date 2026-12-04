@@ -1,5 +1,7 @@
 <%# Activity → Runs (P1-RUNS, P1-OVERVIEW; mockup activity.html): every run, filtered by type, instance and state. %>
 <% content_for :title, "Activity" %>
+<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :runs %>
 <%= render "shared/activity_tabs" %>
 <p class="hint">Every plan, apply, build and check, newest first, each with its log. Instance shows the runs that name it and its project's plans, which check every instance in the project.</p>

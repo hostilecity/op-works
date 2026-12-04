@@ -17,7 +17,7 @@ module Runs
         Instance.where(project: @project, removed_at: nil).where.not(name: seen.map(&:name)).update_all(removed_at: @now, updated_at: @now)
       end
       # Open Instances pages reload (review R76-10).
-      Turbo::StreamsChannel.broadcast_refresh_to(:instances)
+      Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)
       seen.size
     end
 

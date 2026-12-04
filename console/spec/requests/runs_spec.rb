@@ -142,6 +142,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
       get page.at_css("a[rel=prev]")["href"]
       expect(rows.first).to eq(runs.last.title)
       expect(page.css("turbo-cable-stream-source").size).to eq(1)
+      expect(page.css("meta[name^='turbo-refresh']").to_h { [ _1["name"], _1["content"] ] }).to eq("turbo-refresh-method" => "morph", "turbo-refresh-scroll" => "preserve")
     end
   end
 end

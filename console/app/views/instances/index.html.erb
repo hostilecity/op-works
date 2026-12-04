@@ -1,5 +1,7 @@
 <%# Instances (P1-IMPORT, mockup instances.html). Image, services, backup and agent arrive with their phases. %>
 <% content_for :title, "Instances" %>
+<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
   <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>

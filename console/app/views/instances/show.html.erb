@@ -1,6 +1,8 @@
 <%# One instance (P1-DRIFT, mockup instance.html): drift between git, state and vSphere as the project's latest plan
     saw it, told apart by where it came from, and the instance's details. %>
 <% content_for :title, @instance.name %>
+<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :instances %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
