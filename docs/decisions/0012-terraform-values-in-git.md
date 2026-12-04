@@ -1,0 +1,35 @@
+# ADR 0012: Non-secret Terraform values live in git; credentials come from the worker
+
+- Status: Proposed
+- Decision issue: #23 (P1-IMPORT)
+- Requirements: `FR-S.1`, `FR-S.5`, `FR-1.2`, `NFR-1`
+
+## Context
+
+Every project's variables come from `tf-config/terraform.tfvars`, which git ignores and only the owner's laptop holds. It mixes two kinds of value:
+
+- **Credentials:** vSphere and Cloudflare.
+- **Plain settings:** zone IDs, the OVF and OVA paths each VM was created from, SSH public keys, the fleet agent's version and address.
+
+The console's plan job (P1-IMPORT) runs Terraform on the worker, which has the credentials (FR-S.5) but not that file. ADR 0001 says merged commits are what the console applies, so the values a plan depends on should be reviewable in git too.
+
+## Decision
+
+- **Shared values:** non-secret values every project uses live in `tf-config/shared.tfvars`, committed.
+- **Per-project values:** values for one project, such as its `cloudflare_zone_id`, live in that project's `terraform.auto.tfvars`, committed. Terraform reads that file on its own.
+- **Credentials:** these are never committed.
+  - The worker passes them as environment variables (`TF_VAR_vsphere_*`, `TF_VAR_cloudflare_api_token`, and `GOOGLE_CREDENTIALS` for the state bucket) from the integrations it alone can open.
+  - By hand, `tf-config/bin/tf` passes `shared.tfvars` and then the ignored `terraform.tfvars`, which keeps only the credentials.
+- **Repository credential:** the worker clones `main` with the GitHub integration's token, sent as an HTTP header in the environment, never on a command line.
+
+Rejected:
+- Plain settings stored in the console's database: unreviewed, and lost when the console is.
+- Credentials in git, even encrypted: the web container could read the repository, and ADR 0003 keeps them from it.
+
+## Consequences
+
+- A plan from the console and a plan from the laptop read the same values.
+- Changing an OVA path or a zone is a pull request.
+- The owner moves the plain settings out of `terraform.tfvars` into the committed files once. Until then, the console's plans fail with Terraform's "No value for required variable".
+- An OVF or OVA path is part of the VM's recorded configuration: changing it shows a change to the VM, so it stays as it was at creation.
+- Follow-up: commit each project's `.terraform.lock.hcl`, so the worker and the laptop use the same provider versions. Today none is committed, and the vSphere provider is unpinned.

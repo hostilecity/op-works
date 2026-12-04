@@ -75,10 +75,13 @@ module Runs
 
     # Returns the exit status. Raises Runs::Failure (exit_status, with the status) when it is not zero, unless
     # allow_failure; Runs::Failure (interrupted) when the worker stopped it; Runs::Failure (error) on the timeout.
-    def run(argv, env: {}, chdir:, allow_failure: false)
+    #
+    # stdout_to: a path the tool's standard output goes to (mode 0600) instead of the log, for output that is data, not
+    # for reading, and may hold values the log must not (terraform show -json, P1-IMPORT). Errors still reach the log.
+    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil)
       check!(argv, env)
-      @log.console("$ #{argv.join(' ')}")
-      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir)
+      @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}")
+      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to)
       @log.console(status.zero? ? "Finished." : "Exited with status #{status}.")
       raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted
       raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}", exit_status: status) unless status.zero? || allow_failure
@@ -95,17 +98,19 @@ module Runs
       raise ArgumentError, "the environment is a hash of strings" unless env.is_a?(Hash) && env.all? { |k, v| k.is_a?(String) && v.is_a?(String) }
     end
 
-    def spawn(argv, env, chdir)
-      Open3.popen2e(env, *argv, chdir:, unsetenv_others: true, pgroup: true) do |stdin, output, waiter|
-        stdin.close
-        pgid = waiter.pid
-        self.class.track(pgid, self)
-        begin
-          follow(argv.first, output, waiter, pgid)
-        ensure
-          self.class.signal("KILL", pgid) # nothing the tool started outlives the run
-          self.class.untrack(pgid)
-        end
+    def spawn(argv, env, chdir, stdout_to)
+      output, writer = IO.pipe
+      out = stdout_to ? [ stdout_to, File::WRONLY | File::CREAT | File::TRUNC, 0o600 ] : writer
+      pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: writer)
+      writer.close
+      waiter = Process.detach(pid)
+      self.class.track(pid, self)
+      begin
+        follow(argv.first, output, waiter, pid)
+      ensure
+        self.class.signal("KILL", pid) # nothing the tool started outlives the run
+        self.class.untrack(pid)
+        output.close unless output.closed?
       end
     end
 

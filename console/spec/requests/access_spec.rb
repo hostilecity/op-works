@@ -24,7 +24,7 @@ RSpec.describe "Console access", type: :request do
   end
 
   it "finds the console routes" do
-    expect(console_routes.pluck(:name)).to include("pages#overview", "pages#instances", "second_factors#show", "second_factors#enrol", *PUBLIC)
+    expect(console_routes.pluck(:name)).to include("pages#overview", "instances#index", "second_factors#show", "second_factors#enrol", *PUBLIC)
   end
 
   it "mounts only Action Cable outside the enumeration, and it refuses anyone not signed in" do

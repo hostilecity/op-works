@@ -15,3 +15,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0009](0009-service-catalog-from-ansible-roles.md) | Services are Ansible roles with closed inputs (proposed) | DEC-09 |
 | [0010](0010-one-terraform-root-per-project.md) | One Terraform root and state per project; application config lives with the application (proposed) | DEC-10 |
 | [0011](0011-console-deploys-with-kamal.md) | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted (proposed) | DEC-11 |
+| [0012](0012-terraform-values-in-git.md) | Non-secret Terraform values live in git; credentials come from the worker (proposed) | #23 |

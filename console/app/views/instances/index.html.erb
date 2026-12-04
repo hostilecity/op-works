@@ -1,0 +1,45 @@
+<%# Instances (P1-IMPORT, mockup instances.html). Image, services, backup and agent arrive with their phases. %>
+<% content_for :title, "Instances" %>
+<% content_for :actions do %>
+  <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
+  <%= button_to refresh_instances_path(project: current_project), class: "text-action", form_class: "inline" do %>
+    <%= icon(:refresh, size: 18) %>Refresh
+  <% end %>
+<% end %>
+<% if current_project %>
+  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
+<% end %>
+<% if @instances.empty? %>
+  <%= render "shared/empty", what: "Every VM in each project's Terraform root, with its state, size and address. Refresh starts a plan for each project, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
+<% else %>
+  <section class="card flex flex-col gap-3" aria-labelledby="instances_heading">
+    <div class="flex flex-wrap justify-between gap-2">
+      <h2 id="instances_heading" class="text-base font-medium"><%= pluralize(@instances.size, "instance") %></h2>
+      <span class="hint"><%= @observed_at ? "Observed from vSphere by each project's last plan, #{@observed_at.utc.strftime('%-d %b %H:%M UTC')}" : "Not observed yet" %><%= " · planning #{@planning.to_sentence}" if @planning.any? %></span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="data-table min-w-[960px]">
+        <thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Size</th><th scope="col">Address</th><th scope="col">Image</th><th scope="col">Services</th><th scope="col">Backup</th><th scope="col">Agent</th></tr></thead>
+        <tbody>
+          <% @instances.each do |instance| %>
+            <tr>
+              <td>
+                <span class="font-medium text-ink"><%= instance.name %></span>
+                <% if instance.protected %><span class="chip ml-1">protected</span><% end %>
+                <div class="hint text-xs"><%= [ instance.os, (instance.project unless current_project) ].compact.join(" · ") %></div>
+              </td>
+              <td><%= instance_state(instance) %></td>
+              <td><%= instance.size || "—" %></td>
+              <td>
+                <span class="font-mono text-xs"><%= instance.dns_name || "—" %></span>
+                <% if instance.ipv4 %><div class="hint font-mono text-xs"><%= instance.ipv4 %></div><% end %>
+              </td>
+              <td>—</td><td>—</td><td>—</td><td>—</td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <p class="hint">Image, services, backup and agent fill in with their phases (P3, P4, P5, P1-AGENTS).</p>
+<% end %>

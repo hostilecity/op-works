@@ -11,6 +11,10 @@ Drift is the console's main read-only value in Phase 1.
 - Scheduled refresh (default hourly) and on demand.
 - Drift shown on the instance and counted on the overview.
 
+## Notes from P1-IMPORT
+
+- The plan job already exists (`Runs::PlanJob`, built in P1-IMPORT). Each run records every instance's git, state and observed values and its planned action on `Instance`. Drift compares those, and plans change nothing.
+
 ## Acceptance criteria
 
 - [ ] Changing a VM's memory in vSphere by hand shows it drifted within one refresh (AC-1.2).
