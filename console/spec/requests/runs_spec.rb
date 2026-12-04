@@ -23,7 +23,8 @@ RSpec.describe "Runs", :signed_in, type: :request do
 
   it "says how runs will start when there are none" do
     get activity_path
-    expect(page.text).to include("Runs start from the pages that need them")
+    expect(page.text).to include("Every plan, apply, build and check appears here, with its log.")
+    expect(page.css("a[rel=next], a[rel=prev]")).to be_empty
   end
 
   it "shows a run: its state, what it was given (secrets by name), and its log, following the run live" do
@@ -75,5 +76,73 @@ RSpec.describe "Runs", :signed_in, type: :request do
   it "answers 404 for a run that does not exist" do
     get run_path(0)
     expect(response).to have_http_status(:not_found)
+  end
+
+  describe "filters (P1-OVERVIEW, FR-1.4; mockup activity.html)" do
+    def rows = page.css("tbody tr td:first-child").map { _1.text.squish }
+
+    def instance(project, name) = Instance.create!(project:, name:, address: "module.#{name}", in_git: true, in_state: true)
+
+    before do
+      instance("fleet", "sandbox")
+      instance("shadetree", "stg-shadetree")
+    end
+
+    it "filters by type, state and instance, keeping filters in a short, bookmarkable address" do
+      plan = make_run(state: "succeeded")
+      failed = make_run(state: "failed", failure_reason: "exit_status")
+      check = make_run(job_type: "integration_check", project: nil, parameters: { "provider" => "vsphere" })
+      named = make_run(job_type: "service_check", parameters: { "project" => "fleet", "instance" => "sandbox" })
+      other = make_run(project: "shadetree", parameters: { "project" => "shadetree" })
+      get activity_path(type: "plan")
+      expect(rows).to eq([ other, failed, plan ].map(&:title))
+      get activity_path(type: "plan", state: "failed")
+      expect(rows).to eq([ failed.title ])
+      get activity_path(instance: "fleet/sandbox")
+      expect(rows).to eq([ named, failed, plan ].map(&:title))
+      expect(page.at_css("select#instance option[selected]").text).to eq("sandbox (fleet)")
+      get activity_path(type: "integration_check")
+      expect(rows).to eq([ check.title ])
+      get activity_path(type: "plan", instance: "", state: "")
+      expect(response).to redirect_to("/activity?type=plan")
+    end
+
+    it "ignores values it doesn't know, and says when nothing matches, with a Clear link" do
+      make_run(state: "succeeded")
+      get activity_path(type: "rm -rf", state: "gone", instance: "fleet/nobody", project: "nowhere")
+      expect(rows.size).to eq(1)
+      expect(%w[type instance state].map { page.css("select##{_1} option[selected]").size }).to eq([ 0, 0, 0 ])
+      expect(page.css("main a").map(&:text)).not_to include("Clear")
+      get activity_path(state: "cancelled")
+      expect(page.text).to include("No runs match these filters.")
+      expect(page.css("main a").map(&:text)).to include("Clear")
+      get activity_path(type: [ "plan" ])
+      expect(rows.size).to eq(1)
+    end
+
+    it "keeps to the project in the picker: its runs and its instances only, and Clear keeps it" do
+      make_run
+      shadetree = make_run(project: "shadetree", parameters: { "project" => "shadetree" })
+      get activity_path(project: "shadetree", state: "queued")
+      expect(rows).to eq([ shadetree.title ])
+      expect(page.css("select#instance option").map(&:text)).to eq([ "Any instance", "stg-shadetree" ])
+      expect(page.at_css("input[type=hidden][name=project]")["value"]).to eq("shadetree")
+      expect(page.css("main a[href='/activity?project=shadetree']").map(&:text)).to eq([ "Clear" ])
+    end
+
+    it "pages 50 at a time, newer and older, keeping the filters, and refreshes when a run changes" do
+      base = 2.hours.ago
+      runs = Array.new(RunList::PER_PAGE + 3) { |i| make_run(created_at: base + i.minutes) }
+      get activity_path(type: "plan")
+      expect(rows.size).to eq(RunList::PER_PAGE)
+      older = page.at_css("a[rel=next]")["href"]
+      expect(older).to start_with("/activity?before=").and include("type=plan")
+      get older
+      expect(rows).to eq(runs.first(3).reverse.map(&:title))
+      get page.at_css("a[rel=prev]")["href"]
+      expect(rows.first).to eq(runs.last.title)
+      expect(page.css("turbo-cable-stream-source").size).to eq(1)
+      expect(page.css("meta[name^='turbo-refresh']").to_h { [ _1["name"], _1["content"] ] }).to eq("turbo-refresh-method" => "morph", "turbo-refresh-scroll" => "preserve")
+    end
   end
 end

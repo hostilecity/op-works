@@ -92,7 +92,8 @@ RSpec.describe Runs do
         described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
         expect(enqueued_jobs).to be_empty
       end
-      expect(enqueued_jobs.size).to eq(1)
+      # The run's job, and the refresh for pages showing runs (P1-OVERVIEW), both after commit.
+      expect(enqueued_jobs.pluck("job_class")).to contain_exactly("Runs::PlanJob", "Turbo::Streams::BroadcastStreamJob")
     end
 
     it "records the system as the starter of a scheduled run" do
