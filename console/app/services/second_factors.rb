@@ -16,7 +16,8 @@ module SecondFactors
   PURPOSES = {
     "approve" => "approving a run",
     "replace_second_factor" => "moving to a new phone",
-    "replace_recovery_codes" => "making new recovery codes"
+    "replace_recovery_codes" => "making new recovery codes",
+    "change_integration" => "changing an integration"
   }.freeze
 
   class NotEnrolled < StandardError; end

@@ -1,0 +1,67 @@
+<%# One integration (mockup integrations.html, cards A to D): its settings, a write-only credential, and its last test. %>
+<% content_for :title, "#{@integration.label} · Settings" %>
+<% catalog = @integration.catalog %>
+<% errors = @errors || {} %>
+<%= render "integrations/tabs" %>
+<p><%= link_to "← Integrations", integrations_path, class: "text-primary" %></p>
+<div class="flex flex-wrap gap-4">
+  <div class="flex min-w-0 flex-[1_1_520px] flex-col gap-4">
+    <section class="card flex flex-col gap-3" aria-labelledby="edit_heading">
+      <h2 id="edit_heading" class="text-base font-medium"><%= @integration.label %></h2>
+      <% if errors.any? %>
+        <div class="notice-alert" role="alert">Nothing was saved. <%= pluralize(errors.size, "field") %> to fix below.</div>
+      <% end %>
+      <p class="hint">The credential is write-only: this page can replace it, but nobody can read it back here. It is sealed to a key only the worker holds.</p>
+      <%= form_with url: integration_path(@integration), method: :patch, scope: :integration, class: "flex flex-col gap-3" do |form| %>
+        <% catalog.fields.each do |field| %>
+          <% id = "integration_settings_#{field.name}" %>
+          <% if field.kind == :boolean %>
+            <label class="flex items-start gap-2">
+              <%= check_box_tag "integration[settings][#{field.name}]", "1", @integration.settings[field.name], id:, "aria-describedby": "#{id}_hint" %>
+              <span><%= field.label %><span class="hint block" id="<%= id %>_hint"><%= field.hint %></span></span>
+            </label>
+          <% else %>
+            <div class="flex flex-col gap-1">
+              <label for="<%= id %>"><%= field.label %></label>
+              <%= text_field_tag "integration[settings][#{field.name}]", params.dig(:integration, :settings, field.name) || integration_setting_value(@integration, field),
+                    id:, class: "field-input max-w-[480px]", spellcheck: false, autocomplete: "off",
+                    "aria-invalid": (errors[field.name] ? "true" : nil), "aria-describedby": "#{id}_hint" %>
+              <span class="hint" id="<%= id %>_hint"><%= errors[field.name] ? status(:fail, "#{field.label} #{errors[field.name]}") : field.hint %></span>
+            </div>
+          <% end %>
+        <% end %>
+        <% secret = catalog.secret %>
+        <div class="flex flex-col gap-1">
+          <label for="integration_secret"><%= secret.label %></label>
+          <% placeholder = @integration.credential? ? "Saved #{time_ago_in_words(@integration.credential_set_at)} ago. Leave blank to keep it." : "Not saved yet" %>
+          <% if secret.kind == :json %>
+            <%= text_area_tag "integration[secret]", nil, id: "integration_secret", rows: 5, class: "field-input max-w-[480px] font-mono text-xs", placeholder:,
+                  spellcheck: false, autocomplete: "off", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+          <% else %>
+            <%= password_field_tag "integration[secret]", nil, id: "integration_secret", class: "field-input max-w-[480px]", placeholder:,
+                  autocomplete: "new-password", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+          <% end %>
+          <span class="hint" id="integration_secret_hint"><%= errors[secret.name] ? status(:fail, "#{secret.label} #{errors[secret.name]}") : secret.hint %></span>
+        </div>
+        <p class="hint">Saving needs a code from your authenticator app, and is recorded in the audit log with the secret by name only.</p>
+        <%= render "second_factors/prompt", result: second_factor_result %>
+        <div class="flex flex-wrap gap-2">
+          <%= form.submit "Save and test", class: "btn" %>
+          <%= link_to "Cancel", integrations_path, class: "text-action" %>
+        </div>
+      <% end %>
+      <% if @integration.set_up? %>
+        <%= button_to "Test the saved settings", test_integration_path(@integration), class: "btn-outline self-start", form_class: "self-start" %>
+      <% end %>
+    </section>
+    <section class="card flex flex-col gap-3" aria-labelledby="checks_heading">
+      <h2 id="checks_heading" class="text-base font-medium">What the test checks</h2>
+      <ul class="list-disc pl-5"><% catalog.checks.each do |check| %><li><%= check %></li><% end %></ul>
+      <p class="hint">The worker runs it, since only it can open the credential. A save tests again.</p>
+    </section>
+  </div>
+  <div class="flex min-w-0 flex-[1_1_360px] flex-col gap-4">
+    <%= turbo_stream_from @integration, :check if @integration.persisted? %>
+    <%= render "integrations/check", integration: @integration %>
+  </div>
+</div>

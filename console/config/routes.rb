@@ -31,4 +31,11 @@ Rails.application.routes.draw do
   resources :runs, only: :show
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
   get "activity/audit" => "audit_events#index", as: :audit_log
+  # Settings → Integrations (P1-INTEGRATIONS, mockup integrations.html): one per provider, edited in place. A credential is
+  # write-only; testing starts an integration_check run on the worker.
+  scope "settings" do
+    resources :integrations, only: %i[index edit update], constraints: { id: Regexp.union(Integrations::Catalog.keys) } do
+      post :test, on: :member
+    end
+  end
 end

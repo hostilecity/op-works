@@ -56,8 +56,8 @@ class RunJob < ApplicationJob
   # What a job type does. The types whose work arrives in a later issue never get here: Runs.start! refuses them.
   def execute(_run, _log) = raise(NotImplementedError, "#{self.class.job_type} arrives in #{self.class.arrives_in}")
 
-  # The secret values this run injects into its tools, by name. Provider credentials arrive with P1-INTEGRATIONS; every
-  # value returned here is masked in the log.
+  # The secret values this run uses, by name (an integration's credential, P1-INTEGRATIONS): every value returned here is
+  # masked in the log.
   def secrets_for(_run) = {}
 
   private

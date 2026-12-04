@@ -1,0 +1,24 @@
+<%# The last connection test (mockup cards B to D), replaced live when the worker ends one (Runs::IntegrationCheckJob). %>
+<%# locals: (integration:) %>
+<section id="<%= dom_id(integration, :check) %>" class="card flex flex-col gap-3" aria-labelledby="check_heading" aria-live="polite">
+  <% run = integration.last_check_run %>
+  <div class="flex flex-wrap justify-between gap-2">
+    <h2 id="check_heading" class="text-base font-medium">Last test</h2>
+    <% if run %><span class="hint">started <%= integration_check_time(run.created_at) %> by <%= run.started_by_label %></span><% end %>
+  </div>
+  <% if run.nil? %>
+    <p class="hint"><%= integration.set_up? ? "Not tested yet." : "Save the settings and credential to test them." %></p>
+  <% elsif !run.finished? %>
+    <span><span class="chip">Checking</span></span>
+    <p class="hint">This card updates by itself. The full log is on the <%= link_to "run's page", run_path(run), class: "text-primary" %>.</p>
+  <% else %>
+    <% if integration.check_results.any? && integration.last_checked_at && integration.last_checked_at >= run.created_at %>
+      <ul class="flex flex-col gap-1.5">
+        <% integration.check_results.each do |result| %>
+          <li class="flex items-start gap-1.5"><%= status(result["ok"] ? :ok : :fail, "") %><span><%= result["text"] %></span></li>
+        <% end %>
+      </ul>
+    <% end %>
+    <p class="hint"><%= run_state(run) %> · <%= link_to "the run's log", run_path(run), class: "text-primary" %></p>
+  <% end %>
+</section>

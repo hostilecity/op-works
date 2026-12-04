@@ -1,0 +1,82 @@
+# One provider's connection (P1-INTEGRATIONS, FR-S.5): settings an operator can see, and a credential sealed to the
+# worker (CredentialBox) that nobody can read back here. The worker tests it (Runs::IntegrationCheckJob) and records
+# the result, so Settings shows status, last successful check and credential age.
+class Integration < ApplicationRecord
+  ROTATE_AFTER = 180.days
+  EXPIRY_WARNING = 14.days
+
+  belongs_to :last_check_run, class_name: "Run", optional: true
+
+  validates :provider, inclusion: { in: ->(_) { Integrations::Catalog.keys } }, uniqueness: true
+
+  # The integration for each provider, in catalog order, saved or not.
+  def self.all_providers
+    saved = where(provider: Integrations::Catalog.keys).index_by(&:provider)
+    Integrations::Catalog.keys.map { saved[_1] || new(provider: _1) }
+  end
+
+  def self.for(key) = find_or_initialize_by(provider: Integrations::Catalog.fetch(key).key)
+
+  def catalog = Integrations::Catalog.fetch(provider)
+
+  def label = catalog.label
+
+  def to_param = provider
+
+  def audit_label = label
+
+  def credential? = credential_box.present?
+
+  def set_up? = credential? && catalog.fields.all? { settings.key?(_1.name) }
+
+  # Saves what an operator typed: settings, and a credential if one was given (blank keeps the saved one). Refuses with
+  # Integrations::Invalid carrying errors by field, and saves nothing then. Audited with the secret by name only.
+  def change!(settings:, secret:, actor:, now: Time.current)
+    values, errors = Integrations::Catalog.clean(catalog, settings)
+    secret_value, secret_error = Integrations::Catalog.check_secret(catalog.secret, secret)
+    errors[catalog.secret.name] = secret_error if secret_error
+    errors[catalog.secret.name] = "can't be blank: there is no saved #{catalog.secret.label.downcase}" if secret_value.nil? && !credential? && !secret_error
+    raise Integrations::Invalid, errors if errors.any?
+
+    transaction do
+      before = self.settings
+      self.settings = values
+      if secret_value
+        self.credential_box = CredentialBox.seal(secret_value, context: catalog.context)
+        self.credential_set_at = now
+        self.credential_expires_at = nil # the next test learns the new credential's expiry
+      end
+      diff = values.keys.union(before.keys).filter_map { |key| [ key, [ before[key], values[key] ] ] unless before[key] == values[key] }.to_h
+      next false if diff.empty? && secret_value.nil?
+
+      save!
+      Audit.record(actor:, action: Audit::Actions::INTEGRATION_CHANGED, target: self, target_label: label, changes: diff,
+                   secrets: secret_value ? [ catalog.secret.name ] : [])
+      true
+    end
+  end
+
+  # Worker only (CredentialBox raises NoKey elsewhere).
+  def credential = CredentialBox.open(credential_box, context: catalog.context)
+
+  # Called by the worker when a test ends. results: [{ "ok" => bool, "text" => masked text }].
+  def record_check!(run:, results:, expires_at: nil, now: Time.current)
+    passed = results.any? && results.all? { _1["ok"] }
+    update!(last_check_run: run, last_checked_at: now, last_check_state: passed ? "passed" : "failed", check_results: results,
+            last_success_at: passed ? now : last_success_at, credential_expires_at: expires_at || credential_expires_at)
+    passed
+  end
+
+  # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested.
+  def status(now: Time.current)
+    return :not_set_up unless set_up?
+    return :checking if last_check_run && !last_check_run.finished?
+    return :untested if last_check_state.nil? || (credential_set_at && last_checked_at && last_checked_at < credential_set_at)
+    return :failed if last_check_state == "failed"
+    return :expiring if credential_expires_at && credential_expires_at < now + EXPIRY_WARNING
+
+    :passed
+  end
+
+  def rotate?(now: Time.current) = credential_set_at.present? && credential_set_at < now - ROTATE_AFTER
+end

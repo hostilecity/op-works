@@ -1,0 +1,47 @@
+require "rails_helper"
+
+# What Settings accepts for each provider (P1-INTEGRATIONS): closed shapes, never free text.
+RSpec.describe Integrations::Catalog do
+  def clean(key, raw) = described_class.clean(described_class.fetch(key), raw)
+
+  it "cleans each provider's settings, and refuses what doesn't fit" do
+    expect(clean("vsphere", { "server" => " ESXi.lan:443 ", "user" => "svc-console", "allow_unverified_tls" => "1" }))
+      .to eq([ { "server" => "esxi.lan:443", "user" => "svc-console", "allow_unverified_tls" => true }, {} ])
+    expect(clean("vsphere", { "server" => "esxi.lan; rm", "user" => "a b" }).last)
+      .to eq("server" => "must be a host name, optionally with :port", "user" => "must be a user name: letters, digits and . _ @ \\ -")
+    expect(clean("cloudflare", ActionController::Parameters.new(zones: "Homealert.app, hostilecity.com hostilecity.com")))
+      .to eq([ { "zones" => %w[homealert.app hostilecity.com] }, {} ])
+    expect(clean("cloudflare", { "zones" => "bad_zone, x" }).last).to eq("zones" => "bad_zone, x are not domains")
+    expect(clean("cloudflare", { "zones" => "nope" }).last).to eq("zones" => "nope is not a domain")
+    expect(clean("cloudflare", { "zones" => " , " }).last).to eq("zones" => "can't be blank")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects" }).last).to eq("prefix" => "must be a path ending in /, such as projects/")
+    expect(clean("state_bucket", { "bucket" => "A", "prefix" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
+    expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x")
+    [ "http://fleet.lan", "https://u:p@fleet.lan", "https://fleet.lan?x=1", "https://exa mple", "fleet.lan" ].each do |url|
+      expect(clean("fleet_cmdb", { "url" => url }).last).to eq("url" => "must be an https:// address with no user, query or fragment"), url
+    end
+    expect(clean("github", nil).last).to eq("repository" => "can't be blank")
+    expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
+  end
+
+  it "checks a credential for its kind, keeping a blank one" do
+    secret = ->(key, value) { described_class.check_secret(described_class.fetch(key).secret, value) }
+    expect(secret.("github", "")).to eq([ nil, nil ])
+    expect(secret.("github", " github_pat_abcdef ")).to eq([ "github_pat_abcdef", nil ])
+    expect(secret.("github", "has space inside")).to eq([ nil, "must be at least 8 characters, with no spaces" ])
+    expect(secret.("github", "x" * 20_000)).to eq([ nil, "is too long" ])
+    key = { type: "service_account", private_key: "-----BEGIN PRIVATE KEY-----", client_email: "a@b.iam.gserviceaccount.com" }.to_json
+    expect(secret.("state_bucket", key)).to eq([ key, nil ])
+    [ "{", "[]", { type: "user" }.to_json ].each do |bad|
+      expect(secret.("state_bucket", bad)).to eq([ nil, "must be a service account key file (JSON with type service_account)" ])
+    end
+  end
+
+  it "binds each provider to its own context and checker" do
+    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb])
+    expect(described_class.fetch("github").context).to eq("integration:github")
+    expect(described_class::PROVIDERS.map(&:checker)).to all(be < Integrations::Check)
+    expect(described_class.fetch("vsphere").field("server").kind).to eq(:host)
+  end
+end

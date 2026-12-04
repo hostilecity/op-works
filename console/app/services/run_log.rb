@@ -19,6 +19,9 @@ class RunLog
   # The worker's own notes: what it runs, how it ended.
   def console(text) = write(text.to_s.split(/\r?\n/, -1).presence || [ "" ], "console")
 
+  # The text as it would be written: every secret masked. For anything shown elsewhere (a connection test's results).
+  def mask(text) = @masker.call(text.to_s)
+
   # Replaces every secret value with [NAME], and the forms tools print them in: URL-encoded, base64 and JSON-escaped
   # (review R71-5). Matches are found in every form first and overlapping ones are masked together, so two secrets that
   # share characters leave nothing between them. A multi-line value is masked line by line, since output is read by
