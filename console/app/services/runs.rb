@@ -70,6 +70,17 @@ module Runs
     run
   end
 
+  # Starts a read-only plan for each of these projects that isn't already planning (P1-IMPORT, P1-DRIFT): from the
+  # Instances page's Refresh, and every hour (RefreshPlansJob). Returns the runs started. One caller at a time, so the
+  # hourly job and a Refresh never both start a plan for one project (review R79-8); each job is queued on commit.
+  def refresh_plans!(projects:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.refresh_plans" ]))
+      busy = Run.where(job_type: "plan", state: %w[queued running], project: projects).distinct.pluck(:project)
+      (projects - busy).map { start!(job_type: "plan", parameters: { project: _1 }, actor:) }
+    end
+  end
+
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.

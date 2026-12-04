@@ -32,7 +32,7 @@ Rails.application.routes.draw do
 
   root "pages#overview"
   # Instances (P1-IMPORT, FR-1.2): every VM in each project's root, as its latest plan saw it. Refresh starts the plans.
-  resources :instances, only: :index do
+  resources :instances, only: %i[index show] do
     post :refresh, on: :collection
   end
   get "images" => "pages#images"

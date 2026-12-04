@@ -7,6 +7,8 @@ class Instance < ApplicationRecord
   validates :name, presence: true, uniqueness: { scope: :project }
 
   scope :current, -> { where(removed_at: nil) }
+  # Differs between git, state and vSphere (P1-DRIFT): settings that differ, or one of the three missing it.
+  scope :drifted, -> { current.where("jsonb_array_length(drift) > 0 OR NOT in_git OR NOT in_state") }
   scope :in_project, ->(project) { project ? where(project:) : all }
 
   def audit_label = "#{name} (#{project})"
@@ -19,6 +21,13 @@ class Instance < ApplicationRecord
   end
 
   def running? = power_state == "on"
+
+  def drifted? = drift.any? || !in_git || !in_state
+
+  def drift_of(kind) = drift.select { _1["kind"] == kind }
+
+  # Where git declares it, by the convention instance files follow (ADR 0004); nil for a for_each or count instance.
+  def instance_file = (in_git && address == "module.#{name}") ? "tf-config/projects/#{project}/instance_#{name}.tf" : nil
 
   # Marks or clears protection, audited. A protected instance is never offered for retiring or shrinking, and a plan
   # that destroys it is refused (FR-1.2, enforced when plans are reviewed, P2-APPROVE-APPLY).

@@ -29,7 +29,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect(rows.map(&:second)).to eq([ "Running", "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running" ])
     expect(rows[4][2]).to eq("2 vCPU, 1.5 GB, 40 GB")
     expect(rows[1][2..3]).to eq([ "—", "—" ])
-    expect(page.text).to include("7 instances", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC")
+    expect(page.text).to include("7 instances · 2 drifted", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC")
   end
 
   it "filters by the chosen project, and says when a project is planning" do
@@ -63,5 +63,61 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect { post refresh_instances_path(project: "shadetree") }.not_to change(Run, :count)
     expect(flash[:notice]).to eq("Each project is already planning.")
     expect(response).to redirect_to(instances_path(project: "shadetree"))
+  end
+
+  describe "drift (P1-DRIFT, mockup instance.html)" do
+    let(:memory) { { "kind" => "outside", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } }
+    let(:cpus) { { "kind" => "unapplied", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "CPUs", "from" => "2", "to" => "4" } }
+
+    it "marks a drifted instance on the list, links each name to its page, and counts them" do
+      drifted = instance(drift: [ memory ])
+      instance(name: "calm", address: "module.calm")
+      get instances_path
+      expect(page.text).to include("2 instances · 1 drifted")
+      expect(rows.map(&:second)).to eq([ "Running", "Running drifted" ])
+      expect(page.css("tbody a").pluck("href")).to include(instance_path(drifted))
+    end
+
+    it "tells a hand change in vSphere apart from a merged change not applied yet, with the plan that saw them" do
+      run = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded", **Run.starter_columns(operator))
+      drifted = instance(drift: [ memory, cpus, { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.this", "setting" => "Other settings", "names" => %w[comment tags] },
+                                   { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.www", "setting" => "Whole resource", "change" => "Deleted outside Terraform" } ],
+                         last_plan_run: run, guest_id: "other5xLinux64Guest")
+      get instance_path(drifted)
+      expect(response).to have_http_status(:ok)
+      tables = page.css("table").map { |t| t.css("tr").map { |tr| tr.css("th, td").map { _1.text.squish } } }
+      expect(tables[0]).to eq([ [ "Setting", "In state (last apply)", "In vSphere now" ], [ "Memorymodule.fleet.vsphere_virtual_machine.this", "4 GB", "6 GB" ],
+                                [ "Other settingsmodule.fleet.cloudflare_record.this", "comment, tags" ],
+                                [ "Whole resourcemodule.fleet.cloudflare_record.www", "Deleted outside Terraform" ] ])
+      expect(tables[1]).to eq([ [ "Setting", "In vSphere", "In git" ], [ "CPUsmodule.fleet.vsphere_virtual_machine.this", "2", "4" ] ])
+      expect(page.text).to include("Drifted : 4 differences", "Changed in vSphere, outside Terraform", "In git, not applied yet",
+                                   "Checked 4 Dec 14:02 UTC by plan ##{run.id}", "tf-config/projects/fleet/instance_fleet.tf",
+                                   "(declared to vSphere as other5xLinux64Guest)", "2 vCPU, 4 GB, 40 GB (as vSphere reports)")
+      expect(page.at_css("a[href='#{run_path(run)}']")).to be_present
+    end
+
+    it "says when git, state and vSphere agree, or when one of them lacks the instance" do
+      get instance_path(instance)
+      expect(page.text).to include("In step : git, state and vSphere agree", "Refreshed every hour")
+      expect(page.css("table").size).to eq(1)
+      get instance_path(instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil))
+      expect(page.text).to include("Not created yet : in git, not in vSphere")
+      expect(page.css("table tr").map { _1.text.squish }).to include("Size—", "Address—", "OS—")
+      get instance_path(instance(name: "orphan", address: "module.orphan[\"a\"]", in_git: false, protected: true))
+      expect(page.text).to include("No longer in git : in vSphere, not in git", "A protected instance never is", "module.orphan[\"a\"]")
+    end
+
+    it "refreshes the instance's project from its page and comes back to it, and hides removed instances" do
+      shown = instance
+      Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator))
+      get instance_path(shown)
+      expect(page.text).to include("planning now")
+      expect(page.at_css("turbo-cable-stream-source")).to be_present
+      Run.update_all(state: "succeeded")
+      expect { post refresh_instances_path(project: "fleet", instance_id: shown.id) }.to change(Run, :count).by(1)
+      expect(response).to redirect_to(instance_path(shown))
+      get instance_path(instance(name: "gone", address: "module.gone", removed_at: Time.current))
+      expect(response).to have_http_status(:not_found)
+    end
   end
 end

@@ -11,3 +11,7 @@ production:
   check_alerts:
     class: Alerts::CheckJob
     schedule: every 15 minutes
+  # Drift is found within the hour (P1-DRIFT, AC-1.2): a read-only plan for each project.
+  refresh_plans:
+    class: RefreshPlansJob
+    schedule: every hour at minute 7

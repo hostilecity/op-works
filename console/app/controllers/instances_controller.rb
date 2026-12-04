@@ -8,13 +8,19 @@ class InstancesController < ApplicationController
     @instances = Instance.current.in_project(helpers.current_project).order(:project, :name)
     @observed_at = @instances.filter_map(&:observed_at).max
     @planning = planning(projects)
+    @drifted = @instances.count(&:drifted?)
+  end
+
+  # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
+  def show
+    @instance = Instance.current.find(params[:id])
+    @planning = planning([ @instance.project ]).any?
   end
 
   def refresh
-    started = (projects - planning(projects)).map do |project|
-      Runs.start!(job_type: "plan", parameters: { project: }, actor: Current.operator)
-    end
-    redirect_to instances_path(project: helpers.current_project),
+    started = Runs.refresh_plans!(projects:, actor: Current.operator)
+    instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
+    redirect_to instance || instances_path(project: helpers.current_project),
                 notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
   end
 

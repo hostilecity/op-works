@@ -7,11 +7,11 @@ RSpec.describe Runs::TerraformPlan do
   it "lists each vm module in git or state, with what vSphere reports and what the plan would do" do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest" },
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [] },
       { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: nil,
-        memory_mb: nil, disk_gb: nil, ipv4: nil, dns_name: nil, guest_id: nil },
+        memory_mb: nil, disk_gb: nil, ipv4: nil, dns_name: nil, guest_id: nil, drift: [] },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest" }
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [] }
     ])
   end
 
