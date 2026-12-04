@@ -1,0 +1,77 @@
+<%# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): live for the project in the picker, or every project. %>
+<% content_for :title, "Overview" %>
+<%= turbo_stream_from :runs %>
+<%= turbo_stream_from :instances %>
+<% content_for :actions do %>
+  <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
+  <%= button_to refresh_instances_path(project: current_project, from: "overview"), class: "text-action", form_class: "inline" do %>
+    <%= icon(:refresh, size: 18) %>Refresh
+  <% end %>
+<% end %>
+<% if current_project %>
+  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
+<% end %>
+<% tile = ->(label, value, &body) { tag.section(class: "card flex min-w-0 flex-[1_1_200px] flex-col gap-2", "aria-label": label) { safe_join([ tag.span(label, class: "text-muted"), tag.span(value, class: "text-[28px] leading-tight"), capture(&body) ]) } } %>
+<div class="flex flex-wrap gap-4">
+  <%= tile.("Instances", @instances.size) do %>
+    <% if @instances.empty? %>
+      <span class="hint">None yet. Each project's plan finds its VMs: press Refresh on Instances.</span>
+    <% else %>
+      <span class="flex flex-col gap-1">
+        <% @instances.map { instance_state_of(_1) }.tally.sort_by { |(_, text), count| [ -count, text ] }.each do |(kind, text), count| %>
+          <span><%= status(kind, "#{count} #{text.downcase}") %></span>
+        <% end %>
+        <% drifted = @instances.count(&:drifted?) %>
+        <% if drifted.positive? %>
+          <%= link_to instances_path(project: current_project), class: "text-primary" do %><%= status(:warn, "#{drifted} drifted") %><% end %>
+        <% end %>
+      </span>
+    <% end %>
+  <% end %>
+  <%= tile.("Newest image", "—") do %><span class="hint">Weekly hardened builds start in Phase 3.</span><% end %>
+  <%= tile.("Backups, last night", "—") do %><span class="hint">Backups start in Phase 5.</span><% end %>
+  <%= tile.("Waiting for you", @waiting) do %>
+    <% if @waiting.zero? %>
+      <span class="hint">Nothing waits for your approval. Plans to approve arrive with Phase 2.</span>
+    <% else %>
+      <%= link_to activity_query_path(state: "waiting_for_approval", project: current_project), class: "text-primary" do %><%= status(:warn, "#{pluralize(@waiting, "run")} to approve") %><% end %>
+    <% end %>
+  <% end %>
+</div>
+<div class="flex flex-wrap gap-4">
+  <section class="card flex min-w-0 flex-[1_1_480px] flex-col gap-3" aria-labelledby="recent_heading">
+    <div class="flex flex-wrap justify-between gap-2">
+      <h2 id="recent_heading" class="text-base font-medium">Recent activity</h2>
+      <%= link_to "All activity →", activity_query_path(project: current_project), class: "text-primary" %>
+    </div>
+    <% if @recent.empty? %>
+      <p class="hint">No runs yet. Every plan, apply, build and check appears here, with its log.</p>
+    <% else %>
+      <div class="overflow-x-auto">
+        <table class="data-table min-w-[520px]">
+          <thead><tr><th scope="col">Run</th><th scope="col">State</th><th scope="col">Started by</th><th scope="col">Queued (UTC)</th></tr></thead>
+          <tbody>
+            <% @recent.each do |run| %>
+              <tr>
+                <td><%= link_to run.title, run_path(run), class: "text-primary" %></td>
+                <td><%= run_state(run) %></td>
+                <td><%= run.started_by_label %></td>
+                <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= run.created_at.utc.iso8601 %>"><%= run.created_at.utc.strftime("%-d %b %H:%M:%S") %></time></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+  <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
+    <section class="card flex flex-col gap-3" aria-labelledby="fleet_heading">
+      <div class="flex flex-wrap justify-between gap-2"><h2 id="fleet_heading" class="text-base font-medium">Fleet health</h2><span class="hint">from fleet-cmdb</span></div>
+      <p class="hint">Hardening scores and agent check-ins per group, once fleet-cmdb has an operator API (FLEET-API). Until then, each instance links to its host in fleet-cmdb.</p>
+    </section>
+    <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
+      <h2 id="capacity_heading" class="text-base font-medium">Capacity</h2>
+      <p class="hint">Host totals and quotas arrive with VM requests (Phase 2).</p>
+    </section>
+  </div>
+</div>

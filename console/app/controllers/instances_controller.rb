@@ -20,7 +20,9 @@ class InstancesController < ApplicationController
   def refresh
     started = Runs.refresh_plans!(projects:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
-    redirect_to instance || instances_path(project: helpers.current_project),
+    # Back where Refresh was pressed: an instance's page, Overview, or Instances.
+    back = params[:from] == "overview" ? root_path(project: helpers.current_project) : instances_path(project: helpers.current_project)
+    redirect_to instance || back,
                 notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
   end
 

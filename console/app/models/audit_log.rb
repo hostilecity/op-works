@@ -2,40 +2,13 @@
 # view can be bookmarked: actor_type (operator or system), actor (part of an operator's email), action, target (part of
 # the target's name as recorded), from and to (whole UTC days, both included), and one keyset cursor, before or after.
 #
-# Read-only: this only ever reads AuditEvent. Pages are keyset ranges on (occurred_at, id), newest first, so a page costs
-# the same however long the log grows; there are no page numbers or total count.
+# Read-only: this only ever reads AuditEvent. Pages are keyset ranges on (occurred_at, id), newest first (Keyset).
 class AuditLog
   PER_PAGE = 50
   PARAMS = %i[actor_type actor action target from to before after].freeze
   ACTOR_TYPES = { "operator" => "Operators", "system" => "System" }.freeze
   MAX_TEXT = 254 # the longest email
   DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
-  # Readable: the event's occurred_at in UTC to the microsecond, a comma, and its id.
-  CURSOR_FORMAT = /\A(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z),([1-9]\d{0,17})\z/
-  KEY = "(audit_events.occurred_at, audit_events.id)".freeze
-  NEWEST_FIRST = [ Arel.sql("audit_events.occurred_at DESC"), Arel.sql("audit_events.id DESC") ].freeze
-  OLDEST_FIRST = [ Arel.sql("audit_events.occurred_at ASC"), Arel.sql("audit_events.id ASC") ].freeze
-
-  Cursor = Data.define(:occurred_at, :id) do
-    # A Cursor, or nil when value is not one (malformed, an impossible time, or out of range).
-    def self.parse(value)
-      match = CURSOR_FORMAT.match(value.to_s) or return nil
-      time = Time.iso8601(match[1])
-      # Time.iso8601 rolls 30 February over to 2 March; a cursor this page wrote always reads back the same.
-      return nil unless time.strftime("%Y-%m-%dT%H:%M:%S") == match[1][0, 19]
-
-      new(occurred_at: time, id: Integer(match[2], 10))
-    rescue ArgumentError
-      nil
-    end
-
-    def self.of(event) = new(occurred_at: event.occurred_at, id: event.id)
-
-    def to_param = "#{occurred_at.utc.strftime('%Y-%m-%dT%H:%M:%S.%6N')}Z,#{id}"
-  end
-
-  # events: newest first. newer and older: the cursor parameters for the neighbouring pages, or nil.
-  Page = Data.define(:events, :newer, :older)
 
   attr_reader :actor_type, :actor, :action, :target, :from, :to, :errors
 
@@ -50,8 +23,7 @@ class AuditLog
     @from = date(:from, @raw_from)
     @to = date(:to, @raw_to)
     errors[:to] = "To is before From." if from && to && to < from
-    @before = params[:before].presence
-    @after = params[:after].presence
+    @keyset = Keyset.new(scope, column: :occurred_at, per_page: PER_PAGE, before: params[:before], after: params[:after])
   end
 
   def valid? = errors.empty?
@@ -64,23 +36,9 @@ class AuditLog
   # The filters, without blanks, for links that keep them (pages).
   def filter_params = { actor_type:, actor:, action:, target:, from: @raw_from, to: @raw_to }.compact
 
-  # The cursor parameter was present but is not a valid position: malformed, tampered with, or both before and after
-  # at once. The page then starts from the newest event.
-  def invalid_cursor?
-    return false if @before.nil? && @after.nil?
+  delegate :invalid_cursor?, to: :@keyset
 
-    (@before && @after) || cursor.nil?
-  end
-
-  def page
-    return Page.new(events: [], newer: nil, older: nil) unless valid?
-
-    if !invalid_cursor? && @after
-      newer_page(cursor)
-    else
-      older_page(invalid_cursor? ? nil : cursor)
-    end
-  end
+  def page = valid? ? @keyset.page : Keyset::Page.new(records: [], newer: nil, older: nil)
 
   # Every matching event, in no particular order.
   def scope
@@ -93,38 +51,6 @@ class AuditLog
   end
 
   private
-
-  def cursor = (@cursor = defined?(@cursor) ? @cursor : Cursor.parse(@before || @after))
-
-  # Events older than the cursor (or the newest), newest first.
-  def older_page(position)
-    rows = scope
-    rows = rows.where("#{KEY} < (?, ?)", position.occurred_at, position.id) if position
-    rows = rows.order(*NEWEST_FIRST).limit(PER_PAGE + 1).to_a
-    events = rows.first(PER_PAGE)
-    Page.new(events:, newer: position && newer_link(events, position), older: rows.size > PER_PAGE ? { before: Cursor.of(events.last).to_param } : nil)
-  end
-
-  # The way back from a page reached with a cursor: the events newer than its first, or, from a cursor past the oldest
-  # event (only a hand-made link), the first page.
-  def newer_link(events, position)
-    if events.any?
-      first = events.first
-      { after: Cursor.of(first).to_param } if scope.where("#{KEY} > (?, ?)", first.occurred_at, first.id).exists?
-    elsif scope.where("#{KEY} >= (?, ?)", position.occurred_at, position.id).exists?
-      {}
-    end
-  end
-
-  # Events newer than the cursor, newest first. When they reach the newest event this is the first page, so going back
-  # always ends on a full first page.
-  def newer_page(position)
-    rows = scope.where("#{KEY} > (?, ?)", position.occurred_at, position.id).order(*OLDEST_FIRST).limit(PER_PAGE + 1).to_a
-    return older_page(nil) if rows.size <= PER_PAGE
-
-    events = rows.first(PER_PAGE).reverse
-    Page.new(events:, newer: { after: Cursor.of(events.first).to_param }, older: { before: Cursor.of(events.last).to_param })
-  end
 
   # The email filter matches the email the operator had when it happened (actor_label), as the Who column shows it.
   def filter_actor(scope)

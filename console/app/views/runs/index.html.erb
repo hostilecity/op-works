@@ -1,24 +1,42 @@
-<%# Activity → Runs (P1-RUNS). Filters by type, instance and state arrive with P1-OVERVIEW. %>
+<%# Activity → Runs (P1-RUNS, P1-OVERVIEW; mockup activity.html): every run, filtered by type, instance and state. %>
 <% content_for :title, "Activity" %>
+<%= turbo_stream_from :runs %>
 <%= render "shared/activity_tabs" %>
-<% if @runs.empty? %>
-  <%= render "shared/empty", what: "Every plan, apply, build and check, with its log. Runs start from the pages that need them, beginning with drift checks (P1-DRIFT).", phase: "Phase 1 (P1-DRIFT)" %>
+<p class="hint">Every plan, apply, build and check, newest first, each with its log. Instance shows the runs that name it and its project's plans, which check every instance in the project.</p>
+
+<%= form_with url: activity_path, method: :get, id: "run_filters", class: "card flex flex-wrap items-end gap-3", data: { turbo_action: "replace" } do %>
+  <% field = ->(label, &block) { tag.label(class: "flex flex-col gap-1 text-xs text-muted") { safe_join([ label, capture(&block) ]) } } %>
+  <%= hidden_field_tag :project, @list.project if @list.project %>
+  <%= field.("Type") { select_tag :type, options_for_select([ [ "Any type", "" ] ] + Runs.job_classes.keys.map { [ _1.humanize, _1 ] }, @list.type), class: "field-input w-44" } %>
+  <%= field.("Instance") { select_tag :instance, options_for_select([ [ "Any instance", "" ] ] + @list.instance_options, @list.instance), class: "field-input w-52" } %>
+  <%= field.("State") { select_tag :state, options_for_select([ [ "Any state", "" ] ] + RunsHelper::STATES.map { |value, (_, label)| [ label, value ] }, @list.state), class: "field-input w-48" } %>
+  <button type="submit" class="btn">Apply</button>
+  <% if @list.filtered? %><%= link_to "Clear", activity_query_path(project: @list.project), class: "text-action" %><% end %>
+<% end %>
+
+<% if @page.records.empty? %>
+  <section class="card"><p><%= @list.filtered? ? "No runs match these filters." : "Every plan, apply, build and check appears here, with its log." %>
+    <% if @list.filtered? %><%= link_to "Clear", activity_query_path(project: @list.project), class: "text-primary" %><% end %></p></section>
 <% else %>
   <section class="card overflow-x-auto p-0">
     <table class="data-table min-w-[760px]">
       <thead><tr><th scope="col">Run</th><th scope="col">State</th><th scope="col">Started by</th><th scope="col">Queued (UTC)</th><th scope="col">Took</th></tr></thead>
       <tbody>
-        <% @runs.each do |run| %>
-          <tr>
+        <% @page.records.each do |run| %>
+          <tr id="<%= dom_id(run) %>">
             <td><%= link_to run.title, run_path(run), class: "text-primary" %></td>
             <td><%= run_state(run) %></td>
             <td><%= run.started_by_label %></td>
-            <td class="whitespace-nowrap font-mono text-xs"><%= run.created_at.utc.strftime("%-d %b %H:%M:%S") %></td>
+            <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= run.created_at.utc.iso8601 %>"><%= run.created_at.utc.strftime("%-d %b %H:%M:%S") %></time></td>
             <td><%= run_duration(run) %></td>
           </tr>
         <% end %>
       </tbody>
     </table>
   </section>
-  <% if @runs.size == RunsController::PER_PAGE %><p class="hint">The newest <%= RunsController::PER_PAGE %> runs.</p><% end %>
 <% end %>
+<nav aria-label="Pages" class="flex items-center justify-end gap-2">
+  <span class="hint"><%= RunList::PER_PAGE %> per page</span>
+  <% if @page.newer %><%= link_to "← Newer", activity_query_path(@list.filter_params.merge(@page.newer)), class: "text-action", rel: "prev" %><% else %><span class="text-action opacity-45" aria-disabled="true">← Newer</span><% end %>
+  <% if @page.older %><%= link_to "Older →", activity_query_path(@list.filter_params.merge(@page.older)), class: "text-action", rel: "next" %><% else %><span class="text-action opacity-45" aria-disabled="true">Older →</span><% end %>
+</nav>

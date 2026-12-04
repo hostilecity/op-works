@@ -34,15 +34,18 @@ module InstancesHelper
       safe_join([ text, " ", tag.span("↗", "aria-hidden": "true"), tag.span(" (opens in a new tab)", class: "sr-only") ])
     end
   end
-  def instance_state(instance)
-    return status(:warn, "Not created yet") unless instance.in_state
-    return status(:warn, "Not in git") unless instance.in_git
+  def instance_state(instance) = status(*instance_state_of(instance))
+
+  # [status kind, words] for an instance's state, as Instances shows it and Overview counts it.
+  def instance_state_of(instance)
+    return [ :warn, "Not created yet" ] unless instance.in_state
+    return [ :warn, "Not in git" ] unless instance.in_git
 
     case instance.power_state
-    when "on" then status(:ok, "Running")
-    when "off" then status(:fail, "Stopped")
-    when "suspended" then status(:warn, "Suspended")
-    else status(:warn, "Unknown")
+    when "on" then [ :ok, "Running" ]
+    when "off" then [ :fail, "Stopped" ]
+    when "suspended" then [ :warn, "Suspended" ]
+    else [ :warn, "Unknown" ]
     end
   end
 end

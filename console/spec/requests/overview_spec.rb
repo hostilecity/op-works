@@ -1,0 +1,65 @@
+require "rails_helper"
+
+# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): instances by state, what waits for approval, the newest runs.
+RSpec.describe "Overview", :signed_in, type: :request do
+  def page = Nokogiri::HTML(response.body)
+
+  def tile(label) = page.at_css("section[aria-label='#{label}']").text.squish
+
+  def instance(name, project: "fleet", **attributes)
+    Instance.create!(project:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", **attributes)
+  end
+
+  def run(project: "fleet", **attributes)
+    Run.create!(job_type: "plan", parameters: { "project" => project }, project:, **Run.starter_columns(Audit::SYSTEM), **attributes)
+  end
+
+  it "counts instances by state with the drifted ones, and says when there are none" do
+    get root_path
+    expect(tile("Instances")).to include("0 None yet")
+    instance("a")
+    instance("b")
+    instance("c", power_state: "off", drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
+    instance("d", in_state: false, power_state: nil)
+    instance("gone", removed_at: Time.current)
+    get root_path
+    expect(tile("Instances")).to eq("Instances4 2 running 1 not created yet 1 stopped 2 drifted")
+    expect(page.at_css("section[aria-label=Instances] a")["href"]).to eq(instances_path)
+    expect(tile("Newest image")).to include("Phase 3")
+    expect(tile("Backups, last night")).to include("Phase 5")
+  end
+
+  it "counts what waits for approval, linking to it on Activity" do
+    get root_path
+    expect(tile("Waiting for you")).to include("0 Nothing waits for your approval")
+    2.times { run(state: "waiting_for_approval") }
+    get root_path
+    expect(tile("Waiting for you")).to eq("Waiting for you2 2 runs to approve")
+    expect(page.at_css("section[aria-label='Waiting for you'] a")["href"]).to eq("/activity?state=waiting_for_approval")
+  end
+
+  it "shows the five newest runs, each opening its log, and refreshes when runs or instances change" do
+    get root_path
+    expect(page.text).to include("No runs yet.")
+    runs = Array.new(6) { |i| run(created_at: i.minutes.ago) }
+    get root_path
+    expect(page.css("tbody tr td:first-child a").pluck("href")).to eq(runs.first(5).map { run_path(_1) })
+    expect(page.css("main a[href='/activity']").map(&:text)).to eq([ "All activity →" ])
+    expect(page.css("turbo-cable-stream-source").size).to eq(2)
+  end
+
+  it "keeps to the project in the picker, and Refresh plans it and comes back here" do
+    instance("a")
+    instance("b", project: "shadetree")
+    run(state: "waiting_for_approval")
+    shadetree = run(project: "shadetree")
+    get root_path(project: "shadetree")
+    expect(tile("Instances")).to start_with("Instances1 1 running")
+    expect(tile("Waiting for you")).to include("0 Nothing waits")
+    expect(page.css("tbody tr td:first-child a").map(&:text)).to eq([ shadetree.title ])
+    expect(page.css("main a[href='/activity?project=shadetree']").map(&:text)).to eq([ "All activity →" ])
+    Run.update_all(state: "succeeded")
+    expect { post refresh_instances_path(project: "shadetree", from: "overview") }.to change(Run, :count).by(1)
+    expect(response).to redirect_to(root_path(project: "shadetree"))
+  end
+end

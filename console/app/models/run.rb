@@ -19,6 +19,9 @@ class Run < ApplicationRecord
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
+  # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW).
+  after_create_commit { Turbo::StreamsChannel.broadcast_refresh_to(:runs) }
+
   def finished? = FINISHED.include?(state)
 
   def job_class = Runs.job_classes.fetch(job_type)
@@ -82,5 +85,6 @@ class Run < ApplicationRecord
   # The run's header on open pages (runs/_header), replaced live by the worker.
   def broadcast_state
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })
+    Turbo::StreamsChannel.broadcast_refresh_to(:runs)
   end
 end

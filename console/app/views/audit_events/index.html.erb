@@ -23,7 +23,7 @@
 <% end %>
 
 <% if @log.valid? %>
-  <% if @page.events.empty? %>
+  <% if @page.records.empty? %>
     <section class="card"><p><%= @log.filtered? ? "No entries match these filters." : "Nothing has been recorded yet." %>
       <% if @log.filtered? %><%= link_to "Clear", audit_log_path, class: "text-primary" %><% end %></p></section>
   <% else %>
@@ -31,7 +31,7 @@
       <table class="data-table min-w-[860px]">
         <thead><tr><th scope="col">When (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Details</th></tr></thead>
         <tbody>
-          <% @page.events.each do |event| %>
+          <% @page.records.each do |event| %>
             <tr id="<%= dom_id(event) %>">
               <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= event.occurred_at.utc.iso8601 %>"><%= event.occurred_at.utc.strftime("%-d %b %Y %H:%M:%S") %></time></td>
               <td><%= audit_actor(event) %></td>

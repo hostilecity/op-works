@@ -11,6 +11,12 @@ module RunsHelper
     status(kind, text)
   end
 
+  # Activity's address with only the parameters in use, so a view bookmarks short (P1-OVERVIEW).
+  def activity_query_path(params)
+    query = params.compact_blank.to_h { |key, value| [ key.to_s, value.to_s ] }
+    query.empty? ? activity_path : "#{activity_path}?#{query.to_query}"
+  end
+
   def run_duration(run)
     return "—" unless run.started_at
 
