@@ -1,0 +1,144 @@
+require "rails_helper"
+
+# Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html).
+RSpec.describe "Request a VM", :signed_in, type: :request do
+  include ActiveJob::TestHelper
+
+  let(:token) { "fleet_prereg_#{'t' * 40}" }
+  let(:image) { { label: "debian13-2026-w47", ovf_path: "/rails/storage/images/debian13-2026-w47.ova" } }
+  let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 40) }
+
+  def page = Nokogiri::HTML(response.body)
+
+  def ask(check: false, **values)
+    form = { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }.merge(values)
+    post vm_request_path, params: { vm_request: form, check: (check ? "1" : nil) }.compact
+  end
+
+  before do
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
+    allow(VmRequest::Dns).to receive(:taken).and_return(nil)
+    HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
+  end
+
+  it "shows the form from Instances, with the catalog, the default image and the write-only token field" do
+    get instances_path
+    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
+    get new_vm_request_path(project: "shadetree")
+    expect(response.headers["Cache-Control"]).to include("no-store")
+    expect(page.at_css("select#vm_request_project option[selected]").text).to eq("shadetree")
+    expect(page.css("input[name='vm_request[size]']").pluck("value")).to eq([ small.id.to_s, "custom" ])
+    expect(page.text).to include("debian13-2026-w47 (default)", "expires 24 hours after it was issued", "Pick a size, then Check.")
+    expect(page.at_css("input#vm_request_fleet_token")["type"]).to eq("password")
+  end
+
+  it "opens one pull request's change with one generated file, without the agent (AC-2.1)" do
+    ask
+    change = ChangeRequest.sole
+    expect(response).to redirect_to(change_request_path(change))
+    expect(change).to have_attributes(project: "fleet", title: "Request stg-fleet (fleet)", state: "proposing", token_box: nil)
+    expect(change.paths).to eq([ "tf-config/projects/fleet/instance_stg-fleet.tf" ])
+    file = change.file_operations.sole.last
+    expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
+                                    "fleet_agent = false", "fleet_token          = null")
+    expect(file.content).not_to include("variable ")
+    expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+  end
+
+  it "needs a token with the agent, seals it to the worker, and never shows it again (FR-2.2)" do
+    ask(fleet_agent: "1", fleet_token: "")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("fleet-cmdb token is required with the agent")
+    expect(ChangeRequest.count).to eq(0)
+    ask(fleet_agent: "1", fleet_token: "has spaces in it, not a token at all")
+    expect(page.text).to include("isn't a token")
+    ask(fleet_agent: "1", fleet_token: token, name: "BAD NAME")
+    expect(response.body).not_to include(token) # never sent back, even with errors
+    expect(page.at_css("input#vm_request_fleet_token")["value"]).to be_nil
+
+    ask(fleet_agent: "1", fleet_token: token)
+    change = ChangeRequest.sole
+    expect(change.token_box).to be_present
+    expect(change.token_box).not_to include(token)
+    expect(change.token_variable).to eq("fleet_token_stg_fleet")
+    content = change.file_operations.sole.last.content
+    expect(content).to include("fleet_token          = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
+    expect(content).not_to include(token)
+    expect(change.files.to_json).not_to include(token)
+    expect(AuditEvent.where(action: "change_request.proposed").sole.changeset.to_json).not_to include(token)
+    get change_request_path(change)
+    expect(response.body).not_to include(token)
+  end
+
+  it "checks the name: a hostname, not reserved, not an instance, not requested, not in DNS" do
+    Instance.create!(project: "shadetree", name: "taken", address: "module.taken", in_git: true, in_state: true)
+    ask(name: "other")
+    allow(VmRequest::Dns).to receive(:taken).with("resolves").and_return("resolves-vm.example.net")
+    {
+      "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "is already an instance",
+      "other" => "is already requested", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
+    }.each do |name, message|
+      ask(name:)
+      expect(page.at_css("#vm_request_name_error").text).to include(message), name
+      expect(page.at_css("#vm_request_name")["aria-invalid"]).to eq("true")
+    end
+    expect(ChangeRequest.count).to eq(1)
+  end
+
+  it "takes a custom size or a bigger disk, and refuses sizes it doesn't know" do
+    ask(size: "custom", vcpus: "2", memory_gb: "3", disk_gb: "60")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus    = 2", "memory      = 3072", "disk_gb     = 60")
+    ask(name: "bigger", disk_gb: "80")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus    = 1", "disk_gb     = 80")
+    ask(name: "x1", size: "")
+    expect(page.text).to include("Size is required")
+    ask(name: "x1", size: "999999")
+    expect(page.text).to include("Size isn't in the catalog")
+    ask(name: "x1", size: "custom", vcpus: "0", memory_gb: "", disk_gb: "1.5")
+    expect(page.text).to include("vCPU must be a whole number from 1 to 256", "Memory must be a whole number from 1 to 4,096", "Disk must be a whole number")
+  end
+
+  it "shows the capacity check, refuses over capacity with the numbers, and needs a yes past 80% (FR-2.1)" do
+    ask(check: true)
+    expect(response).to have_http_status(:ok)
+    expect(page.text).to include("Fits", "vCPU 1 of 16, memory 2 of 32 GB, disk 40 of 500 GB")
+    expect(ChangeRequest.count).to eq(0)
+    ask(size: "custom", vcpus: "2", memory_gb: "40", disk_gb: "40")
+    expect(page.text).to include("Doesn't fit", "Memory would need 40 GB: 0 reserved + 40 requested, over the host's 32 GB by 8 GB.")
+    ask(size: "custom", vcpus: "2", memory_gb: "27", disk_gb: "40")
+    expect(page.text).to include("Fits, past 80%", "Going ahead past 80% is needed")
+    expect(ChangeRequest.count).to eq(0)
+    ask(size: "custom", vcpus: "2", memory_gb: "27", disk_gb: "40", accept_warning: "1")
+    expect(ChangeRequest.count).to eq(1)
+    HostCapacity.delete_all
+    ask(name: "later")
+    expect(page.text).to include("Requests are refused until the host's totals are set")
+  end
+
+  it "refuses every request until a default image is set" do
+    allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(nil)
+    ask
+    expect(page.text).to include("No default image is set")
+    get new_vm_request_path
+    expect(page.text).to include("Image: none set")
+  end
+
+  it "seals the token without the spaces around a paste, and keeps browsers from saving it (review R89-3, R89-9)" do
+    ask(fleet_agent: "1", fleet_token: "  #{token} \n")
+    expect(ChangeRequest.sole.token).to eq(token)
+    get new_vm_request_path
+    field = page.at_css("input#vm_request_fleet_token")
+    expect(field.attributes.transform_values(&:value)).to include("autocomplete" => "one-time-code", "data-1p-ignore" => "", "data-lpignore" => "true",
+                                                                 "aria-describedby" => "fleet_token_hint")
+    expect(page.at_css("fieldset")["aria-describedby"]).to be_nil
+    expect(page.at_css("#vm_request_name")["aria-describedby"]).to eq("vm_request_name_hint")
+  end
+
+  it "checks again under a lock, so two requests at once can't both take a name (review R89-6)" do
+    form = VmRequest.new(project: "fleet", name: "racing", size: small.id.to_s)
+    allow(form).to receive(:valid?).and_return(true, false) # another request took it in between
+    expect(form.submit!(actor: operator)).to be_nil
+    expect(ChangeRequest.count).to eq(0)
+  end
+end

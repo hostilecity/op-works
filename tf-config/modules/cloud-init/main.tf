@@ -68,6 +68,13 @@ locals {
 
 output "guestinfo" {
   sensitive = true
+
+  # A token without an agent version would create the VM without enrolling it, and no error would say so (P2-REQUEST).
+  precondition {
+    condition     = var.fleet_token == null || var.fleet_agent_version != null
+    error_message = "fleet_token is set but fleet_agent_version is null: set fleet_agent_version (shared.tfvars) so the VM enrolls."
+  }
+
   value = {
     metadata = templatefile("${path.module}/templates/cloud-init-metadata.yaml.tftpl", { hostname = var.hostname })
     userdata = templatefile("${path.module}/templates/cloud-init-userdata.yaml.tftpl", {

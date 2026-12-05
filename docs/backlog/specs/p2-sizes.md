@@ -15,3 +15,22 @@ OQ-1 must be answered first: the sizes and the host totals.
 
 - [ ] A request over capacity is refused with the numbers, and one over 80% shows a warning.
 - [ ] The catalog and host totals are settings changes recorded in the audit log.
+
+## Notes from implementation
+
+- **OQ-1.** Nothing is seeded. The owner enters the host's totals and the sizes on Settings → Sizes and capacity, which keeps the requirement that the catalog is a setting.
+- **Host totals** (`HostCapacity`, one row):
+  - the vCPU the operator allows to be reserved (more than the host's threads overcommits), memory, and datastore disk;
+  - changing them needs a second factor (`change_host_capacity`), because they decide what requests may reserve;
+  - each change is audited with the old and new values (`host_capacity.changed`);
+  - until they're set, the check refuses every request.
+- **The catalog** (`InstanceType`): name, vCPU, memory and default disk, in GB. Sizes are added, edited in place and removed, each change audited (`instance_type.added`, `changed`, `removed`). A size is only a starting point, so changing one changes no instance.
+- **Reserved** sums every current instance, running or stopped. The size is vSphere's, or for an instance not created yet, the plan's planned values, so git-declared VMs count too.
+- **`Capacity#check`:**
+  - over a total is refused, with reserved + requested against the total;
+  - past 80% of a total fits with a warning;
+  - `releasing:` is for P2-RESIZE.
+
+  Request a VM (P2-REQUEST) wires it into the form.
+- **Overview's Capacity card** shows the same meters for the whole host, whichever project is picked.
+- **Settings' tabs** now sit beside the page heading. This also removes the doubled "Settings" heading Integrations had.

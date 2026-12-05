@@ -8,8 +8,8 @@ RSpec.describe Runs::TerraformPlan do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: true },
-      { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: nil,
-        memory_mb: nil, disk_gb: nil, ipv4: nil, dns_name: nil, guest_id: nil, drift: [], fleet_agent: nil },
+      { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: 2,
+        memory_mb: 4096, disk_gb: 40, ipv4: nil, dns_name: nil, guest_id: "otherLinux64Guest", drift: [], fleet_agent: nil },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: false }
     ])

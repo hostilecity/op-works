@@ -42,7 +42,7 @@ module Runs
       [ values, errors ]
     end
 
-    KINDS = %i[project name choice run].freeze
+    KINDS = %i[project name choice change_request].freeze
 
     private
 
@@ -54,18 +54,21 @@ module Runs
         value.is_a?(String) && value.match?(NAME) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and hyphens, starting with a letter" ]
       when :choice
         spec.options.fetch(:in).include?(value) ? [ value, nil ] : [ nil, "must be one of #{spec.options.fetch(:in).join(', ')}" ]
-      when :run then check_run(spec, value)
+      when :change_request then check_change_request(spec, value)
       end
     end
 
-    # Another run, by id, of the given type and state (an apply names the plan it applies).
-    def check_run(spec, value)
-      id = value.is_a?(Integer) ? value : (Integer(value, 10) if value.is_a?(String) && value.match?(/\A[1-9]\d{0,17}\z/))
-      run = id && Run.find_by(id:, job_type: spec.options.fetch(:type))
-      return [ nil, "is not a #{spec.options.fetch(:type)} run" ] unless run
-      return [ nil, "must be a #{spec.options.fetch(:state).join(' or ')} #{run.job_type} run" ] unless spec.options.fetch(:state).include?(run.state)
+    def id_of(value) = value.is_a?(Integer) ? value : (Integer(value, 10) if value.is_a?(String) && value.match?(/\A[1-9]\d{0,17}\z/))
 
-      [ run.id, nil ]
+    # A change request, by id, in one of the given states (P2-APPROVE-APPLY).
+    def check_change_request(spec, value)
+      change = (id = id_of(value)) && ChangeRequest.find_by(id:)
+      return [ nil, "is not a change request" ] unless change
+
+      states = spec.options.fetch(:state)
+      return [ nil, "is #{change.state.humanize(capitalize: false)}, not #{states.map { _1.humanize(capitalize: false) }.join(' or ')}" ] unless states.include?(change.state)
+
+      [ change.id, nil ]
     end
   end
 end

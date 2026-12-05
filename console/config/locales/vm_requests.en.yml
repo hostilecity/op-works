@@ -1,0 +1,12 @@
+en:
+  activemodel:
+    attributes:
+      vm_request:
+        name: "Name"
+        project: "Project"
+        size: "Size"
+        vcpus: "vCPU"
+        memory_gb: "Memory"
+        disk_gb: "Disk"
+        fleet_token: "fleet-cmdb token"
+        accept_warning: "Going ahead past 80%"

@@ -1,0 +1,97 @@
+<%# Settings → Sizes and capacity (P2-SIZES, FR-2.1; mockup sizes.html). %>
+<% content_for :title, "Settings" %>
+<%= render "integrations/tabs" %>
+<% host = @host_typed || @host || HostCapacity.new %>
+<% host_errors = @host_errors || host.errors %>
+<section class="card flex flex-col gap-3" aria-labelledby="host_heading">
+  <div class="flex flex-wrap justify-between gap-2">
+    <h2 id="host_heading" class="text-base font-medium">Host capacity</h2>
+    <% if @host %><span class="hint">set by <%= @host.set_by_label %>, <%= @host.updated_at.utc.strftime("%-d %b %H:%M UTC") %></span><% end %>
+  </div>
+  <% if @capacity.host_set? %>
+    <%= render "shared/capacity_meters", capacity: @capacity %>
+    <p class="hint">Reserved by <%= pluralize(@capacity.instance_count, "instance") %>, running or stopped, as vSphere last reported them; one not created yet counts what its instance file declares. A request that would pass a total is refused; one that would pass 80% shows a warning.</p>
+  <% else %>
+    <p><%= status(:warn, "No host totals yet") %> <span class="text-ink-soft">: requests are refused until they are set.</span></p>
+  <% end %>
+  <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3" do |f| %>
+    <% if host_errors.any? %><div class="notice-alert w-full" role="alert">Nothing was saved. <%= pluralize(host_errors.attribute_names.size, "field") %> to fix below.</div><% end %>
+    <% [ [ :vcpus, "vCPU you allow to be reserved", "vCPU", "More than the host's threads overcommits." ], [ :memory_gb, "Memory", "GB", nil ], [ :disk_gb, "Disk (datastore)", "GB", nil ] ].each do |field, label, unit, hint| %>
+      <div class="flex flex-col gap-1 text-xs text-muted">
+        <%= f.label field, label %>
+        <span class="flex items-center gap-1.5"><%= f.number_field field, min: 1, step: 1, required: true, class: "field-input w-28", "aria-invalid": (host_errors[field].any? ? "true" : nil), "aria-describedby": "host_capacity_#{field}_hint" %><span class="text-sm text-ink"><%= unit %></span></span>
+        <span id="host_capacity_<%= field %>_hint"><%= host_errors[field].any? ? status(:fail, "#{label} #{host_errors[field].first}") : hint %></span>
+      </div>
+    <% end %>
+    <div class="min-w-56"><%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %></div>
+    <button type="submit" class="btn">Save totals</button>
+    <p class="hint w-full">Changing a total needs a code from your authenticator app, since it decides what requests may reserve. Recorded in the audit log with the old and new values.</p>
+  <% end %>
+</section>
+
+<%# Inputs sit in table cells and belong to forms outside the table, through the form attribute (a form can't wrap a row). %>
+<% type_field = lambda do |form_id, record, field, width, unit = nil| %>
+  <% errors = record.errors[field] %>
+  <% label = InstanceType.human_attribute_name(field) %>
+  <%# Named per row, so the new row and the one being edited don't read the same (review R86-5). %>
+  <% name = record.new_record? ? "New size: #{label}" : "#{label} of #{record.name_was || record.name}" %>
+  <% error_id = "#{form_id}_#{field}_error" %>
+  <span class="inline-flex items-center gap-1.5">
+    <% if field == :name %>
+      <%= text_field_tag "instance_type[name]", record.name, form: form_id, id: "#{form_id}_name", maxlength: 40, required: true, placeholder: ("Name" if record.new_record?),
+            class: "field-input #{width}", "aria-label": name, "aria-invalid": (errors.any? ? "true" : nil), "aria-describedby": (error_id if errors.any?) %>
+    <% else %>
+      <%= number_field_tag "instance_type[#{field}]", record.public_send(field), form: form_id, id: "#{form_id}_#{field}", min: 1, step: 1, required: true,
+            class: "field-input #{width}", "aria-label": name, "aria-invalid": (errors.any? ? "true" : nil), "aria-describedby": (error_id if errors.any?) %><%= unit %>
+    <% end %>
+  </span>
+  <% if errors.any? %><div class="text-xs" id="<%= error_id %>"><%= status(:fail, "#{label} #{errors.first}") %></div><% end %>
+<% end %>
+<% new_type = @new_type || InstanceType.new %>
+<%= form_with url: instance_types_path, id: "new_instance_type", class: "hidden" do %><% end %>
+<% if @editing %><%= form_with url: instance_type_path(@editing), method: :patch, id: "edit_instance_type", class: "hidden" do %><% end %><% end %>
+<section class="card flex flex-col gap-3" aria-labelledby="catalog_heading">
+  <div class="flex flex-wrap justify-between gap-2">
+    <h2 id="catalog_heading" class="text-base font-medium">Size catalog</h2>
+    <span class="hint"><%= pluralize(@types.size, "size") %></span>
+  </div>
+  <p class="hint">What Request a VM offers, beside a custom size. A size is a starting point: an instance keeps its own vCPU, memory and disk, so editing or removing a size changes no instance. Each change is recorded in the audit log.</p>
+  <% if @types.empty? %><p>No sizes yet. Add the sizes requests offer; a request can always use a custom size.</p><% end %>
+  <div class="overflow-x-auto">
+    <table class="data-table min-w-[640px]">
+      <thead><tr><th scope="col">Size</th><th scope="col">vCPU</th><th scope="col">Memory</th><th scope="col">Default disk</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        <% @types.each do |type| %>
+          <% if @editing&.id == type.id %>
+            <tr class="bg-row" id="<%= dom_id(type) %>">
+              <td><% type_field.("edit_instance_type", @editing, :name, "w-32") %></td>
+              <td><% type_field.("edit_instance_type", @editing, :vcpus, "w-20") %></td>
+              <td><% type_field.("edit_instance_type", @editing, :memory_gb, "w-20", " GB") %></td>
+              <td><% type_field.("edit_instance_type", @editing, :disk_gb, "w-24", " GB") %></td>
+              <td class="whitespace-nowrap"><button type="submit" form="edit_instance_type" class="btn">Save</button> <%= link_to "Cancel", sizes_path, class: "text-primary" %></td>
+            </tr>
+          <% else %>
+            <tr id="<%= dom_id(type) %>">
+              <td><strong><%= type.name %></strong></td>
+              <td><%= type.vcpus %></td>
+              <td><%= type.memory_gb %> GB</td>
+              <td><%= type.disk_gb %> GB</td>
+              <td class="whitespace-nowrap">
+                <%= link_to "Edit", sizes_path(edit: type.id, anchor: dom_id(type)), class: "text-primary", "aria-label": "Edit #{type.name}" %> ·
+                <%= button_to "Remove", instance_type_path(type), method: :delete, form_class: "inline", class: "cursor-pointer text-primary underline", "aria-label": "Remove #{type.name}",
+                      form: { data: { turbo_confirm: "Remove #{type.name}? No instance changes." } } %>
+              </td>
+            </tr>
+          <% end %>
+        <% end %>
+        <tr>
+          <td><% type_field.("new_instance_type", new_type, :name, "w-32") %></td>
+          <td><% type_field.("new_instance_type", new_type, :vcpus, "w-20") %></td>
+          <td><% type_field.("new_instance_type", new_type, :memory_gb, "w-20", " GB") %></td>
+          <td><% type_field.("new_instance_type", new_type, :disk_gb, "w-24", " GB") %></td>
+          <td><button type="submit" form="new_instance_type" class="text-action">Add size</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>

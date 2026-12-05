@@ -461,6 +461,7 @@ DEPENDENCIES
   brakeman
   bundler-audit
   debug
+  diff-lcs (~> 1.6)
   fx (~> 0.11)
   importmap-rails
   kamal (~> 2.12)

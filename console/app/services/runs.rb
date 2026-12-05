@@ -42,7 +42,7 @@ module Runs
   # The job class for every job type, and nothing else (FR-S.1). Adding a job type is a reviewed code change.
   def job_classes
     {
-      "plan" => Runs::PlanJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
+      "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
       "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
       "integration_check" => Runs::IntegrationCheckJob
@@ -109,7 +109,14 @@ module Runs
       next false unless yield(run)
 
       RunLog.new(run).console(note.(run))
-      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state)
+      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state).tap { fail_change(run, note.(run)) }
     end
+  end
+
+  # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
+  # left to move it on (review R88-1). One merged before the stop offers Plan again.
+  def fail_change(run, message)
+    from = { "propose" => "proposing", "apply" => "applying" }[run.job_type] or return
+    ChangeRequest.find_by(id: run.parameters["change_request"])&.failed!(from:, message:)
   end
 end

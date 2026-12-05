@@ -48,7 +48,7 @@ module Integrations
         key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
         fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
         secret: Secret.new(name: "token", label: "Fine-grained token",
-                           hint: "This repository only, with contents and pull requests (NFR-1)"),
+                           hint: "This repository only: contents and pull requests (read and write), checks (read) (NFR-1)"),
         checks: [ "Reads the repository and its pull requests", "Writes to this repository only; its expiry is shown" ]
       ),
       Provider.new(

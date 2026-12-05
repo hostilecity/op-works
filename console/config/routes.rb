@@ -32,6 +32,9 @@ Rails.application.routes.draw do
 
   root "pages#overview"
   # Instances (P1-IMPORT, FR-1.2): every VM in each project's root, as its latest plan saw it. Refresh starts the plans.
+  # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
+  get "instances/request" => "vm_requests#new", as: :new_vm_request
+  post "instances/request" => "vm_requests#create", as: :vm_request
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
   end
@@ -41,6 +44,15 @@ Rails.application.routes.draw do
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"
   resources :runs, only: :show
+  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a fresh second factor.
+  resources :change_requests, only: :show, path: "changes" do
+    member do
+      post :approve
+      post :reject
+      post :plan_again
+      post :replace_token
+    end
+  end
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
   get "activity/audit" => "audit_events#index", as: :audit_log
   # Settings → Integrations (P1-INTEGRATIONS, mockup integrations.html): one per provider, edited in place. A credential is
@@ -49,5 +61,9 @@ Rails.application.routes.draw do
     resources :integrations, only: %i[index edit update], constraints: { id: Regexp.union(Integrations::Catalog.keys) } do
       post :test, on: :member
     end
+    # Settings → Sizes and capacity (P2-SIZES, mockup sizes.html): the host's totals and the size catalog.
+    get "sizes" => "sizes#show", as: :sizes
+    patch "sizes/host" => "sizes#update", as: :host_capacity
+    resources :instance_types, path: "sizes/types", only: %i[create update destroy]
   end
 end
