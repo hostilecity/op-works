@@ -74,3 +74,6 @@ gem "fx", "~> 0.11"
 
 # QR code matrix for the TOTP key, drawn by the server as inline SVG: no runtime dependencies, no external service.
 gem "rqrcode_core", "~> 2.1"
+
+# The difference shown when a generated file was edited by hand (P2-GENERATED, FR-2.4).
+gem "diff-lcs", "~> 1.6"
