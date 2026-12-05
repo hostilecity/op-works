@@ -5,6 +5,7 @@ class ChangeRequestsController < ApplicationController
   require_second_factor "approve", fresh: true, only: :approve
 
   before_action -> { @change = ChangeRequest.find(params[:id]) }
+  before_action -> { response.headers["Cache-Control"] = "no-store" }
 
   def show; end
 
@@ -19,6 +20,15 @@ class ChangeRequestsController < ApplicationController
 
   def reject
     notice = @change.reject!(actor: Current.operator) ? "Rejected. The pull request stays open on GitHub for you to close." : "Only a change waiting for approval can be rejected."
+    redirect_to change_request_path(@change), notice:
+  end
+
+  # A new fleet-cmdb token for a merged change whose token expired: sealed to the worker, then main is planned again.
+  def replace_token
+    token = params[:fleet_token].is_a?(String) ? params[:fleet_token].strip : ""
+    return redirect_to(change_request_path(@change), alert: "Paste the new one-time token as fleet-cmdb shows it, on one line.") unless token.match?(VmRequest::TOKEN)
+
+    notice = @change.replace_token!(token, actor: Current.operator) ? "Saved the new token. Planning main again; the new plan will wait for your approval." : "This change doesn't take a new token."
     redirect_to change_request_path(@change), notice:
   end
 

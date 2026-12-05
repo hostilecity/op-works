@@ -106,7 +106,7 @@ RSpec.describe Generated::Writer do
     File.write(at("tf-config/projects/platform/notes.md"), "module \"other\" {")
     expect { writer.write(file(project: "platform", name: "spike")) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:conflict)
-      expect(refused.message).to eq("spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
+      expect(refused.message).to eq("A name this file declares for spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
     }
     expect { writer.write(file(project: "platform", name: "loadbalancer")) }.to raise_error(Generated::Refused, /already declared in .*instance_lb.tf/)
     expect(writer.write(file(project: "platform", name: "other"))).to eq(:created)
@@ -156,5 +156,13 @@ RSpec.describe Generated::Writer do
       File.umask(old)
     end
     expect(File.stat(at(file.path)).mode & 0o777).to eq(0o644)
+  end
+
+  it "refuses a requested VM whose cloud-init module or token variable another file already declares" do
+    requested = file(fleet_agent: true, image_ovf: "/rails/storage/images/d.ova")
+    File.write(at("tf-config/projects/fleet/other.tf"), "variable \"fleet_token_stg_fleet\" {\n  type = string\n}\n")
+    expect { writer.write(requested) }.to raise_error(Generated::Refused, /already declared in .*other.tf/)
+    File.write(at("tf-config/projects/fleet/other.tf"), "module \"stg-fleet_cloud_init\" {\n  source = \"x\"\n}\n")
+    expect { writer.write(requested) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:conflict) }
   end
 end

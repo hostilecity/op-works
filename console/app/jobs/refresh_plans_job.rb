@@ -3,5 +3,8 @@
 class RefreshPlansJob < ApplicationJob
   queue_as :default
 
-  def perform = Runs.refresh_plans!(projects: Rails.configuration.x.console.fetch(:projects), actor: Audit::SYSTEM)
+  def perform
+    ChangeRequest.forget_expired_tokens!
+    Runs.refresh_plans!(projects: Rails.configuration.x.console.fetch(:projects), actor: Audit::SYSTEM)
+  end
 end

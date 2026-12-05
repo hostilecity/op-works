@@ -50,7 +50,7 @@ RSpec.shared_context "terraform stand-ins" do
       #{record}
       case "$1" in
         init) echo "Terraform has been successfully initialized!" ;;
-        plan) echo "Plan: 2 to add, 0 to change, 0 to destroy."; exit "$(cat "#{fake}/plan_exit")" ;;
+        plan) echo "Plan: 2 to add, 0 to change, 0 to destroy. ${TF_VAR_fleet_token_stg_fleet:-}"; exit "$(cat "#{fake}/plan_exit")" ;;
         show) cat "#{fake}/plan.json" ;;
         apply) [ -f "#{fake}/apply_fails" ] && exit 1; echo "Apply complete! Resources: 2 added, 0 changed, 0 destroyed." ;;
       esac

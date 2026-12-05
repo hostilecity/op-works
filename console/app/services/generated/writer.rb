@@ -88,12 +88,12 @@ module Generated
     # Another file of the project already declaring this module or output: Terraform would refuse the plan, after the pull
     # request is open (review R87-1).
     def refuse_conflicts(file, absolute)
-      declares = /^\s*(?:module\s+"#{Regexp.escape(file.name)}"|output\s+"#{Regexp.escape(file.output_name)}")\s*\{/
+      declares = /^\s*(?:#{file.declarations.map { |kind, name| "#{kind}\\s+\"#{Regexp.escape(name)}\"" }.join('|')})\s*\{/
       Dir.glob(File.join(File.dirname(absolute), "*.tf")).sort.each do |other|
         next if other == absolute || File.symlink?(other) || !File.file?(other)
         next unless File.binread(other).force_encoding(Encoding::UTF_8).scrub.match?(declares)
 
-        raise Refused.new(:conflict, file.path, "#{file.name} is already declared in #{File.join(File.dirname(file.path), File.basename(other))}: pick another name.")
+        raise Refused.new(:conflict, file.path, "A name this file declares for #{file.name} is already declared in #{File.join(File.dirname(file.path), File.basename(other))}: pick another name.")
       end
     end
 

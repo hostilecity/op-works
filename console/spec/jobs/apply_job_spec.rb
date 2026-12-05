@@ -174,4 +174,17 @@ RSpec.describe Runs::ApplyJob do
     expect(change.reload.state).to eq("applied")
     expect(lines(run).last).to include("Couldn't start a plan to refresh the instances")
   end
+
+  it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
+    token = "fleet_prereg_#{'t' * 40}"
+    change.update!(files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+                                           "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ])
+    change.seal_token!(token)
+    travel_to(25.hours.from_now) { expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) }
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "applied", token_box: nil, token_saved_at: nil)
+    expect(tool_calls("terraform", "apply").sole["env"]).to include("TF_VAR_fleet_token_stg_fleet" => token)
+    expect(lines(run).join("\n")).not_to include(token)
+  end
 end

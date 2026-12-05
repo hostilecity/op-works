@@ -41,7 +41,19 @@
   </div>
   <section class="card flex min-w-0 flex-[1_1_320px] flex-col gap-3 self-start" aria-labelledby="approve_heading">
     <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
-    <% if @change.waiting_for_approval? %>
+    <% if @change.replace_token? && (@change.token_expired? || @change.failed?) %>
+      <p><%= status(:warn, @change.token_expired? ? "The fleet-cmdb token expired" : "The apply didn't finish") %></p>
+      <p class="hint">The VM's file is on main already, so it can't be rejected: a later apply would create it without enrolling. Pre-register the host in fleet-cmdb again and paste the new one-time token; main is then planned again for your approval.</p>
+      <%= form_with url: replace_token_change_request_path(@change), method: :post, class: "flex flex-col gap-2" do %>
+        <%= label_tag :fleet_token, "New fleet-cmdb token" %>
+        <%= password_field_tag :fleet_token, nil, class: "field-input", required: true, autocomplete: "one-time-code", spellcheck: false, data: { "1p-ignore": "", lpignore: "true" } %>
+        <button type="submit" class="btn self-start">Replace the token and plan again</button>
+      <% end %>
+    <% elsif @change.waiting_for_approval? && @change.token_expired? %>
+      <p><%= status(:warn, "The fleet-cmdb token expired") %></p>
+      <p class="hint">Approval closes an hour before the token's 24 hours are up (counted from when it was saved), and the VM would be created without enrolling. Reject this change and request the VM again with a new token.</p>
+      <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start" %>
+    <% elsif @change.waiting_for_approval? %>
       <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
       <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>

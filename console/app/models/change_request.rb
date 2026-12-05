@@ -46,6 +46,48 @@ class ChangeRequest < ApplicationRecord
 
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008); counted from when it was saved here.
+  # Approval closes an hour earlier, so the apply that follows (CI, merge, plan) still finds it valid (review R89-4).
+  TOKEN_LIFETIME = 24.hours
+  APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
+
+  # The sensitive variable a requested VM's file declares for its agent's token, or nil.
+  def token_variable = file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+
+  # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
+  def seal_token!(token)
+    update!(token_box: CredentialBox.seal(token, context: token_context), token_saved_at: Time.current)
+  end
+
+  # On the worker only: the token, for the plan and apply runs, as TF_VAR_<token_variable>.
+  def token = token_box && CredentialBox.open(token_box, context: token_context)
+
+  def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || token_saved_at < now - APPROVABLE_FOR)
+
+  # A merged change's file is on main already: when its token expired, a new one is sealed here and main planned again,
+  # since rejecting would leave the file to create the VM unenrolled in a later apply (review R89-1).
+  def replace_token? = token_variable.present? && merged? && (waiting_for_approval? || failed?)
+
+  def replace_token!(token, actor:)
+    self.class.transaction do
+      lock!
+      next false unless replace_token?
+
+      seal_token!(token)
+      update!(state: "proposing", failure: nil)
+      Runs.start!(job_type: "propose", parameters: { project:, change_request: id }, actor:)
+      true
+    end
+  end
+
+  # Tokens past their lifetime are of no use to anyone: removed by the hourly refresh (review R89-5).
+  def self.forget_expired_tokens!(now: Time.current)
+    where(token_saved_at: ...(now - TOKEN_LIFETIME)).update_all(token_box: nil, token_saved_at: nil)
+  end
+
+  # Once the VM exists or the change is dropped, the token has no use left.
+  def forget_token! = update_columns(token_box: nil, token_saved_at: nil)
+
   # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
   # Runs::Refused with nothing created.
   def self.propose!(project:, title:, files:, actor:)
@@ -69,6 +111,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
+      next false if token_expired? # the VM would be created without enrolling: a new request with a new token
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -85,7 +128,7 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false unless waiting_for_approval?
 
-      update!(state: "rejected", ended_by_label: actor.email)
+      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true
     end
@@ -113,11 +156,16 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
+  # Its token goes too, unless Plan again could still use it (review R89-5).
   def failed!(from:, message:)
-    self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current)
+    failed = self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current).positive?
+    forget_token! if failed && !reload.plan_again?
+    failed
   end
 
   private
+
+  def token_context = "change_request:#{id}:fleet_token"
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?

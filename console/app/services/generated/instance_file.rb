@@ -9,12 +9,17 @@ module Generated
     RESERVED = %w[placement].freeze
     NETWORKS = %w[public protected].freeze
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
+    # An OVA on the worker's volume (P2-REQUEST): an absolute path, no "..", nothing to escape.
+    IMAGE = %r{\A/(?!.*\.\./)[A-Za-z0-9._/-]{1,250}\.ova\z}
 
     attr_reader :project, :name
 
     # num_cpus, memory_mb and disk_gb: the size. network: which of the project's port groups (modules/placement).
     # guest_id: as vSphere knows the OS. dns_name: the record's name when it isn't <name>-vm. fleet_agent: FR-1.3.
-    def initialize(project:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, network: "public", dns_name: nil, fleet_agent: false)
+    # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
+    # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
+    # token in its own sensitive variable when fleet_agent is set. Without it, the hand-built image's shape (imports).
+    def initialize(project:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -22,9 +27,12 @@ module Generated
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
+      raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
 
       @project = project
       @name = name
+      @image_ovf = image_ovf
+      @fleet_agent = fleet_agent
       @arguments = {
         "name" => quoted(name),
         "placement" => "module.placement.placement",
@@ -33,9 +41,10 @@ module Generated
         "memory" => whole(memory_mb, 256..4_194_304),
         "disk_gb" => whole(disk_gb, 1..65_536),
         "guest_id" => quoted(guest_id),
-        "ovf_path" => "var.local_ovf_path",
+        "ovf_path" => image_ovf ? quoted(image_ovf) : "var.local_ovf_path",
         "zone_id" => "var.cloudflare_zone_id",
         "dns_name" => dns_name && quoted(dns_name),
+        "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
         "fleet_agent" => fleet_agent.to_s
       }.compact
     end
@@ -44,16 +53,28 @@ module Generated
 
     def output_name = "#{name}-ipv4"
 
+    def requested? = !@image_ovf.nil?
+
+    def cloud_init_name = "#{name}_cloud_init"
+
+    # The variable that carries the agent's one-time token, given only to the runs that plan and apply this change, as
+    # TF_VAR_<it>. Hyphens become underscores: names have no underscores, so no two instances share one.
+    def token_variable = (requested? && @fleet_agent) ? "fleet_token_#{name.tr('-', '_')}" : nil
+
+    # What this file declares, which no other file of the project may (Writer).
+    def declarations
+      [ [ "module", name ], [ "output", output_name ] ] +
+        (requested? ? [ [ "module", cloud_init_name ] ] : []) + (token_variable ? [ [ "variable", token_variable ] ] : [])
+    end
+
     def content = Header.wrap(body)
 
     def body
-      width = @arguments.keys.map(&:length).max
-      lines = @arguments.map { |key, value| "  #{key.ljust(width)} = #{value}" }
-      <<~HCL
+      [ (token_block if token_variable), (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/vm"
 
-        #{lines.join("\n")}
+        #{aligned(@arguments)}
         }
 
         output "#{output_name}" {
@@ -63,6 +84,37 @@ module Generated
     end
 
     private
+
+    def token_block
+      <<~HCL
+        variable "#{token_variable}" {
+          description = "One-time fleet-cmdb pre-registration token for #{name}'s agent, given by the console only to the runs that create it."
+          type        = string
+          default     = null
+          sensitive   = true
+        }
+      HCL
+    end
+
+    def cloud_init_block
+      arguments = {
+        "hostname" => quoted(name), "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys",
+        "fleet_agent_version" => "var.fleet_agent_version", "fleet_server_url" => "var.fleet_server_url",
+        "fleet_server_ca_file" => "var.fleet_server_ca_file", "fleet_token" => token_variable ? "var.#{token_variable}" : "null"
+      }
+      <<~HCL
+        module "#{cloud_init_name}" {
+          source = "../../modules/cloud-init"
+
+        #{aligned(arguments)}
+        }
+      HCL
+    end
+
+    def aligned(arguments)
+      width = arguments.keys.map(&:length).max
+      arguments.map { |key, value| "  #{key.ljust(width)} = #{value}" }.join("\n")
+    end
 
     # Every value is validated above, so quoting needs no escapes; to_json is HCL's string syntax for these.
     def quoted(value) = value.to_json
