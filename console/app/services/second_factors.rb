@@ -17,7 +17,8 @@ module SecondFactors
     "approve" => "approving a run",
     "replace_second_factor" => "moving to a new phone",
     "replace_recovery_codes" => "making new recovery codes",
-    "change_integration" => "changing an integration"
+    "change_integration" => "changing an integration",
+    "change_host_capacity" => "changing the host's capacity"
   }.freeze
 
   class NotEnrolled < StandardError; end

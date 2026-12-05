@@ -1,4 +1,9 @@
-<div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">
-  <h1 class="mr-4 text-[22px] font-normal">Settings</h1>
-  <nav aria-label="Settings" class="flex gap-1"><%= link_to "Integrations", integrations_path, class: "text-action", "aria-current": "page" %></nav>
-</div>
+<%# Settings' tabs, beside the page's heading: Integrations (P1-INTEGRATIONS) and Sizes and capacity (P2-SIZES; mockup
+    sizes.html). %>
+<% content_for :actions do %>
+  <nav aria-label="Settings" class="flex gap-1">
+    <% [ [ "Integrations", integrations_path, controller_name == "integrations" ], [ "Sizes and capacity", sizes_path, controller_name.in?(%w[sizes instance_types]) ] ].each do |label, path, current| %>
+      <%= link_to label, path, class: [ "text-action", ("bg-primary-soft" if current) ], "aria-current": (current ? "page" : nil) %>
+    <% end %>
+  </nav>
+<% end %>

@@ -21,6 +21,10 @@ module Audit
     DEPLOY_RESUMED = "deploy.resumed"
     INSTANCE_PROTECTED = "instance.protected"
     INSTANCE_UNPROTECTED = "instance.unprotected"
+    INSTANCE_TYPE_ADDED = "instance_type.added"
+    INSTANCE_TYPE_CHANGED = "instance_type.changed"
+    INSTANCE_TYPE_REMOVED = "instance_type.removed"
+    HOST_CAPACITY_CHANGED = "host_capacity.changed"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -41,7 +45,11 @@ module Audit
       DEPLOY_REFUSED => "Deploy refused: a run was applying",
       DEPLOY_RESUMED => "Runs resumed after a deploy",
       INSTANCE_PROTECTED => "Instance protected",
-      INSTANCE_UNPROTECTED => "Instance no longer protected"
+      INSTANCE_UNPROTECTED => "Instance no longer protected",
+      INSTANCE_TYPE_ADDED => "Size added",
+      INSTANCE_TYPE_CHANGED => "Size changed",
+      INSTANCE_TYPE_REMOVED => "Size removed",
+      HOST_CAPACITY_CHANGED => "Host capacity changed"
     }.freeze
 
     ALL = LABELS.keys.freeze
