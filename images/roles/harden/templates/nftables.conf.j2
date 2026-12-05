@@ -1,7 +1,12 @@
 #!/usr/sbin/nft -f
 # Written by the image's hardening role (P3-HARDEN). Inbound: only what is allowed here, and the ports services
 # declare in /etc/nftables.d/*.nft (one rule per line, such as `tcp dport 443 accept`; FR-4.1). Outbound: open.
-flush ruleset
+#
+# Only this table is replaced on a reload, never the whole ruleset: Docker keeps its own tables (review R94-2). Nothing
+# filters forwarded traffic here, so Docker's containers and the ports it publishes work as Docker sets them up: a
+# container's published port is opened by publishing it (on the address it names), not by a file in nftables.d.
+table inet filter
+delete table inet filter
 
 table inet filter {
   chain input {
@@ -13,15 +18,13 @@ table inet filter {
 
     # What IPv4 and IPv6 need to keep working: errors, path MTU, and IPv6 neighbour discovery.
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
-    ip6 nexthdr ipv6-icmp icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    ip6 nexthdr ipv6-icmp icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query } accept
+    # DHCPv6 replies come from a link-local server to a request sent to multicast, so no connection matches them (R94-6).
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 
     tcp dport {{ harden_ssh_port }} accept
 
     include "/etc/nftables.d/*.nft"
-  }
-
-  chain forward {
-    type filter hook forward priority filter; policy drop;
   }
 
   chain output {

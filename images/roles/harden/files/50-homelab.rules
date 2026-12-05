@@ -1,4 +1,5 @@
-## Written by the image's hardening role (P3-HARDEN). Each rule's key says what it is for: search with ausearch -k <key>.
+## Written by the image's hardening role (P3-HARDEN). System calls are recorded through both the 64-bit and the 32-bit
+## interfaces, so neither one goes unrecorded (review R94-7). Each rule's key says what it is for: search with ausearch -k <key>.
 
 ## Accounts and groups changing.
 -w /etc/passwd -p wa -k identity
@@ -14,6 +15,7 @@
 
 ## The clock being changed.
 -a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time-change
+-a always,exit -F arch=b32 -S adjtimex,settimeofday,clock_settime,stime -k time-change
 -w /etc/localtime -p wa -k time-change
 
 ## Sign-ins and sign-in failures.
@@ -23,6 +25,7 @@
 
 ## Kernel modules loaded or removed.
 -a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k modules
+-a always,exit -F arch=b32 -S init_module,finit_module,delete_module -k modules
 
 ## The firewall's rules changing.
 -w /etc/nftables.conf -p wa -k firewall

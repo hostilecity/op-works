@@ -9,11 +9,11 @@ The weekly image runs this role during its build (P3-BUILD), through Packer's An
 | A minimal package set: old clear-text clients and servers, discovery and printing removed if present, then what nothing depends on | `tasks/packages.yml` | Services; Service Clients |
 | Key-only SSH, no root login, no empty passwords or host-based trust, fewer tries, idle sessions dropped, verbose sign-in logs | `tasks/ssh.yml` | Configure SSH Server |
 | Security updates from Debian's security archive installed daily, with no automatic reboot | `tasks/updates.yml` | Configure Software Updates |
-| A default-deny firewall (nftables): inbound only SSH, loopback, replies and the ICMP each protocol needs, plus what a service declares in `/etc/nftables.d/*.nft` | `tasks/firewall.yml` | Host Based Firewall |
+| A default-deny firewall (nftables): inbound only SSH, loopback, replies, DHCPv6 replies and the ICMP each protocol needs, plus what a service declares in `/etc/nftables.d/*.nft`. Forwarded traffic is left to Docker. | `tasks/firewall.yml` | Host Based Firewall |
 | auditd, recording changes to accounts, sudo and SSH settings, the clock, sign-ins, kernel modules and the firewall | `tasks/auditd.yml` | Configure System Accounting |
 
 **During the build.** The settings take effect when each VM first boots. sshd and the firewall aren't restarted, so Packer's own SSH session is never cut off. The build user gets passwordless sudo for the build alone (`scripts/base.sh`), and `scripts/generalize.sh` removes that before the image is exported.
 
-**Services and the firewall (FR-4.1).** A service opens a port by adding a file such as `/etc/nftables.d/web.nft` that holds `tcp dport 443 accept`. It's included in the input chain, after SSH. Phase 4's roles write these.
+**Services and the firewall (FR-4.1).** A service that runs on the VM opens a port by adding a file such as `/etc/nftables.d/web.nft` that holds `tcp dport 443 accept`. It's included in the input chain, after SSH. Phase 4's roles write these. A service in a Docker container opens its port by publishing it: published ports go through Docker's own forwarding rules, which this role leaves alone. Reloading nftables replaces only this role's table, never Docker's.
 
 **Not here yet.** Kernel and network parameters, file permission sweeps, password policy for local accounts (there are none: people sign in with keys from cloud-init), and AppArmor profiles. Add them as the owner decides, in the same voice.

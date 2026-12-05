@@ -1,5 +1,7 @@
-// Written by the image's hardening role (P3-HARDEN). Read after Debian's 50unattended-upgrades, so these win.
-// Only Debian's security archive: other updates arrive with the next weekly image.
+// Written by the image's hardening role (P3-HARDEN). APT lists add up across files, so Debian's own patterns in
+// 50unattended-upgrades are cleared first (review R94-3): only Debian's security archive is left. Other updates
+// arrive with the next weekly image.
+#clear Unattended-Upgrade::Origins-Pattern;
 Unattended-Upgrade::Origins-Pattern {
         "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 };

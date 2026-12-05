@@ -46,5 +46,9 @@ class Image < ApplicationRecord
 
   def package_list = packages.to_s.lines(chomp: true)
 
+  # Whether the CIS-aligned role ran in this build (P3-HARDEN), as its package list shows: the role installs auditd and
+  # nftables, and the list is taken after it. Builds from before the role have neither (review R94-5).
+  def hardened? = built? && %w[auditd nftables].all? { |name| package_list.any? { _1.start_with?("#{name} ") } }
+
   def audit_label = version
 end

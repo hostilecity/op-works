@@ -136,17 +136,27 @@ jobs:
         working-directory: images
         run: |
           ansible-lint --profile production harden.yml roles/harden
-          ANSIBLE_ROLES_PATH=roles ansible-playbook --syntax-check -i localhost, harden.yml
-      # The wording rule (FR-3.4, fleet-cmdb ADR 0010): the role is CIS-aligned, never "compliant".
+          ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, harden.yml
+
+  # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
+  # everything that describes the image (review R94-8).
+  wording:
+    name: CIS-aligned wording
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Hardening is called CIS-aligned, never compliant
         run: |
-          if grep -rniE 'cis[- ]compliant|compliant with (the )?cis|cis compliance' images; then
+          if grep -rniE 'cis[- ]compliant|compliant with (the )?cis|cis compliance' images docs console/app README.md; then
             echo "::error::call the hardening CIS-aligned, never compliant (FR-3.4)"; exit 1
           fi
 
   result:
     name: Infra CI
-    needs: [changes, terraform, packer, ansible]
+    needs: [changes, terraform, packer, ansible, wording]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -155,6 +165,7 @@ jobs:
           needs.changes.result != 'success' ||
           contains(fromJSON('["failure","cancelled"]'), needs.terraform.result) ||
           contains(fromJSON('["failure","cancelled"]'), needs.packer.result) ||
-          contains(fromJSON('["failure","cancelled"]'), needs.ansible.result)
+          contains(fromJSON('["failure","cancelled"]'), needs.ansible.result) ||
+          needs.wording.result != 'success'
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."

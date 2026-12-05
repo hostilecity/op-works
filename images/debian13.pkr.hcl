@@ -227,7 +227,18 @@ build {
     scripts         = ["${path.root}/scripts/base.sh"]
   }
 
-  # The package list the build recorded (P3-BUILD), taken before generalize.sh cleans up: installed packages only (not
+  # The CIS-aligned hardening (P3-HARDEN, FR-3.4): roles/harden, through Packer's SSH session (no password is sent;
+  # the build user's sudo needs none until generalize.sh).
+  provisioner "ansible" {
+    playbook_file = "${path.root}/harden.yml"
+    user          = "packer"
+    use_proxy     = true
+    # images/ansible.cfg alone: roles from roles/, pipelining, no host key prompt for Packer's proxy (review R94-1).
+    ansible_env_vars = ["ANSIBLE_CONFIG=${local.root}/ansible.cfg"]
+    extra_arguments = ["--scp-extra-args", "'-O'"]
+  }
+
+  # The package list the build recorded (P3-BUILD), taken after the hardening role and before generalize.sh cleans up: installed packages only (not
   # those removed with their configuration left), sorted, so one week's list compares with the next.
   provisioner "shell" {
     inline = ["dpkg-query -W -f='$${db:Status-Status} $${Package} $${Version}\\n' | awk '$1 == \"installed\" { print $2, $3 }' | sort > /tmp/packages.txt"]
@@ -237,23 +248,6 @@ build {
     direction   = "download"
     source      = "/tmp/packages.txt"
     destination = "${local.root}/packages.txt"
-  }
-
-  # The CIS-aligned hardening (P3-HARDEN, FR-3.4): roles/harden, through Packer's SSH session (no password is sent;
-  # the build user's sudo needs none until generalize.sh). Pipelining keeps file transfers to the templates alone.
-  provisioner "ansible" {
-    playbook_file = "${path.root}/harden.yml"
-    user          = "packer"
-    use_proxy     = true
-    ansible_env_vars = [
-      "ANSIBLE_CONFIG=/dev/null",
-      "ANSIBLE_ROLES_PATH=${local.root}/roles",
-      "ANSIBLE_HOST_KEY_CHECKING=False",
-      "ANSIBLE_PIPELINING=True",
-      "ANSIBLE_NOCOLOR=True",
-      "ANSIBLE_RETRY_FILES_ENABLED=False",
-    ]
-    extra_arguments = ["--scp-extra-args", "'-O'"]
   }
 
   provisioner "shell" {

@@ -10,7 +10,7 @@ RSpec.describe "Images", :signed_in, type: :request do
   let(:facts) do
     { build_run: run, commit_sha: "a" * 40, debian_version: "13.2.0", iso_sha256: "b" * 64, ova_path: "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova",
       iso_url: "https://cdimage.debian.org/cdimage/release/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso", ova_sha256: "c" * 64,
-      packages: "base-files 13.8\ncloud-init 25.1-1", package_count: 2, agent_version: "0.4.2" }
+      packages: "auditd 1:4.0.2-2\nbase-files 13.8\ncloud-init 25.1-1\nnftables 1.1.3-1", package_count: 4, agent_version: "0.4.2" }
   end
 
   before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) } }
@@ -31,7 +31,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     get image_path(built)
     expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
     expect(page.text).to include("Build from ISO", "Arrives with P3-GATES", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
-                                 "2 packages", "cloud-init 25.1-1", "by system")
+                                 "4 packages", "cloud-init 25.1-1", "by system")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
@@ -41,10 +41,11 @@ RSpec.describe "Images", :signed_in, type: :request do
     get image_path(Image.find_by!(version: "debian13-2026-w49"))
     expect(page.text).to include("With the build")
     expect(page.at_xpath("//th[text()='Fleet agent']/following-sibling::td").text).to eq("—")
-    built.update!(agent_version: nil)
+    built.update!(agent_version: nil, packages: "base-files 13.8\ncloud-init 25.1-1") # built before the role (review R94-5)
     Integration.for("github").update_columns(settings: {})
     get image_path(built)
-    expect(page.text).to include("Not pinned: set fleet_agent_version", "a" * 40)
+    expect(page.text).to include("Not pinned: set fleet_agent_version", "a" * 40, "Not in this build")
+    expect(page.text).not_to include("Applied")
   end
 
   it "builds now, once: a second press while one is queued is refused" do

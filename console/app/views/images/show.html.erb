@@ -10,10 +10,16 @@
     <h2 id="pipeline_heading" class="text-base font-medium">Pipeline</h2>
     <ol class="flex flex-col gap-2">
       <li class="flex flex-wrap items-center justify-between gap-2"><span>Build from ISO</span><%= image_state(@image) %></li>
-      <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden): it passed when the build did. %>
+      <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
       <li class="flex flex-wrap items-center justify-between gap-2">
         <span>Harden <span class="hint">(CIS-aligned role)</span></span>
-        <%= @image.built? ? status(:ok, "Applied") : (@image.failed? ? tag.span("—", class: "hint") : status(:warn, "With the build")) %>
+        <% if @image.hardened? %>
+          <%= status(:ok, "Applied") %>
+        <% elsif @image.built? %>
+          <span class="hint">Not in this build</span>
+        <% else %>
+          <%= @image.failed? ? tag.span("—", class: "hint") : status(:warn, "With the build") %>
+        <% end %>
       </li>
       <% [ [ "Scan", "P3-GATES" ], [ "Test boot: disk grows, agent enrolls", "P3-GATES" ] ].each do |step, issue| %>
         <li class="flex flex-wrap items-center justify-between gap-2"><span><%= step %></span><span class="hint">Arrives with <%= issue %></span></li>
