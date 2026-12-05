@@ -12,6 +12,7 @@ class HealthController < ApplicationController
     worker_at = database ? Heartbeat.at("worker") : nil
     worker = worker_at.present? && worker_at > now - WORKER_STALE_AFTER
     healthy = database && worker
+    built_at = database ? Image.last_built_at : nil
     response.headers["Cache-Control"] = "no-store"
     render status: (healthy ? :ok : :service_unavailable), json: {
       status: healthy ? "ok" : "degraded",
@@ -19,8 +20,8 @@ class HealthController < ApplicationController
       database: { ok: database },
       worker: { ok: worker, last_heartbeat_at: worker_at&.utc&.iso8601, age_seconds: worker_at && (now - worker_at).round },
       deploy: { paused: database && DeployPause.paused?(now:) },
-      # Tracked once images and backups exist; reported now so monitors can rely on the shape.
-      newest_image: { tracked: false, age_days: nil, arrives_in: "P3-BUILD" },
+      # The newest image's age (P3-BUILD); nil before the first. Backups are tracked once they exist (the shape is kept).
+      newest_image: { tracked: database, age_days: built_at && ((now - built_at) / 1.day).floor },
       overdue_backups: { tracked: false, count: nil, arrives_in: "P5-RUNS" }
     }
   end

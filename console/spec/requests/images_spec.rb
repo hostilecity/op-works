@@ -1,0 +1,59 @@
+require "rails_helper"
+
+# Images (P3-BUILD, FR-3.1; mockup images.html).
+RSpec.describe "Images", :signed_in, type: :request do
+  include ActiveJob::TestHelper
+
+  def page = Nokogiri::HTML(response.body)
+
+  let(:run) { Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "succeeded", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM)) }
+  let(:facts) do
+    { build_run: run, commit_sha: "a" * 40, debian_version: "13.2.0", iso_sha256: "b" * 64, ova_path: "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova",
+      iso_url: "https://cdimage.debian.org/cdimage/release/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso", ova_sha256: "c" * 64,
+      packages: "base-files 13.8\ncloud-init 25.1-1", package_count: 2, agent_version: "0.4.2" }
+  end
+
+  before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) } }
+
+  it "says how builds start before the first one" do
+    get images_path
+    expect(page.text).to include("No images yet", "Builds weekly, Sunday 03:00 UTC", "IMAGE_BUILD_HTTP")
+  end
+
+  it "lists builds newest first with their state, and shows one image's recorded facts and log (FR-3.1)" do
+    built = Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, **facts)
+    failed = Image.create!(version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")
+    Image.create!(version: "debian13-2026-w49", build_run: run)
+    get images_path
+    expect(page.css("tbody tr td:first-child").map { _1.text.strip }).to eq(%w[debian13-2026-w49 debian13-2026-w48 debian13-2026-w47])
+    expect(page.text).to include("Building", "Failed", "didn't match Debian's SHA256SUMS", "Built", "13.2.0", "Last built")
+
+    get image_path(built)
+    expect(page.text).to include("Build from ISO", "Arrives with P3-HARDEN", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
+                                 "2 packages", "cloud-init 25.1-1", "by system")
+    expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
+    expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
+
+    get image_path(failed)
+    expect(page.at_css("[role=alert]").text).to include("didn't match")
+    expect(page.at_xpath("//th[text()='Fleet agent']/following-sibling::td").text).to eq("—")
+    built.update!(agent_version: nil)
+    Integration.for("github").update_columns(settings: {})
+    get image_path(built)
+    expect(page.text).to include("Not pinned: set fleet_agent_version", "a" * 40)
+  end
+
+  it "builds now, once: a second press while one is queued is refused" do
+    expect { post images_path }.to change { Run.where(job_type: "image_build").count }.by(1)
+    expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "debian13" })
+    expect(flash[:notice]).to include("Building an image")
+    post images_path
+    expect(flash[:alert]).to eq("An image is already building: one at a time.")
+    get images_path
+    expect(page.text).to include("A build is queued")
+    expect(page.at_css("form[action='#{images_path}'] button")["disabled"]).to be_present
+    Run.last.update_columns(state: "running", started_at: Time.current)
+    get images_path
+    expect(page.text).to include("Building now")
+  end
+end

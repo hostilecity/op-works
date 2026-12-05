@@ -82,5 +82,23 @@ RSpec.describe Alerts do
       described_class.perform_now
       expect(ActionMailer::Base.deliveries.last.body.to_s).to include("The test ended without a result.")
     end
+
+    it "alerts when no image was built for more than a week, and clears once one is (P3-BUILD)" do
+      run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
+      run.update_columns(created_at: 9.days.ago)
+      described_class.perform_now
+      expect(subjects.last).to eq("[Homelab Cloud] Images: none built since #{9.days.ago.utc.to_date.iso8601}")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("No build has run yet.")
+
+      Image.create!(version: "debian13-2026-w48", build_run: run, state: "failed", failure: "packer build exited with status 1")
+      travel 1.day + 1.second
+      described_class.perform_now
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("The last build, debian13-2026-w48, failed: packer build exited with status 1.")
+
+      Image.create!(version: "debian13-2026-w49", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64,
+                    built_at: Time.current)
+      described_class.perform_now
+      expect(subjects.last).to include("Resolved: Images")
+    end
   end
 end

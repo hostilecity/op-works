@@ -135,4 +135,14 @@ RSpec.describe "config/deploy.yml" do
     expect(File.read(Rails.root.join("config/deploy.yml"))).not_to match(/(SECRET_KEY_BASE|PASSWORD):\s*["']?\w/)
     expect(File.read(Rails.root.join(".kamal/secrets")).lines.grep_v(/\A\s*#/).reject(&:blank?)).to all(match(/\A[A-Z_]+=\$/))
   end
+
+  it "publishes the image build's preseed port on the worker alone, on the address given, only when set (P3-BUILD)" do
+    expect(options("worker").join(" ")).not_to include("--publish")
+    config = rendered("IMAGE_BUILD_HTTP" => "192.168.1.10:8800")
+    worker = Shellwords.split(config.role("worker").option_args.join(" "))
+    expect(worker.each_cons(2).find { |flag, _| flag == "--publish" }&.last).to eq("192.168.1.10:8800:8800")
+    expect(config.role("worker").env("console.lan").clear).to include("IMAGE_BUILD_HTTP" => "192.168.1.10:8800")
+    expect(Shellwords.split(config.role("web").option_args.join(" "))).not_to include("192.168.1.10:8800:8800")
+    expect { rendered("IMAGE_BUILD_HTTP" => "0.0.0.0") }.to raise_error(/IMAGE_BUILD_HTTP must be/)
+  end
 end

@@ -31,9 +31,23 @@ packer validate -var-file=local.pkrvars.hcl -var image_version=check .
 ./build.sh                       # fixes the version once, then runs packer build
 ```
 
-The result is one file, `images/output/<version>/<version>.ova` (ignored by git), with `<version>.ova.sha256` beside it, where `<version>` is `debian13-<UTC date and time>` (set once by `build.sh`; override with `IMAGE_VERSION=...`). `build.sh` refuses a version that already exists. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from the OVA with Terraform's `ovf_deploy`, like the existing ones. No ovftool step is needed: Packer exports a plain OVF, and the build packs the descriptor, manifest and disk into the OVA with `tar` (an OVA is a ustar archive in that order). `manifest.json` records what was built, including `ova_path`.
+The result is one file, `images/output/<version>/<version>.ova` (ignored by git), with `<version>.ova.sha256` beside it, where `<version>` is `debian13-<UTC date and time>` (set once by `build.sh`; override with `IMAGE_VERSION=...`). `build.sh` refuses a version that already exists. The build VM is deleted afterwards (`destroy = true`): a standalone ESXi host has no templates or cloning, so new VMs are deployed from the OVA with Terraform's `ovf_deploy`, like the existing ones. No ovftool step is needed: Packer exports a plain OVF, and the build packs the descriptor, manifest and disk into the OVA with `tar` (an OVA is a ustar archive in that order). `manifest.json` records what was built, including `ova_path`, and `packages.txt` beside the OVA lists the installed packages.
 
 **Keeping images.** Treat each OVA as immutable: never edit or re-export one under the same version. Keep the current one and the one before it; a VM keeps running after its OVA is deleted, but redeploying it then needs a newer image. Check a copy with `shasum -a 256 -c <version>.ova.sha256`.
+
+## Weekly builds in the console (P3-BUILD)
+
+The console's worker runs this template every Sunday at 03:00 UTC, and on demand from Images → Build now (`Runs::ImageBuildJob`, ADR 0005). It runs `images/` at main's current commit and sets the variables a hand build leaves at their defaults:
+
+- `debian_version` and `iso_checksum`: the latest Debian 13 point release and its netinst ISO's SHA-256, read from Debian's `SHA256SUMS` over HTTPS. Packer checks the downloaded ISO against it before uploading it, so a mismatch stops the build before anything is installed.
+- `insecure_connection = false`: the ESXi host's certificate is checked against the vSphere integration's pin (or the system's CAs).
+- `http_ip` and `http_port`: from the worker's `IMAGE_BUILD_HTTP`, the console host's LAN address and the port the worker publishes for the preseed.
+- `output_root`: the worker's volume, `/rails/storage/images`, so the OVA is `/rails/storage/images/<version>/<version>.ova`.
+- `image_version`: `debian13-<ISO year>-w<ISO week>`, with `-2`, `-3`… for more builds in one week.
+
+The passwords (vSphere's and the build user's) reach Packer through its environment only, and are masked in the run's log. A committed `*.auto.pkrvars.hcl` in `images/` fails the build, because it would outrank that environment.
+
+The console records the build's facts on its Images page: the Debian release, the ISO and its SHA-256, the template commit, the OVA and its SHA-256 (checked again after packing), the package list (`packages.txt`, taken before `generalize.sh`), and the fleet agent release pinned in `tf-config/shared.tfvars`.
 
 ## Check a VM from the image (for #16)
 

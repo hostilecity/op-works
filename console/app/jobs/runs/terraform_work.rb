@@ -34,6 +34,17 @@ module Runs
     end
 
     def secrets_for(_run)
+      open_integrations!
+      {
+        "github_token" => @credentials["github"], "github_header" => @git_auth,
+        "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"]
+      }.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
+    end
+
+    private
+
+    # The integrations the job NEEDS, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
+    def open_integrations!
       @integrations = self.class::NEEDED.index_with { Integration.for(_1) }
       missing = @integrations.reject { |_, integration| integration.set_up? }.values.map(&:label)
       raise Runs::Failure.new("error", "#{missing.to_sentence} #{missing.one? ? 'is' : 'are'} not set up in Settings, Integrations") if missing.any?
@@ -41,15 +52,9 @@ module Runs
       @credentials = @integrations.transform_values(&:credential)
       # The token as git sends it, too: base64 with its user name, built once so what is masked is what is sent.
       @git_auth = Base64.strict_encode64("x-access-token:#{@credentials['github']}")
-      {
-        "github_token" => @credentials["github"], "github_header" => @git_auth,
-        "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"]
-      }.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
       raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
     end
-
-    private
 
     # A fresh workspace for the run, removed with everything in it when the block ends.
     def in_workspace(run)

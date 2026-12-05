@@ -41,7 +41,8 @@ Rails.application.routes.draw do
     post :resize, on: :member
     post :retire, on: :member
   end
-  get "images" => "pages#images"
+  # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
+  resources :images, only: %i[index show create]
   get "services" => "pages#services"
   get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.

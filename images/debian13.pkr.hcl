@@ -98,6 +98,41 @@ variable "disk_gb" {
   default     = 10
 }
 
+variable "iso_checksum" {
+  description = "SHA-256 of the netinst ISO, as the console's weekly build read it from Debian's SHA256SUMS (P3-BUILD). Empty: Packer reads SHA256SUMS itself."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.iso_checksum == "" || can(regex("^[0-9a-f]{64}$", var.iso_checksum))
+    error_message = "iso_checksum is 64 lower-case hex digits, or empty."
+  }
+}
+
+variable "output_root" {
+  description = "Where output/<version>/ goes. Empty: images/output. The console's worker uses its volume (/rails/storage/images)."
+  type        = string
+  default     = ""
+}
+
+variable "insecure_connection" {
+  description = "Skip checking the host's certificate, as a hand build on the LAN does. The console's worker sets false and trusts the pinned certificate (P3-BUILD)."
+  type        = bool
+  default     = true
+}
+
+variable "http_ip" {
+  description = "The address the build VM fetches the preseed from. Empty: Packer's own guess, right for a hand build; the worker sets the console host's LAN address."
+  type        = string
+  default     = ""
+}
+
+variable "http_port" {
+  description = "The port Packer serves the preseed on. 0: any free port, for a hand build; the worker uses the one its container publishes."
+  type        = number
+  default     = 0
+}
+
 variable "build_password" {
   description = "Temporary password for the build user, removed at the end of the build."
   type        = string
@@ -105,15 +140,16 @@ variable "build_password" {
 }
 
 locals {
-  iso_base = "https://cdimage.debian.org/cdimage/release/${var.debian_version}/amd64/iso-cd"
-  version  = var.image_version
+  iso_base   = "https://cdimage.debian.org/cdimage/release/${var.debian_version}/amd64/iso-cd"
+  version    = var.image_version
+  output_dir = "${var.output_root != "" ? var.output_root : "${path.root}/output"}/${local.version}"
 }
 
 source "vsphere-iso" "debian13" {
   vcenter_server      = var.vsphere_server
   username            = var.vsphere_user
   password            = var.vsphere_password
-  insecure_connection = true # same as the Terraform provider (allow_unverified_ssl)
+  insecure_connection = var.insecure_connection
 
   datacenter = var.datacenter
   host       = var.host
@@ -135,9 +171,9 @@ source "vsphere-iso" "debian13" {
     network_card = "vmxnet3"
   }
 
-  # The ISO is downloaded and checked against Debian's SHA256SUMS before it is uploaded.
+  # The ISO is downloaded and checked before it is uploaded: a mismatch stops the build before anything is installed.
   iso_url      = "${local.iso_base}/debian-${var.debian_version}-amd64-netinst.iso"
-  iso_checksum = "file:${local.iso_base}/SHA256SUMS"
+  iso_checksum = var.iso_checksum != "" ? "sha256:${var.iso_checksum}" : "file:${local.iso_base}/SHA256SUMS"
   remove_cdrom = true
 
   http_content = {
@@ -145,7 +181,10 @@ source "vsphere-iso" "debian13" {
       build_password = var.build_password
     })
   }
-  boot_wait = "5s"
+  http_ip       = var.http_ip != "" ? var.http_ip : null
+  http_port_min = var.http_port != 0 ? var.http_port : null
+  http_port_max = var.http_port != 0 ? var.http_port : null
+  boot_wait     = "5s"
   boot_command = [
     "<esc><wait>",
     "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/preseed.cfg ",
@@ -169,7 +208,7 @@ source "vsphere-iso" "debian13" {
     force            = true
     output_format    = "ovf" # "ova" here needs Broadcom's ovftool; tar packs it below instead
     manifest         = "sha256"
-    output_directory = "${path.root}/output/${local.version}"
+    output_directory = local.output_dir
   }
   notes               = "Built by Packer from Debian ${var.debian_version} netinst. op-works images/debian13.pkr.hcl."
 }
@@ -184,10 +223,23 @@ build {
 
   provisioner "shell" {
     execute_command = "echo '${var.build_password}' | sudo -S -E sh -eux '{{ .Path }}'"
-    scripts = [
-      "${path.root}/scripts/base.sh",
-      "${path.root}/scripts/generalize.sh",
-    ]
+    scripts         = ["${path.root}/scripts/base.sh"]
+  }
+
+  # The package list the build recorded (P3-BUILD), taken before generalize.sh cleans up.
+  provisioner "shell" {
+    inline = ["dpkg-query -W -f='$${Package} $${Version}\\n' > /tmp/packages.txt"]
+  }
+
+  provisioner "file" {
+    direction   = "download"
+    source      = "/tmp/packages.txt"
+    destination = "${path.root}/packages.txt"
+  }
+
+  provisioner "shell" {
+    execute_command = "echo '${var.build_password}' | sudo -S -E sh -eux '{{ .Path }}'"
+    scripts         = ["${path.root}/scripts/generalize.sh"]
   }
 
   # Pack the exported OVF into one OVA and write a checksum beside it. An OVA is a ustar
@@ -196,10 +248,11 @@ build {
   post-processor "shell-local" {
     inline = [
       "set -eu",
-      "cd '${path.root}/output/${local.version}'",
+      "cd '${local.output_dir}'",
       "tar --format ustar -cf '${local.version}.ova' '${local.version}.ovf' '${local.version}.mf' *.vmdk",
       "rm -f '${local.version}.ovf' '${local.version}.mf' *.vmdk",
-      "shasum -a 256 '${local.version}.ova' > '${local.version}.ova.sha256'",
+      "if command -v sha256sum >/dev/null; then sha256sum '${local.version}.ova'; else shasum -a 256 '${local.version}.ova'; fi > '${local.version}.ova.sha256'",
+      "mv '${path.root}/packages.txt' packages.txt",
     ]
   }
 
@@ -210,7 +263,7 @@ build {
     custom_data = {
       debian_version = var.debian_version
       image_version  = local.version
-      ova_path       = "output/${local.version}/${local.version}.ova"
+      ova_path       = "${local.output_dir}/${local.version}.ova"
     }
   }
 }
