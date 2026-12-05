@@ -1,0 +1,161 @@
+module Generated
+  # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
+  # it touches are tf-config/projects/<project>/instance_<name>.tf for a configured project, never through a symlink;
+  # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
+  # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
+  class Writer
+    PATH = %r{\Atf-config/projects/(?<project>[a-z0-9][a-z0-9-]{0,62})/instance_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\z}
+    CONTEXT = 3 # lines around each change in a diff
+
+    def self.path_for(project, name) = "tf-config/projects/#{project}/instance_#{name}.tf"
+
+    # root: the checkout's top directory.
+    def initialize(root)
+      @root = File.realpath(root)
+    end
+
+    # Writes file (an InstanceFile). Returns :created, :updated or :unchanged; raises Refused.
+    def write(file)
+      path = file.path
+      absolute, folder = checked(path)
+      existing = read(absolute)
+      content = file.content
+      return :unchanged if existing == content
+
+      refuse_unless_ours(path, existing, content)
+      refuse_conflicts(file, absolute)
+      atomic_write(absolute, content) { still(path, absolute, folder, existing, content) }
+      existing.nil? ? :created : :updated
+    end
+
+    # Deletes the generated file at path (retiring an instance). Returns :deleted or :absent; raises Refused.
+    def delete(path)
+      path = path.to_s
+      absolute, folder = checked(path)
+      existing = read(absolute)
+      return :absent if existing.nil?
+
+      refuse_unless_ours(path, existing, nil)
+      still(path, absolute, folder, existing, nil)
+      File.delete(absolute)
+      :deleted
+    end
+
+    private
+
+    # The absolute path for a relative one the console may write, and its folder's identity, or Refused. Every directory
+    # on the way must be a real directory inside the checkout, and the file itself, if present, a regular file.
+    def checked(path)
+      path = path.to_s # a Pathname too (review R87-6)
+      match = PATH.match(path)
+      unless match && Rails.configuration.x.console.fetch(:projects).include?(match[:project])
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf files in a project's folder, not #{path.inspect}.")
+      end
+
+      absolute = File.join(@root, path)
+      directory = File.dirname(absolute)
+      parts = path.split("/")[0...-1]
+      parts.each_index do |i|
+        step = File.join(@root, *parts[0..i])
+        next if File.directory?(step) && !File.symlink?(step)
+
+        raise Refused.new(:outside, path, "#{parts[0..i].join('/')} is not a folder in the repository.")
+      end
+      raise Refused.new(:outside, path, "#{path} is outside the repository.") unless File.realpath(directory).start_with?("#{@root}/")
+      if File.symlink?(absolute) || (File.exist?(absolute) && !File.file?(absolute))
+        raise Refused.new(:outside, path, "#{path} is not a regular file.")
+      end
+
+      [ absolute, identity(directory) ]
+    end
+
+    def identity(directory) = File.lstat(directory).then { [ _1.dev, _1.ino, File.realpath(directory) ] }
+
+    # Right before the rename or delete: the folder is the one checked (not swapped for a link since), and the file still
+    # holds what was read, so a hand edit in between is refused too (review R87-3). The checkout belongs to the worker;
+    # this narrows the window rather than closing it.
+    def still(path, absolute, folder, existing, content)
+      directory = File.dirname(absolute)
+      unless !File.symlink?(directory) && identity(directory) == folder
+        raise Refused.new(:outside, path, "#{File.dirname(path)} changed while the console was writing.")
+      end
+      return if read(absolute) == existing
+
+      refuse_unless_ours(path, read(absolute), content)
+      raise Refused.new(:edited, path, "#{path} changed while the console was writing it.", diff: diff(path, content, read(absolute)))
+    end
+
+    # Another file of the project already declaring this module or output: Terraform would refuse the plan, after the pull
+    # request is open (review R87-1).
+    def refuse_conflicts(file, absolute)
+      declares = /^\s*(?:module\s+"#{Regexp.escape(file.name)}"|output\s+"#{Regexp.escape(file.output_name)}")\s*\{/
+      Dir.glob(File.join(File.dirname(absolute), "*.tf")).sort.each do |other|
+        next if other == absolute || File.symlink?(other) || !File.file?(other)
+        next unless File.binread(other).force_encoding(Encoding::UTF_8).scrub.match?(declares)
+
+        raise Refused.new(:conflict, file.path, "#{file.name} is already declared in #{File.join(File.dirname(file.path), File.basename(other))}: pick another name.")
+      end
+    end
+
+    def read(absolute) = File.file?(absolute) ? File.binread(absolute).force_encoding(Encoding::UTF_8) : nil
+
+    def refuse_unless_ours(path, existing, content)
+      case Header.state(existing)
+      when :not_generated
+        raise Refused.new(:not_generated, path, "#{path} wasn't generated by the console, so it won't change it. Convert it in a pull request first.",
+                          diff: diff(path, content, existing))
+      when :edited
+        raise Refused.new(:edited, path, "#{path} was edited by hand since the console wrote it, so it won't overwrite it.", diff: diff(path, content, existing))
+      end
+    end
+
+    # A unified diff from what the console would write (or nothing, for a delete) to what is there.
+    def diff(path, ours, theirs)
+      return "#{path} is empty." if theirs.to_s.empty? # nothing to show line by line (review R87-5)
+
+      lines = []
+      Diff::LCS.sdiff(ours.to_s.lines, theirs.to_s.lines).each do |change|
+        lines << [ " ", change.old_element ] if change.action == "="
+        lines << [ "-", change.old_element ] if %w[- !].include?(change.action)
+        lines << [ "+", change.new_element ] if %w[+ !].include?(change.action)
+      end
+      out = +"--- #{path} (as the console would write it)\n+++ #{path} (as it is)\n"
+      hunks(lines).each do |first, last|
+        old_start, new_start = lines[0...first].then { |before| [ before.count { _1[0] != "+" }, before.count { _1[0] != "-" } ] }
+        slice = lines[first..last]
+        old_count, new_count = slice.count { _1[0] != "+" }, slice.count { _1[0] != "-" }
+        out << "@@ -#{old_start + (old_count.zero? ? 0 : 1)},#{old_count} +#{new_start + (new_count.zero? ? 0 : 1)},#{new_count} @@\n"
+        slice.each { |mark, text| out << mark << text << (text.end_with?("\n") ? "" : "\n\\ No newline at end of file\n") }
+      end
+      out
+    end
+
+    # [first, last] index ranges of changed lines with CONTEXT lines around them, merged where they touch.
+    def hunks(lines)
+      changed = lines.each_index.reject { lines[_1][0] == " " }
+      changed.each_with_object([]) do |index, ranges|
+        first, last = [ index - CONTEXT, 0 ].max, [ index + CONTEXT, lines.size - 1 ].min
+        if ranges.any? && first <= ranges.last[1] + 1
+          ranges.last[1] = last
+        else
+          ranges << [ first, last ]
+        end
+      end
+    end
+
+    # In the same folder, then renamed over the file: never a half-written file, and a rename replaces a link rather
+    # than following it. Mode 0644 whatever the umask, and on disk before the rename (review R87-8). The block runs just before the rename.
+    def atomic_write(absolute, content)
+      temporary = "#{absolute}.#{SecureRandom.hex(6)}.tmp"
+      File.open(temporary, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |out|
+        out.write(content)
+        out.chmod(0o644)
+        out.fsync
+      end
+      yield
+      File.rename(temporary, absolute)
+    ensure
+      File.delete(temporary) if temporary && File.exist?(temporary)
+    end
+  end
+end
