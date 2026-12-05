@@ -120,4 +120,47 @@ RSpec.describe "Changes", :signed_in, type: :request do
     post reject_change_request_path(change)
     expect(change.reload).to have_attributes(state: "rejected", token_box: nil)
   end
+
+  describe "a requested VM's token (P2-REQUEST)" do
+    before do
+      change.update!(files: [ { "write" => change.files.first["write"].merge("fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") } ])
+      change.seal_token!("fleet_prereg_#{'t' * 40}")
+    end
+
+    it "closes approval an hour before the token's 24 hours are up (review R89-4)" do
+      change.update_columns(token_saved_at: 23.5.hours.ago)
+      approve
+      expect(change.reload.state).to eq("waiting_for_approval")
+    end
+
+    it "takes a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1)" do
+      change.update_columns(merge_sha: "c" * 40, token_saved_at: 25.hours.ago)
+      get change_request_path(change)
+      expect(page.text).to include("The fleet-cmdb token expired", "can't be rejected")
+      expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
+      expect(page.at_css("input#fleet_token")["autocomplete"]).to eq("one-time-code")
+      post replace_token_change_request_path(change), params: { fleet_token: "not a token" }
+      expect(flash[:alert]).to include("Paste the new one-time token")
+      post replace_token_change_request_path(change), params: { fleet_token: "  fleet_prereg_#{'n' * 40} " }
+      expect(change.reload).to have_attributes(state: "proposing", token: "fleet_prereg_#{'n' * 40}")
+      expect(change.token_saved_at).to be_within(1.minute).of(Time.current)
+      expect(Run.last).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+      post replace_token_change_request_path(change), params: { fleet_token: "fleet_prereg_#{'n' * 40}" }
+      expect(flash[:notice]).to eq("This change doesn't take a new token.")
+    end
+
+    it "forgets the token of a change that fails where Plan again can't help, and every token past its lifetime (review R89-5)" do
+      change.update_columns(state: "proposing")
+      change.failed!(from: "proposing", message: "GitHub wouldn't open the pull request")
+      expect(change.reload.token_box).to be_nil
+      kept = ChangeRequest.create!(change.attributes.slice("project", "title", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
+                                                                                                                                                        "approved_plan_hash" => "f" * 64, "approved_at" => Time.current, "pr_number" => 8))
+      kept.seal_token!("fleet_prereg_#{'k' * 40}")
+      kept.failed!(from: "applying", message: "interrupted around the merge")
+      expect(kept.reload.token_box).to be_present # Plan again may still use it
+      kept.update_columns(token_saved_at: 25.hours.ago)
+      RefreshPlansJob.perform_now
+      expect(kept.reload).to have_attributes(token_box: nil, token_saved_at: nil)
+    end
+  end
 end

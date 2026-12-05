@@ -123,4 +123,22 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     get new_vm_request_path
     expect(page.text).to include("Image: none set")
   end
+
+  it "seals the token without the spaces around a paste, and keeps browsers from saving it (review R89-3, R89-9)" do
+    ask(fleet_agent: "1", fleet_token: "  #{token} \n")
+    expect(ChangeRequest.sole.token).to eq(token)
+    get new_vm_request_path
+    field = page.at_css("input#vm_request_fleet_token")
+    expect(field.attributes.transform_values(&:value)).to include("autocomplete" => "one-time-code", "data-1p-ignore" => "", "data-lpignore" => "true",
+                                                                 "aria-describedby" => "fleet_token_hint")
+    expect(page.at_css("fieldset")["aria-describedby"]).to be_nil
+    expect(page.at_css("#vm_request_name")["aria-describedby"]).to eq("vm_request_name_hint")
+  end
+
+  it "checks again under a lock, so two requests at once can't both take a name (review R89-6)" do
+    form = VmRequest.new(project: "fleet", name: "racing", size: small.id.to_s)
+    allow(form).to receive(:valid?).and_return(true, false) # another request took it in between
+    expect(form.submit!(actor: operator)).to be_nil
+    expect(ChangeRequest.count).to eq(0)
+  end
 end

@@ -33,6 +33,9 @@ class VmRequest
 
   def name = super.to_s.strip.downcase
 
+  # As pasted, without surrounding spaces, which would reach the VM (review R89-3).
+  def fleet_token = super.to_s.strip.presence
+
   def instance_type = size.to_s.match?(/\A\d{1,18}\z/) ? InstanceType.find_by(id: size) : nil
 
   def custom? = size == CUSTOM
@@ -55,12 +58,18 @@ class VmRequest
     return nil unless valid?
 
     ChangeRequest.transaction do
+      # One request at a time, checked again under the lock: two at once can't take one name or the last of the
+      # capacity (review R89-6).
+      ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "vm_request.submit" ]))
+      @capacity = @capacity_result = nil
+      raise ActiveRecord::Rollback unless valid?
+
       values = { "name" => name, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       change = ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
       change.seal_token!(fleet_token) if fleet_agent
       change
-    end
+    end || nil
   end
 
   private
@@ -94,7 +103,7 @@ class VmRequest
     return unless fleet_agent
 
     errors.add(:fleet_token, "is required with the agent: pre-register the host in fleet-cmdb and paste its one-time token") if fleet_token.blank?
-    errors.add(:fleet_token, "isn't a token: paste it as fleet-cmdb shows it, on one line") if fleet_token.present? && !fleet_token.strip.match?(TOKEN)
+    errors.add(:fleet_token, "isn't a token: paste it as fleet-cmdb shows it, on one line") if fleet_token.present? && !fleet_token.match?(TOKEN)
   end
 
   def image_is_set
@@ -112,21 +121,24 @@ class VmRequest
   # Whether <name>-vm already resolves in one of the projects' zones (P2-REQUEST): a record Terraform doesn't manage
   # would make the apply fail, or worse, shadow it.
   module Dns
-    TIMEOUT = 2
+    TIMEOUT = 1 # per query
+    BUDGET = 3 # for the whole check, however many zones (review R89-7)
 
     module_function
 
     def taken(name)
       zones = Array(Integration.for("cloudflare").settings["zones"]).grep(/\A[a-z0-9.-]+\z/)
-      Resolv::DNS.open do |dns|
-        dns.timeouts = TIMEOUT
-        zones.each do |zone|
-          host = "#{name}-vm.#{zone}"
-          return host if dns.getresources(host, Resolv::DNS::Resource::IN::A).any? || dns.getresources(host, Resolv::DNS::Resource::IN::CNAME).any?
+      Timeout.timeout(BUDGET) do
+        Resolv::DNS.open do |dns|
+          dns.timeouts = TIMEOUT
+          zones.each do |zone|
+            host = "#{name}-vm.#{zone}"
+            return host if dns.getresources(host, Resolv::DNS::Resource::IN::A).any? || dns.getresources(host, Resolv::DNS::Resource::IN::CNAME).any?
+          end
         end
       end
       nil
-    rescue Resolv::ResolvError, SocketError, SystemCallError
+    rescue Resolv::ResolvError, SocketError, SystemCallError, Timeout::Error
       nil # DNS that can't be asked doesn't block a request; Terraform refuses a record that exists
     end
   end

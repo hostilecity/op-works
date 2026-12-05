@@ -52,4 +52,46 @@ RSpec.describe Generated::InstanceFile do
     expect(Generated::Header.state("#{content}\xFF".dup.force_encoding(Encoding::UTF_8))).to eq(:edited)
     expect(Generated::Header.state("\xFF#{content}".dup.force_encoding(Encoding::UTF_8))).to eq(:not_generated)
   end
+
+  describe "a requested VM (P2-REQUEST)" do
+    def requested(**overrides) = sandbox(name: "stg-fleet", disk_gb: 40, image_ovf: "/rails/storage/images/debian13.ova", **overrides)
+
+    it "boots from its image through cloud-init, with the agent's token in its own sensitive variable" do
+      file = requested
+      expect(file.token_variable).to eq("fleet_token_stg_fleet")
+      expect(file.declarations).to eq([ %w[module stg-fleet], %w[output stg-fleet-ipv4], %w[module stg-fleet_cloud_init], %w[variable fleet_token_stg_fleet] ])
+      expect(file.body).to start_with(<<~HCL)
+        variable "fleet_token_stg_fleet" {
+          description = "One-time fleet-cmdb pre-registration token for stg-fleet's agent, given by the console only to the runs that create it."
+          type        = string
+          default     = null
+          sensitive   = true
+        }
+
+        module "stg-fleet_cloud_init" {
+          source = "../../modules/cloud-init"
+
+          hostname             = "stg-fleet"
+          admin_user           = var.admin_user
+          ssh_keys             = var.admin_ssh_public_keys
+          fleet_agent_version  = var.fleet_agent_version
+          fleet_server_url     = var.fleet_server_url
+          fleet_server_ca_file = var.fleet_server_ca_file
+          fleet_token          = var.fleet_token_stg_fleet
+        }
+      HCL
+      expect(file.body).to include('  ovf_path    = "/rails/storage/images/debian13.ova"', "  guestinfo   = module.stg-fleet_cloud_init.guestinfo")
+    end
+
+    it "declares no token without the agent, and takes only an absolute .ova path" do
+      bare = requested(fleet_agent: false)
+      expect(bare.token_variable).to be_nil
+      expect(bare.body).to include("fleet_token          = null")
+      expect(bare.body).not_to include("variable ")
+      expect(sandbox.requested?).to be(false)
+      %w[images/d.ova /rails/../etc/d.ova /rails/storage/d.ovf /rails/storage/d\".ova].each do |path|
+        expect { requested(image_ovf: path) }.to raise_error(ArgumentError, /absolute path/), path
+      end
+    end
+  end
 end

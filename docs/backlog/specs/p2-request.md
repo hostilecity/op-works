@@ -26,6 +26,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - **Image.** New VMs are created from the Packer OVA on the worker's volume, named in `console.yml` (`default_image.ovf_path`, under `/rails/storage`). Each generated file keeps that path as a literal, so a new default changes no existing VM. Requests are refused until it's set.
   - **Environment** was dropped from the form: the project says where a VM goes.
 - **The form** (`VmRequest`, mockup `request.html`) takes a name, project, a size from the catalog or a custom one, an optional bigger disk, and the fleet agent. "Check" shows the capacity check without requesting anything. Past 80% needs a "go ahead" box; over a total, or with no totals, the request is refused with the numbers (P2-SIZES).
+- **Requests are create-only.** Two at once are serialised and checked again under a lock, and the propose run refuses a requested file that's already on main. The DNS check has a 3-second budget.
 - **Name checks:** a hostname as `modules/vm` validates it, not reserved, not a current instance, not in an open change, and `<name>-vm` not already resolving in the Cloudflare integration's zones. A DNS server that can't be reached doesn't block a request; Terraform refuses an existing record.
 - **The generated file** for a requested VM calls `modules/cloud-init` (admin user, SSH keys, fleet agent version and address) and gives the VM its guestinfo. The variables `modules/cloud-init` needs are now declared in every project's `variables.tf`, as platform's already were, with their values in `shared.tfvars` (ADR 0012).
 - **The token**, with the agent opted in:
@@ -33,5 +34,10 @@ Implementation details for the GitHub issue with this key. The issue states only
   - The file declares a sensitive variable for it (`fleet_token_<name>`, hyphens as underscores). That's a per-instance variable in the generated file, like the console VM's, rather than a shared `fleet_tokens` map, so no hand-written file needs changing.
   - Only the propose and apply runs get it, as `TF_VAR_fleet_token_<name>`, masked in their logs. Both plans see it, so their fingerprints match.
   - It's forgotten once applied or rejected.
-  - Counted from when it was saved, it expires after 24 hours. An expired token can't be approved, and the page says to reject the change and request the VM again with a new token.
+  - It's normalised (surrounding spaces dropped) before sealing. Browsers are kept from saving it (`one-time-code`, password managers' ignore attributes).
+  - Approval closes 23 hours after it was saved, an hour before its 24 hours are up, so the apply still finds it valid.
+  - An unmerged change with an expired token is rejected and requested again. A merged one can't be rejected, because its file is on main and a later apply would create the VM unenrolled. Instead, "Replace the token" seals a new one and plans main again.
+  - A propose or apply run never plans a requested VM without its token.
+  - A failed change forgets its token unless Plan again can still use it, and the hourly refresh removes every token past its lifetime.
+  - `modules/cloud-init` refuses a token without `fleet_agent_version`, so a VM is never silently created unenrolled.
 - **Without the agent**, `fleet_token = null`, so cloud-init doesn't enroll and no fleet-cmdb host is involved.

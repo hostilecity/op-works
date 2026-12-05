@@ -71,6 +71,8 @@ module Runs
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
         result = operation == :write ? writer.write(target) : writer.delete(target)
+        # A requested VM is new: its file must not be on main already (review R89-6).
+        raise Runs::Failure.new("refused", "#{target.path} is already on main: #{target.name} exists or was requested before") if operation == :write && target.requested? && result != :created
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
     rescue Generated::Refused => e

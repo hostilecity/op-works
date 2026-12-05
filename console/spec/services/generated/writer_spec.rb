@@ -157,4 +157,12 @@ RSpec.describe Generated::Writer do
     end
     expect(File.stat(at(file.path)).mode & 0o777).to eq(0o644)
   end
+
+  it "refuses a requested VM whose cloud-init module or token variable another file already declares" do
+    requested = file(fleet_agent: true, image_ovf: "/rails/storage/images/d.ova")
+    File.write(at("tf-config/projects/fleet/other.tf"), "variable \"fleet_token_stg_fleet\" {\n  type = string\n}\n")
+    expect { writer.write(requested) }.to raise_error(Generated::Refused, /already declared in .*other.tf/)
+    File.write(at("tf-config/projects/fleet/other.tf"), "module \"stg-fleet_cloud_init\" {\n  source = \"x\"\n}\n")
+    expect { writer.write(requested) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:conflict) }
+  end
 end

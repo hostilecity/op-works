@@ -50,6 +50,7 @@ Rails.application.routes.draw do
       post :approve
       post :reject
       post :plan_again
+      post :replace_token
     end
   end
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.

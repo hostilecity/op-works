@@ -2,7 +2,7 @@
 <% content_for :title, "Request a VM" %>
 <% errors = @request.errors %>
 <% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "vm_request_#{field}_error", class: "block text-xs") : nil } %>
-<% invalid = ->(field) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": "vm_request_#{field}_error" } : {} } %>
+<% invalid = ->(field, hint: nil) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": [ "vm_request_#{field}_error", hint ].compact.join(" ") } : (hint ? { "aria-describedby": hint } : {}) } %>
 <%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false } do |f| %>
   <% if errors[:base].any? %>
     <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
@@ -13,8 +13,9 @@
         <h2 id="basics_heading" class="text-base font-medium">1. Basics</h2>
         <div class="flex flex-col gap-1">
           <%= f.label :name, "Name" %>
-          <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false, **invalid.(:name) %>
-          <%= field_error.(:name) || tag.span("Also the hostname; its address will be <name>-vm in the project's zone.", class: "hint") %>
+          <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false, **invalid.(:name, hint: "vm_request_name_hint") %>
+          <%= field_error.(:name) %>
+          <%= tag.span("Also the hostname; its address will be <name>-vm in the project's zone.", class: "hint", id: "vm_request_name_hint") %>
         </div>
         <div class="flex flex-col gap-1">
           <%= f.label :project, "Project" %>
@@ -24,7 +25,7 @@
       </section>
       <section class="card flex flex-col gap-3" aria-labelledby="size_heading">
         <h2 id="size_heading" class="text-base font-medium">2. Size</h2>
-        <fieldset class="flex flex-wrap gap-2.5" aria-describedby="<%= 'vm_request_size_error' if errors[:size].any? %>">
+        <%= tag.fieldset class: "flex flex-wrap gap-2.5", "aria-describedby": ("vm_request_size_error" if errors[:size].any?) do %>
           <legend class="sr-only">Size</legend>
           <% InstanceType.by_size.each do |type| %>
             <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
@@ -34,7 +35,7 @@
           <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
             <%= f.radio_button :size, VmRequest::CUSTOM, class: "mt-1" %><span><strong>Custom</strong><br><span class="hint">Your own vCPU, memory and disk</span></span>
           </label>
-        </fieldset>
+        <% end %>
         <%= field_error.(:size) %>
         <% if InstanceType.none? %><p class="hint">No sizes in the catalog yet: <%= link_to "add them in Settings", sizes_path, class: "text-primary" %>, or use a custom size.</p><% end %>
         <div class="flex flex-wrap gap-4">
@@ -59,10 +60,11 @@
         <label class="flex items-center gap-2"><%= f.check_box :fleet_agent %> Install the fleet agent</label>
         <div class="flex flex-col gap-1">
           <%= f.label :fleet_token, "fleet-cmdb token (required with the agent)" %>
-          <%= f.password_field :fleet_token, value: nil, class: "field-input", autocomplete: "off", spellcheck: false, "aria-describedby": (errors[:fleet_token].any? ? "vm_request_fleet_token_error" : "fleet_token_hint"),
-                "aria-invalid": (errors[:fleet_token].any? ? "true" : nil) %>
+          <%# one-time-code and the password managers' ignore attributes: browsers don't offer to save it (review R89-9). %>
+          <%= f.password_field :fleet_token, value: nil, class: "field-input", autocomplete: "one-time-code", spellcheck: false, data: { "1p-ignore": "", lpignore: "true" },
+                **invalid.(:fleet_token, hint: "fleet_token_hint") %>
           <%= field_error.(:fleet_token) %>
-          <span class="hint" id="fleet_token_hint">Pre-register the host in fleet-cmdb first and paste its one-time token. It works once and expires 24 hours after it was issued. It goes only into the VM's user data: never into git, the plan, logs or back to this page.</span>
+          <span class="hint" id="fleet_token_hint">Pre-register the host in fleet-cmdb first and paste its one-time token. It works once and expires 24 hours after it was issued; approve within 23 hours of saving it here. It goes only into the VM's user data: never into git, the plan, logs or back to this page.</span>
         </div>
       </section>
     </div>
@@ -76,7 +78,7 @@
           <li>Merge, apply, and the VM boots<%= " and enrolls the agent" if @request.fleet_agent %></li>
         </ol>
       </section>
-      <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading" aria-live="polite">
+      <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
         <h2 id="capacity_heading" class="text-base font-medium">Capacity check</h2>
         <% result = @request.capacity_result %>
         <% if result.nil? %>

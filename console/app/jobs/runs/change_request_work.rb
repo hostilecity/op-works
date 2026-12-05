@@ -19,7 +19,9 @@ module Runs
       change = change_request(run)
       failing_change(change, from: self.class::CHANGE_STATE) do
         secrets = super
-        next secrets unless change.token_variable && change.token_box
+        next secrets unless change.token_variable
+        # Never plan a requested VM without its token: it would be created without enrolling (review R89-1).
+        raise Runs::Failure.new("refused", "the fleet-cmdb token for #{change.token_variable} isn't held any more: replace it on the change's page") unless change.token_box
 
         token = begin
           change.token

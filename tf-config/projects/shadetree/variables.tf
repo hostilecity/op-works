@@ -1,4 +1,5 @@
-# Shared values come from tf-config/terraform.tfvars through bin/tf (see README).
+# Plain values come from tf-config/shared.tfvars and the project's terraform.auto.tfvars, credentials from the console's
+# worker or, by hand, the ignored terraform.tfvars, both through bin/tf (ADR 0012, see README).
 
 variable "vsphere_server" {
   type      = string

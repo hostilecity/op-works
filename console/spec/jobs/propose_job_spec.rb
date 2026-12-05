@@ -121,4 +121,19 @@ RSpec.describe Runs::ProposeJob do
     expect(other.reload).to have_attributes(state: "failed")
     expect(lines(Run.where(job_type: "propose").last).last).to eq("Failed: the fleet-cmdb token can't be opened by this worker: request the VM again")
   end
+
+  it "never plans a requested VM without its token, and requests only new files (review R89-1, R89-6)" do
+    requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
+    tokenless = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(tokenless.reload).to have_attributes(state: "failed", failure: "the fleet-cmdb token for fleet_token_stg_fleet isn't held any more: replace it on the change's page")
+
+    existing = Generated::InstanceFile.new(project: "fleet", name: "stg-two", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", image_ovf: "/rails/storage/images/d.ova")
+    FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+    fake.join("files", existing.path).write(existing.content) # the console's own file, already on main
+    again = ChangeRequest.propose!(project: "fleet", title: "Request stg-two", files: [ { "write" => requested["write"].merge("name" => "stg-two", "fleet_agent" => false) } ], actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(again.reload).to have_attributes(state: "failed", failure: "tf-config/projects/fleet/instance_stg-two.tf is already on main: stg-two exists or was requested before")
+    expect(tool_calls("git", "push")).to be_empty
+  end
 end
