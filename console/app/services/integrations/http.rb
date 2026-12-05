@@ -34,6 +34,8 @@ module Integrations
 
     def post(url, body:, headers: {}) = request(Net::HTTP::Post, url, headers:, body:)
 
+    def put(url, body:, headers: {}) = request(Net::HTTP::Put, url, headers:, body:)
+
     # A certificate's SHA-256 fingerprint, as "AB:CD:…".
     def self.fingerprint(certificate) = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).upcase.scan(/../).join(":")
 

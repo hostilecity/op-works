@@ -42,7 +42,7 @@ module Runs
   # The job class for every job type, and nothing else (FR-S.1). Adding a job type is a reviewed code change.
   def job_classes
     {
-      "plan" => Runs::PlanJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
+      "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
       "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
       "integration_check" => Runs::IntegrationCheckJob

@@ -32,7 +32,7 @@
       <dt class="text-muted">Job type</dt><dd class="font-mono text-xs"><%= @run.job_type %></dd>
       <% @run.parameters.each do |name, value| %>
         <dt class="text-muted"><%= name.humanize %></dt>
-        <dd class="font-mono text-xs"><%= name == "plan_run" ? link_to("##{value}", run_path(value), class: "text-primary") : value %></dd>
+        <dd class="font-mono text-xs"><%= { "plan_run" => -> { link_to("##{value}", run_path(value), class: "text-primary") }, "change_request" => -> { link_to("Change ##{value}", change_request_path(value), class: "text-primary") } }.fetch(name, -> { value }).call %></dd>
       <% end %>
       <% if @run.secret_names.any? %>
         <dt class="text-muted">Secrets</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd>

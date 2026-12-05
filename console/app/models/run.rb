@@ -8,7 +8,9 @@ class Run < ApplicationRecord
     "exit_status" => "A command exited with an error",
     "locked" => "Another apply holds the Terraform root",
     "error" => "The worker hit an error",
-    "check_failed" => "A connection test found a problem"
+    "check_failed" => "A connection test found a problem",
+    "needs_approval" => "The plan changed: the new plan waits for approval",
+    "refused" => "The change was refused before anything changed"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run

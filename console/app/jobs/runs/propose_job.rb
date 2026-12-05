@@ -1,0 +1,76 @@
+module Runs
+  # Opens a change's pull request and plans it (P2-APPROVE-APPLY, FR-S.2, FR-2.4): writes the generated files on a new
+  # branch from main (Generated::Writer refuses anything else), pushes it, opens the pull request, and plans its head.
+  # Read-only on infrastructure. The change then waits for approval with this run's plan. For a change merged but not
+  # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
+  class ProposeJob < RunJob
+    include TerraformWork
+    include ChangeRequestWork
+
+    job_type "propose"
+    parameter :change_request, :change_request, state: %w[proposing]
+    limits_concurrency to: 1, key: ->(run_id) { "plan:#{Run.find(run_id).project}" }, duration: 2.hours
+
+    def execute(run, log)
+      change = change_request(run)
+      failing_change(change, from: "proposing") do
+        next plan_main(change, run, log) if change.merged?
+
+        in_workspace(run) do |workspace|
+          base = clone(log, workspace)
+          repo = workspace.join("repo")
+          git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
+          write_files(change, repo, log)
+          git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+          git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
+          head = rev_parse(log, workspace, "HEAD")
+          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+          pull = github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
+          change.update!(pr_number: pull[:number])
+          run.update_columns(commit_sha: head)
+
+          root = project_root(workspace, change.project)
+          refuse_bound_values!(workspace, root)
+          plan = terraform_plan(log, workspace, root)
+          refuse_protected!(plan, change.project)
+          run.update_columns(summary: plan.summary)
+          change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+          log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
+        end
+      end
+    end
+
+    private
+
+    def plan_main(change, run, log)
+      in_workspace(run) do |workspace|
+        main = clone(log, workspace)
+        run.update_columns(commit_sha: main)
+        root = project_root(workspace, change.project)
+        refuse_bound_values!(workspace, root)
+        plan = terraform_plan(log, workspace, root)
+        refuse_protected!(plan, change.project)
+        run.update_columns(summary: plan.summary)
+        change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+        log.console("#{plan.summary} Main, with the change merged, waits for approval.")
+      end
+    end
+
+    def write_files(change, repo, log)
+      writer = Generated::Writer.new(repo)
+      change.file_operations.each do |operation, target|
+        result = operation == :write ? writer.write(target) : writer.delete(target)
+        log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
+      end
+    rescue Generated::Refused => e
+      log.console(e.diff) if e.diff
+      raise Runs::Failure.new("refused", e.message)
+    end
+
+    def pull_body(change)
+      "Change ##{change.id}, requested by #{change.requested_by_label} in the Homelab Cloud console.\n\n" \
+        "The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).\n\n" \
+        "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
+    end
+  end
+end

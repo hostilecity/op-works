@@ -10,8 +10,8 @@ RSpec.describe Runs do
   # Every job type arrives in a later issue; these examples make one available to see what start! does then.
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
-  it "has exactly the seven job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan apply image_build service_check service_apply backup_apply restore_test integration_check])
+  it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_apply backup_apply restore_test integration_check])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
@@ -29,8 +29,8 @@ RSpec.describe Runs do
   end
 
   it "refuses a job type whose work arrives in a later issue, saying which, with nothing queued" do
-    expect { described_class.start!(job_type: "apply", parameters: { project: "fleet", plan_run: 1 }, actor: operator) }
-      .to raise_error(Runs::Refused, "job_type apply is not available until #{Runs::ApplyJob.arrives_in}")
+    expect { described_class.start!(job_type: "service_apply", parameters: { instance: "fleet", role: "docker" }, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type service_apply is not available until #{Runs::ServiceApplyJob.arrives_in}")
     expect(Run.count).to eq(0)
     expect(enqueued_jobs).to be_empty
   end
@@ -58,19 +58,13 @@ RSpec.describe Runs do
       refused("plan", { project: "fleet" }, commit_sha: "main") { expect(_1).to eq("commit_sha" => "must be a full commit id") }
     end
 
-    it "lets an apply name only a succeeded plan run" do
-      refused("apply", { project: "fleet", plan_run: "12abc" }) { expect(_1).to eq("plan_run" => "is not a plan run") }
-      plan = described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
-      refused("apply", { project: "fleet", plan_run: plan.id }) { expect(_1).to eq("plan_run" => "must be a succeeded plan run") }
-      clear_enqueued_jobs
-      plan.update_columns(state: "succeeded")
-      apply = described_class.start!(job_type: "apply", parameters: { project: "fleet", plan_run: plan.id.to_s }, actor: operator)
-      expect(apply.parameters).to eq("project" => "fleet", "plan_run" => plan.id)
-    end
-
-    it "refuses an apply of another project's plan (review R71-9)" do
-      plan = Run.create!(job_type: "plan", parameters: { "project" => "shadetree" }, project: "shadetree", state: "succeeded", **Run.starter_columns(operator))
-      refused("apply", { project: "fleet", plan_run: plan.id }) { expect(_1).to eq("plan_run" => "is a plan for another project") }
+    it "lets propose and apply name only a change of their project, in the state they act on" do
+      change = ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **ChangeRequest.requested_by(operator))
+      refused("propose", { project: "fleet", change_request: "12abc" }) { expect(_1).to eq("change_request" => "is not a change request") }
+      refused("apply", { project: "fleet", change_request: change.id }) { expect(_1).to eq("change_request" => "is proposing, not applying") }
+      refused("propose", { project: "shadetree", change_request: change.id }) { expect(_1).to eq("change_request" => "is for another project") }
+      expect(described_class.start!(job_type: "propose", parameters: { project: "fleet", change_request: change.id.to_s }, actor: operator).parameters)
+        .to eq("project" => "fleet", "change_request" => change.id)
     end
 
     it "takes request parameters as they come: the schema is the filter (review R71-15)" do

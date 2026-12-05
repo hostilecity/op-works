@@ -42,6 +42,23 @@ module Runs
       "#{parts.join(', ')}."
     end
 
+    # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
+    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
+    # they move between two plans minutes apart without the change being any different.
+    def fingerprint
+      changes = Array(@plan["resource_changes"]).filter_map do |change|
+        actions = change.dig("change", "actions")
+        next if change["mode"] == "data" || [ %w[no-op], %w[read] ].include?(actions)
+
+        [ change["address"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ]
+      end
+      outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
+      Digest::SHA256.hexdigest([ changes.sort_by { _1.first.to_s }, outputs ].to_json)
+    end
+
+    # Module addresses of instances the plan would destroy, alone or by replacing them.
+    def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
+
     private
 
     def instance(address)

@@ -1,0 +1,132 @@
+# A change the console makes through a pull request (P2-APPROVE-APPLY, FR-S.2, ADR 0001; mockup run.html, "Plan and
+# approval"). Request a VM, Resize and Retire (P2-REQUEST, P2-RESIZE) create one with the generated files to write or
+# delete. Then:
+#
+#   proposing             a propose run writes the files on a branch, opens the pull request and plans its head
+#   waiting_for_approval  an operator approves the plan with a fresh second factor, or rejects it
+#   applying              an apply run merges the pull request if its checks passed, plans the merged commit on main,
+#                         and applies only if main didn't move and the plan is the one approved; otherwise the new plan
+#                         waits for a new approval
+#   applied, rejected, failed
+#
+# files: [{ "write" => { InstanceFile's values } }, { "delete" => "tf-config/projects/<project>/instance_<name>.tf" }].
+class ChangeRequest < ApplicationRecord
+  STATES = %w[proposing waiting_for_approval applying applied rejected failed].freeze
+  OPEN = %w[proposing waiting_for_approval applying].freeze
+
+  belongs_to :plan_run, class_name: "Run", optional: true
+  belongs_to :apply_run, class_name: "Run", optional: true
+
+  validates :state, inclusion: { in: STATES }
+  validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
+  validates :title, presence: true, length: { maximum: 120 }
+  validate :files_are_generated_files
+
+  scope :waiting, -> { where(state: "waiting_for_approval") }
+
+  STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
+
+  def merged? = merge_sha.present?
+
+
+  def open? = OPEN.include?(state)
+
+  def audit_label = "Change ##{id}: #{title}"
+
+  # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
+  def file_operations
+    files.map do |file|
+      if file.key?("write")
+        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
+      else
+        [ :delete, file.fetch("delete") ]
+      end
+    end
+  end
+
+  def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
+
+  # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
+  # Runs::Refused with nothing created.
+  def self.propose!(project:, title:, files:, actor:)
+    transaction do
+      change = create!(project:, title:, files:, **requested_by(actor))
+      change.update!(branch: "console/change-#{change.id}")
+      Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths })
+      Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
+      change
+    end
+  end
+
+  def self.requested_by(actor)
+    Run.starter_columns(actor).transform_keys { _1.to_s.sub("started_by", "requested_by").to_sym }
+  end
+
+  # Approves the plan waiting now, binding the approval to it: its fingerprint, the commit it was made from and, before
+  # the merge, main's commit under it. Starts the apply run. The caller has checked a fresh second factor (FR-S.2).
+  # Returns false when there is nothing to approve (approved, rejected or replanned elsewhere since the page loaded).
+  def approve!(actor:, plan_hash:)
+    self.class.transaction do
+      lock!
+      next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
+
+      update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
+              approved_by_label: actor.email, approved_at: Time.current, failure: nil)
+      run = Runs.start!(job_type: "apply", parameters: { project:, change_request: id }, actor:)
+      update!(apply_run: run)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_APPROVED, target: self,
+                   changes: { "plan_hash" => plan_hash, "commit" => head_sha, "pull_request" => pr_number })
+      true
+    end
+  end
+
+  def reject!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless waiting_for_approval?
+
+      update!(state: "rejected", ended_by_label: actor.email)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
+      true
+    end
+  end
+
+  # A change merged but not applied (its apply failed after the merge) plans main again, then waits for a new approval.
+  def plan_again!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless failed? && merged?
+
+      update!(state: "proposing", failure: nil)
+      Runs.start!(job_type: "propose", parameters: { project:, change_request: id }, actor:)
+      true
+    end
+  end
+
+  # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
+  def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
+    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:,
+            approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
+  end
+
+  # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
+  def failed!(from:, message:)
+    self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current)
+  end
+
+  private
+
+  def files_are_generated_files
+    return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?
+
+    file_operations.each do |operation, target|
+      next unless operation == :delete
+
+      match = Generated::Writer::PATH.match(target.to_s)
+      errors.add(:files, "can delete only #{project}'s instance files") unless match && match[:project] == project
+    end
+    errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size
+  rescue ArgumentError, KeyError, NoMethodError, TypeError => e
+    errors.add(:files, "aren't generated files (#{e.class.name.demodulize})")
+  end
+end
