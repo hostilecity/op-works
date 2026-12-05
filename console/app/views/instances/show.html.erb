@@ -74,7 +74,7 @@
         <tbody>
           <tr><th scope="row">Project</th><td><%= @instance.project %><%= " · protected" if @instance.protected %></td></tr>
           <tr><th scope="row">State</th><td><%= instance_state(@instance) %></td></tr>
-          <tr><th scope="row">Size</th><td><% if @instance.size %><%= @instance.size %> <span class="hint">(as vSphere reports)</span><% else %>—<% end %></td></tr>
+          <tr><th scope="row">Size</th><td><% if @instance.size %><%= @instance.size %> <span class="hint">(<%= @instance.in_state ? "as vSphere reports" : "as its instance file declares" %>)</span><% else %>—<% end %></td></tr>
           <tr><th scope="row">Address</th><td class="font-mono text-xs break-all"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(" · ").presence || "—" %></td></tr>
           <tr><th scope="row">OS</th><td><%= @instance.os || "—" %><% if @instance.guest_id %> <span class="hint">(declared to vSphere as <%= @instance.guest_id %>)</span><% end %></td></tr>
           <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>

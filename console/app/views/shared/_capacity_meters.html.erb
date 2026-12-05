@@ -1,0 +1,16 @@
+<%# Reserved against the host's totals, one meter per resource (P2-SIZES; mockups sizes.html, overview.html). %>
+<%# locals: (capacity:, stacked: false) %>
+<div class="flex flex-wrap gap-6 <%= 'flex-col gap-3' if stacked %>">
+  <% capacity.usage.each do |use| %>
+    <div class="flex min-w-0 flex-[1_1_200px] flex-col gap-1.5">
+      <div class="flex justify-between gap-2">
+        <span><%= use.label %></span>
+        <span class="hint"><%= "#{use.reserved} of #{use.total}#{use.unit} · #{use.percent}%" %></span>
+      </div>
+      <div role="meter" aria-label="<%= use.label %> reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= [ use.percent, 100 ].min %>"
+           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}" %>" class="h-2 overflow-hidden rounded bg-line-soft">
+        <div class="h-full <%= use.percent > Capacity::WARN_AT * 100 ? 'bg-[#f9ab00]' : 'bg-primary' %>" style="width: <%= [ use.percent, 100 ].min %>%"></div>
+      </div>
+    </div>
+  <% end %>
+</div>

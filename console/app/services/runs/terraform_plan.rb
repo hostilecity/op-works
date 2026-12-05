@@ -48,7 +48,9 @@ module Runs
       base, key, index = address.match(ADDRESS)&.captures
       return nil unless base && vm_module?(base, address)
 
-      vm = observed.dig(address, "vsphere_virtual_machine") || {}
+      # Size as vSphere reports it; for an instance not created yet, as its instance file declares, so capacity counts
+      # it (P2-SIZES).
+      vm = observed.dig(address, "vsphere_virtual_machine") || planned_vm(address) || {}
       record = observed.dig(address, "cloudflare_record") || {}
       action = action(address)
       in_git, in_state = in_git?(base, key || index, action), observed.key?(address)
@@ -89,6 +91,13 @@ module Runs
     def indexed?(call) = call.key?("for_each_expression") || call.key?("count_expression")
 
     # module instance address => { resource type => values }, from the refreshed state the plan started from.
+    # A VM's planned values, for one the plan would create. Its address and power state are unknown until it exists.
+    def planned_vm(address)
+      child = Array(@plan.dig("planned_values", "root_module", "child_modules")).find { _1["address"].to_s == address } or return nil
+      vm = Array(child["resources"]).find { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_machine" } or return nil
+      vm["values"].to_h.slice("num_cpus", "memory", "disk", "guest_id")
+    end
+
     def observed
       @observed ||= Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).each_with_object({}) do |child, found|
         resources = Array(child["resources"]).select { _1["mode"] == "managed" }

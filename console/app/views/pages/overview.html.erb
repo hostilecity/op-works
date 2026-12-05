@@ -72,8 +72,13 @@
       <p class="hint">Hardening scores and agent check-ins per group, once fleet-cmdb has an operator API (FLEET-API). Until then, each instance links to its host in fleet-cmdb.</p>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
-      <h2 id="capacity_heading" class="text-base font-medium">Capacity</h2>
-      <p class="hint">Host totals and quotas arrive with VM requests (Phase 2).</p>
+      <div class="flex flex-wrap justify-between gap-2"><h2 id="capacity_heading" class="text-base font-medium">Capacity</h2><%= link_to "Sizes and capacity →", sizes_path, class: "text-primary" %></div>
+      <% if @capacity.host_set? %>
+        <%= render "shared/capacity_meters", capacity: @capacity, stacked: true %>
+        <p class="hint">Reserved by every instance, running or stopped.</p>
+      <% else %>
+        <p class="hint">Set the host's totals in Settings to see capacity.</p>
+      <% end %>
     </section>
   </div>
 </div>

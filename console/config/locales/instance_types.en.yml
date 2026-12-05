@@ -1,0 +1,12 @@
+en:
+  activerecord:
+    attributes:
+      instance_type:
+        name: "Name"
+        vcpus: "vCPU"
+        memory_gb: "Memory (GB)"
+        disk_gb: "Default disk (GB)"
+      host_capacity:
+        vcpus: "vCPU"
+        memory_gb: "Memory"
+        disk_gb: "Disk"

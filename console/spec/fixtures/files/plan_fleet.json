@@ -1,4 +1,32 @@
 {
+ "planned_values": {
+  "root_module": {
+   "child_modules": [
+    {
+     "address": "module.newbox",
+     "resources": [
+      {
+       "address": "module.newbox.vsphere_virtual_machine.this",
+       "mode": "managed",
+       "type": "vsphere_virtual_machine",
+       "name": "this",
+       "values": {
+        "name": "newbox",
+        "num_cpus": 2,
+        "memory": 4096,
+        "guest_id": "otherLinux64Guest",
+        "disk": [
+         {
+          "size": 40
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
  "format_version": "1.2",
  "configuration": {
   "root_module": {
