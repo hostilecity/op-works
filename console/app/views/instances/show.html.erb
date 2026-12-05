@@ -65,6 +65,8 @@
         <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
       <% end %>
     </section>
+    <%= render "resize", instance: @instance, resize: @resize %>
+    <%= render "retire", instance: @instance, retire: @retire %>
   </div>
   <div class="flex min-w-0 flex-[1_1_340px] flex-col gap-4">
     <section class="card flex flex-col gap-3" aria-labelledby="details_heading">

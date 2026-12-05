@@ -68,4 +68,16 @@ RSpec.describe Runs::TerraformPlan do
     expect(instances["sandbox"]).to have_attributes(in_git: false, in_state: true, fleet_agent: nil)
     expect(instances["fleet"].ipv4).to be_nil
   end
+
+  it "needs the VM off only when an update changes a VM's vCPU or memory (FR-2.3)" do
+    vm = ->(actions, before, after, type: "vsphere_virtual_machine") { described_class.new({ "resource_changes" => [ { "type" => type, "change" => { "actions" => actions, "before" => before, "after" => after } } ] }) }
+    expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048, "disk" => [ 40 ] }, { "num_cpus" => 2, "memory" => 2048 }).power_off?).to be(true)
+    expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048 }, { "num_cpus" => 1, "memory" => 4096 }).power_off?).to be(true)
+    expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048, "disk" => [ 40 ] }, { "num_cpus" => 1, "memory" => 2048, "disk" => [ 60 ] }).power_off?).to be(false)
+    expect(vm.([ "create" ], nil, { "num_cpus" => 2 }).power_off?).to be(false)
+    # A replace destroys the VM instead: refused for a resize by the job's plan check, not confirmed here (review R91-2).
+    expect(vm.(%w[delete create], { "num_cpus" => 1 }, { "num_cpus" => 2 }).power_off?).to be(false)
+    expect(vm.([ "update" ], { "num_cpus" => 1 }, { "num_cpus" => 2 }, type: "cloudflare_dns_record").power_off?).to be(false)
+    expect(plan.power_off?).to be(false)
+  end
 end

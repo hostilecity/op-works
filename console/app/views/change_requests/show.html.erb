@@ -57,6 +57,10 @@
       <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
       <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>
+        <% if @change.needs_power_off %>
+          <p><%= status(:warn, "Needs the VM off") %></p>
+          <label class="flex items-start gap-2"><%= check_box_tag :power_off, "1", false, required: true, class: "mt-1" %> I understand the VM is powered off and started again while vCPU or memory change.</label>
+        <% end %>
         <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" %>
         <button type="submit" class="btn self-start">Approve and apply</button>
       <% end %>

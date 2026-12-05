@@ -55,6 +55,19 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
     end
 
+    # What a change of each kind must do to its own instance, as the plan shows it (review R91-2): a request creates it,
+    # a resize changes it in place (or finds it already so), a retire destroys it. A replace, which destroys the VM and
+    # its disk, is never one of them. Other instances' actions come from main and are the operator's to review.
+    ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
+
+    def refuse_unexpected_plan!(plan, change)
+      address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
+      action = plan.instances.find { _1.address == address }&.planned_action
+      return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
+
+      raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
     def committer_env(workspace)
       git_env(workspace).merge("GIT_AUTHOR_NAME" => "Homelab Cloud console", "GIT_AUTHOR_EMAIL" => "console@homelab.invalid",
                                "GIT_COMMITTER_NAME" => "Homelab Cloud console", "GIT_COMMITTER_EMAIL" => "console@homelab.invalid")

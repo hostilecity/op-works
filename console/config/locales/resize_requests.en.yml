@@ -1,0 +1,10 @@
+# Field names in Resize's error messages, as the form labels them (review R91-8): "Disk can't shrink: …".
+en:
+  activemodel:
+    attributes:
+      resize_request:
+        size: "Size"
+        vcpus: "vCPU"
+        memory_gb: "Memory"
+        disk_gb: "Disk"
+        accept_warning: "Going ahead"

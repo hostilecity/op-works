@@ -1,0 +1,21 @@
+<%# Retire (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F). A refusal is said in place of the button. %>
+<%# locals: (instance:, retire:) %>
+<section class="card flex flex-col gap-3" id="retire" aria-labelledby="retire_heading">
+  <h2 id="retire_heading" class="text-base font-medium">Retire</h2>
+  <% if (refusal = retire.refusal) %>
+    <p><%= status(:warn, "Can't retire here") %></p>
+    <p class="hint"><%= refusal %></p>
+  <% else %>
+    <p>Opens a pull request that removes <span class="font-mono text-xs break-all"><%= instance.instance_file %></span>: the apply destroys the VM and its disk.</p>
+    <p class="hint">
+      Retire its host in fleet-cmdb yourself<% if instance.fleet_agent && (url = fleet_cmdb_host_url(instance)) %> (<%= fleet_cmdb_link("find #{instance.name} in fleet-cmdb", url) %>)<% end %>;
+      the console will once fleet-cmdb has an operator API (FLEET-API).
+    </p>
+    <% if retire.errors[:base].any? %>
+      <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+    <% end %>
+    <%= form_with url: retire_instance_path(instance), method: :post, data: { turbo: false } do %>
+      <%= render "shared/confirm_name", name: instance.name, button: "Retire #{instance.name}" %>
+    <% end %>
+  <% end %>
+</section>

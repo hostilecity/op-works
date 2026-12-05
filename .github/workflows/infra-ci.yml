@@ -1,5 +1,5 @@
 # Infrastructure CI (P1-APP, NFR-4): checks that need no credentials and touch nothing.
-#   Terraform: fmt -check over tf-config/, and validate in every project root (init -backend=false,
+#   Terraform: fmt -check over tf-config/, validate in every project root, test in modules with tests (init -backend=false,
 #              so no state is read).
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles.
@@ -71,6 +71,14 @@ jobs:
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
             terraform -chdir="$root" validate
+          done
+      - name: terraform test (modules with tests)
+        run: |
+          for module in tf-config/modules/*/; do
+            [ -d "$module/tests" ] || continue
+            echo "== $module"
+            terraform -chdir="$module" init -backend=false -input=false >/dev/null
+            terraform -chdir="$module" test
           done
 
   packer:

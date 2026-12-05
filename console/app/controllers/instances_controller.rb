@@ -2,7 +2,11 @@
 # latest plan saw it in git, state and vSphere. Refresh starts a read-only plan for each project (or the chosen one)
 # that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
 class InstancesController < ApplicationController
+  include ConfirmsName
+
   before_action :refuse_unknown_project
+  before_action :load_instance, only: %i[show resize retire]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
     @instances = Instance.current.in_project(helpers.current_project).order(:project, :name)
@@ -12,9 +16,32 @@ class InstancesController < ApplicationController
   end
 
   # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
-  def show
-    @instance = Instance.current.find(params[:id])
-    @planning = planning([ @instance.project ]).any?
+  def show; end
+
+  # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
+  # without opening anything.
+  def resize
+    @resize = ResizeRequest.new(instance: @instance, **resize_params.to_h.symbolize_keys)
+    if params[:check].present?
+      @resize.validate
+      return render(:show, status: (@resize.errors.any? ? :unprocessable_content : :ok))
+    end
+
+    change = @resize.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Resizing #{@instance.name}. The worker is opening the pull request and planning it."
+  end
+
+  # Retire (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F), once the name is typed.
+  def retire
+    @retire = RetireRequest.new(instance: @instance)
+    return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
+
+    change = @retire.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
   def refresh
@@ -27,6 +54,26 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def load_instance
+    @instance = Instance.current.find(params[:id])
+    @planning = planning([ @instance.project ]).any?
+    @retire = RetireRequest.new(instance: @instance)
+    @resize = default_resize
+  end
+
+  # The resize form as it starts: the size it has, picked from the catalog when one matches.
+  def default_resize
+    current = ResizeRequest.new(instance: @instance).current
+    type = InstanceType.by_size.find { _1.vcpus == current[:vcpus] && _1.memory_gb == current[:memory_gb] }
+    ResizeRequest.new(instance: @instance, size: type ? type.id.to_s : SizeFields::CUSTOM, vcpus: current[:vcpus],
+                      memory_gb: current[:memory_gb].is_a?(Integer) ? current[:memory_gb] : nil, disk_gb: current[:disk_gb])
+  end
+
+  def resize_params
+    form = params[:resize_request].is_a?(ActionController::Parameters) ? params[:resize_request] : ActionController::Parameters.new
+    form.permit(:size, :vcpus, :memory_gb, :disk_gb, :accept_warning)
+  end
 
   def projects = helpers.current_project ? [ helpers.current_project ] : helpers.projects
 

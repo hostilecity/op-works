@@ -9,7 +9,9 @@
 #                         waits for a new approval
 #   applied, rejected, failed
 #
-# files: [{ "write" => { InstanceFile's values } }, { "delete" => "tf-config/projects/<project>/instance_<name>.tf" }].
+# files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "tf-config/projects/<p>/instance_<n>.tf" }],
+# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. target_path
+# is that file's path: an instance has at most one pending change, which the database enforces (review R91-1).
 class ChangeRequest < ApplicationRecord
   STATES = %w[proposing waiting_for_approval applying applied rejected failed].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
@@ -17,16 +19,29 @@ class ChangeRequest < ApplicationRecord
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
 
+  KINDS = %w[request resize retire].freeze
+
   validates :state, inclusion: { in: STATES }
+  validates :kind, inclusion: { in: KINDS }
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
+  validate :files_match_kind
+
+  before_validation :set_target_path
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
+  # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
+  scope :pending, -> { where(state: OPEN).or(where(state: "failed").where.not(merge_sha: nil)) }
+  # Changes that reached main, newest first: what main's file says is the first one's (review R91-3).
+  scope :merged_newest_first, -> { where.not(merged_at: nil).order(merged_at: :desc, id: :desc) }
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
   def merged? = merge_sha.present?
+
+  # Records the merge: main's file is this change's from now on (review R91-3).
+  def merged!(sha) = update!(merge_sha: sha, merged_at: merged_at || Time.current)
 
 
   def open? = OPEN.include?(state)
@@ -51,8 +66,13 @@ class ChangeRequest < ApplicationRecord
   TOKEN_LIFETIME = 24.hours
   APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
 
-  # The sensitive variable a requested VM's file declares for its agent's token, or nil.
-  def token_variable = file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+  # The sensitive variable a requested VM's file declares for its agent's token, or nil. Only a request creates the VM:
+  # a resize leaves its user data alone (modules/vm ignores later extra_config), so it needs no token.
+  def token_variable
+    return nil unless kind == "request"
+
+    file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+  end
 
   # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
   def seal_token!(token)
@@ -90,9 +110,9 @@ class ChangeRequest < ApplicationRecord
 
   # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
   # Runs::Refused with nothing created.
-  def self.propose!(project:, title:, files:, actor:)
+  def self.propose!(project:, title:, files:, actor:, kind: "request")
     transaction do
-      change = create!(project:, title:, files:, **requested_by(actor))
+      change = create!(project:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths })
       Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
@@ -107,11 +127,13 @@ class ChangeRequest < ApplicationRecord
   # Approves the plan waiting now, binding the approval to it: its fingerprint, the commit it was made from and, before
   # the merge, main's commit under it. Starts the apply run. The caller has checked a fresh second factor (FR-S.2).
   # Returns false when there is nothing to approve (approved, rejected or replanned elsewhere since the page loaded).
-  def approve!(actor:, plan_hash:)
+  # power_off: the operator confirmed the VM may be powered off, which a plan changing vCPU or memory needs (FR-2.3).
+  def approve!(actor:, plan_hash:, power_off: false)
     self.class.transaction do
       lock!
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if token_expired? # the VM would be created without enrolling: a new request with a new token
+      next false if needs_power_off && !power_off
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -134,6 +156,23 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
+  # when it merged, or nil when there is none or it was a retire (a file by that name since then is hand-written). The
+  # six VMs from before the console have none. Resize writes them again with the new size (P2-RESIZE-RETIRE, R91-3).
+  def self.generated_values(instance) = last_merged(instance)&.then { _1.kind == "retire" ? nil : _1.files.first["write"] }
+
+  # The request that created the instance's VM, when the console did: whether its image grows a disk by itself
+  # (guest_grows_disk, review R91-4).
+  def self.creating_request(instance)
+    last = last_merged(instance)
+    last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil
+  end
+
+  # The instance's pending change (open, or merged and not applied), or nil.
+  def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
+
+  def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
+
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
@@ -151,7 +190,7 @@ class ChangeRequest < ApplicationRecord
 
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
   def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
-    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:,
+    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:, needs_power_off: plan.power_off?,
             approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
   end
 
@@ -166,6 +205,25 @@ class ChangeRequest < ApplicationRecord
   private
 
   def token_context = "change_request:#{id}:fleet_token"
+
+  # Malformed files leave it empty: files_are_generated_files says why.
+  def set_target_path
+    self.target_path = files_shaped? ? paths.first : nil
+  rescue ArgumentError, KeyError, NoMethodError, TypeError
+    self.target_path = nil
+  end
+
+  def files_shaped? = files.is_a?(Array) && files.all?(Hash) && files.any?
+
+  def files_match_kind
+    return unless files_shaped? && errors[:files].none?
+
+    shape = files.map(&:keys)
+    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ] }[kind]
+    return errors.add(:files, "must be one #{kind == 'retire' ? 'delete' : 'write'} for a #{kind}") if wanted && shape != wanted
+
+    errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+  end
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?

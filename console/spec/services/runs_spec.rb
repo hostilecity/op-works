@@ -59,7 +59,7 @@ RSpec.describe Runs do
     end
 
     it "lets propose and apply name only a change of their project, in the state they act on" do
-      change = ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **ChangeRequest.requested_by(operator))
+      change = ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
       refused("propose", { project: "fleet", change_request: "12abc" }) { expect(_1).to eq("change_request" => "is not a change request") }
       refused("apply", { project: "fleet", change_request: change.id }) { expect(_1).to eq("change_request" => "is proposing, not applying") }
       refused("propose", { project: "shadetree", change_request: change.id }) { expect(_1).to eq("change_request" => "is for another project") }

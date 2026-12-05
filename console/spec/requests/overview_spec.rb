@@ -33,7 +33,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
     get root_path
     expect(tile("Waiting for you")).to include("0 Nothing waits for your approval")
     changes = Array.new(4) do |i|
-      ChangeRequest.create!(project: "fleet", title: "Change #{i}", state: "waiting_for_approval", files: [ { "delete" => "tf-config/projects/fleet/instance_vm#{i}.tf" } ],
+      ChangeRequest.create!(project: "fleet", title: "Change #{i}", state: "waiting_for_approval", files: [ { "delete" => "tf-config/projects/fleet/instance_vm#{i}.tf" } ], kind: "retire",
                             **ChangeRequest.requested_by(operator))
     end
     get root_path

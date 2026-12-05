@@ -11,7 +11,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   let(:change) do
     ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_run:, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40,
                           pr_number: 7, branch: "console/change-1",
-                          files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } ],
+                          files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } ],
                           **ChangeRequest.requested_by(operator))
   end
 
@@ -153,7 +153,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       change.update_columns(state: "proposing")
       change.failed!(from: "proposing", message: "GitHub wouldn't open the pull request")
       expect(change.reload.token_box).to be_nil
-      kept = ChangeRequest.create!(change.attributes.slice("project", "title", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
+      kept = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
                                                                                                                                                         "approved_plan_hash" => "f" * 64, "approved_at" => Time.current, "pr_number" => 8))
       kept.seal_token!("fleet_prereg_#{'k' * 40}")
       kept.failed!(from: "applying", message: "interrupted around the merge")
@@ -162,5 +162,20 @@ RSpec.describe "Changes", :signed_in, type: :request do
       RefreshPlansJob.perform_now
       expect(kept.reload).to have_attributes(token_box: nil, token_saved_at: nil)
     end
+  end
+
+  it "needs the VM-off confirmation to approve a plan that changes vCPU or memory (FR-2.3)" do
+    change.update!(needs_power_off: true, kind: "resize")
+    get change_request_path(change)
+    expect(page.text).to include("Needs the VM off", "I understand the VM is powered off")
+    expect(page.at_css("input#power_off")["required"]).to be_present
+    approve
+    expect(response).to redirect_to(change_request_path(change))
+    expect(flash[:alert]).to eq("Nothing was approved: confirm that the VM may be powered off for this change.")
+    expect(change.reload.state).to eq("waiting_for_approval")
+    expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) # the model checks it too
+    # The same code still works: the missed box didn't spend it (review R91-6).
+    post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash, power_off: "1" }
+    expect(change.reload.state).to eq("applying")
   end
 end

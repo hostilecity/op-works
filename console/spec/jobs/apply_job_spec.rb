@@ -6,10 +6,11 @@ RSpec.describe Runs::ApplyJob do
   include_context "terraform stand-ins"
 
   let(:merge_sha) { "c" * 40 }
-  let(:plan) { Runs::TerraformPlan.parse(file_fixture("plan_fleet.json").read) }
+  let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("old", "delete")) } # the change retires old
+  before { plan_json(plan.instance_variable_get(:@plan)) }
   let(:change) do
     ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
-                          pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **ChangeRequest.requested_by(operator))
+                          pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
   let!(:checks) { check_runs([ { status: "completed", conclusion: "success", name: "Infra CI" } ]) }
@@ -99,7 +100,7 @@ RSpec.describe Runs::ApplyJob do
   end
 
   it "applies nothing when the merged commit's plan isn't the approved one" do
-    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    json = fleet_plan_with("old", "delete")
     json["resource_changes"] << { "address" => "module.fleet.vsphere_virtual_machine.this", "module_address" => "module.fleet", "mode" => "managed",
                                   "type" => "vsphere_virtual_machine", "change" => { "actions" => [ "update" ], "before" => { "num_cpus" => 1 }, "after" => { "num_cpus" => 8 } } }
     plan_json(json)
@@ -116,7 +117,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "the pull request's head moved after the approval: nothing was merged")
 
-    other = ChangeRequest.create!(change.attributes.slice("project", "title", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label").merge("pr_number" => 42, "state" => "waiting_for_approval"))
+    other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label").merge("pr_number" => 42, "state" => "waiting_for_approval"))
     merge.to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json)
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json)
     answer("apply_fails", "")
@@ -128,7 +129,7 @@ RSpec.describe Runs::ApplyJob do
 
   it "refuses a plan that destroys a protected instance, applying nothing" do
     Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
-    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    json = fleet_plan_with("old", "delete")
     json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
                                   "type" => "vsphere_virtual_machine", "change" => { "actions" => [ "delete" ], "before" => {}, "after" => nil } }
     plan_json(json)
@@ -154,7 +155,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
 
-    other = ChangeRequest.create!(change.attributes.slice("project", "title", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
+    other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
                                     .merge("pr_number" => 42, "state" => "waiting_for_approval"))
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
     pull_request(merged: false, sha: nil)
@@ -177,8 +178,11 @@ RSpec.describe Runs::ApplyJob do
 
   it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
     token = "fleet_prereg_#{'t' * 40}"
-    change.update!(files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+    change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
                                            "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ])
+    requested = fleet_plan_with("stg-fleet", "create")
+    plan_json(requested)
+    change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
     change.seal_token!(token)
     travel_to(25.hours.from_now) { expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) }
     approve

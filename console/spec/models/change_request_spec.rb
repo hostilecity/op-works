@@ -5,7 +5,7 @@ RSpec.describe ChangeRequest do
   include ActiveJob::TestHelper
 
   let(:operator) { create(:operator) }
-  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } }
+  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } }
 
   it "proposes: records the change, names its branch, audits it and starts a propose run, all together" do
     change = described_class.propose!(project: "fleet", title: "Add stg-fleet", files: [ write ], actor: operator)
@@ -24,5 +24,61 @@ RSpec.describe ChangeRequest do
       expect { described_class.propose!(project: "fleet", title: "x", files:, actor: operator) }.to raise_error(ActiveRecord::RecordInvalid, /Files/), files.inspect
     end
     expect([ described_class.count, Run.count ]).to eq([ 0, 0 ])
+  end
+
+  describe "resize and retire (P2-RESIZE-RETIRE)" do
+    let(:instance) { Instance.create!(project: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
+
+    def merged(title, files, at:, kind: "resize", state: "applied", project: "fleet")
+      described_class.create!(project:, title:, files:, kind:, state:, merge_sha: "c" * 40, merged_at: at, **described_class.requested_by(operator))
+    end
+
+    it "finds the values main's file has: the last change merged for it, by when it merged (review R91-3)" do
+      expect(described_class.generated_values(instance)).to be_nil
+      first = described_class.propose!(project: "fleet", title: "a", files: [ write ], actor: operator)
+      expect(described_class.generated_values(instance)).to be_nil # not merged yet
+      first.merged!("c" * 40)
+      expect(first.reload.merged_at).to be_present
+      first.update!(state: "applied", guest_grows_disk: true)
+      expect(described_class.generated_values(instance)).to eq(write["write"])
+      expect(described_class.creating_request(instance)).to eq(first)
+
+      merged("other project", [ { "write" => write["write"].merge("num_cpus" => 8) } ], at: 1.minute.from_now, project: "shadetree")
+      merged("other name", [ { "write" => write["write"].merge("name" => "other") } ], at: 1.minute.from_now)
+      expect(described_class.generated_values(instance)).to eq(write["write"])
+
+      late = merged("merged later, created earlier", [ { "write" => write["write"].merge("disk_gb" => 70) } ], at: 2.minutes.from_now)
+      merged("created later, merged earlier", [ { "write" => write["write"].merge("disk_gb" => 60) } ], at: 1.minute.from_now)
+      late.update_columns(id: 1) # id order isn't merge order
+      expect(described_class.generated_values(instance)).to include("disk_gb" => 70)
+
+      failed = merged("merged, apply failed", [ { "write" => write["write"].merge("disk_gb" => 80) } ], at: 3.minutes.from_now, state: "failed")
+      expect(described_class.generated_values(instance)).to include("disk_gb" => 80) # it is what main has
+      expect(described_class.pending_for(instance)).to eq(failed)
+      failed.update!(state: "applied")
+
+      merged("retire", [ { "delete" => instance.instance_file } ], at: 4.minutes.from_now, kind: "retire")
+      expect([ described_class.generated_values(instance), described_class.creating_request(instance) ]).to eq([ nil, nil ])
+      expect(described_class.generated_values(Instance.new(project: "fleet", name: "x", address: "module.x[0]", in_git: true))).to be_nil # no file of its own
+    end
+
+    it "matches the files to the kind (review R91-7)" do
+      delete = { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }
+      [ [ "request", [ delete ] ], [ "request", [ { "write" => write["write"].except("image_ovf") } ] ], [ "resize", [ delete ] ], [ "retire", [ write ] ] ].each do |kind, files|
+        expect { described_class.propose!(project: "fleet", title: "x", files:, actor: operator, kind:) }.to raise_error(ActiveRecord::RecordInvalid, /Files must/), [ kind, files ].inspect
+      end
+      expect(described_class.propose!(project: "fleet", title: "x", files: [ delete ], actor: operator, kind: "retire").target_path).to eq(delete["delete"])
+    end
+
+    it "approves a plan that needs the VM off only with the confirmation" do
+      change = described_class.create!(project: "fleet", title: "x", kind: "resize", files: [ write ], state: "waiting_for_approval", plan_hash: "f" * 64, head_sha: "b" * 40,
+                                       base_sha: "a" * 40, pr_number: 7, needs_power_off: true, **described_class.requested_by(operator))
+      expect(change.approve!(actor: operator, plan_hash: "f" * 64)).to be(false)
+      expect(change.approve!(actor: operator, plan_hash: "f" * 64, power_off: true)).to be(true)
+    end
+
+    it "knows only its kinds" do
+      expect { described_class.propose!(project: "fleet", title: "x", files: [ write ], actor: operator, kind: "move") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
+    end
   end
 end

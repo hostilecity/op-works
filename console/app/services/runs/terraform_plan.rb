@@ -61,6 +61,17 @@ module Runs
     # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
     def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
 
+    # Whether the plan changes a VM's vCPU or memory, which vSphere does only with the VM powered off (FR-2.3): the
+    # provider shuts it down and starts it again, so approval needs a confirmation.
+    def power_off?
+      Array(@plan["resource_changes"]).any? do |change|
+        next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
+
+        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
+        %w[num_cpus memory].any? { before[_1] != after[_1] }
+      end
+    end
+
     # Module addresses of instances the plan would destroy, alone or by replacing them.
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 

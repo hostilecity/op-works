@@ -18,6 +18,27 @@ RSpec.shared_context "terraform stand-ins" do
 
   def plan_json(json) = answer("plan.json", json.to_json)
 
+  # plan_fleet.json with name's VM planned as action, so a change's own instance is in its plan (review R91-2): "create"
+  # renames newbox, the fixture's new VM; "update", "delete" and "replace" add a VM that exists.
+  def fleet_plan_with(name, action)
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    address = "module.#{name}"
+    if action == "create"
+      calls = json.dig("configuration", "root_module", "module_calls")
+      calls[name] = calls.delete("newbox")
+      json["resource_changes"].each { |change| change.merge!("address" => change["address"].sub("module.newbox", address), "module_address" => address) if change["module_address"] == "module.newbox" }
+      return json
+    end
+
+    json.dig("configuration", "root_module", "module_calls")[name] = { "source" => "../../modules/vm" } unless action == "delete"
+    before = { "num_cpus" => 1, "memory" => 2048 }
+    json["prior_state"]["values"]["root_module"]["child_modules"] << { "address" => address, "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => before } ] }
+    actions = { "update" => [ "update" ], "delete" => [ "delete" ], "replace" => %w[delete create] }.fetch(action)
+    json["resource_changes"] << { "address" => "#{address}.vsphere_virtual_machine.this", "module_address" => address, "mode" => "managed", "type" => "vsphere_virtual_machine",
+                                  "change" => { "actions" => actions, "before" => before, "after" => action == "delete" ? nil : before.merge("num_cpus" => 2) } }
+    json
+  end
+
   before do
     {
       "github" => [ { repository: "hostilecity/op-works" }, token ], "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
