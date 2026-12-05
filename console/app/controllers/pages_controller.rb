@@ -17,6 +17,7 @@ class PagesController < ApplicationController
     @instances = (project ? Instance.current.where(project:) : Instance.current).to_a
     @waiting = (project ? ChangeRequest.where(project:) : ChangeRequest.all).waiting.order(:id).to_a
     @recent = runs.order(created_at: :desc, id: :desc).limit(RECENT_RUNS)
+    @capacity = Capacity.new # the whole host, whichever project is picked
   end
 
   AREAS.each_key do |area|

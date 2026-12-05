@@ -88,6 +88,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_020500) do
     t.datetime "beat_at", null: false
   end
 
+  create_table "host_capacities", force: :cascade do |t|
+    t.boolean "singleton", default: true, null: false
+    t.integer "vcpus", null: false
+    t.integer "memory_gb", null: false
+    t.integer "disk_gb", null: false
+    t.string "set_by_label", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["singleton"], name: "index_host_capacities_on_singleton", unique: true
+    t.check_constraint "singleton", name: "host_capacities_one_row"
+    t.check_constraint "vcpus >= 1 AND vcpus <= 4096 AND memory_gb >= 1 AND memory_gb <= 65536 AND disk_gb >= 1 AND disk_gb <= 1048576", name: "host_capacities_in_range"
+  end
+
+  create_table "instance_types", force: :cascade do |t|
+    t.string "name", null: false
+    t.integer "vcpus", null: false
+    t.integer "memory_gb", null: false
+    t.integer "disk_gb", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "lower((name)::text)", name: "index_instance_types_on_lower_name", unique: true
+    t.check_constraint "char_length(name::text) >= 1 AND char_length(name::text) <= 40", name: "instance_types_name_length"
+    t.check_constraint "vcpus >= 1 AND vcpus <= 256 AND memory_gb >= 1 AND memory_gb <= 4096 AND disk_gb >= 1 AND disk_gb <= 65536", name: "instance_types_sizes_in_range"
+  end
+
   create_table "instances", force: :cascade do |t|
     t.string "project", limit: 64, null: false
     t.string "name", limit: 64, null: false
