@@ -68,6 +68,9 @@ RSpec.describe "Console pages", :signed_in do
     expect(csp).to include("default-src 'self'")
     expect(csp).to include("frame-ancestors 'none'")
     expect(csp).to include("object-src 'none'")
+    # Sign-in's form redirects to Google, and browsers check that redirect against form-action: Google's sign-in host
+    # and nothing else (the first deploy's button did nothing with 'self' alone).
+    expect(csp[/form-action [^;]+/]).to eq("form-action 'self' https://accounts.google.com")
     expect(csp).to match(/script-src 'self' 'nonce-[^']+'/)
     expect(csp).to match(/style-src 'self' 'nonce-[^']+'/) # Turbo's progress bar is a nonced <style>
     expect(response.body).not_to match(/\son[a-z]+="/) # no inline event handlers

@@ -4,7 +4,9 @@ Rails.application.configure do
   config.content_security_policy do |policy|
     policy.default_src :self
     policy.base_uri    :self
-    policy.form_action :self
+    # Sign-in posts to /auth/google_oauth2, which redirects to Google, and browsers apply form-action to that redirect
+    # too: with :self alone the button does nothing (seen on the first deploy, 2026-12-05). Only Google's sign-in host.
+    policy.form_action :self, "https://accounts.google.com"
     policy.frame_ancestors :none
     policy.object_src  :none
     policy.font_src    :self
