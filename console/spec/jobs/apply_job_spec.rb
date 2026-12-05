@@ -13,14 +13,17 @@ RSpec.describe Runs::ApplyJob do
                           pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
-  let!(:checks) { check_runs([ { status: "completed", conclusion: "success", name: "Infra CI" } ]) }
+  let!(:checks) { check_runs([ { status: "completed", conclusion: "success" } ]) }
   let!(:merge) do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
+  # Infra CI's runs on the change's own pull request (review R99-1).
   def check_runs(runs)
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/commits/#{'b' * 40}/check-runs?check_name=Infra%20CI&per_page=100").to_return(status: 200, body: { check_runs: runs }.to_json)
+    runs = runs.map { { head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } }.merge(_1) }
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=console%2Fchange-1&event=pull_request&per_page=100")
+      .to_return(status: 200, body: { total_count: runs.size, workflow_runs: runs }.to_json)
   end
 
   def pull_request(merged:, head: "b" * 40, sha: merge_sha)
@@ -49,7 +52,7 @@ RSpec.describe Runs::ApplyJob do
   end
 
   it "merges nothing until Infra CI has passed, and the change waits for a new approval" do
-    check_runs([ { status: "in_progress", name: "Infra CI" } ])
+    check_runs([ { status: "in_progress" } ])
     approve
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
@@ -57,11 +60,15 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Failed: Infra CI is still running on the pull request: approve again once it has passed")
     expect(merge).not_to have_been_made
 
-    check_runs([ { status: "completed", conclusion: "failure", name: "Infra CI" } ])
+    check_runs([ { status: "completed", conclusion: "failure" } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
     expect(change.reload.state).to eq("waiting_for_approval")
     expect(lines(change.apply_run).last).to include("Infra CI failed on the pull request (Infra CI): nothing was merged")
+    check_runs([ { status: "completed", conclusion: "cancelled" } ])
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(lines(change.apply_run).last).to eq("Failed: Infra CI was cancelled on the pull request: re-run it in GitHub, then approve again (nothing was merged)")
     check_runs([])
     approve
     described_class.perform_now(change.reload.apply_run_id)

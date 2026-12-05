@@ -48,8 +48,8 @@ module Integrations
         key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
         fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
         secret: Secret.new(name: "token", label: "Fine-grained token",
-                           hint: "This repository only: contents and pull requests (read and write), checks (read) (NFR-1)"),
-        checks: [ "Reads the repository and its pull requests", "Writes to this repository only; its expiry is shown" ]
+                           hint: "Only this repository. Repository permissions: Contents and Pull requests, Read and write; Actions, Read-only (NFR-1)"),
+        checks: [ "Reads the repository, its pull requests and its workflow runs", "Reaches no private repository but this one; its expiry is shown" ]
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",

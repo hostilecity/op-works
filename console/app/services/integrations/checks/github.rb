@@ -20,17 +20,26 @@ module Integrations
         pulls = get("/repos/#{repository}/pulls?per_page=1&state=all")
         pulls.ok? ? passed("Reads its pull requests") : failed("Can't read its pull requests: #{said(pulls, 'message')} (needs pull requests access)")
 
-        names = writable_repositories
+        # Infra CI's result, read before a merge, from the same workflow the worker reads (Integrations::Github#checks, R99-3).
+        name, file = Integrations::Github::REQUIRED.first
+        runs = get("/repos/#{repository}/actions/workflows/#{file}/runs?per_page=1")
+        if runs.ok? then passed("Reads #{name}'s workflow runs")
+        elsif runs.status == 404 then failed("#{name}'s workflow (.github/workflows/#{file}) isn't on #{repository}'s default branch, or the token can't read Actions (needs Actions: Read-only)")
+        else failed("Can't read #{name}'s workflow runs: #{said(runs, 'message')} (needs Actions: Read-only)")
+        end
+
+        names = private_repositories
         return if names.nil?
 
         others = names.reject { _1.casecmp?(repository) }
-        others.empty? ? passed("Can write to #{repository} only") : failed("Can also write to #{others.first(5).join(', ')}#{' and more' if others.size > 5}: limit the token to #{repository} (NFR-1)")
+        others.empty? ? passed("Reaches no private repository but #{repository}") : failed("Also reaches #{others.first(5).join(', ')}#{' and more' if others.size > 5}: limit the token to #{repository} (NFR-1)")
       end
 
       MAX_PAGES = 10
 
-      # Every repository the token can push to, following GitHub's pages (review R73-7); nil after a recorded failure.
-      def writable_repositories
+      # Every private repository the token can see, following GitHub's pages (review R73-7); nil after a recorded failure.
+      # Public ones prove nothing: every token sees them, and their "push" flag is the account's access, not the token's.
+      def private_repositories
         names = []
         path = "/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
         MAX_PAGES.times do
@@ -40,7 +49,7 @@ module Integrations
             return nil
           end
 
-          names += page.json.select { _1.dig("permissions", "push") }.map { _1["full_name"] }
+          names += page.json.select { _1["private"] == true }.map { _1["full_name"] }
           following = page.header("link").to_s[/<#{Regexp.escape(API)}([^>]+)>;\s*rel="next"/, 1]
           return names unless following
 

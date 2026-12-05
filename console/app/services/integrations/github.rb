@@ -5,8 +5,11 @@ module Integrations
   class Github
     API = "https://api.github.com".freeze
     PASSING = %w[success neutral skipped].freeze
-    # The check runs that must pass before a merge (FR-S.2): Infra CI's final job, which needs every other (review R88-3).
-    REQUIRED = [ "Infra CI" ].freeze
+    # The workflow that must pass before a merge (FR-S.2), by its file, so another workflow given the same name doesn't
+    # count (review R88-3). Read through Actions: a fine-grained token can't be given Checks, which only GitHub Apps get.
+    REQUIRED = { "Infra CI" => "infra-ci.yml" }.freeze
+    # A whole workflow run passes only on success: one that ran nothing ends skipped (review R99-2).
+    WORKFLOW_PASSING = %w[success].freeze
 
     # The pull request's head moved after the approval: GitHub refused the merge, so nothing was merged.
     class HeadMoved < Runs::Failure; end
@@ -24,21 +27,31 @@ module Integrations
       { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
     end
 
-    # :passed when every required check finished as passing on sha, :pending while one hasn't run or finished, or
-    # [:failed, names]. Other apps' and workflows' check runs don't count (review R88-3).
-    def checks(sha)
-      results = REQUIRED.map do |name|
-        response = call(:get, "/repos/#{@repository}/commits/#{sha}/check-runs?check_name=#{ERB::Util.url_encode(name)}&per_page=100")
+    # :passed when every required workflow finished as passing on the change's own pull request at sha, :pending while
+    # one hasn't run or finished, or [:failed, names] (with :cancelled when cancellations were the only failures). Runs
+    # from forks or other branches on the same commit don't count, so nobody else can block a change (review R99-1).
+    # A re-run replaces its run's result; another run on sha that failed or was cancelled still blocks (review R99-5).
+    def checks(sha, branch:)
+      results = REQUIRED.map do |name, file|
+        response = call(:get, "/repos/#{@repository}/actions/workflows/#{file}/runs?head_sha=#{sha}&branch=#{ERB::Util.url_encode(branch)}&event=pull_request&per_page=100")
         refuse(response, "read the checks on #{sha[0, 7]}") unless response.ok?
-        runs = Array(response.json["check_runs"]).select { _1["name"] == name }
+        all = Array(response.json["workflow_runs"])
+        raise Runs::Failure.new("error", "GitHub has more runs of #{name} on #{sha[0, 7]} than one page: nothing was merged") if response.json["total_count"].to_i > all.size # R99-4
+
+        runs = all.select { ours?(_1, sha, branch) }
         next :pending if runs.empty? || runs.any? { _1["status"] != "completed" }
 
-        runs.all? { PASSING.include?(_1["conclusion"]) } ? :passed : name
+        failing = runs.reject { WORKFLOW_PASSING.include?(_1["conclusion"]) }
+        next :passed if failing.empty?
+
+        failing.all? { _1["conclusion"] == "cancelled" } ? [ name, :cancelled ] : [ name, :failed ]
       end
       return :pending if results.include?(:pending)
 
       failed = results - [ :passed ]
-      failed.empty? ? :passed : [ :failed, failed ]
+      return :passed if failed.empty?
+
+      [ :failed, failed.map(&:first), (:cancelled if failed.all? { _1.last == :cancelled }) ].compact
     end
 
     # The merge commit of a pull request merged at head, or nil: for a merge whose answer was lost (review R88-2).
@@ -64,6 +77,11 @@ module Integrations
     end
 
     private
+
+    def ours?(run, sha, branch)
+      run["head_sha"] == sha && run["event"] == "pull_request" && run["head_branch"] == branch &&
+        run.dig("head_repository", "full_name").to_s.casecmp?(@repository)
+    end
 
     def call(method, path, body = nil)
       headers = { "Authorization" => "Bearer #{@token}", "Accept" => "application/vnd.github+json", "X-GitHub-Api-Version" => "2022-11-28" }

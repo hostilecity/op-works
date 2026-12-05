@@ -26,25 +26,31 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works").with(headers: auth).to_return(json(body, status:, headers:))
     end
 
-    def writable(*names) = stub_request(:get, %r{/user/repos}).to_return(json(names.map { { full_name: _1, permissions: { push: true } } } + [ { full_name: "rails/rails", permissions: { push: false } } ]))
+    before { stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?per_page=1").to_return(json({ total_count: 0, workflow_runs: [] })) }
+
+    # The token's private repositories, beside public ones the account can push to, which every token sees.
+    def reaches(*names) = stub_request(:get, %r{/user/repos}).to_return(json(names.map { { full_name: _1, private: true, permissions: { push: true } } } +
+                                                                              [ { full_name: "active-path/core", private: false, permissions: { push: true } } ]))
 
     it "passes a fine-grained token limited to the repository, recording its expiry" do
       repo
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls?per_page=1&state=all").to_return(json([]))
-      writable("hostilecity/op-works")
+      reaches("hostilecity/op-works")
       expect(results).to eq([ [ true, "The token expires 2027-03-01" ], [ true, "Reads hostilecity/op-works" ], [ true, "Reads its pull requests" ],
-                              [ true, "Can write to hostilecity/op-works only" ] ])
+                              [ true, "Reads Infra CI's workflow runs" ], [ true, "Reaches no private repository but hostilecity/op-works" ] ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 3, 1))
       expect(run.log_lines.pluck(:text)).to include("OK: Reads hostilecity/op-works")
     end
 
-    it "fails a token that reaches other repositories or can't read pull requests, and notes one with no expiry" do
+    it "fails a token that reaches other repositories or can't read pull requests or workflow runs, and notes one with no expiry" do
       repo(headers: {})
       stub_request(:get, %r{/pulls}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
-      writable("hostilecity/op-works", "hostilecity/fleet-cmdb")
+      stub_request(:get, %r{/actions/workflows/}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
+      reaches("hostilecity/op-works", "hostilecity/fleet-cmdb")
       expect(results).to eq([ [ true, "The token has no expiry date" ], [ true, "Reads hostilecity/op-works" ],
                               [ false, "Can't read its pull requests: HTTP 403: Resource not accessible by personal access token (needs pull requests access)" ],
-                              [ false, "Can also write to hostilecity/fleet-cmdb: limit the token to hostilecity/op-works (NFR-1)" ] ])
+                              [ false, "Can't read Infra CI's workflow runs: HTTP 403: Resource not accessible by personal access token (needs Actions: Read-only)" ],
+                              [ false, "Also reaches hostilecity/fleet-cmdb: limit the token to hostilecity/op-works (NFR-1)" ] ])
     end
 
     it "stops at a classic token, a refused token or a repository it can't see" do
@@ -59,10 +65,10 @@ RSpec.describe Integrations::Check do
       repo
       stub_request(:get, %r{/pulls}).to_return(json([]))
       first = "https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
-      stub_request(:get, first).to_return(json([ { full_name: "hostilecity/op-works", permissions: { push: true } } ],
+      stub_request(:get, first).to_return(json([ { full_name: "hostilecity/op-works", private: true } ],
                                                headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
-      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([ { full_name: "hostilecity/other", permissions: { push: true } } ]))
-      expect(results.last.last).to eq("Can also write to hostilecity/other: limit the token to hostilecity/op-works (NFR-1)")
+      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([ { full_name: "hostilecity/other", private: true } ]))
+      expect(results.last.last).to eq("Also reaches hostilecity/other: limit the token to hostilecity/op-works (NFR-1)")
       stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([], headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
       expect(results.last.last).to eq("Couldn't check every repository the token reaches (over 1000): limit it to hostilecity/op-works (NFR-1)")
     end
@@ -72,9 +78,11 @@ RSpec.describe Integrations::Check do
       stub_request(:get, %r{/pulls}).to_return(json([]))
       stub_request(:get, %r{/user/repos}).to_return(status: 502, body: "<html>")
       expect(results).to eq([ [ true, "GitHub gave an expiry date that couldn't be read" ], [ true, "Reads hostilecity/op-works" ], [ true, "Reads its pull requests" ],
-                              [ false, "Couldn't list the repositories the token reaches: HTTP 502" ] ])
+                              [ true, "Reads Infra CI's workflow runs" ], [ false, "Couldn't list the repositories the token reaches: HTTP 502" ] ])
       repo(headers: { "github-authentication-token-expiration" => "2027-13-45 00:00:00 UTC" })
       expect(results.first).to eq([ true, "GitHub gave an expiry date that couldn't be read" ])
+      stub_request(:get, %r{/actions/workflows/}).to_return(json({ message: "Not Found" }, status: 404)) # R99-3
+      expect(results).to include([ false, "Infra CI's workflow (.github/workflows/infra-ci.yml) isn't on hostilecity/op-works's default branch, or the token can't read Actions (needs Actions: Read-only)" ])
     end
   end
 

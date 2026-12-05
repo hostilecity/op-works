@@ -38,5 +38,5 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **Waiting pages don't refresh themselves**, so no newer plan can slip under a code being typed. A stale page's approval is refused.
 - **No operator address** goes into pull requests or merge commits, which are permanent.
 - **Pull request link.** It's built from the configured repository and the number, never from a URL GitHub sent back.
-- **GitHub token** needs contents and pull requests (read and write) and checks (read). There's no branch protection on this plan, so the merge is the console's own gate.
+- **GitHub token** needs contents and pull requests (read and write) and actions (read): Infra CI's result is read from its workflow runs, since fine-grained tokens can't have Checks. There's no branch protection on this plan, so the merge is the console's own gate.
 - **Overview's "Waiting for you"** lists the changes waiting for approval.
