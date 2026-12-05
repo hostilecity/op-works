@@ -75,6 +75,8 @@ RSpec.describe Runs::TerraformPlan do
     expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048 }, { "num_cpus" => 1, "memory" => 4096 }).power_off?).to be(true)
     expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048, "disk" => [ 40 ] }, { "num_cpus" => 1, "memory" => 2048, "disk" => [ 60 ] }).power_off?).to be(false)
     expect(vm.([ "create" ], nil, { "num_cpus" => 2 }).power_off?).to be(false)
+    # A replace destroys the VM instead: refused for a resize by the job's plan check, not confirmed here (review R91-2).
+    expect(vm.(%w[delete create], { "num_cpus" => 1 }, { "num_cpus" => 2 }).power_off?).to be(false)
     expect(vm.([ "update" ], { "num_cpus" => 1 }, { "num_cpus" => 2 }, type: "cloudflare_dns_record").power_off?).to be(false)
     expect(plan.power_off?).to be(false)
   end

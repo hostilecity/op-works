@@ -4,9 +4,10 @@ require "rails_helper"
 RSpec.describe Runs::ProposeJob do
   include_context "terraform stand-ins"
 
-  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } }
+  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } }
   let!(:change) { ChangeRequest.propose!(project: "fleet", title: "Add stg-fleet", files: [ write ], actor: operator) }
   let(:run) { Run.find_by!(job_type: "propose") }
+  before { plan_json(fleet_plan_with("stg-fleet", "create")) } # the change requests stg-fleet
   let!(:pull) do
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
@@ -15,7 +16,7 @@ RSpec.describe Runs::ProposeJob do
   it "writes the file on a branch from main, pushes it, opens the pull request and plans its head, then waits for approval" do
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "b" * 40, summary: "2 to add, 1 to change, 0 to destroy.")
-    plan = Runs::TerraformPlan.parse(file_fixture("plan_fleet.json").read)
+    plan = Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "create"))
     expect(change.reload).to have_attributes(state: "waiting_for_approval", pr_number: 42,
                                              base_sha: main_sha, head_sha: "b" * 40, plan_run: run, plan_hash: plan.fingerprint)
 
@@ -51,7 +52,7 @@ RSpec.describe Runs::ProposeJob do
 
   it "refuses a plan that destroys a protected instance, before anything can be approved" do
     Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
-    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    json = fleet_plan_with("stg-fleet", "create")
     json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
                                   "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[delete create], "before" => {}, "after" => {} } }
     plan_json(json)
@@ -90,6 +91,7 @@ RSpec.describe Runs::ProposeJob do
     expect(pull_state).to have_been_made
     expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: "c" * 40)
 
+    change.update!(state: "applied")
     other = ChangeRequest.propose!(project: "fleet", title: "Again", files: [ write ], actor: operator)
     other.update!(state: "failed", pr_number: 43, approved_head_sha: "b" * 40, approved_at: Time.current)
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/43").to_return(status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json)
@@ -99,6 +101,7 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "gives a requested VM's token to Terraform alone, as its sensitive variable, masked in the log (P2-REQUEST)" do
+    change.update!(state: "rejected") # the let!'s change for the same file
     token = "fleet_prereg_#{'t' * 40}"
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
@@ -114,6 +117,7 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "fails the change when the worker can't open the token" do
+    change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
     other.update_columns(token_box: "not a box".b, token_saved_at: Time.current)
@@ -123,6 +127,7 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "never plans a requested VM without its token, and requests only new files (review R89-1, R89-6)" do
+    change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     tokenless = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
@@ -138,30 +143,37 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "resizes only a file on main with new values, and retires only a file on main (P2-RESIZE-RETIRE)" do
-    described_class.perform_now(run.id) # stg-fleet: requested, written to the fake main below
+    described_class.perform_now(run.id) # stg-fleet: requested, then written to the fake main below
+    change.update!(state: "applied")
     file = change.file_operations.sole.last
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+    propose = lambda do |kind, files|
+      proposed = ChangeRequest.propose!(project: "fleet", title: kind, files:, actor: operator, kind:)
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? } # one pending change per file
+    end
+    grow = [ { "write" => write["write"].merge("disk_gb" => 60) } ]
 
-    missing = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => write["write"].merge("disk_gb" => 60) } ], actor: operator, kind: "resize")
-    described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(missing.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was retired or never created")
-
+    expect(propose.("resize", grow).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was retired or never created")
     fake.join("files", file.path).write(file.content)
-    same = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ write ], actor: operator, kind: "resize")
-    described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(same.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf already has this size on main: nothing to resize")
+    expect(propose.("resize", [ write ]).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf already has this size on main: nothing to resize")
 
-    grown = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => write["write"].merge("disk_gb" => 60) } ], actor: operator, kind: "resize")
-    described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(grown.reload.state).to eq("waiting_for_approval")
+    plan_json(fleet_plan_with("stg-fleet", "replace")) # a resize never destroys the VM (review R91-2)
+    expect(propose.("resize", grow).failure).to eq("the plan would replace module.stg-fleet, which a resize never does: nothing was changed")
+    plan_json(fleet_plan_with("stg-fleet", "update"))
+    expect(propose.("resize", grow)).to have_attributes(state: "rejected", failure: nil, needs_power_off: true)
     expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Updated tf-config/projects/fleet/instance_stg-fleet.tf")
 
-    retire = ChangeRequest.propose!(project: "fleet", title: "Retire", files: [ { "delete" => file.path } ], actor: operator, kind: "retire")
-    described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(retire.reload.state).to eq("waiting_for_approval")
+    expect(propose.("retire", [ { "delete" => file.path } ]).failure).to eq("the plan would update module.stg-fleet, which a retire never does: nothing was changed")
+    plan_json(fleet_plan_with("stg-fleet", "delete"))
+    expect(propose.("retire", [ { "delete" => file.path } ])).to have_attributes(state: "rejected", failure: nil)
     fake.join("files", file.path).delete
-    gone = ChangeRequest.propose!(project: "fleet", title: "Retire", files: [ { "delete" => file.path } ], actor: operator, kind: "retire")
-    described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(gone.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was already retired")
+    expect(propose.("retire", [ { "delete" => file.path } ]).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was already retired")
+  end
+
+  it "refuses a request whose plan wouldn't create its VM" do
+    plan_json(JSON.parse(file_fixture("plan_fleet.json").read)) # no stg-fleet in it
+    described_class.perform_now(run.id)
+    expect(change.reload.failure).to eq("the plan would not touch module.stg-fleet, which a request never does: nothing was changed")
   end
 end

@@ -35,6 +35,8 @@ module Runs
           refuse_bound_values!(workspace, root)
           plan = terraform_plan(log, workspace, root)
           refuse_protected!(plan, change.project)
+          refuse_unexpected_plan!(plan, change)
+        refuse_unexpected_plan!(plan, change)
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
@@ -50,7 +52,7 @@ module Runs
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
       raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request") unless merge
 
-      change.update!(merge_sha: merge)
+      change.merged!(merge)
     end
 
     def plan_main(change, run, log)
@@ -61,6 +63,7 @@ module Runs
         refuse_bound_values!(workspace, root)
         plan = terraform_plan(log, workspace, root)
         refuse_protected!(plan, change.project)
+        refuse_unexpected_plan!(plan, change)
         run.update_columns(summary: plan.summary)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} Main, with the change merged, waits for approval.")

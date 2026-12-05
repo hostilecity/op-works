@@ -9,7 +9,9 @@
 #                         waits for a new approval
 #   applied, rejected, failed
 #
-# files: [{ "write" => { InstanceFile's values } }, { "delete" => "tf-config/projects/<project>/instance_<name>.tf" }].
+# files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "tf-config/projects/<p>/instance_<n>.tf" }],
+# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. target_path
+# is that file's path: an instance has at most one pending change, which the database enforces (review R91-1).
 class ChangeRequest < ApplicationRecord
   STATES = %w[proposing waiting_for_approval applying applied rejected failed].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
@@ -24,12 +26,22 @@ class ChangeRequest < ApplicationRecord
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
+  validate :files_match_kind
+
+  before_validation :set_target_path
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
+  # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
+  scope :pending, -> { where(state: OPEN).or(where(state: "failed").where.not(merge_sha: nil)) }
+  # Changes that reached main, newest first: what main's file says is the first one's (review R91-3).
+  scope :merged_newest_first, -> { where.not(merged_at: nil).order(merged_at: :desc, id: :desc) }
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
   def merged? = merge_sha.present?
+
+  # Records the merge: main's file is this change's from now on (review R91-3).
+  def merged!(sha) = update!(merge_sha: sha, merged_at: merged_at || Time.current)
 
 
   def open? = OPEN.include?(state)
@@ -144,15 +156,22 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # The values the console last generated an instance's file with: its last applied change's, or nil for a file it
-  # didn't generate (the six VMs from before the console). Resize writes them again with the new size (P2-RESIZE-RETIRE).
-  def self.generated_values(instance)
-    where(project: instance.project, state: "applied").where.not(kind: "retire").order(id: :desc).each do |change|
-      write = change.files.find { _1.dig("write", "name") == instance.name }
-      return write["write"] if write
-    end
-    nil
+  # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
+  # when it merged, or nil when there is none or it was a retire (a file by that name since then is hand-written). The
+  # six VMs from before the console have none. Resize writes them again with the new size (P2-RESIZE-RETIRE, R91-3).
+  def self.generated_values(instance) = last_merged(instance)&.then { _1.kind == "retire" ? nil : _1.files.first["write"] }
+
+  # The request that created the instance's VM, when the console did: whether its image grows a disk by itself
+  # (guest_grows_disk, review R91-4).
+  def self.creating_request(instance)
+    last = last_merged(instance)
+    last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil
   end
+
+  # The instance's pending change (open, or merged and not applied), or nil.
+  def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
+
+  def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
@@ -186,6 +205,25 @@ class ChangeRequest < ApplicationRecord
   private
 
   def token_context = "change_request:#{id}:fleet_token"
+
+  # Malformed files leave it empty: files_are_generated_files says why.
+  def set_target_path
+    self.target_path = files_shaped? ? paths.first : nil
+  rescue ArgumentError, KeyError, NoMethodError, TypeError
+    self.target_path = nil
+  end
+
+  def files_shaped? = files.is_a?(Array) && files.all?(Hash) && files.any?
+
+  def files_match_kind
+    return unless files_shaped? && errors[:files].none?
+
+    shape = files.map(&:keys)
+    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ] }[kind]
+    return errors.add(:files, "must be one #{kind == 'retire' ? 'delete' : 'write'} for a #{kind}") if wanted && shape != wanted
+
+    errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+  end
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?

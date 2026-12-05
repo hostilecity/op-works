@@ -18,25 +18,38 @@ class RetireRequest
   def refusal
     return "#{instance.name} is protected: it can't be retired. Unprotect it first (an audited change)." if instance.protected
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
-    return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless ChangeRequest.generated_values(instance)
-    return "#{instance.name} already has an open change (##{open_change.id}): approve, apply or reject it first." if open_change
+    return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
+    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
 
     nil
   end
 
+  # Under the same lock as requests and resizes, checked again there (review R91-1).
   def submit!(actor:)
     return nil unless valid?
 
-    ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
-                           actor:, kind: "retire")
+    RequestLock.hold(self) do
+      ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
+                             actor:, kind: "retire")
+    end
   end
 
   private
 
-  def open_change
-    return @open_change if defined?(@open_change)
+  def generated?
+    @generated = ChangeRequest.generated_values(instance).present? unless defined?(@generated)
+    @generated
+  end
 
-    @open_change = ChangeRequest.where(state: ChangeRequest::OPEN, project: instance.project).order(:id).find { |change| change.paths.include?(instance.instance_file) }
+  def pending_change
+    return @pending_change if defined?(@pending_change)
+
+    @pending_change = ChangeRequest.pending_for(instance)
+  end
+
+  def reset_checks
+    remove_instance_variable(:@pending_change) if defined?(@pending_change)
+    remove_instance_variable(:@generated) if defined?(@generated)
   end
 
   def retirable

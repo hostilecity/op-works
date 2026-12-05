@@ -36,6 +36,11 @@ module SizeFields
     end
   end
 
+  # Forgets what the first check remembered (RequestLock).
+  def reset_checks
+    @capacity = @capacity_result = nil
+  end
+
   # A custom size names its own disk when it is new; a resize keeps the one it has.
   def disk_required? = custom?
 
@@ -46,15 +51,5 @@ module SizeFields
     end
   end
 
-  # One change at a time for requests and resizes, checked again under the lock: two at once can't take one name or the
-  # last of the capacity (review R89-6). Yields inside the transaction; returns what the block returns, or nil.
-  def under_request_lock
-    ChangeRequest.transaction do
-      ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "vm_request.submit" ]))
-      @capacity = @capacity_result = nil
-      raise ActiveRecord::Rollback unless valid?
-
-      yield
-    end || nil
-  end
+  def under_request_lock(&) = RequestLock.hold(self, &)
 end

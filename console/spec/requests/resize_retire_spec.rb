@@ -12,7 +12,8 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true)
   end
   let!(:requested) do
-    ChangeRequest.create!(project: "fleet", title: "Request sandbox (fleet)", state: "applied", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+    ChangeRequest.create!(project: "fleet", title: "Request sandbox (fleet)", state: "applied", files: [ { "write" => values } ], merge_sha: "c" * 40, merged_at: 1.day.ago,
+                          guest_grows_disk: true, **ChangeRequest.requested_by(operator))
   end
 
   def page = Nokogiri::HTML(response.body)
@@ -59,12 +60,12 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "refuses a shrinking disk, a protected shrink, a bad number and a size over capacity" do
     resize(disk_gb: "30")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("Disk gb can't shrink: 30 GB is less than the 40 GB it has")
+    expect(page.text).to include("Disk can't shrink: 30 GB is less than the 40 GB it has")
     resize(size: SizeFields::CUSTOM, vcpus: "1.5", memory_gb: "2")
     expect(page.text).to include("must be a whole number")
     instance.update!(protected: true, num_cpus: 4)
     resize(size: SizeFields::CUSTOM, vcpus: "2", memory_gb: "4", disk_gb: "40")
-    expect(page.text).to include("Vcpus can't shrink: sandbox is protected")
+    expect(page.text).to include("vCPU can't shrink: sandbox is protected")
     resize(size: SizeFields::CUSTOM, vcpus: "4", memory_gb: "40", disk_gb: "40")
     expect(page.text).to include("Memory would need")
     expect(ChangeRequest.count).to eq(1)
@@ -78,17 +79,17 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   end
 
   it "says why it can't resize or retire: hand-written, not created, size unknown, an open change, protected" do
-    requested.update!(state: "failed")
+    requested.update!(merge_sha: nil, merged_at: nil) # never merged: main's file isn't the console's
     get instance_path(instance)
     expect(page.text).to include("Its file is hand-written: convert it", "Its file is hand-written: retire it in a pull request")
     expect(page.at_css("input[name='resize_request[size]']")).to be_nil
     resize
     expect(page.at_css("#resize").text).to include("Its file is hand-written")
-    requested.update!(state: "applied")
+    requested.update!(merge_sha: "c" * 40, merged_at: 1.day.ago)
 
     open = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
     get instance_path(instance)
-    expect(page.text).to include("already has an open change (##{open.id})")
+    expect(page.text).to include("already has a change waiting (##{open.id}): finish it first.")
     open.update!(state: "rejected")
 
     instance.update!(memory_mb: nil)
@@ -108,7 +109,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   end
 
   it "says when its image doesn't grow the disk by itself" do
-    requested.update!(files: [ { "write" => values.except("image_ovf").merge("fleet_agent" => false) } ])
+    requested.update!(guest_grows_disk: false) # created before the grow-root timer (review R91-4)
     get instance_path(instance)
     expect(page.text).to include("follow the README's disk-resize runbook")
   end
@@ -124,5 +125,43 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(change).to have_attributes(kind: "retire", title: "Retire sandbox (fleet)", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ])
     expect(change.token_variable).to be_nil
+  end
+
+  it "says a retired file is no longer the console's, even if one by that name is back" do
+    ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
+                          merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    get instance_path(instance)
+    expect(page.text).to include("Its file is hand-written: convert it")
+  end
+
+  it "counts a change merged but not applied as waiting, and its values as main's (review R91-3)" do
+    merged = ChangeRequest.create!(project: "fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("disk_gb" => 50) } ],
+                                   merge_sha: "e" * 40, merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    get instance_path(instance)
+    expect(page.text).to include("already has a change waiting (##{merged.id})")
+    merged.update!(state: "applied")
+    resize(disk_gb: "60")
+    expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_gb" => 60, "num_cpus" => 2)
+    expect(ResizeRequest.new(instance:).generated_values).to include("disk_gb" => 50)
+  end
+
+  it "opens one change when two forms for one instance submit, checking again under the lock (review R91-1)" do
+    first, second = Array.new(2) { ResizeRequest.new(instance:, size: medium.id.to_s) }
+    retire = RetireRequest.new(instance:)
+    [ first, second, retire ].each { expect(_1).to be_valid } # both checked before either opened
+    expect(first.submit!(actor: operator)).to be_a(ChangeRequest)
+    expect(second.submit!(actor: operator)).to be_nil
+    expect(second.errors[:base].join).to include("already has a change waiting")
+    expect(retire.submit!(actor: operator)).to be_nil
+    expect(ChangeRequest.pending.count).to eq(1)
+  end
+
+  it "turns the database's refusal of a second pending change into the form's error" do
+    ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
+    allow(ChangeRequest).to receive(:pending_for).and_return(nil) # as if the check had raced
+    resize(disk_gb: "60")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("Another change for this instance was opened just now")
+    expect(ChangeRequest.pending.count).to eq(1)
   end
 end

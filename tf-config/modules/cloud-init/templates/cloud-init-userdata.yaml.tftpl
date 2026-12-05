@@ -43,7 +43,7 @@ write_files:
 
       [Service]
       Type=oneshot
-      ExecStart=/bin/sh -c 'for rescan in /sys/class/block/*/device/rescan; do echo 1 > "$rescan" || true; done'
+      ExecStart=/bin/sh -c 'for rescan in /sys/class/block/*/device/rescan; do echo 1 > "$$rescan" || true; done'
       ExecStart=/usr/bin/cloud-init single --name growpart --frequency always
       ExecStart=/usr/bin/cloud-init single --name resizefs --frequency always
   - path: /etc/systemd/system/grow-root.timer
@@ -71,6 +71,8 @@ write_files:
     content: ${fleet_enroll_script_b64}
 %{ endif ~}
 runcmd:
+  # Units written by write_files this boot: reload so systemd reads them before enabling (review R91-9).
+  - [systemctl, daemon-reload]
   - [systemctl, enable, --now, grow-root.timer]
 %{ if fleet_enroll_script_b64 != "" ~}
   - [sh, -c, "/root/fleet-enroll.sh; status=$?; shred -u /root/.fleet-enroll-token; exit $status"]

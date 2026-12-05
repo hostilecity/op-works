@@ -30,6 +30,7 @@ module Runs
           refuse_bound_values!(workspace, root)
           plan = terraform_plan(log, workspace, root, lock: true)
           refuse_protected!(plan, change.project)
+          refuse_unexpected_plan!(plan, change)
           run.update_columns(summary: plan.summary)
 
           if moved || plan.fingerprint != change.approved_plan_hash
@@ -39,7 +40,7 @@ module Runs
           end
 
           terraform_apply(log, workspace, root)
-          change.update!(state: "applied")
+          change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
         end
@@ -48,6 +49,15 @@ module Runs
     end
 
     private
+
+    # Whether a requested VM boots with cloud-init's grow-root timer, which grows a bigger disk in the guest by itself:
+    # whether main's template, which it was created from, has it (review R91-4). Later template changes don't reach it.
+    GROW_ROOT_TEMPLATE = "repo/tf-config/modules/cloud-init/templates/cloud-init-userdata.yaml.tftpl".freeze
+
+    def grows_disk?(change, workspace)
+      template = workspace.join(GROW_ROOT_TEMPLATE)
+      change.kind == "request" && template.file? && template.read.include?("grow-root.timer")
+    end
 
     # Merges the approved head, once Infra CI passed on it. Returns the merge commit.
     def merge!(change, log)
@@ -64,7 +74,7 @@ module Runs
         # The answer was lost, or it was merged already: what GitHub says the pull request is decides (review R88-2).
         github.merged_commit(change.pr_number, head: change.approved_head_sha) || raise
       end
-      change.update!(merge_sha: merge)
+      change.merged!(merge)
       log.console("Merged pull request ##{change.pr_number} as #{merge[0, 7]}.")
       merge
     end

@@ -29,22 +29,27 @@ class ResizeRequest
   # What it has now, as vSphere last reported it.
   def current = { vcpus: instance.num_cpus, memory_gb: instance.memory_mb && (instance.memory_mb / 1024.0).then { _1 == _1.floor ? _1.to_i : _1 }, disk_gb: instance.disk_gb }
 
-  def generated_values = (@generated_values ||= ChangeRequest.generated_values(instance))
+  def generated_values
+    return @generated_values if defined?(@generated_values)
+
+    @generated_values = ChangeRequest.generated_values(instance)
+  end
 
   # Why it can't be resized here at all, or nil. Shown in place of the form.
   def refusal
     return "#{instance.name} isn't created yet: resize it once main is applied." unless instance.in_state && instance.in_git
     return "Its size isn't known yet: refresh, then resize." unless current.values.all?
     return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then resize here." unless generated_values
-    return "#{instance.name} already has an open change (##{open_change.id}): approve, apply or reject it first." if open_change
+    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
 
     nil
   end
 
   def power_off? = resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
 
-  # A bigger disk grows inside the guest by itself only on the console's image (cloud-init's grow-root timer).
-  def grows_in_guest? = generated_values&.dig("image_ovf").present?
+  # A bigger disk grows inside the guest by itself only when the VM was created with cloud-init's grow-root timer, as
+  # its request's apply recorded (review R91-4).
+  def grows_in_guest? = ChangeRequest.creating_request(instance)&.guest_grows_disk || false
 
   def capacity = (@capacity ||= Capacity.new)
 
@@ -57,7 +62,6 @@ class ResizeRequest
     return nil unless valid?
 
     under_request_lock do
-      @generated_values = nil
       values = generated_values.merge("num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb])
       size = "#{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB, #{resources[:disk_gb]} GB"
       ChangeRequest.propose!(project: instance.project, title: "Resize #{instance.name} (#{instance.project}) to #{size}", files: [ { "write" => values } ],
@@ -72,11 +76,16 @@ class ResizeRequest
 
   def disk_required? = false
 
-  def open_change
-    return @open_change if defined?(@open_change)
+  def pending_change
+    return @pending_change if defined?(@pending_change)
 
-    path = instance.instance_file
-    @open_change = ChangeRequest.where(state: ChangeRequest::OPEN, project: instance.project).order(:id).find { |change| change.paths.include?(path) }
+    @pending_change = ChangeRequest.pending_for(instance)
+  end
+
+  def reset_checks
+    super
+    remove_instance_variable(:@pending_change) if defined?(@pending_change)
+    remove_instance_variable(:@generated_values) if defined?(@generated_values)
   end
 
   def resizable

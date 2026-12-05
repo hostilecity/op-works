@@ -2,18 +2,17 @@
 # request, approved with a fresh second factor or rejected. Approving starts the apply run, which merges and applies
 # only the approved plan from main (Runs::ApplyJob).
 class ChangeRequestsController < ApplicationController
-  require_second_factor "approve", fresh: true, only: :approve
-
   before_action -> { @change = ChangeRequest.find(params[:id]) }
+  # Before the second factor, so a missed box doesn't spend the code (review R91-6). approve! checks it again.
+  before_action :refuse_without_power_off, only: :approve
+  require_second_factor "approve", fresh: true, only: :approve
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
   def show; end
 
   def approve
     plan_hash = params[:plan_hash].is_a?(String) ? params[:plan_hash] : nil
-    if @change.needs_power_off && params[:power_off] != "1"
-      redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
-    elsif @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
+    if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
       redirect_to change_request_path(@change), notice: "Approved. The worker merges the pull request and applies the merged commit."
     else
       redirect_to change_request_path(@change), alert: "Nothing was approved: the plan on this page is no longer the one waiting. Review the current plan."
@@ -37,5 +36,13 @@ class ChangeRequestsController < ApplicationController
   def plan_again
     notice = @change.plan_again!(actor: Current.operator) ? "Planning main again. The new plan will wait for your approval." : "Only a merged change whose apply failed can be planned again."
     redirect_to change_request_path(@change), notice:
+  end
+
+  private
+
+  def refuse_without_power_off
+    return unless @change.needs_power_off && params[:power_off] != "1"
+
+    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
   end
 end

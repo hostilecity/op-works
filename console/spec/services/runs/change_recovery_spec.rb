@@ -3,9 +3,12 @@ require "rails_helper"
 # A change whose run stopped never stays proposing or applying (P2-APPROVE-APPLY, review R88-1).
 RSpec.describe "Runs.recover_interrupted! and changes" do
   let(:operator) { create(:operator) }
-  let(:files) { [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ] }
-
-  def change(state, **attributes) = ChangeRequest.create!(project: "fleet", title: "Old", files:, state:, **ChangeRequest.requested_by(operator), **attributes)
+  # One pending change per file: each change here retires its own.
+  def change(state, **attributes)
+    @changes = (@changes || 0) + 1
+    ChangeRequest.create!(project: "fleet", title: "Old", files: [ { "delete" => "tf-config/projects/fleet/instance_old#{@changes}.tf" } ], kind: "retire", state:,
+                          **ChangeRequest.requested_by(operator), **attributes)
+  end
 
   def stopped(job_type, change)
     Run.create!(job_type:, project: "fleet", parameters: { "project" => "fleet", "change_request" => change.id }, state: "running",

@@ -63,7 +63,7 @@ class VmRequest
     return errors.add(:name, "must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)
     return errors.add(:name, "is reserved") if Generated::InstanceFile::RESERVED.include?(name)
     return errors.add(:name, "is already an instance") if Instance.current.exists?(name:)
-    return errors.add(:name, "is already requested") if ChangeRequest.where(state: ChangeRequest::OPEN).any? { |change| change.file_operations.any? { |op, file| op == :write && file.name == name } }
+    return errors.add(:name, "is already requested") if ChangeRequest.pending.where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").exists?
 
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
