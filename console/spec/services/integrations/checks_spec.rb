@@ -263,7 +263,7 @@ RSpec.describe Integrations::Check do
     end
 
     describe "on a standalone ESXi host, which doesn't support FetchUserPrivilegeOnEntities (ESXi 7.0.3, 2026-12-05)" do
-      let(:known) { [ *described_class::NEEDED, "System.Read", "VirtualMachine.Config.CPUCount", "Host.Config.Network", "Authorization.ModifyPermissions", "Global.Licenses" ] }
+      let(:known) { [ *described_class::NEEDED, "System.Read", "VirtualMachine.Config.CPUCount", "Host.Config.Network", "Authorization.ModifyPermissions", "Global.Licenses", "Host.Config.Firmware" ] }
 
       def property(path, body) = stub_request(:post, sdk).with(body: %r{<vim25:RetrievePropertiesEx>.*<vim25:pathSet>#{path}</vim25:pathSet>}).to_return(status: 200, body:, headers: { "Content-Type" => "text/xml" })
 
@@ -278,34 +278,70 @@ RSpec.describe Integrations::Check do
         property("privilegeList", privilege_list)
       end
 
-      it "asks this session about what Terraform needs and each forbidden privilege the host lists" do
-        asked = [ *described_class::NEEDED, "Host.Config.Network", "Authorization.ModifyPermissions", "Global.Licenses" ]
+      def roles(granted) = property("roleList", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>roleList</name><val>#{granted.map { |id, privs| "<AuthorizationRole><roleId>#{id}</roleId>#{privs.map { "<privilege>#{_1}</privilege>" }.join}</AuthorizationRole>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+
+      def permissions(*granted) = soap("RetrieveEntityPermissions", body: envelope(%(<RetrieveEntityPermissionsResponse xmlns="urn:vim25">#{granted.map { |principal, role, group = false| "<returnval><principal>#{principal}</principal><group>#{group}</group><roleId>#{role}</roleId></returnval>" }.join}</RetrieveEntityPermissionsResponse>)))
+
+      let(:asked) { [ *described_class::NEEDED, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ] }
+
+      it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { described_class::NEEDED.include?(_1) }))
-        expect(results.last(2)).to eq([ [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Can't change the host's configuration or its permissions" ] ])
+        expect(results.last(3)).to eq([ [ true, "Read this session's privileges on the host's root folder (it doesn't support FetchUserPrivilegeOnEntities)" ],
+                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Can't change the host's configuration or its permissions" ] ])
         expect(has).to have_been_requested
         expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
         expect(run.log_lines.pluck(:text).join).not_to include("52a1-session-key")
       end
 
       it "fails what it lacks and what it shouldn't have" do
-        soap("HasPrivilegeOnEntity", body: answers(*([ true ] * 6), false, true, false, true))
+        held = [ *described_class::NEEDED.first(6), "Host.Config.Network", "Global.Licenses" ]
+        soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
         expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool" ],
                                         [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
       end
 
-      it "reads the account's roles when the host can't answer for a session either" do
-        soap("HasPrivilegeOnEntity", status: 500, body: fault("The operation is not supported on the object."))
-        soap("RetrieveEntityPermissions", body: envelope(%(<RetrieveEntityPermissionsResponse xmlns="urn:vim25"><returnval><principal>SVC-CONSOLE</principal><roleId>10</roleId></returnval><returnval><principal>root</principal><roleId>-1</roleId></returnval><returnval><principal>EXAMPLE\\svc-console</principal><roleId>11</roleId></returnval></RetrieveEntityPermissionsResponse>)))
-        roles = { 10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ] }
-        property("roleList", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>roleList</name><val>#{roles.map { |id, privs| "<AuthorizationRole><roleId>#{id}</roleId>#{privs.map { "<privilege>#{_1}</privilege>" }.join}</AuthorizationRole>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
-        expect(results.last(2).map(&:first)).to eq([ true, true ]) # root's Admin role isn't this account's
-        soap("HasPrivilegeOnEntity", body: answers(true)) # an answer that doesn't match what was asked: the roles decide
-        expect(results.last(2).map(&:first)).to eq([ true, true ])
+      it "stops when the host's list of privileges is empty, or its answer doesn't match what was asked (R98-2, R98-5)" do
+        property("privilegeList", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"/>)))
+        expect(results.last).to eq([ false, "Couldn't read the host's list of privileges, so what this account must not have can't be checked" ])
+        property("privilegeList", privilege_list)
+        soap("HasPrivilegeOnEntity", body: answers(true))
+        expect(results.last).to eq([ false, "The host answered for 1 of the #{asked.size} privileges asked about" ])
+      end
+
+      describe "when the host can't answer for a session either, or won't for this account (R98-4)" do
+        before { soap("HasPrivilegeOnEntity", status: 500, body: fault("The operation is not supported on the object.")) }
+
+        it "reads the roles granted to this account directly, in any form of its name (R98-3)" do
+          permissions([ "SVC-CONSOLE", 10 ], [ "root", -1 ], [ "EXAMPLE\\svc-console", 11 ], [ "svc-console@example", 11 ], [ "svc-consoles", -1 ])
+          roles(10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ])
+          expect(results.last(3)).to eq([ [ true, "Read the roles granted to svc-console directly on the host's root folder (it can't answer for a session)" ],
+                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Can't change the host's configuration or its permissions" ] ])
+          settings["user"] = "OTHER\\svc-console" # another domain's account of the same name isn't this one
+          expect(results.last(2).map(&:first)).to eq([ false, true ])
+          soap("HasPrivilegeOnEntity", status: 500, body: fault("NoPermission: Sessions.ValidateSession"))
+          settings["user"] = "svc-console@EXAMPLE"
+          expect(results.last(2).map(&:first)).to eq([ true, true ])
+        end
+
+        it "fails a group that grants forbidden privileges, since membership can't be checked (R98-1)" do
+          permissions([ "svc-console", 10 ], [ "Administrators", -1, true ], [ "Readers", 12, true ])
+          roles(10 => described_class::NEEDED, 12 => [ "System.Read" ], -1 => [ "Host.Config.Network", "Host.Config.Storage", "Authorization.ModifyPermissions", "Global.Licenses" ])
+          expect(results).to include([ false, "Groups on the host have more access than this account should, and membership can't be checked here: " \
+                                              "Administrators (Host.Config.Network, Host.Config.Storage, Authorization.ModifyPermissions, …). " \
+                                              "Grant the console's role to the account directly, and keep it out of those groups (NFR-1)" ])
+          expect(results.last(2).map(&:first)).to eq([ true, true ])
+        end
+
+        it "takes a direct No Access to mean nothing is held (R98-6)" do
+          permissions([ "svc-console", 10 ], [ "svc-console", -5 ])
+          roles(10 => described_class::NEEDED)
+          expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: #{described_class::NEEDED.join(', ')}" ], [ true, "Can't change the host's configuration or its permissions" ] ])
+        end
       end
 
       it "stops at any other error, from either method" do
-        soap("HasPrivilegeOnEntity", status: 500, body: fault("NoPermission: Sessions.ValidateSession"))
-        expect(results.last).to eq([ false, "The host answered HTTP 500: NoPermission: Sessions.ValidateSession" ])
+        soap("HasPrivilegeOnEntity", status: 500, body: fault("A general system error occurred"))
+        expect(results.last).to eq([ false, "The host answered HTTP 500: A general system error occurred" ])
         soap("FetchUserPrivilegeOnEntities", status: 500, body: fault("A general system error occurred"))
         expect(results.last).to eq([ false, "The host answered HTTP 500: A general system error occurred" ])
       end
