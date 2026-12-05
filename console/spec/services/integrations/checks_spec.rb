@@ -28,14 +28,16 @@ RSpec.describe Integrations::Check do
 
     before { stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/runs?per_page=1").to_return(json({ total_count: 0, workflow_runs: [] })) }
 
-    def writable(*names) = stub_request(:get, %r{/user/repos}).to_return(json(names.map { { full_name: _1, permissions: { push: true } } } + [ { full_name: "rails/rails", permissions: { push: false } } ]))
+    # The token's private repositories, beside public ones the account can push to, which every token sees.
+    def reaches(*names) = stub_request(:get, %r{/user/repos}).to_return(json(names.map { { full_name: _1, private: true, permissions: { push: true } } } +
+                                                                              [ { full_name: "active-path/core", private: false, permissions: { push: true } } ]))
 
     it "passes a fine-grained token limited to the repository, recording its expiry" do
       repo
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls?per_page=1&state=all").to_return(json([]))
-      writable("hostilecity/op-works")
+      reaches("hostilecity/op-works")
       expect(results).to eq([ [ true, "The token expires 2027-03-01" ], [ true, "Reads hostilecity/op-works" ], [ true, "Reads its pull requests" ],
-                              [ true, "Reads its workflow runs" ], [ true, "Can write to hostilecity/op-works only" ] ])
+                              [ true, "Reads its workflow runs" ], [ true, "Reaches no private repository but hostilecity/op-works" ] ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 3, 1))
       expect(run.log_lines.pluck(:text)).to include("OK: Reads hostilecity/op-works")
     end
@@ -44,11 +46,11 @@ RSpec.describe Integrations::Check do
       repo(headers: {})
       stub_request(:get, %r{/pulls}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
       stub_request(:get, %r{/actions/runs}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
-      writable("hostilecity/op-works", "hostilecity/fleet-cmdb")
+      reaches("hostilecity/op-works", "hostilecity/fleet-cmdb")
       expect(results).to eq([ [ true, "The token has no expiry date" ], [ true, "Reads hostilecity/op-works" ],
                               [ false, "Can't read its pull requests: HTTP 403: Resource not accessible by personal access token (needs pull requests access)" ],
                               [ false, "Can't read its workflow runs: HTTP 403: Resource not accessible by personal access token (needs Actions: Read-only)" ],
-                              [ false, "Can also write to hostilecity/fleet-cmdb: limit the token to hostilecity/op-works (NFR-1)" ] ])
+                              [ false, "Also reaches hostilecity/fleet-cmdb: limit the token to hostilecity/op-works (NFR-1)" ] ])
     end
 
     it "stops at a classic token, a refused token or a repository it can't see" do
@@ -63,10 +65,10 @@ RSpec.describe Integrations::Check do
       repo
       stub_request(:get, %r{/pulls}).to_return(json([]))
       first = "https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
-      stub_request(:get, first).to_return(json([ { full_name: "hostilecity/op-works", permissions: { push: true } } ],
+      stub_request(:get, first).to_return(json([ { full_name: "hostilecity/op-works", private: true } ],
                                                headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
-      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([ { full_name: "hostilecity/other", permissions: { push: true } } ]))
-      expect(results.last.last).to eq("Can also write to hostilecity/other: limit the token to hostilecity/op-works (NFR-1)")
+      stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([ { full_name: "hostilecity/other", private: true } ]))
+      expect(results.last.last).to eq("Also reaches hostilecity/other: limit the token to hostilecity/op-works (NFR-1)")
       stub_request(:get, "https://api.github.com/user/repos?page=2").to_return(json([], headers: { "Link" => '<https://api.github.com/user/repos?page=2>; rel="next"' }))
       expect(results.last.last).to eq("Couldn't check every repository the token reaches (over 1000): limit it to hostilecity/op-works (NFR-1)")
     end

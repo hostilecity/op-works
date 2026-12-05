@@ -24,17 +24,18 @@ module Integrations
         runs = get("/repos/#{repository}/actions/runs?per_page=1")
         runs.ok? ? passed("Reads its workflow runs") : failed("Can't read its workflow runs: #{said(runs, 'message')} (needs Actions: Read-only)")
 
-        names = writable_repositories
+        names = private_repositories
         return if names.nil?
 
         others = names.reject { _1.casecmp?(repository) }
-        others.empty? ? passed("Can write to #{repository} only") : failed("Can also write to #{others.first(5).join(', ')}#{' and more' if others.size > 5}: limit the token to #{repository} (NFR-1)")
+        others.empty? ? passed("Reaches no private repository but #{repository}") : failed("Also reaches #{others.first(5).join(', ')}#{' and more' if others.size > 5}: limit the token to #{repository} (NFR-1)")
       end
 
       MAX_PAGES = 10
 
-      # Every repository the token can push to, following GitHub's pages (review R73-7); nil after a recorded failure.
-      def writable_repositories
+      # Every private repository the token can see, following GitHub's pages (review R73-7); nil after a recorded failure.
+      # Public ones prove nothing: every token sees them, and their "push" flag is the account's access, not the token's.
+      def private_repositories
         names = []
         path = "/user/repos?per_page=100&affiliation=owner,collaborator,organization_member"
         MAX_PAGES.times do
@@ -44,7 +45,7 @@ module Integrations
             return nil
           end
 
-          names += page.json.select { _1.dig("permissions", "push") }.map { _1["full_name"] }
+          names += page.json.select { _1["private"] == true }.map { _1["full_name"] }
           following = page.header("link").to_s[/<#{Regexp.escape(API)}([^>]+)>;\s*rel="next"/, 1]
           return names unless following
 
