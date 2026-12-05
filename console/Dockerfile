@@ -83,12 +83,12 @@ FROM base
 COPY --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"
 COPY --from=build /rails /rails
 
-# A non-root user that owns only what it writes at runtime: storage/ (the worker's volume), tmp/ and
-# log/. Code and gems belong to root, so a compromised process can't change what it runs. In the
+# A non-root user that owns only what it writes at runtime: storage/ (the worker's volume), preseed/ (the image build's
+# preseeds, a volume the preseed accessory serves, P3-BUILD), tmp/ and log/. Code and gems belong to root, so a compromised process can't change what it runs. In the
 # deployment the root file system is read-only and tmp/ and log/ are in-memory (config/deploy.yml).
 RUN groupadd --system --gid 1000 rails && \
     useradd rails --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin && \
-    chown -R rails:rails log storage tmp && \
+    mkdir -p preseed && chown -R rails:rails log storage tmp preseed && \
     chmod 755 "${BUNDLE_PATH}"
 USER 1000:1000
 ENV BOOTSNAP_READONLY="1"

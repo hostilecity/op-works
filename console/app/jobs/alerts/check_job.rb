@@ -26,10 +26,10 @@ module Alerts
              body: "It was saved more than #{Integration::ROTATE_AFTER.in_days.to_i} days ago. Replace it in #{link}.")
     end
 
-    # The weekly build missed, failed or never ran: counted from the last image built, or, before the first, from when
-    # the console started running anything.
+    # The weekly build missed or failed: counted from the last image built, or, before the first, from the first build
+    # started. Nothing before any build has started, so deploying this doesn't alert before the first Sunday (R93-6).
     def check_images(now)
-      since = Image.last_built_at || Run.minimum(:created_at)
+      since = Image.last_built_at || Run.where(job_type: "image_build").minimum(:created_at)
       last = Image.newest_first.first
       toggle("images.overdue", since.present? && since < now - Image::OVERDUE_AFTER, now:,
              subject: "Images: none built since #{since&.utc&.to_date&.iso8601}",

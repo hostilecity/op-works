@@ -84,6 +84,11 @@ RSpec.describe Alerts do
     end
 
     it "alerts when no image was built for more than a week, and clears once one is (P3-BUILD)" do
+      old = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, **Run.starter_columns(operator))
+      old.update_columns(created_at: 60.days.ago) # a console running long before builds existed (review R93-6)
+      described_class.perform_now
+      expect(subjects.grep(/Images/)).to be_empty
+
       run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
       run.update_columns(created_at: 9.days.ago)
       described_class.perform_now

@@ -41,13 +41,15 @@ The console's worker runs this template every Sunday at 03:00 UTC, and on demand
 
 - `debian_version` and `iso_checksum`: the latest Debian 13 point release and its netinst ISO's SHA-256, read from Debian's `SHA256SUMS` over HTTPS. Packer checks the downloaded ISO against it before uploading it, so a mismatch stops the build before anything is installed.
 - `insecure_connection = false`: the ESXi host's certificate is checked against the vSphere integration's pin (or the system's CAs).
-- `http_ip` and `http_port`: from the worker's `IMAGE_BUILD_HTTP`, the console host's LAN address and the port the worker publishes for the preseed.
+- `preseed_url`: the build VM fetches its preseed from the console host's preseed server (the `preseed` Kamal accessory at `IMAGE_BUILD_HTTP`) instead of Packer's own HTTP server, so the worker publishes no port. The preseed holds only a crypt hash of the build user's password, on hand builds too (`bcrypt` in the template).
 - `output_root`: the worker's volume, `/rails/storage/images`, so the OVA is `/rails/storage/images/<version>/<version>.ova`.
 - `image_version`: `debian13-<ISO year>-w<ISO week>`, with `-2`, `-3`… for more builds in one week.
 
 The passwords (vSphere's and the build user's) reach Packer through its environment only, and are masked in the run's log. A committed `*.auto.pkrvars.hcl` in `images/` fails the build, because it would outrank that environment.
 
 The console records the build's facts on its Images page: the Debian release, the ISO and its SHA-256, the template commit, the OVA and its SHA-256 (checked again after packing), the package list (`packages.txt`, taken before `generalize.sh`), and the fleet agent release pinned in `tf-config/shared.tfvars`.
+
+**A worker stopped mid-build** (killed, or the host went down) leaves its build VM on the host, named after the image version (`debian13-<year>-w<week>`). Delete it in the ESXi host client. The console fails that build's image, and removes its partial output when the worker starts again.
 
 ## Check a VM from the image (for #16)
 

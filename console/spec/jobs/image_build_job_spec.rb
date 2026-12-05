@@ -18,10 +18,15 @@ RSpec.describe Runs::ImageBuildJob do
     stub_const("Runs::ImageBuildJob::IMAGES", -> { images })
     stub_const("Runs::ImageBuildJob::PACKER_PLUGINS", -> { workspaces.join("packer-plugins") })
     stub_const("Runs::ImageBuildJob::PACKER_CACHE", -> { workspaces.join("packer-cache") })
+    stub_const("Runs::ImageBuildJob::PRESEEDS", -> { workspaces.join("preseed") })
+    allow(Open3).to receive(:capture2).and_call_original
+    allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 1 #{20 * 1024 * 1024} 1% /rails\n", instance_double(Process::Status, success?: true) ])
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("192.168.1.10:8800")
     FileUtils.mkdir_p(fake.join("files/images"))
     fake.join("files/images/debian13.pkr.hcl").write("# the template\n")
+    FileUtils.mkdir_p(fake.join("files/images/http"))
+    fake.join("files/images/http/preseed.cfg.pkrtpl").write("d-i passwd/username string packer\nd-i passwd/user-password-crypted password ${build_password_hash}\n")
     FileUtils.mkdir_p(fake.join("files/tf-config"))
     fake.join("files/tf-config/shared.tfvars").write(%(admin_user = "engineer"\nfleet_agent_version = "0.4.2"\n))
     # Packer: init, then build writes what the real template does: the OVA, its SHA-256, the package list and the manifest.
@@ -30,6 +35,8 @@ RSpec.describe Runs::ImageBuildJob do
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
       ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
       [ "$1" = init ] && { echo "Installed plugin github.com/hashicorp/vsphere"; exit 0; }
+      for arg; do case "$arg" in -var=preseed_url=*) cp "#{workspaces}/preseed/${arg##*/}" "#{fake}/served.cfg" ;; esac; done
+      [ -f "#{fake}/guest_says_checksum" ] && { echo "==> vsphere-iso.debian13: Provisioning with shell script: scripts/base.sh"; echo "==> vsphere-iso.debian13: sha256sum: WARNING: 1 computed checksums did NOT match"; echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
       [ -f "#{fake}/checksum_mismatch" ] && { echo "==> vsphere-iso.debian13: Checksums did not match for /cache/debian-13.2.0-amd64-netinst.iso."; exit 1; }
       [ -f "#{fake}/build_fails" ] && { echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
       FAKE="#{fake}" ruby "#{fake}/build.rb" "$@"
@@ -57,11 +64,11 @@ RSpec.describe Runs::ImageBuildJob do
   def image = Image.sole
 
   it "builds from the latest Debian 13 netinst and main's commit, and records what it built (FR-3.1)" do
-    travel_to(Time.utc(2026, 11, 22, 3)) { described_class.perform_now(run.id) }
+    travel_to(Time.utc(2026, 11, 22, 3)) { described_class.perform_now(run.id) } # Sunday: names the week it starts
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: main_sha, started_by_label: operator.email)
-    ova = images.join("debian13-2026-w47/debian13-2026-w47.ova")
+    ova = images.join("debian13-2026-w48/debian13-2026-w48.ova")
     expect(image).to have_attributes(
-      version: "debian13-2026-w47", state: "built", build_run: run, commit_sha: main_sha, debian_version: "13.2.0", iso_sha256:,
+      version: "debian13-2026-w48", state: "built", build_run: run, commit_sha: main_sha, debian_version: "13.2.0", iso_sha256:,
       iso_url: "https://cdimage.debian.org/cdimage/release/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
       ova_path: ova.to_s, ova_sha256: Digest::SHA256.file(ova).hexdigest, agent_version: "0.4.2", package_count: 3, failure: nil
     )
@@ -69,16 +76,25 @@ RSpec.describe Runs::ImageBuildJob do
     expect(image.built_at).to be_present
 
     build = tool_calls("packer", "build").sole
-    expect(build["args"]).to include("-on-error=cleanup", "-var=image_version=debian13-2026-w47", "-var=debian_version=13.2.0", "-var=iso_checksum=#{iso_sha256}",
+    expect(build["args"]).to include("-on-error=cleanup", "-var=image_version=debian13-2026-w48", "-var=debian_version=13.2.0", "-var=iso_checksum=#{iso_sha256}",
                                      "-var=output_root=#{images}", "-var=insecure_connection=false", "-var=vsphere_server=esxi.lan",
-                                     "-var=vsphere_user=svc-console", "-var=http_ip=192.168.1.10", "-var=http_port=8800")
+                                     "-var=vsphere_user=svc-console")
+    url = build["args"].find { _1.start_with?("-var=preseed_url=") }.delete_prefix("-var=preseed_url=")
+    expect(url).to match(%r{\Ahttp://192\.168\.1\.10:8800/\h{32}\.cfg\z})
+    served = fake.join("served.cfg").read # the preseed as the server had it during the build: a crypt hash, no password
+    hash = served[/user-password-crypted password (\S+)/, 1]
+    expect(hash).to start_with("$6$")
+    expect(build["env"]["PKR_VAR_build_password"].crypt(hash)).to eq(hash)
+    expect(served).not_to include(build["env"]["PKR_VAR_build_password"])
+    expect(workspaces.join("preseed").children).to be_empty # removed when the build ended
+    expect(workspaces.join("packer-cache/.debian-version").read).to eq("13.2.0")
     expect(build["dir"]).to end_with("/repo/images")
     expect(build["env"]).to include("PKR_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "CHECKPOINT_DISABLE" => "1")
     expect(build["env"]["PKR_VAR_build_password"]).to match(/\A[A-Za-z0-9]{32}\z/)
     expect(build["args"].join(" ")).not_to include("vsphere-#{'p' * 20}") # never on a command line
     log = lines(run).join("\n")
     expect(log).not_to include("vsphere-#{'p' * 20}", build["env"]["PKR_VAR_build_password"])
-    expect(log).to include("Building debian13-2026-w47.", "Debian 13.2.0:", "Built debian13-2026-w47:")
+    expect(log).to include("Building debian13-2026-w48.", "Debian 13.2.0:", "Built debian13-2026-w48:")
     expect(workspaces.children.map { _1.basename.to_s }).not_to include(run.id.to_s) # the workspace is gone
   end
 
@@ -104,7 +120,7 @@ RSpec.describe Runs::ImageBuildJob do
       expect(images.glob("*")).to be_empty, file # partial output removed
       FileUtils.rm_f(fake.join(file))
     end
-    week = Time.current.utc.strftime("%G-w%V")
+    week = (Time.current.utc + 1.day).strftime("%G-w%V")
     expect(Image.order(:id).pluck(:version)).to eq([ "debian13-#{week}", *(2..4).map { "debian13-#{week}-#{_1}" } ]) # one name per build
   end
 
@@ -156,7 +172,7 @@ RSpec.describe Runs::ImageBuildJob do
   end
 
   it "records a build that stops unexpectedly as failed" do
-    allow(Digest::SHA256).to receive(:file).and_raise(Errno::EACCES)
+    allow_any_instance_of(described_class).to receive(:sha256).and_raise(Errno::EACCES)
     described_class.perform_now(run.id)
     expect(image).to have_attributes(state: "failed", failure: "the build stopped (EACCES)")
   end
@@ -165,5 +181,86 @@ RSpec.describe Runs::ImageBuildJob do
     fake.join("files/tf-config/shared.tfvars").delete
     described_class.perform_now(run.id)
     expect(image).to have_attributes(state: "built", agent_version: nil)
+  end
+
+  it "doesn't call a later failure a checksum mismatch because a guest printed one (review R93-5)" do
+    FileUtils.touch(fake.join("guest_says_checksum"))
+    described_class.perform_now(run.id)
+    expect(run.reload.failure_reason).to eq("exit_status")
+  end
+
+  it "refuses a preseed address off the private LAN, a full volume, and a preseed template with other values (R93-3, R93-7)" do
+    allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("0.0.0.0:8800")
+    described_class.perform_now(run.id)
+    expect(lines(run).last).to include("IMAGE_BUILD_HTTP isn't set as <private LAN address>:<port>")
+
+    allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("10.1.2.3:8800")
+    allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{3 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
+    full = Image.build!(actor: operator)
+    described_class.perform_now(full.id)
+    expect(lines(full).last).to include("the worker's volume has 3 GB free; a build needs 8 GB")
+    allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "", instance_double(Process::Status, success?: false) ])
+    unknown = Image.build!(actor: operator)
+    described_class.perform_now(unknown.id)
+    expect(lines(unknown).last).to include("has 0 GB free")
+    allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{20 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
+
+    fake.join("files/images/http/preseed.cfg.pkrtpl").write("d-i passwd/user-password password ${build_password}\n")
+    other = Image.build!(actor: operator)
+    described_class.perform_now(other.id)
+    expect(lines(other).last).to include("takes only build_password_hash")
+    fake.join("files/images/http/preseed.cfg.pkrtpl").delete
+    none = Image.build!(actor: operator)
+    described_class.perform_now(none.id)
+    expect(lines(none).last).to include("the repository has no images/http/preseed.cfg.pkrtpl")
+    expect(workspaces.join("preseed").glob("*")).to be_empty
+  end
+
+  it "empties the ISO cache for a new point release, and keeps it for the same one (R93-7)" do
+    cache = workspaces.join("packer-cache")
+    FileUtils.mkdir_p(cache)
+    cache.join("old.iso").write("13.1")
+    described_class.perform_now(run.id)
+    expect(cache.join("old.iso")).not_to exist
+    cache.join("current.iso").write("13.2")
+    again = Image.build!(actor: operator)
+    described_class.perform_now(again.id)
+    expect(cache.join("current.iso")).to exist
+  end
+
+  it "hashes the OVA in chunks, beating between them (R93-8)" do
+    stub_const("Runs::ImageBuildJob::HASH_CHUNK", 2)
+    beats = 0
+    allow_any_instance_of(Run).to receive(:beat!).and_wrap_original { |original, *args, **kwargs| beats += 1; original.call(*args, **kwargs) }
+    described_class.perform_now(run.id)
+    expect(image).to be_built
+    expect(beats).to be >= 3 # "an ova" is three chunks of two bytes
+  end
+
+  describe "a build a stopped worker left (review R93-4)" do
+    it "fails its image when its run is recovered" do
+      run.update_columns(state: "running", started_at: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
+      left = Image.create!(version: "debian13-2026-w48", build_run: run)
+      Runs.recover_interrupted!
+      expect(left.reload).to have_attributes(state: "failed", failure: include("Interrupted: the worker stopped"))
+    end
+
+    it "removes partial output and stray preseeds when the worker starts, keeping built images and a live build's" do
+      built = Image.create!(version: "debian13-2026-w46", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova",
+                            ova_sha256: "c" * 64, built_at: Time.current)
+      FileUtils.mkdir_p([ images.join(built.version), images.join("debian13-2026-w47"), workspaces.join("preseed") ])
+      workspaces.join("preseed/#{'a' * 32}.cfg").write("x")
+      expect(described_class.sweep!).to eq(2)
+      expect(images.children.map { _1.basename.to_s }).to eq([ built.version ])
+      expect(workspaces.join("preseed").children).to be_empty
+
+      run.update_columns(state: "running", started_at: Time.current)
+      Image.create!(version: "debian13-2026-w48", build_run: run)
+      FileUtils.mkdir_p(images.join("debian13-2026-w48"))
+      workspaces.join("preseed/#{'b' * 32}.cfg").write("x")
+      expect(described_class.sweep!).to eq(0) # the live build keeps its output and its preseed
+      FileUtils.rm_rf(workspaces.join("preseed"))
+      expect(described_class.sweep!).to eq(0)
+    end
   end
 end

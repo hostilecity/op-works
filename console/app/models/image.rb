@@ -21,9 +21,11 @@ class Image < ApplicationRecord
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
-  # This week's name, debian13-2026-w47, with -2, -3… for more builds in one week (Build now). Weeks are ISO weeks.
+  # This week's name, debian13-2026-w48, with -2, -3… for more builds in one week (Build now). The weeks are ISO weeks
+  # that start on Sunday, as the build does: Sunday's build names the week it starts, so the scheduled build is the
+  # week's first and a weekday Build now is the one that takes a suffix (review R93-11).
   def self.next_version(now = Time.current)
-    base = "debian13-#{now.utc.strftime('%G-w%V')}"
+    base = "debian13-#{(now.utc + 1.day).strftime('%G-w%V')}"
     taken = where(version: base).or(where("version LIKE ?", "#{sanitize_sql_like(base)}-%")).pluck(:version).to_set
     taken.include?(base) ? "#{base}-#{(2..).find { !taken.include?("#{base}-#{_1}") }}" : base
   end

@@ -5,14 +5,16 @@ require "fugit"
 RSpec.describe Image do
   let(:run) { Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM)) }
 
-  it "names each week's build after its ISO week, with -2, -3… for more in one week" do
-    sunday = Time.utc(2026, 11, 22, 3) # ISO week 47
-    expect(described_class.next_version(sunday)).to eq("debian13-2026-w47")
-    described_class.create!(version: "debian13-2026-w47", build_run: run)
-    expect(described_class.next_version(sunday)).to eq("debian13-2026-w47-2")
-    described_class.create!(version: "debian13-2026-w47-2", build_run: run)
-    described_class.create!(version: "debian13-2026-w47-4", build_run: run)
-    expect(described_class.next_version(sunday)).to eq("debian13-2026-w47-3")
+  it "names each week's build after the week it starts, Sunday first, with -2, -3… for more in one week (R93-11)" do
+    sunday = Time.utc(2026, 11, 22, 3) # the scheduled build: ISO week 48 starts the next day
+    expect(described_class.next_version(sunday)).to eq("debian13-2026-w48")
+    described_class.create!(version: "debian13-2026-w48", build_run: run)
+    wednesday = Time.utc(2026, 11, 25, 14) # a Build now in the same week
+    expect(described_class.next_version(wednesday)).to eq("debian13-2026-w48-2")
+    expect(described_class.next_version(Time.utc(2026, 11, 29, 3))).to eq("debian13-2026-w49") # the next Sunday: clean
+    described_class.create!(version: "debian13-2026-w48-2", build_run: run)
+    described_class.create!(version: "debian13-2026-w48-4", build_run: run)
+    expect(described_class.next_version(wednesday)).to eq("debian13-2026-w48-3")
     expect(described_class.next_version(Time.utc(2027, 1, 1))).to eq("debian13-2026-w53") # ISO weeks cross the year
   end
 

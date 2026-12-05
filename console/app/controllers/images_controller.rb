@@ -3,7 +3,8 @@
 # project, so the project picker doesn't filter them.
 class ImagesController < ApplicationController
   def index
-    @images = Image.newest_first.includes(:build_run).limit(50)
+    @images = Image.newest_first.select(Image.column_names - %w[packages]).limit(50) # not each build's package list
+    @last_built_at = Image.last_built_at
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).last
   end
 

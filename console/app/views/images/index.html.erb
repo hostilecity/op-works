@@ -12,8 +12,8 @@
   Builds weekly, Sunday 03:00 UTC, from the latest Debian 13 point release.
   <% if @building %>
     <%= link_to(@building.running? ? "Building now" : "A build is queued", run_path(@building), class: "text-primary") %>.
-  <% elsif (last = Image.last_built_at) %>
-    Last built <%= clock(last) %>.
+  <% elsif @last_built_at %>
+    Last built <%= clock(@last_built_at) %>.
   <% end %>
 </p>
 <% if @images.empty? %>

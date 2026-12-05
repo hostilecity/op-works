@@ -105,7 +105,7 @@ variable "iso_checksum" {
 
   validation {
     condition     = var.iso_checksum == "" || can(regex("^[0-9a-f]{64}$", var.iso_checksum))
-    error_message = "iso_checksum is 64 lower-case hex digits, or empty."
+    error_message = "The iso_checksum is 64 lower-case hex digits, or empty."
   }
 }
 
@@ -121,16 +121,15 @@ variable "insecure_connection" {
   default     = true
 }
 
-variable "http_ip" {
-  description = "The address the build VM fetches the preseed from. Empty: Packer's own guess, right for a hand build; the worker sets the console host's LAN address."
+variable "preseed_url" {
+  description = "Where the build VM fetches its preseed. Empty: from Packer's own HTTP server, right for a hand build. The console's worker writes it for the preseed server on the console host instead (P3-BUILD), so no port is published by the worker."
   type        = string
   default     = ""
-}
 
-variable "http_port" {
-  description = "The port Packer serves the preseed on. 0: any free port, for a hand build; the worker uses the one its container publishes."
-  type        = number
-  default     = 0
+  validation {
+    condition     = var.preseed_url == "" || can(regex("^http://[0-9.]+:[0-9]+/[0-9a-f]{32}\\.cfg$", var.preseed_url))
+    error_message = "The preseed_url is http://<address>:<port>/<32 hex digits>.cfg, or empty."
+  }
 }
 
 variable "build_password" {
@@ -140,9 +139,13 @@ variable "build_password" {
 }
 
 locals {
-  iso_base   = "https://cdimage.debian.org/cdimage/release/${var.debian_version}/amd64/iso-cd"
-  version    = var.image_version
-  output_dir = "${var.output_root != "" ? var.output_root : "${path.root}/output"}/${local.version}"
+  iso_base = "https://cdimage.debian.org/cdimage/release/${var.debian_version}/amd64/iso-cd"
+  version  = var.image_version
+  # Absolute, so shell steps that cd elsewhere still find what Packer wrote (path.root is "." for `packer build .`).
+  root       = abspath(path.root)
+  output_dir = "${var.output_root != "" ? var.output_root : "${local.root}/output"}/${local.version}"
+  # The preseed holds the build user's password only as a crypt hash. A hand build serves it from Packer's HTTP server.
+  preseed = templatefile("${path.root}/http/preseed.cfg.pkrtpl", { build_password_hash = bcrypt(var.build_password) })
 }
 
 source "vsphere-iso" "debian13" {
@@ -176,18 +179,11 @@ source "vsphere-iso" "debian13" {
   iso_checksum = var.iso_checksum != "" ? "sha256:${var.iso_checksum}" : "file:${local.iso_base}/SHA256SUMS"
   remove_cdrom = true
 
-  http_content = {
-    "/preseed.cfg" = templatefile("${path.root}/http/preseed.cfg.pkrtpl", {
-      build_password = var.build_password
-    })
-  }
-  http_ip       = var.http_ip != "" ? var.http_ip : null
-  http_port_min = var.http_port != 0 ? var.http_port : null
-  http_port_max = var.http_port != 0 ? var.http_port : null
-  boot_wait     = "5s"
+  http_content = var.preseed_url == "" ? { "/preseed.cfg" = local.preseed } : {}
+  boot_wait    = "5s"
   boot_command = [
     "<esc><wait>",
-    "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/preseed.cfg ",
+    "auto url=${var.preseed_url != "" ? var.preseed_url : "http://{{ .HTTPIP }}:{{ .HTTPPort }}/preseed.cfg"} ",
     "hostname=debian13 domain= ",
     "priority=critical ",
     "<enter>"
@@ -226,15 +222,16 @@ build {
     scripts         = ["${path.root}/scripts/base.sh"]
   }
 
-  # The package list the build recorded (P3-BUILD), taken before generalize.sh cleans up.
+  # The package list the build recorded (P3-BUILD), taken before generalize.sh cleans up: installed packages only (not
+  # those removed with their configuration left), sorted, so one week's list compares with the next.
   provisioner "shell" {
-    inline = ["dpkg-query -W -f='$${Package} $${Version}\\n' > /tmp/packages.txt"]
+    inline = ["dpkg-query -W -f='$${db:Status-Status} $${Package} $${Version}\\n' | awk '$1 == \"installed\" { print $2, $3 }' | sort > /tmp/packages.txt"]
   }
 
   provisioner "file" {
     direction   = "download"
     source      = "/tmp/packages.txt"
-    destination = "${path.root}/packages.txt"
+    destination = "${local.root}/packages.txt"
   }
 
   provisioner "shell" {
@@ -252,7 +249,7 @@ build {
       "tar --format ustar -cf '${local.version}.ova' '${local.version}.ovf' '${local.version}.mf' *.vmdk",
       "rm -f '${local.version}.ovf' '${local.version}.mf' *.vmdk",
       "if command -v sha256sum >/dev/null; then sha256sum '${local.version}.ova'; else shasum -a 256 '${local.version}.ova'; fi > '${local.version}.ova.sha256'",
-      "mv '${path.root}/packages.txt' packages.txt",
+      "mv '${local.root}/packages.txt' packages.txt",
     ]
   }
 
