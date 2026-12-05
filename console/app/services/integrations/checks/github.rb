@@ -20,9 +20,13 @@ module Integrations
         pulls = get("/repos/#{repository}/pulls?per_page=1&state=all")
         pulls.ok? ? passed("Reads its pull requests") : failed("Can't read its pull requests: #{said(pulls, 'message')} (needs pull requests access)")
 
-        # Infra CI's result, read before a merge (Integrations::Github#checks).
-        runs = get("/repos/#{repository}/actions/runs?per_page=1")
-        runs.ok? ? passed("Reads its workflow runs") : failed("Can't read its workflow runs: #{said(runs, 'message')} (needs Actions: Read-only)")
+        # Infra CI's result, read before a merge, from the same workflow the worker reads (Integrations::Github#checks, R99-3).
+        name, file = Integrations::Github::REQUIRED.first
+        runs = get("/repos/#{repository}/actions/workflows/#{file}/runs?per_page=1")
+        if runs.ok? then passed("Reads #{name}'s workflow runs")
+        elsif runs.status == 404 then failed("#{name}'s workflow (.github/workflows/#{file}) isn't on #{repository}'s default branch, or the token can't read Actions (needs Actions: Read-only)")
+        else failed("Can't read #{name}'s workflow runs: #{said(runs, 'message')} (needs Actions: Read-only)")
+        end
 
         names = private_repositories
         return if names.nil?

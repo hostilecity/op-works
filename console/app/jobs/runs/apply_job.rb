@@ -61,10 +61,16 @@ module Runs
 
     # Merges the approved head, once Infra CI passed on it. Returns the merge commit.
     def merge!(change, log)
-      case (checks = github.checks(change.approved_head_sha))
+      case (checks = github.checks(change.approved_head_sha, branch: change.branch))
       when :passed then nil
       when :pending then refuse_unmerged!(change, "Infra CI is still running on the pull request: approve again once it has passed")
-      else refuse_unmerged!(change, "Infra CI failed on the pull request (#{checks.last.first(3).to_sentence}): nothing was merged")
+      else
+        names = checks[1].first(3).to_sentence
+        if checks[2] == :cancelled
+          refuse_unmerged!(change, "#{names} was cancelled on the pull request: re-run it in GitHub, then approve again (nothing was merged)")
+        else
+          refuse_unmerged!(change, "Infra CI failed on the pull request (#{names}): nothing was merged")
+        end
       end
       merge = begin
         github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id})")
