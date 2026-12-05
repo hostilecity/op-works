@@ -29,13 +29,17 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).to include("Building", "Failed", "didn't match Debian's SHA256SUMS", "Built", "13.2.0", "Last built")
 
     get image_path(built)
-    expect(page.text).to include("Build from ISO", "Arrives with P3-HARDEN", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
+    expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
+    expect(page.text).to include("Build from ISO", "Arrives with P3-GATES", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
                                  "2 packages", "cloud-init 25.1-1", "by system")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
     get image_path(failed)
     expect(page.at_css("[role=alert]").text).to include("didn't match")
+    expect(page.text).not_to include("Applied")
+    get image_path(Image.find_by!(version: "debian13-2026-w49"))
+    expect(page.text).to include("With the build")
     expect(page.at_xpath("//th[text()='Fleet agent']/following-sibling::td").text).to eq("—")
     built.update!(agent_version: nil)
     Integration.for("github").update_columns(settings: {})

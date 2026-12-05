@@ -1,0 +1,12 @@
+---
+# A minimal package set (reference: CIS Debian Linux Benchmark, "Services" and "Service Clients").
+- name: Purge packages a VM never needs
+  ansible.builtin.apt:
+    name: "{{ harden_unwanted_packages }}"
+    state: absent
+    purge: true
+
+- name: Remove what nothing depends on any more
+  ansible.builtin.apt:
+    autoremove: true
+    purge: true

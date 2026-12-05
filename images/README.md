@@ -9,13 +9,13 @@ Packer builds the Debian 13 image that new VMs are deployed from (P0-IMAGE-LAYOU
 - **No identity:** empty `/etc/machine-id`, no SSH host keys, cloud-init state cleaned. Each VM generates its own on first boot.
 - **No accounts:** root is locked. The Packer build user is deleted on each VM's first boot. People's accounts and keys come from cloud-init user data (#13).
 - **cloud-init:** reads metadata and user data from VMware guestinfo (`files/99-homelab.cfg`); network config is left to the installer's DHCP setup.
-- Key-only SSH, no root login. The rest of the CIS-aligned baseline is P3-HARDEN.
+- **Hardened** by the CIS-aligned role in `roles/harden` (P3-HARDEN, FR-3.4), which Packer runs through its Ansible provisioner: key-only SSH with no root login, daily security updates, a default-deny nftables firewall that opens only SSH and the ports services declare, auditd, and a minimal package set. Its README maps each task to a CIS benchmark area, as a reference only.
 
 ## Build
 
 The homelab is a standalone ESXi host, with no vCenter. The `vsphere-iso` builder works against it with `host` set and no `cluster`, but only with the vSphere plugin **below 2.2.0**, which the template pins: 2.2.0 and later log in to vCenter's REST API and fail with `failed to login to REST API: 400 Bad Request`. Use the ESXi `root` account (or a local ESXi user with VM and datastore rights). The build defaults to `datacenter = "ha-datacenter"` (the fixed name on a standalone host) and `guest_id = "debian11_64Guest"` (this ESXi refuses `debian12_64Guest` with "A specified parameter was not correct: configSpec.guestId").
 
-Needs Packer 1.10 or newer and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
+Needs Packer 1.10 or newer, Ansible (`ansible-playbook`, for the hardening role) and network access from the build machine to vSphere and from the build VM back to the build machine (Packer serves the preseed over HTTP).
 
 ```sh
 cd images

@@ -1,0 +1,22 @@
+---
+# Ports the firewall opens on every VM. Services add their own in /etc/nftables.d/ (FR-4.1, Phase 4).
+harden_ssh_port: 22
+
+# Packages a VM never needs: old clear-text clients and servers, and desktop discovery and printing. Removed if present.
+harden_unwanted_packages:
+  - telnet
+  - inetutils-telnet
+  - rsh-client
+  - rsh-redone-client
+  - talk
+  - ntalk
+  - nis
+  - tftp-hpa
+  - xinetd
+  - rpcbind
+  - avahi-daemon
+  - cups
+  - cups-daemon
+
+# Security updates install on their own; the VM is never rebooted by them (the owner decides when, ADR 0005).
+harden_automatic_reboot: false

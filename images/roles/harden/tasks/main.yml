@@ -1,0 +1,15 @@
+---
+- name: Remove packages a VM never needs
+  ansible.builtin.import_tasks: packages.yml
+
+- name: Configure the SSH server
+  ansible.builtin.import_tasks: ssh.yml
+
+- name: Install security updates automatically
+  ansible.builtin.import_tasks: updates.yml
+
+- name: Deny inbound traffic by default
+  ansible.builtin.import_tasks: firewall.yml
+
+- name: Record security-relevant events
+  ansible.builtin.import_tasks: auditd.yml

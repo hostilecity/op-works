@@ -1,0 +1,29 @@
+## Written by the image's hardening role (P3-HARDEN). Each rule's key says what it is for: search with ausearch -k <key>.
+
+## Accounts and groups changing.
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+
+## Who may use sudo, and how SSH is set up.
+-w /etc/sudoers -p wa -k privileges
+-w /etc/sudoers.d/ -p wa -k privileges
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+
+## The clock being changed.
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time-change
+-w /etc/localtime -p wa -k time-change
+
+## Sign-ins and sign-in failures.
+-w /var/log/lastlog -p wa -k logins
+-w /var/log/wtmp -p wa -k logins
+-w /var/log/btmp -p wa -k logins
+
+## Kernel modules loaded or removed.
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k modules
+
+## The firewall's rules changing.
+-w /etc/nftables.conf -p wa -k firewall
+-w /etc/nftables.d/ -p wa -k firewall

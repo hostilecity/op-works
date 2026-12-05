@@ -20,6 +20,11 @@ packer {
       # 400 Bad Request"). Raise this only after checking a newer release works on ESXi.
       version = ">= 1.4.0, < 2.2.0"
     }
+    # Runs the CIS-aligned hardening role (P3-HARDEN) from the build machine, through Packer's SSH session.
+    ansible = {
+      source  = "github.com/hashicorp/ansible"
+      version = ">= 1.1.0, < 2.0.0"
+    }
   }
 }
 
@@ -232,6 +237,23 @@ build {
     direction   = "download"
     source      = "/tmp/packages.txt"
     destination = "${local.root}/packages.txt"
+  }
+
+  # The CIS-aligned hardening (P3-HARDEN, FR-3.4): roles/harden, through Packer's SSH session (no password is sent;
+  # the build user's sudo needs none until generalize.sh). Pipelining keeps file transfers to the templates alone.
+  provisioner "ansible" {
+    playbook_file = "${path.root}/harden.yml"
+    user          = "packer"
+    use_proxy     = true
+    ansible_env_vars = [
+      "ANSIBLE_CONFIG=/dev/null",
+      "ANSIBLE_ROLES_PATH=${local.root}/roles",
+      "ANSIBLE_HOST_KEY_CHECKING=False",
+      "ANSIBLE_PIPELINING=True",
+      "ANSIBLE_NOCOLOR=True",
+      "ANSIBLE_RETRY_FILES_ENABLED=False",
+    ]
+    extra_arguments = ["--scp-extra-args", "'-O'"]
   }
 
   provisioner "shell" {

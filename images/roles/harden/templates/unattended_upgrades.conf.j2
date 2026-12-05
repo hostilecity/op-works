@@ -1,0 +1,7 @@
+// Written by the image's hardening role (P3-HARDEN). Read after Debian's 50unattended-upgrades, so these win.
+// Only Debian's security archive: other updates arrive with the next weekly image.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "{{ harden_automatic_reboot | ternary('true', 'false') }}";

@@ -2,7 +2,8 @@
 #   Terraform: fmt -check over tf-config/, validate in every project root, test in modules with tests (init -backend=false,
 #              so no state is read).
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
-#   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles.
+#   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles. The image's hardening
+#              role (images/roles/harden) at the "production" profile, with a syntax check.
 # GitHub-hosted runners only; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to
 # versions, so CI changes only when this file does; Dependabot proposes updates (.github/dependabot.yml).
 #
@@ -47,7 +48,7 @@ jobs:
           filters: |
             terraform: ['tf-config/**', '.github/workflows/infra-ci.yml']
             packer: ['images/**', '.github/workflows/infra-ci.yml']
-            ansible: ['ansible/**', '.github/workflows/infra-ci.yml']
+            ansible: ['ansible/**', 'images/harden.yml', 'images/roles/**', '.github/workflows/infra-ci.yml']
 
   terraform:
     name: Terraform fmt and validate
@@ -129,6 +130,19 @@ jobs:
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile min
+      # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
+      # ansible.builtin. A syntax check too, as Packer's provisioner runs it.
+      - name: ansible-lint (production profile) and syntax check, images/harden.yml
+        working-directory: images
+        run: |
+          ansible-lint --profile production harden.yml roles/harden
+          ANSIBLE_ROLES_PATH=roles ansible-playbook --syntax-check -i localhost, harden.yml
+      # The wording rule (FR-3.4, fleet-cmdb ADR 0010): the role is CIS-aligned, never "compliant".
+      - name: Hardening is called CIS-aligned, never compliant
+        run: |
+          if grep -rniE 'cis[- ]compliant|compliant with (the )?cis|cis compliance' images; then
+            echo "::error::call the hardening CIS-aligned, never compliant (FR-3.4)"; exit 1
+          fi
 
   result:
     name: Infra CI
