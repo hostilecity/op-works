@@ -1,0 +1,18 @@
+---
+# Key-only SSH with no root login (reference: CIS Debian Linux Benchmark, "Configure SSH Server").
+# The build's own SSH session keeps working: sshd reads this when it next starts, on each VM's first boot.
+- name: Write the SSH server settings
+  ansible.builtin.template:
+    src: sshd_homelab.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+
+- name: Keep the main SSH configuration readable by root only
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config
+    owner: root
+    group: root
+    mode: "0600"

@@ -3,6 +3,10 @@
 # (FR-0.1). fleet-cmdb warns when clones share a machine-id. Runs last, as root.
 set -eu
 
+# The build user's passwordless sudo was for the hardening role alone (base.sh). Its password still works for the
+# shutdown command, and the user itself is removed on each clone's first boot (below).
+rm -f /etc/sudoers.d/90-packer-build
+
 apt-get -y autoremove --purge
 apt-get clean
 rm -rf /var/lib/apt/lists/*

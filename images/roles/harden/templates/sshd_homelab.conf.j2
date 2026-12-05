@@ -1,0 +1,16 @@
+# Written by the image's hardening role (P3-HARDEN). Keys only: accounts and their keys come from cloud-init.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+HostbasedAuthentication no
+IgnoreRhosts yes
+X11Forwarding no
+PermitUserEnvironment no
+# Fewer tries and less time to finish signing in; idle sessions are dropped after about ten minutes.
+MaxAuthTries 4
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+# Who signed in, and with which key, reaches the journal.
+LogLevel VERBOSE

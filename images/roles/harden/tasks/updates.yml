@@ -1,0 +1,25 @@
+---
+# Security updates install on their own (reference: CIS Debian Linux Benchmark, "Configure Software Updates").
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+
+- name: Turn on the daily package list refresh and unattended upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Written by the image's hardening role (P3-HARDEN).
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Install updates from Debian's security archive only
+  ansible.builtin.template:
+    src: unattended_upgrades.conf.j2
+    dest: /etc/apt/apt.conf.d/52homelab-unattended-upgrades
+    owner: root
+    group: root
+    mode: "0644"

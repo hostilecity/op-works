@@ -1,0 +1,20 @@
+---
+# Security-relevant events are recorded (reference: CIS Debian Linux Benchmark, "Configure System Accounting").
+# auditd loads the rules when each VM boots (augenrules); nothing is loaded into the build VM.
+- name: Install auditd
+  ansible.builtin.apt:
+    name: auditd
+    state: present
+
+- name: Write the audit rules
+  ansible.builtin.copy:
+    src: 50-homelab.rules
+    dest: /etc/audit/rules.d/50-homelab.rules
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: Start auditd at boot
+  ansible.builtin.systemd_service:
+    name: auditd
+    enabled: true

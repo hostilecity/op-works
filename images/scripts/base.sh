@@ -17,7 +17,13 @@ systemctl enable systemd-timesyncd
 
 install -m 0644 /tmp/99-homelab.cfg /etc/cloud/cloud.cfg.d/99-homelab.cfg
 
-# Key-only SSH from the start; the full SSH baseline comes with P3-HARDEN.
+# Passwordless sudo for the build user while the hardening role runs (P3-HARDEN); generalize.sh removes it.
+install -d -m 0755 /etc/sudoers.d
+echo 'packer ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/90-packer-build
+chmod 0440 /etc/sudoers.d/90-packer-build
+visudo -cf /etc/sudoers.d/90-packer-build
+
+# Key-only SSH from the start; the full SSH baseline is the hardening role's (roles/harden).
 install -d -m 0755 /etc/ssh/sshd_config.d
 cat > /etc/ssh/sshd_config.d/10-homelab.conf <<'CONF'
 PasswordAuthentication no

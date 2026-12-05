@@ -20,6 +20,11 @@ packer {
       # 400 Bad Request"). Raise this only after checking a newer release works on ESXi.
       version = ">= 1.4.0, < 2.2.0"
     }
+    # Runs the CIS-aligned hardening role (P3-HARDEN) from the build machine, through Packer's SSH session.
+    ansible = {
+      source  = "github.com/hashicorp/ansible"
+      version = ">= 1.1.0, < 2.0.0"
+    }
   }
 }
 
@@ -222,7 +227,18 @@ build {
     scripts         = ["${path.root}/scripts/base.sh"]
   }
 
-  # The package list the build recorded (P3-BUILD), taken before generalize.sh cleans up: installed packages only (not
+  # The CIS-aligned hardening (P3-HARDEN, FR-3.4): roles/harden, through Packer's SSH session (no password is sent;
+  # the build user's sudo needs none until generalize.sh).
+  provisioner "ansible" {
+    playbook_file = "${path.root}/harden.yml"
+    user          = "packer"
+    use_proxy     = true
+    # images/ansible.cfg alone: roles from roles/, pipelining, no host key prompt for Packer's proxy (review R94-1).
+    ansible_env_vars = ["ANSIBLE_CONFIG=${local.root}/ansible.cfg"]
+    extra_arguments = ["--scp-extra-args", "'-O'"]
+  }
+
+  # The package list the build recorded (P3-BUILD), taken after the hardening role and before generalize.sh cleans up: installed packages only (not
   # those removed with their configuration left), sorted, so one week's list compares with the next.
   provisioner "shell" {
     inline = ["dpkg-query -W -f='$${db:Status-Status} $${Package} $${Version}\\n' | awk '$1 == \"installed\" { print $2, $3 }' | sort > /tmp/packages.txt"]

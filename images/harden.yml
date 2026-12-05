@@ -1,0 +1,9 @@
+---
+# The image's hardening (P3-HARDEN, FR-3.4), run by Packer's Ansible provisioner on the build VM. CIS-aligned: written
+# in the owner's own words, with CIS benchmark areas as references only (fleet-cmdb ADR 0010). See roles/harden/README.md.
+- name: Harden the image
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - harden
