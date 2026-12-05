@@ -31,13 +31,12 @@ module "spike_cloud_init" {
   source   = "../../modules/cloud-init"
   for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
-  hostname             = each.key
-  admin_user           = var.admin_user
-  ssh_keys             = var.admin_ssh_public_keys
-  fleet_agent_version  = var.fleet_agent_version
-  fleet_server_url     = var.fleet_server_url
-  fleet_server_ca_file = var.fleet_server_ca_file
-  fleet_token          = lookup(var.spike_fleet_tokens, each.key, null)
+  hostname            = each.key
+  admin_user          = var.admin_user
+  ssh_keys            = var.admin_ssh_public_keys
+  fleet_agent_version = var.fleet_agent_version
+  fleet_server_url    = var.fleet_server_url
+  fleet_token         = lookup(var.spike_fleet_tokens, each.key, null)
 }
 
 module "spike" {

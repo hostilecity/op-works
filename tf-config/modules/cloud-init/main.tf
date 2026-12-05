@@ -37,17 +37,6 @@ variable "fleet_server_url" {
   default = "https://fleet-vm.hostilecity.net"
 }
 
-variable "fleet_server_ca_file" {
-  description = "cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem, whichever signed the server's certificate. A file name, not a path: the VM downloads it from fleet-cmdb's agent/trust/ at the release tag."
-  type        = string
-  default     = "cloudflare-origin-ecc.pem"
-
-  validation {
-    condition     = contains(["cloudflare-origin-ecc.pem", "cloudflare-origin-rsa.pem"], var.fleet_server_ca_file)
-    error_message = "fleet_server_ca_file is the file name cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem, not a path on this machine."
-  }
-}
-
 variable "fleet_token" {
   description = "One-time fleet-cmdb pre-registration token. Null skips enrollment."
   type        = string
@@ -62,7 +51,6 @@ locals {
     version        = var.fleet_agent_version
     version_regex  = replace(var.fleet_agent_version, ".", "\\.")
     server_url     = var.fleet_server_url
-    server_ca_file = var.fleet_server_ca_file
   })
 }
 

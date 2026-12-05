@@ -41,7 +41,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(change.paths).to eq([ "tf-config/projects/fleet/instance_stg-fleet.tf" ])
     file = change.file_operations.sole.last
     expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
-                                    "fleet_agent = false", "fleet_token          = null")
+                                    "fleet_agent = false", "fleet_token         = null")
     expect(file.content).not_to include("variable ")
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
@@ -63,7 +63,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(change.token_box).not_to include(token)
     expect(change.token_variable).to eq("fleet_token_stg_fleet")
     content = change.file_operations.sole.last.content
-    expect(content).to include("fleet_token          = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
+    expect(content).to include("fleet_token         = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
     expect(content).not_to include(token)
     expect(change.files.to_json).not_to include(token)
     expect(AuditEvent.where(action: "change_request.proposed").sole.changeset.to_json).not_to include(token)

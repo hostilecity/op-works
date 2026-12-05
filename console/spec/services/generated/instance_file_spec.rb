@@ -71,13 +71,12 @@ RSpec.describe Generated::InstanceFile do
         module "stg-fleet_cloud_init" {
           source = "../../modules/cloud-init"
 
-          hostname             = "stg-fleet"
-          admin_user           = var.admin_user
-          ssh_keys             = var.admin_ssh_public_keys
-          fleet_agent_version  = var.fleet_agent_version
-          fleet_server_url     = var.fleet_server_url
-          fleet_server_ca_file = var.fleet_server_ca_file
-          fleet_token          = var.fleet_token_stg_fleet
+          hostname            = "stg-fleet"
+          admin_user          = var.admin_user
+          ssh_keys            = var.admin_ssh_public_keys
+          fleet_agent_version = var.fleet_agent_version
+          fleet_server_url    = var.fleet_server_url
+          fleet_token         = var.fleet_token_stg_fleet
         }
       HCL
       expect(file.body).to include('  ovf_path    = "/rails/storage/images/debian13.ova"', "  guestinfo   = module.stg-fleet_cloud_init.guestinfo")
@@ -86,7 +85,7 @@ RSpec.describe Generated::InstanceFile do
     it "declares no token without the agent, and takes only an absolute .ova path" do
       bare = requested(fleet_agent: false)
       expect(bare.token_variable).to be_nil
-      expect(bare.body).to include("fleet_token          = null")
+      expect(bare.body).to include("fleet_token         = null")
       expect(bare.body).not_to include("variable ")
       expect(sandbox.requested?).to be(false)
       %w[images/d.ova /rails/../etc/d.ova /rails/storage/d.ovf /rails/storage/d\".ova].each do |path|
