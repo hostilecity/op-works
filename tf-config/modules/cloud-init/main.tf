@@ -48,9 +48,9 @@ locals {
   enroll = var.fleet_agent_version != null && var.fleet_token != null
 
   enroll_script = var.fleet_agent_version == null ? "" : templatefile("${path.module}/templates/fleet-enroll.sh.tftpl", {
-    version        = var.fleet_agent_version
-    version_regex  = replace(var.fleet_agent_version, ".", "\\.")
-    server_url     = var.fleet_server_url
+    version       = var.fleet_agent_version
+    version_regex = replace(var.fleet_agent_version, ".", "\\.")
+    server_url    = var.fleet_server_url
   })
 }
 
