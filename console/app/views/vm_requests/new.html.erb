@@ -1,0 +1,98 @@
+<%# Request a VM (P2-REQUEST, FR-2.2; mockup request.html). %>
+<% content_for :title, "Request a VM" %>
+<% errors = @request.errors %>
+<% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "vm_request_#{field}_error", class: "block text-xs") : nil } %>
+<% invalid = ->(field) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": "vm_request_#{field}_error" } : {} } %>
+<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false } do |f| %>
+  <% if errors[:base].any? %>
+    <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+  <% end %>
+  <div class="flex flex-wrap gap-4">
+    <div class="flex min-w-0 flex-[1_1_520px] flex-col gap-4">
+      <section class="card flex flex-col gap-3" aria-labelledby="basics_heading">
+        <h2 id="basics_heading" class="text-base font-medium">1. Basics</h2>
+        <div class="flex flex-col gap-1">
+          <%= f.label :name, "Name" %>
+          <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false, **invalid.(:name) %>
+          <%= field_error.(:name) || tag.span("Also the hostname; its address will be <name>-vm in the project's zone.", class: "hint") %>
+        </div>
+        <div class="flex flex-col gap-1">
+          <%= f.label :project, "Project" %>
+          <%= f.select :project, projects, {}, class: "field-input w-56", **invalid.(:project) %>
+          <%= field_error.(:project) %>
+        </div>
+      </section>
+      <section class="card flex flex-col gap-3" aria-labelledby="size_heading">
+        <h2 id="size_heading" class="text-base font-medium">2. Size</h2>
+        <fieldset class="flex flex-wrap gap-2.5" aria-describedby="<%= 'vm_request_size_error' if errors[:size].any? %>">
+          <legend class="sr-only">Size</legend>
+          <% InstanceType.by_size.each do |type| %>
+            <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
+              <%= f.radio_button :size, type.id.to_s, class: "mt-1" %><span><strong><%= type.name %></strong><br><span class="hint"><%= type.summary %></span></span>
+            </label>
+          <% end %>
+          <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
+            <%= f.radio_button :size, VmRequest::CUSTOM, class: "mt-1" %><span><strong>Custom</strong><br><span class="hint">Your own vCPU, memory and disk</span></span>
+          </label>
+        </fieldset>
+        <%= field_error.(:size) %>
+        <% if InstanceType.none? %><p class="hint">No sizes in the catalog yet: <%= link_to "add them in Settings", sizes_path, class: "text-primary" %>, or use a custom size.</p><% end %>
+        <div class="flex flex-wrap gap-4">
+          <% [ [ :vcpus, "vCPU (custom)", "" ], [ :memory_gb, "Memory (custom)", "GB" ], [ :disk_gb, "Disk", "GB" ] ].each do |field, label, unit| %>
+            <div class="flex flex-col gap-1 text-xs text-muted">
+              <%= f.label field, label %>
+              <span class="flex items-center gap-1.5"><%= f.number_field field, min: 1, step: 1, class: "field-input w-24", **invalid.(field) %><span class="text-sm text-ink"><%= unit %></span></span>
+              <%= field_error.(field) %>
+            </div>
+          <% end %>
+        </div>
+        <p class="hint">Disk defaults to the size's; it can grow later but never shrink.</p>
+      </section>
+      <section class="card flex flex-col gap-3" aria-labelledby="image_heading">
+        <h2 id="image_heading" class="text-base font-medium">3. Image and services</h2>
+        <p>Image: <% if VmRequest.image_set? %><span class="chip"><%= VmRequest.image[:label].presence || File.basename(VmRequest.image[:ovf_path]) %> (default)</span><% else %><span class="hint">none set</span><% end %></p>
+        <p class="hint">Choosing an image arrives with weekly builds (Phase 3); services to install with Phase 4.</p>
+      </section>
+      <section class="card flex flex-col gap-3" aria-labelledby="agent_heading">
+        <h2 id="agent_heading" class="text-base font-medium">4. Backups and agent</h2>
+        <p class="hint">Backup policies arrive with Phase 5.</p>
+        <label class="flex items-center gap-2"><%= f.check_box :fleet_agent %> Install the fleet agent</label>
+        <div class="flex flex-col gap-1">
+          <%= f.label :fleet_token, "fleet-cmdb token (required with the agent)" %>
+          <%= f.password_field :fleet_token, value: nil, class: "field-input", autocomplete: "off", spellcheck: false, "aria-describedby": (errors[:fleet_token].any? ? "vm_request_fleet_token_error" : "fleet_token_hint"),
+                "aria-invalid": (errors[:fleet_token].any? ? "true" : nil) %>
+          <%= field_error.(:fleet_token) %>
+          <span class="hint" id="fleet_token_hint">Pre-register the host in fleet-cmdb first and paste its one-time token. It works once and expires 24 hours after it was issued. It goes only into the VM's user data: never into git, the plan, logs or back to this page.</span>
+        </div>
+      </section>
+    </div>
+    <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
+      <section class="card flex flex-col gap-3" aria-labelledby="happen_heading">
+        <h2 id="happen_heading" class="text-base font-medium">What will happen</h2>
+        <ol class="flex list-decimal flex-col gap-1.5 pl-5">
+          <li>Open a pull request adding <span class="font-mono text-xs"><%= Generated::Writer.path_for(@request.project.presence || "<project>", @request.name.presence || "<name>") %></span></li>
+          <li>Run terraform plan: one VM and its DNS record</li>
+          <li>Wait for your approval and second factor</li>
+          <li>Merge, apply, and the VM boots<%= " and enrolls the agent" if @request.fleet_agent %></li>
+        </ol>
+      </section>
+      <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading" aria-live="polite">
+        <h2 id="capacity_heading" class="text-base font-medium">Capacity check</h2>
+        <% result = @request.capacity_result %>
+        <% if result.nil? %>
+          <p class="hint">Pick a size, then Check.</p>
+        <% else %>
+          <% kind, words = { fits: [ :ok, "Fits" ], warn: [ :warn, "Fits, past 80%" ], refused: [ :fail, "Doesn't fit" ], unset: [ :warn, "No host totals yet" ] }.fetch(result.status) %>
+          <p><%= status(kind, words) %></p>
+          <% result.messages.each do |message| %><p class="hint"><%= message %></p><% end %>
+          <% if result.status == :warn %>
+            <label class="flex items-start gap-2"><%= f.check_box :accept_warning, **invalid.(:accept_warning) %> Go ahead past 80%</label>
+            <%= field_error.(:accept_warning) %>
+          <% end %>
+        <% end %>
+      </section>
+      <button type="submit" class="btn">Open pull request</button>
+      <button type="submit" name="check" value="1" class="text-action self-start" formnovalidate>Check</button>
+    </div>
+  </div>
+<% end %>

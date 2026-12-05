@@ -55,11 +55,10 @@ RSpec.describe "Console pages", :signed_in do
     expect(response.body).not_to include("&lt;script&gt;")
   end
 
-  it "shows the Instances actions, with Request VM not yet available" do
+  it "shows the Instances actions: Request VM (P2-REQUEST) and Refresh" do
     get "/instances"
 
-    expect(response.body).to include('aria-disabled="true" title="Arrives in Phase 2"')
-    expect(response.body).to include("Refresh")
+    expect(response.body).to include('href="/instances/request"', "Request VM", "Refresh")
   end
 
   it "sends a strict content security policy with a script nonce" do

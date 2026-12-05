@@ -46,6 +46,25 @@ class ChangeRequest < ApplicationRecord
 
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008); counted from when it was saved here.
+  TOKEN_LIFETIME = 24.hours
+
+  # The sensitive variable a requested VM's file declares for its agent's token, or nil.
+  def token_variable = file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+
+  # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
+  def seal_token!(token)
+    update!(token_box: CredentialBox.seal(token, context: token_context), token_saved_at: Time.current)
+  end
+
+  # On the worker only: the token, for the plan and apply runs, as TF_VAR_<token_variable>.
+  def token = token_box && CredentialBox.open(token_box, context: token_context)
+
+  def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || token_saved_at < now - TOKEN_LIFETIME)
+
+  # Once the VM exists or the change is dropped, the token has no use left.
+  def forget_token! = update_columns(token_box: nil, token_saved_at: nil)
+
   # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
   # Runs::Refused with nothing created.
   def self.propose!(project:, title:, files:, actor:)
@@ -69,6 +88,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
+      next false if token_expired? # the VM would be created without enrolling: a new request with a new token
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -85,7 +105,7 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false unless waiting_for_approval?
 
-      update!(state: "rejected", ended_by_label: actor.email)
+      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true
     end
@@ -118,6 +138,8 @@ class ChangeRequest < ApplicationRecord
   end
 
   private
+
+  def token_context = "change_request:#{id}:fleet_token"
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?

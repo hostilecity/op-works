@@ -8,6 +8,7 @@ module Runs
     include ChangeRequestWork
 
     job_type "propose"
+    CHANGE_STATE = "proposing"
     parameter :change_request, :change_request, state: %w[proposing]
     limits_concurrency to: 1, key: ->(run_id) { "plan:#{Run.find(run_id).project}" }, duration: 2.hours
 

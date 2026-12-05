@@ -41,7 +41,11 @@
   </div>
   <section class="card flex min-w-0 flex-[1_1_320px] flex-col gap-3 self-start" aria-labelledby="approve_heading">
     <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
-    <% if @change.waiting_for_approval? %>
+    <% if @change.waiting_for_approval? && @change.token_expired? %>
+      <p><%= status(:warn, "The fleet-cmdb token expired") %></p>
+      <p class="hint">A token works for 24 hours after it is issued, and the VM would be created without enrolling. Reject this change and request the VM again with a new token.</p>
+      <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start" %>
+    <% elsif @change.waiting_for_approval? %>
       <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
       <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>

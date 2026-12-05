@@ -9,6 +9,7 @@ module Runs
     include ChangeRequestWork
 
     job_type "apply"
+    CHANGE_STATE = "applying"
     parameter :change_request, :change_request, state: %w[applying]
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 8.hours
@@ -39,6 +40,7 @@ module Runs
 
           terraform_apply(log, workspace, root)
           change.update!(state: "applied")
+          change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
         end
       end

@@ -12,6 +12,12 @@ shared:
   # fleet-cmdb's dashboard, where the console links each host and the agent install guide (P1-AGENTS, FR-1.3). Not
   # the integration's API address, which is fleet-cmdb's private agent hostname. Blank: no links, and pages say so.
   fleet_cmdb_dashboard_url: # https://<fleet-cmdb dashboard host>, set by the owner
+  # The image Request a VM creates VMs from (P2-REQUEST, owner, 2026-12-04): the Packer OVA, copied onto the worker's
+  # volume (console_worker, mounted at /rails/storage). Each generated file keeps the path it was created with, so a
+  # new default changes no existing VM. Blank: requests are refused until it is set. Phase 3's builds replace this.
+  default_image:
+    label: # for example debian13-2026-w47
+    ovf_path: # for example /rails/storage/images/debian13-2026-w47.ova
   imported_instances:
     homealert: [ security ]
     fleet: [ fleet, sandbox ]

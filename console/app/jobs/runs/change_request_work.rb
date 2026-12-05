@@ -11,9 +11,31 @@ module Runs
       end
     end
 
+    # The integrations' credentials, and a requested VM's agent token (P2-REQUEST): masked in the log like them, and given
+    # to Terraform as its sensitive variable only, so it reaches the VM's user data and nothing else.
+    # They run before the job's work, so a failure here (an integration not set up, a box that won't open) fails the
+    # change too, as one in the work does.
+    def secrets_for(run)
+      change = change_request(run)
+      failing_change(change, from: self.class::CHANGE_STATE) do
+        secrets = super
+        next secrets unless change.token_variable && change.token_box
+
+        token = begin
+          change.token
+        rescue CredentialBox::Unreadable, CredentialBox::NoKey
+          raise Runs::Failure.new("error", "the fleet-cmdb token can't be opened by this worker: request the VM again")
+        end
+        @token_env = { "TF_VAR_#{change.token_variable}" => token }
+        secrets.merge("fleet_token" => token)
+      end
+    end
+
     private
 
     def change_request(run) = ChangeRequest.find(run.parameters.fetch("change_request"))
+
+    def extra_terraform_env = @token_env || {}
 
     # Fails the change too, when the run fails while the change is still in from.
     def failing_change(change, from:)

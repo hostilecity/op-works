@@ -108,4 +108,16 @@ RSpec.describe "Changes", :signed_in, type: :request do
     post plan_again_change_request_path(change)
     expect(change.reload.state).to eq("proposing")
   end
+
+  it "refuses to approve once the fleet-cmdb token has expired, and rejecting forgets it (P2-REQUEST)" do
+    change.update!(files: [ { "write" => change.files.first["write"].merge("fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") } ])
+    change.seal_token!("fleet_prereg_#{'t' * 40}")
+    change.update_columns(token_saved_at: 25.hours.ago)
+    get change_request_path(change)
+    expect(page.text).to include("The fleet-cmdb token expired")
+    approve
+    expect(change.reload.state).to eq("waiting_for_approval")
+    post reject_change_request_path(change)
+    expect(change.reload).to have_attributes(state: "rejected", token_box: nil)
+  end
 end

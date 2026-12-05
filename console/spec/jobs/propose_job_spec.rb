@@ -97,4 +97,28 @@ RSpec.describe Runs::ProposeJob do
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(other.reload).to have_attributes(state: "failed", failure: "pull request #43 wasn't merged: close it on GitHub and make a new request")
   end
+
+  it "gives a requested VM's token to Terraform alone, as its sensitive variable, masked in the log (P2-REQUEST)" do
+    token = "fleet_prereg_#{'t' * 40}"
+    requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
+    other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    other.seal_token!(token)
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 43, html_url: "x" }.to_json)
+    FileUtils.rm_f(fake.join("calls"))
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(other.reload.state).to eq("waiting_for_approval")
+    expect(tool_calls("terraform", "plan").sole["env"]).to include("TF_VAR_fleet_token_stg_fleet" => token)
+    expect(tool_calls("git").map { _1["env"].values.join }).to all(satisfy { !_1.include?(token) })
+    expect(lines(Run.where(job_type: "propose").last).join("\n")).not_to include(token)
+    expect(other.token_box).to be_present # until the apply
+  end
+
+  it "fails the change when the worker can't open the token" do
+    requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
+    other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    other.update_columns(token_box: "not a box".b, token_saved_at: Time.current)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(other.reload).to have_attributes(state: "failed")
+    expect(lines(Run.where(job_type: "propose").last).last).to eq("Failed: the fleet-cmdb token can't be opened by this worker: request the VM again")
+  end
 end

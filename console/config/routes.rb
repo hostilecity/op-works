@@ -32,6 +32,9 @@ Rails.application.routes.draw do
 
   root "pages#overview"
   # Instances (P1-IMPORT, FR-1.2): every VM in each project's root, as its latest plan saw it. Refresh starts the plans.
+  # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
+  get "instances/request" => "vm_requests#new", as: :new_vm_request
+  post "instances/request" => "vm_requests#create", as: :vm_request
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
   end

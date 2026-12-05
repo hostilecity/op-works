@@ -117,8 +117,11 @@ module Runs
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
         "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"],
         "TF_VAR_vsphere_password" => @credentials["vsphere"], "TF_VAR_cloudflare_api_token" => @credentials["cloudflare"]
-      ).merge(trust_vsphere(workspace, @integrations["vsphere"].settings))
+      ).merge(trust_vsphere(workspace, @integrations["vsphere"].settings)).merge(extra_terraform_env)
     end
+
+    # Variables a job adds for Terraform alone (a requested VM's agent token).
+    def extra_terraform_env = {}
 
     def terraform_tool(log) = command(log, timeout: self.class::TERRAFORM_TIMEOUT)
 

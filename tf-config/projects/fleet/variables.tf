@@ -35,3 +35,32 @@ variable "vsphere_allow_unverified_ssl" {
   type        = bool
   default     = true
 }
+
+# For VMs the console requests (P2-REQUEST): their generated instance files call modules/cloud-init with these, as
+# platform's console VM does. Values come from shared.tfvars (ADR 0012).
+variable "admin_user" {
+  type    = string
+  default = "engineer"
+}
+
+variable "admin_ssh_public_keys" {
+  type    = list(string)
+  default = []
+}
+
+variable "fleet_agent_version" {
+  description = "Bare version, as 0.1.1. Checked by modules/cloud-init."
+  type        = string
+  default     = null
+}
+
+variable "fleet_server_url" {
+  type    = string
+  default = "https://fleet-vm.hostilecity.net"
+}
+
+variable "fleet_server_ca_file" {
+  description = "File name only: cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem. Checked by modules/cloud-init."
+  type        = string
+  default     = "cloudflare-origin-ecc.pem"
+}

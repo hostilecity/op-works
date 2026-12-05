@@ -4,7 +4,7 @@
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
-  <span class="text-action opacity-50" aria-disabled="true" title="Arrives in Phase 2"><%= icon(:plus, size: 18) %>Request VM</span>
+  <%= link_to new_vm_request_path(project: current_project), class: "text-action" do %><%= icon(:plus, size: 18) %>Request VM<% end %>
   <%= button_to refresh_instances_path(project: current_project), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>

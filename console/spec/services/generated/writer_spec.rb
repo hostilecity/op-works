@@ -106,7 +106,7 @@ RSpec.describe Generated::Writer do
     File.write(at("tf-config/projects/platform/notes.md"), "module \"other\" {")
     expect { writer.write(file(project: "platform", name: "spike")) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:conflict)
-      expect(refused.message).to eq("spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
+      expect(refused.message).to eq("A name this file declares for spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
     }
     expect { writer.write(file(project: "platform", name: "loadbalancer")) }.to raise_error(Generated::Refused, /already declared in .*instance_lb.tf/)
     expect(writer.write(file(project: "platform", name: "other"))).to eq(:created)
