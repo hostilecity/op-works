@@ -31,7 +31,8 @@ RSpec.describe Generated::InstanceFile do
   it "refuses values that could break out of the file or aren't the module's" do
     {
       { project: "elsewhere" } => /unknown project/, { name: "Sandbox" } => /lowercase DNS label/, { name: "a\"b" } => /lowercase DNS label/,
-      { name: "-x" } => /lowercase DNS label/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
+      { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
+      { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
       { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,
       { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/
     }.each do |overrides, message|
@@ -48,5 +49,7 @@ RSpec.describe Generated::InstanceFile do
     expect(Generated::Header.state(content.sub(/sha256:\h+/, "sha256:#{'0' * 64}"))).to eq(:edited)
     expect(Generated::Header.state(content.sub("Change the instance", "Edit the instance"))).to eq(:edited)
     expect(Generated::Header.state(content.sub(/# checksum.*\n/, ""))).to eq(:edited)
+    expect(Generated::Header.state("#{content}\xFF".dup.force_encoding(Encoding::UTF_8))).to eq(:edited)
+    expect(Generated::Header.state("\xFF#{content}".dup.force_encoding(Encoding::UTF_8))).to eq(:not_generated)
   end
 end

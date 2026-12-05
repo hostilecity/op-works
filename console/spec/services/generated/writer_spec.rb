@@ -99,4 +99,62 @@ RSpec.describe Generated::Writer do
     FileUtils.rm_rf(at("tf-config/projects/platform"))
     expect { writer.write(file(project: "platform")) }.to raise_error(Generated::Refused, %r{tf-config/projects/platform is not a folder})
   end
+
+  it "refuses a name another file of the project already declares, as a module or its output (review R87-1)" do
+    File.write(at("tf-config/projects/platform/spike.tf"), "module \"spike\" {\n  source = \"../../modules/vm\"\n}\n")
+    File.write(at("tf-config/projects/platform/instance_lb.tf"), "output \"loadbalancer-ipv4\" {\n  value = module.lb.ipv4\n}\n")
+    File.write(at("tf-config/projects/platform/notes.md"), "module \"other\" {")
+    expect { writer.write(file(project: "platform", name: "spike")) }.to raise_error(Generated::Refused) { |refused|
+      expect(refused.reason).to eq(:conflict)
+      expect(refused.message).to eq("spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
+    }
+    expect { writer.write(file(project: "platform", name: "loadbalancer")) }.to raise_error(Generated::Refused, /already declared in .*instance_lb.tf/)
+    expect(writer.write(file(project: "platform", name: "other"))).to eq(:created)
+    expect(writer.write(file(project: "platform", name: "other", num_cpus: 2))).to eq(:updated) # its own file is no conflict
+  end
+
+  it "refuses when the file or its folder changes between the check and the rename (review R87-3)" do
+    writer.write(file)
+    allow(writer).to receive(:refuse_conflicts).and_wrap_original do |original, *args|
+      original.call(*args)
+      File.write(at(file.path), File.read(at(file.path)).sub("2048", "3072")) # a hand edit, just now
+    end
+    expect { writer.write(file(num_cpus: 2)) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:edited) }
+    expect(File.read(at(file.path))).to include("3072")
+
+    File.write(at(file.path), file.content)
+    another = described_class.new(@root)
+    allow(another).to receive(:refuse_conflicts).and_wrap_original do |original, *args|
+      original.call(*args)
+      File.write(at(file.path), file(memory_mb: 8192).content) # another generated write, just now
+    end
+    expect { another.write(file(num_cpus: 2)) }.to raise_error(Generated::Refused, "#{file.path} changed while the console was writing it.")
+    expect(File.read(at(file.path))).to include("8192")
+
+    File.write(at(file.path), file.content)
+    fresh = described_class.new(@root)
+    Dir.mktmpdir do |elsewhere|
+      allow(fresh).to receive(:refuse_conflicts).and_wrap_original do |original, *args|
+        original.call(*args)
+        FileUtils.cp(at(file.path), elsewhere)
+        FileUtils.rm_rf(at("tf-config/projects/fleet"))
+        File.symlink(elsewhere, at("tf-config/projects/fleet"))
+      end
+      expect { fresh.write(file(disk_gb: 60)) }.to raise_error(Generated::Refused, /changed while the console was writing/)
+      expect(Dir.children(elsewhere)).to eq([ "instance_stg-fleet.tf" ])
+    end
+  end
+
+  it "says an empty file is empty, takes a Pathname, and writes 0644 whatever the umask (review R87-5, R87-6, R87-8)" do
+    File.write(at(file.path), "")
+    expect { writer.delete(Pathname(file.path)) }.to raise_error(Generated::Refused) { expect(_1.diff).to eq("#{file.path} is empty.") }
+    File.delete(at(file.path))
+    old = File.umask(0o077)
+    begin
+      writer.write(file)
+    ensure
+      File.umask(old)
+    end
+    expect(File.stat(at(file.path)).mode & 0o777).to eq(0o644)
+  end
 end

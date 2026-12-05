@@ -2,7 +2,11 @@ module Generated
   # One instance's Terraform file (ADR 0004): a call to modules/vm and the instance's address as an output, in the shape
   # the six hand-written files already have. Rendered from an instance's values; terraform fmt leaves it unchanged.
   class InstanceFile
-    NAME = /\A[a-z][a-z0-9-]{0,62}\z/ # a DNS label and an HCL identifier
+    # A DNS label and an HCL identifier, as modules/vm validates its name: at least two characters, no hyphen at the end
+    # (review R87-2).
+    NAME = /\A[a-z][a-z0-9-]{0,61}[a-z0-9]\z/
+    # Declared by every project's providers.tf.
+    RESERVED = %w[placement].freeze
     NETWORKS = %w[public protected].freeze
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
 
@@ -13,6 +17,7 @@ module Generated
     def initialize(project:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, network: "public", dns_name: nil, fleet_agent: false)
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
+      raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
       raise ArgumentError, "unknown network #{network.inspect}" unless NETWORKS.include?(network)
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
@@ -37,6 +42,8 @@ module Generated
 
     def path = Writer.path_for(project, name)
 
+    def output_name = "#{name}-ipv4"
+
     def content = Header.wrap(body)
 
     def body
@@ -49,7 +56,7 @@ module Generated
         #{lines.join("\n")}
         }
 
-        output "#{name}-ipv4" {
+        output "#{output_name}" {
           value = module.#{name}.ipv4
         }
       HCL

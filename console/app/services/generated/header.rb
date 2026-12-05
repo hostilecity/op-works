@@ -16,7 +16,8 @@ module Generated
     # :absent (nil text), :not_generated (no header), :edited (the body or the header changed) or :intact.
     def state(text)
       return :absent if text.nil?
-      return :not_generated unless text.start_with?("#{FIRST_LINE}\n")
+      return :not_generated unless text.b.start_with?("#{FIRST_LINE}\n".b)
+      return :edited unless text.valid_encoding? # bytes that aren't UTF-8 were never ours (review R87-4)
 
       rest = text.delete_prefix("#{LINES.join("\n")}\n")
       return :edited if rest == text
