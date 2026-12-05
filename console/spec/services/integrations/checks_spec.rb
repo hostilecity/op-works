@@ -201,6 +201,15 @@ RSpec.describe Integrations::Check do
       answer(500)
       expect(results).to eq([ [ false, "fleet-cmdb answered HTTP 500" ] ])
     end
+
+    it "accepts an origin certificate the console doesn't trust only by its pinned fingerprint" do
+      pin = ([ "CD" ] * 32).join(":")
+      expect(Integrations::Http).to receive(:new).with(pin:, pinnable: true, beat: anything).and_call_original
+      allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
+      answer(200, hosts: [])
+      outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call
+      expect(outcome.results.sole["text"]).to eq("Reads hosts through fleet-cmdb's operator API, its certificate the pinned one")
+    end
   end
 
   describe Integrations::Checks::Vsphere do
@@ -257,7 +266,7 @@ RSpec.describe Integrations::Check do
 
     it "accepts a self-signed host only by its pinned certificate (R73-5)" do
       pin = ([ "AB" ] * 32).join(":")
-      expect(Integrations::Http).to receive(:new).with(pin:, beat: anything).and_call_original
+      expect(Integrations::Http).to receive(:new).with(pin:, pinnable: true, beat: anything).and_call_original
       allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED))
       outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call

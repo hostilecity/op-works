@@ -138,7 +138,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     save("fleet_cmdb", settings: { url: "https://attacker.example" }, secret: "")
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("Service credential must be typed again: api address changed, and the saved one is sent only where it was saved for")
-    expect(Integration.for("fleet_cmdb")).to have_attributes(settings: { "url" => "https://fleet.lan" }, credential_box: box)
+    expect(Integration.for("fleet_cmdb")).to have_attributes(settings: { "url" => "https://fleet.lan", "certificate_sha256" => nil }, credential_box: box)
   end
 
   it "refuses malformed parameters without an error page or a strange save (R73-6)" do

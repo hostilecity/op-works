@@ -71,17 +71,19 @@ RSpec.describe Integrations::Http do
     end
   end
 
-  it "refuses an untrusted certificate without a pin, giving its fingerprint to pin, and sends nothing" do
+  it "refuses an untrusted certificate without a pin, giving its fingerprint only where it can be pinned, and sends nothing" do
     serve(ok) do |url|
-      expect { described_class.new.get(url, headers: { "Authorization" => "Bearer secret-token" }) }
+      expect { described_class.new(pinnable: true).get(url, headers: { "Authorization" => "Bearer secret-token" }) }
         .to raise_error(described_class::Unreachable, /\Alocalhost's certificate isn't trusted \(.+\); its SHA-256 fingerprint is #{fingerprint}: pin it/)
+      expect { described_class.new.get(url, headers: { "Authorization" => "Bearer secret-token" }) }
+        .to raise_error(described_class::Unreachable, /\Alocalhost's certificate isn't trusted \([^)]+\)\z/)
       expect(received).to be_empty
     end
   end
 
   it "still refuses, without a fingerprint, when the certificate can't be read again" do
     serve(ok) do |url|
-      client = described_class.new
+      client = described_class.new(pinnable: true)
       allow(described_class).to receive(:peer_certificate).and_raise(described_class::Unreachable)
       expect { client.get(url) }.to raise_error(described_class::Unreachable, /\Alocalhost's certificate isn't trusted \([^)]+\)\z/)
     end

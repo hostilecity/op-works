@@ -69,7 +69,12 @@ module Integrations
       ),
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
-        fields: [ Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true) ],
+        fields: [
+          Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true),
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For a certificate the console doesn't trust, such as a Cloudflare Origin one: only this certificate is accepted. " \
+                          "A test of an untrusted host shows its fingerprint.")
+        ],
         secret: Secret.new(name: "api_token", label: "Service credential", hint: "From fleet-cmdb's operator API (its ADR 0033)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Scopes are fixed by fleet-cmdb when it issues the credential" ]
       )
