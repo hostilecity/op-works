@@ -57,5 +57,9 @@ Rails.application.routes.draw do
     resources :integrations, only: %i[index edit update], constraints: { id: Regexp.union(Integrations::Catalog.keys) } do
       post :test, on: :member
     end
+    # Settings → Sizes and capacity (P2-SIZES, mockup sizes.html): the host's totals and the size catalog.
+    get "sizes" => "sizes#show", as: :sizes
+    patch "sizes/host" => "sizes#update", as: :host_capacity
+    resources :instance_types, path: "sizes/types", only: %i[create update destroy]
   end
 end
