@@ -20,7 +20,7 @@ module Integrations
 
       private
 
-      def http = @http ||= Http.new(pin: @settings["certificate_sha256"], beat: @beat)
+      def http = @http ||= Http.new(pin: @settings["certificate_sha256"], pinnable: true, beat: @beat)
 
       def checks
         content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")

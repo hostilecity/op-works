@@ -25,8 +25,10 @@ module Integrations
 
     # pin: the server certificate's SHA-256 fingerprint ("AB:CD:…"); when given, that certificate alone is accepted.
     # beat: called before each request, so a run of slow requests still shows the worker alive.
-    def initialize(pin: nil, beat: -> { })
+    # pinnable: the integration has a fingerprint field, so an untrusted certificate's error says to pin it.
+    def initialize(pin: nil, pinnable: false, beat: -> { })
       @pin = pin
+      @pinnable = pinnable
       @beat = beat
     end
 
@@ -92,6 +94,8 @@ module Integrations
       return "TLS failed with #{uri.host}" unless error.message.include?("certificate verify failed")
 
       reason = error.message[/\(([^)]*)\)\z/, 1] || "verify failed"
+      return "#{uri.host}'s certificate isn't trusted (#{reason})" unless @pinnable
+
       presented = begin
         self.class.fingerprint(self.class.peer_certificate(uri.host, uri.port))
       rescue Unreachable

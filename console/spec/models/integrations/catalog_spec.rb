@@ -19,8 +19,8 @@ RSpec.describe Integrations::Catalog do
     expect(clean("cloudflare", { "zones" => " , " }).last).to eq("zones" => "can't be blank")
     expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects" }).last).to eq("prefix" => "must be a path ending in /, such as projects/")
     expect(clean("state_bucket", { "bucket" => "A", "prefix" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
-    expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan")
-    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x")
+    expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan", "certificate_sha256" => nil)
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x", "certificate_sha256" => nil)
     [ "http://fleet.lan", "https://u:p@fleet.lan", "https://fleet.lan?x=1", "https://exa mple", "fleet.lan" ].each do |url|
       expect(clean("fleet_cmdb", { "url" => url }).last).to eq("url" => "must be an https:// address with no user, query or fragment"), url
     end
@@ -48,6 +48,8 @@ RSpec.describe Integrations::Catalog do
     expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
+    expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")
+    expect(described_class.fetch("vsphere").context("server" => "esxi.lan")).to eq("integration:vsphere|server=esxi.lan|certificate_sha256=") # saved boxes keep opening
     expect(described_class.fetch("vsphere").context("server" => "esxi.lan", "user" => "u")).to eq("integration:vsphere|server=esxi.lan|certificate_sha256=")
     expect(described_class::PROVIDERS.map(&:checker)).to all(be < Integrations::Check)
     expect(described_class.fetch("vsphere").field("server").kind).to eq(:host)
