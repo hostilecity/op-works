@@ -109,7 +109,10 @@ module Runs
       next false unless yield(run)
 
       RunLog.new(run).console(note.(run))
-      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state).tap { fail_change(run, note.(run)) }
+      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state).tap do
+        fail_change(run, note.(run))
+        fail_image(run, note.(run))
+      end
     end
   end
 
@@ -118,5 +121,13 @@ module Runs
   def fail_change(run, message)
     from = { "propose" => "proposing", "apply" => "applying" }[run.job_type] or return
     ChangeRequest.find_by(id: run.parameters["change_request"])&.failed!(from:, message:)
+  end
+
+  # An image whose build run ended this way fails with it, so Images never shows it building forever (review R93-4).
+  def fail_image(run, message)
+    return unless run.job_type == "image_build"
+
+    failed = Image.where(build_run_id: run.id, state: "building").update_all(state: "failed", failure: message, updated_at: Time.current)
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:images) if failed.positive?
   end
 end

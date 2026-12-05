@@ -135,4 +135,23 @@ RSpec.describe "config/deploy.yml" do
     expect(File.read(Rails.root.join("config/deploy.yml"))).not_to match(/(SECRET_KEY_BASE|PASSWORD):\s*["']?\w/)
     expect(File.read(Rails.root.join(".kamal/secrets")).lines.grep_v(/\A\s*#/).reject(&:blank?)).to all(match(/\A[A-Z_]+=\$/))
   end
+
+  it "serves the image build's preseed from an accessory on IMAGE_BUILD_HTTP alone, never from the worker (P3-BUILD, R93-1)" do
+    expect(config.accessories).to be_empty
+    expect(options("worker").join(" ")).to include("--volume console_preseed:/rails/preseed")
+    config = rendered("IMAGE_BUILD_HTTP" => "192.168.1.10:8800")
+    worker = Shellwords.split(config.role("worker").option_args.join(" "))
+    expect(worker).not_to include("--publish") # Kamal starts the new worker before stopping the old: a port would clash
+    expect(config.role("worker").env("console.lan").clear).to include("IMAGE_BUILD_HTTP" => "192.168.1.10:8800")
+    preseed = config.accessory("preseed")
+    expect(preseed.port).to eq("192.168.1.10:8800:8080")
+    expect(preseed.volume_args).to eq([ "--volume", "console_preseed:/srv:ro" ])
+    expect(preseed.publish_args).to eq([ "--publish", "192.168.1.10:8800:8080" ])
+    expect(preseed.cmd).to eq("httpd -f -p 8080 -h /srv")
+    flags = Shellwords.split(preseed.option_args.join(" ")).join(" ")
+    expect(flags).to include("--cap-drop ALL", "--read-only", "--user 65534:65534", "--security-opt no-new-privileges")
+    [ "0.0.0.0:8800", "8.8.8.8:8800", "192.168.1.10:80", "192.168.1.10" ].each do |value|
+      expect { rendered("IMAGE_BUILD_HTTP" => value) }.to raise_error(/IMAGE_BUILD_HTTP must be/), value
+    end
+  end
 end

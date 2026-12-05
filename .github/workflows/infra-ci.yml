@@ -103,6 +103,12 @@ jobs:
         run: |
           packer init .
           packer validate -syntax-only .
+          # And with every expression evaluated (locals, templatefile, conditionals), as a hand build and as the
+          # console's worker sets it (P3-BUILD, review R93-12). Dummy values, and a checksum given, so validate fetches
+          # nothing (without one it downloads Debian's SHA256SUMS, which an old point release no longer has).
+          common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var debian_version=13.2.0 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
+          packer validate $common .
+          packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
 
   ansible:
     name: ansible-lint

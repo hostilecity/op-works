@@ -206,6 +206,7 @@ jobs:
       SMTP_USERNAME: ${{ vars.SMTP_USERNAME }}
       MAIL_FROM: ${{ vars.MAIL_FROM }}
       ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
+      IMAGE_BUILD_HTTP: ${{ vars.IMAGE_BUILD_HTTP }}
       SSH_LOG_LEVEL: ${{ vars.SSH_LOG_LEVEL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

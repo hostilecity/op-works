@@ -22,8 +22,8 @@ d-i passwd/root-login boolean false
 d-i passwd/make-user boolean true
 d-i passwd/user-fullname string Packer build
 d-i passwd/username string packer
-d-i passwd/user-password password ${build_password}
-d-i passwd/user-password-again password ${build_password}
+# Only a crypt hash of the password: the preseed is fetched over plain HTTP on the LAN (P3-BUILD).
+d-i passwd/user-password-crypted password ${build_password_hash}
 
 # One ext4 root partition using the whole disk, so it is the last partition and can
 # grow in place. No swap partition: first boot makes a swap file (#13).

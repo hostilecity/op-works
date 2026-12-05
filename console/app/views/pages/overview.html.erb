@@ -30,7 +30,14 @@
       </span>
     <% end %>
   <% end %>
-  <%= tile.("Newest image", "—") do %><span class="hint">Weekly hardened builds start in Phase 3.</span><% end %>
+  <%# The newest image built (P3-BUILD): its age as the value, its name linked. %>
+  <%= tile.("Newest image", @newest_image ? "#{((Time.current - @newest_image.built_at) / 1.day).floor} days old" : "—") do %>
+    <% if @newest_image %>
+      <%= link_to @newest_image.version, image_path(@newest_image), class: "font-mono text-primary" %>
+    <% else %>
+      <span class="hint">None built yet: the weekly build runs on Sunday at 03:00 UTC.</span>
+    <% end %>
+  <% end %>
   <%= tile.("Backups, last night", "—") do %><span class="hint">Backups start in Phase 5.</span><% end %>
   <%= tile.("Waiting for you", @waiting.size) do %>
     <% if @waiting.empty? %>

@@ -11,6 +11,7 @@
 # alone (servers.worker.env.secret), never to web (AC-1.3).
 <%
   required = ->(name) { ENV.fetch(name) { raise "set #{name} (the Deploy workflow, P1-DEPLOY, sets it)" } }
+  require "ipaddr"
   present = ->(names) { names.select { ENV[_1].to_s != "" } }
 
   # Settings both roles read, set only when given so the app's defaults apply.
@@ -24,7 +25,18 @@
   # credentials themselves are never in the environment; they are sealed in the database (CredentialBox).
   # The worker alone sends alert mail (P1-DEPLOY, Alerts): the SMTP password is its secret, the rest plain settings.
   worker_secrets = %w[CREDENTIALS_PRIVATE_KEY SMTP_PASSWORD]
-  worker_plain = %w[SMTP_ADDRESS SMTP_PORT SMTP_USERNAME MAIL_FROM ALERT_EMAIL]
+  worker_plain = %w[SMTP_ADDRESS SMTP_PORT SMTP_USERNAME MAIL_FROM ALERT_EMAIL IMAGE_BUILD_HTTP]
+  # Where an image build's VM fetches its preseed (P3-BUILD): a private LAN address of the console host and a port, on
+  # which the preseed accessory alone listens. Not the worker: Kamal starts a new worker before it stops the old one, so
+  # a port of the worker's would clash on every deploy (review R93-1). Unset: no accessory, and builds fail saying so.
+  image_build_http = ENV["IMAGE_BUILD_HTTP"].to_s
+  unless image_build_http.empty?
+    ip, port = image_build_http.split(":", 2)
+    private_lan = [ "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16" ].any? { IPAddr.new(_1).include?(ip) rescue false }
+    unless image_build_http.match?(/\A(\d{1,3}\.){3}\d{1,3}:\d{4,5}\z/) && private_lan && (1024..65_535).cover?(port.to_i)
+      raise "IMAGE_BUILD_HTTP must be <private LAN address>:<port>, for example 192.168.1.10:8800"
+    end
+  end
   # A stopping worker finishes its current run (P1-DEPLOY): Docker waits WORKER_STOP_TIMEOUT seconds before KILL, and
   # Solid Queue gives up two minutes earlier, so a run still going is recorded as interrupted, not cut off.
   worker_stop_timeout = Integer(ENV.fetch("WORKER_STOP_TIMEOUT", "10800"))
@@ -89,7 +101,7 @@ servers:
     proxy: false
     stop_timeout: <%= worker_stop_timeout %>
     options:
-<% hardened.merge("memory" => ENV.fetch("WORKER_MEMORY", "1g"), "volume" => "console_worker:/rails/storage").each do |key, value| %>
+<% hardened.merge("memory" => ENV.fetch("WORKER_MEMORY", "1g"), "volume" => [ "console_worker:/rails/storage", "console_preseed:/rails/preseed" ]).each do |key, value| %>
       <%= key %>: <%= value.to_json %>
 <% end %>
     env:
@@ -102,6 +114,25 @@ servers:
 <% end %>
       secret: <%= present.(worker_secrets).to_json %>
 
+<% unless image_build_http.empty? %>
+# The image build's preseed server (P3-BUILD, review R93-1): busybox httpd, serving only the console_preseed volume,
+# read-only, as nobody, published on IMAGE_BUILD_HTTP alone. A deploy doesn't restart it; start it once with
+# `kamal accessory boot preseed` (console/README.md, Deploy). The worker writes one preseed per build there, under a
+# random name, and removes it when the build ends; it holds no password, only a crypt hash (R93-3).
+accessories:
+  preseed:
+    image: busybox:1.37.0
+    host: <%= required.("DEPLOY_HOST") %>
+    port: "<%= image_build_http %>:8080"
+    cmd: httpd -f -p 8080 -h /srv
+    volumes:
+      - console_preseed:/srv:ro
+    options:
+<% hardened.except("tmpfs").merge("memory" => "32m", "user" => "65534:65534").each do |key, value| %>
+      <%= key %>: <%= value.to_json %>
+<% end %>
+
+<% end %>
 proxy:
   # kamal-proxy serves its certificate, and routes, only for the console's names: the Access host and
   # the tunnel's origin (the connector's TLS server name); any other Host gets 404.

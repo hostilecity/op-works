@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -110,6 +110,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
     t.index ["singleton"], name: "index_host_capacities_on_singleton", unique: true
     t.check_constraint "singleton", name: "host_capacities_one_row"
     t.check_constraint "vcpus >= 1 AND vcpus <= 4096 AND memory_gb >= 1 AND memory_gb <= 65536 AND disk_gb >= 1 AND disk_gb <= 1048576", name: "host_capacities_in_range"
+  end
+
+  create_table "images", force: :cascade do |t|
+    t.string "version", limit: 64, null: false
+    t.string "state", limit: 16, default: "building", null: false
+    t.bigint "build_run_id", null: false
+    t.string "commit_sha", limit: 40
+    t.string "debian_version", limit: 16
+    t.string "iso_url", limit: 255
+    t.string "iso_sha256", limit: 64
+    t.string "ova_path", limit: 255
+    t.string "ova_sha256", limit: 64
+    t.string "agent_version", limit: 32
+    t.text "packages"
+    t.integer "package_count"
+    t.datetime "built_at"
+    t.text "failure"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["build_run_id"], name: "index_images_on_build_run_id"
+    t.index ["version"], name: "index_images_on_version", unique: true
+    t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
+    t.check_constraint "state::text = ANY (ARRAY['building'::character varying, 'built'::character varying, 'failed'::character varying]::text[])", name: "images_state"
   end
 
   create_table "instance_types", force: :cascade do |t|
@@ -276,6 +299,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
 
   add_foreign_key "change_requests", "runs", column: "apply_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"
+  add_foreign_key "images", "runs", column: "build_run_id"
   add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "operator_sessions", "operators"

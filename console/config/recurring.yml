@@ -15,3 +15,7 @@ production:
   refresh_plans:
     class: RefreshPlansJob
     schedule: every hour at minute 7
+  # The weekly image (P3-BUILD, FR-3.1, ADR 0005). A missed week raises an alert (Alerts::CheckJob).
+  build_image:
+    class: ScheduledImageBuildJob
+    schedule: "0 3 * * 0 Etc/UTC"

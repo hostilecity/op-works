@@ -1,0 +1,46 @@
+<%# One image (P3-BUILD, FR-3.1; mockup images.html, the pipeline card): its build and what it recorded. %>
+<% content_for :title, @image.version %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<%= turbo_stream_from :images %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Images", images_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<div class="flex flex-wrap gap-4">
+  <section class="card flex min-w-0 flex-[1_1_320px] flex-col gap-3" aria-labelledby="pipeline_heading">
+    <h2 id="pipeline_heading" class="text-base font-medium">Pipeline</h2>
+    <ol class="flex flex-col gap-2">
+      <li class="flex flex-wrap items-center justify-between gap-2"><span>Build from ISO</span><%= image_state(@image) %></li>
+      <% [ [ "Harden", "P3-HARDEN" ], [ "Scan", "P3-GATES" ], [ "Test boot: disk grows, agent enrolls", "P3-GATES" ] ].each do |step, issue| %>
+        <li class="flex flex-wrap items-center justify-between gap-2"><span><%= step %></span><span class="hint">Arrives with <%= issue %></span></li>
+      <% end %>
+    </ol>
+    <% if @image.failed? %>
+      <div class="notice-alert" role="alert"><p><%= @image.failure %></p></div>
+    <% end %>
+    <p><%= link_to "View log →", run_path(@image.build_run), class: "text-primary" %></p>
+  </section>
+  <section class="card flex min-w-0 flex-[2_1_520px] flex-col gap-3" aria-labelledby="recorded_heading">
+    <h2 id="recorded_heading" class="text-base font-medium">Recorded</h2>
+    <table class="data-table table-fixed">
+      <colgroup><col class="w-[30%]"><col></colgroup>
+      <tbody>
+        <tr><th scope="row">Debian</th><td><%= @image.debian_version || "—" %></td></tr>
+        <tr><th scope="row">ISO</th><td class="font-mono text-xs break-all"><%= @image.iso_url || "—" %></td></tr>
+        <tr><th scope="row">ISO SHA-256</th><td class="font-mono text-xs break-all"><%= @image.iso_sha256 || "—" %><% if @image.iso_sha256 %><div class="hint font-sans">From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</div><% end %></td></tr>
+        <tr><th scope="row">Template commit</th><td class="font-mono text-xs break-all">
+          <% if (url = commit_url(@image.commit_sha)) %><%= link_to @image.commit_sha.first(7), url, class: "text-primary", rel: "noopener noreferrer", target: "_blank" %> <span class="hint font-sans">images/ at this commit</span><% else %><%= @image.commit_sha || "—" %><% end %>
+        </td></tr>
+        <tr><th scope="row">OVA</th><td class="font-mono text-xs break-all"><%= @image.ova_path || "—" %></td></tr>
+        <tr><th scope="row">OVA SHA-256</th><td class="font-mono text-xs break-all"><%= @image.ova_sha256 || "—" %></td></tr>
+        <tr><th scope="row">Fleet agent</th><td><%= @image.agent_version ? "fleet-agent #{@image.agent_version}" : (@image.built? ? "Not pinned: set fleet_agent_version in tf-config/shared.tfvars" : "—") %></td></tr>
+        <tr><th scope="row">Built</th><td><%= @image.built_at ? clock(@image.built_at) : "—" %> <span class="hint">by <%= @image.build_run.started_by_label %></span></td></tr>
+      </tbody>
+    </table>
+    <% if @image.package_count.to_i.positive? %>
+      <details>
+        <summary class="cursor-pointer"><%= pluralize(@image.package_count, "package") %></summary>
+        <pre class="mt-2 max-h-96 overflow-auto font-mono text-xs"><%= @image.packages %></pre>
+      </details>
+    <% end %>
+  </section>
+</div>
