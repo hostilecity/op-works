@@ -210,6 +210,12 @@ RSpec.describe Integrations::Check do
       outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call
       expect(outcome.results.sole["text"]).to eq("Reads hosts through fleet-cmdb's operator API, its certificate the pinned one")
     end
+
+    it "gives an untrusted host's fingerprint to pin" do
+      stub_request(:get, %r{fleet.lan}).to_raise(OpenSSL::SSL::SSLError.new("certificate verify failed (unable to get local issuer certificate)"))
+      allow(Integrations::Http).to receive_messages(peer_certificate: :cert, fingerprint: ([ "EF" ] * 32).join(":"))
+      expect(results.sole.last).to eq("fleet.lan's certificate isn't trusted (unable to get local issuer certificate); its SHA-256 fingerprint is #{([ 'EF' ] * 32).join(':')}: pin it if that is your host's")
+    end
   end
 
   describe Integrations::Checks::Vsphere do

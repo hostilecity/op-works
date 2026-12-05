@@ -67,6 +67,8 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.at_css("form[action='#{test_integration_path('state_bucket')}']")).to be_nil
     get edit_integration_path("vsphere")
     expect(page.at_css("input#integration_settings_certificate_sha256")).to be_present
+    get edit_integration_path("fleet_cmdb")
+    expect(page.at_css("input#integration_settings_certificate_sha256")).to be_present
   end
 
   it "saves with a code, seals the credential, audits it by name, and starts a test" do
@@ -139,6 +141,23 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("Service credential must be typed again: api address changed, and the saved one is sent only where it was saved for")
     expect(Integration.for("fleet_cmdb")).to have_attributes(settings: { "url" => "https://fleet.lan", "certificate_sha256" => nil }, credential_box: box)
+    pin = ([ "ab" ] * 32).join
+    save("fleet_cmdb", settings: { url: "https://fleet.lan", certificate_sha256: pin }, secret: "")
+    expect(page.text).to include("Service credential must be typed again: certificate fingerprint (sha-256) changed")
+    save("fleet_cmdb", settings: { url: "https://fleet.lan", certificate_sha256: pin }, secret: "fleet-svc-#{'b' * 20}")
+    saved = Integration.for("fleet_cmdb")
+    expect(saved.settings["certificate_sha256"]).to eq(([ "AB" ] * 32).join(":"))
+    expect(saved.credential).to eq("fleet-svc-#{'b' * 20}")
+  end
+
+  it "keeps a fleet-cmdb credential saved before its fingerprint field existed: set up, and it still opens (R100-1)" do
+    integration = Integration.for("fleet_cmdb")
+    integration.update!(settings: { "url" => "https://fleet.lan" }, credential_set_at: Time.current,
+                        credential_box: CredentialBox.seal("fleet-svc-#{'c' * 20}", context: "integration:fleet_cmdb|url=https://fleet.lan"))
+    expect(integration.reload).to be_set_up
+    expect(integration.credential).to eq("fleet-svc-#{'c' * 20}")
+    get edit_integration_path("fleet_cmdb")
+    expect(page.at_css("form[action='#{test_integration_path('fleet_cmdb')}']")).to be_present
   end
 
   it "refuses malformed parameters without an error page or a strange save (R73-6)" do

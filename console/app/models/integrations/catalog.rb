@@ -4,9 +4,11 @@ module Integrations
   # worker (Runs::IntegrationCheckJob). Backup targets join in Phase 5.
   module Catalog
     # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
-    # into the sealed box and a change needs the credential typed again (review R73-1).
-    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination) do
-      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false) = super
+    # into the sealed box and a change needs the credential typed again (review R73-1). bound_when_blank: false leaves a
+    # blank value out of the box's context, for a destination field added after credentials were saved, so those still
+    # open while it is blank; set, it is bound like any other (review R100-1).
+    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination, :bound_when_blank) do
+      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false, bound_when_blank: true) = super
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
@@ -21,7 +23,8 @@ module Integrations
       # The sealed box's context: a box opens only for this provider and the destination it was saved for, so neither
       # a save that changes the address nor a direct write to the settings can send the credential elsewhere.
       def context(settings = {})
-        [ "integration:#{key}", *destination_fields.map { "#{_1.name}=#{settings[_1.name]}" } ].join("|")
+        bound = destination_fields.reject { !_1.bound_when_blank && settings[_1.name].blank? }
+        [ "integration:#{key}", *bound.map { "#{_1.name}=#{settings[_1.name]}" } ].join("|")
       end
     end
 
@@ -72,8 +75,10 @@ module Integrations
         fields: [
           Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    bound_when_blank: false,
                     hint: "For a certificate the console doesn't trust, such as a Cloudflare Origin one: only this certificate is accepted. " \
-                          "A test of an untrusted host shows its fingerprint.")
+                          "A test of an untrusted host shows its fingerprint; compare it with openssl x509 -noout -fingerprint -sha256 -in " \
+                          "the certificate on the server. A new certificate needs a new pin, and the credential typed again.")
         ],
         secret: Secret.new(name: "api_token", label: "Service credential", hint: "From fleet-cmdb's operator API (its ADR 0033)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Scopes are fixed by fleet-cmdb when it issues the credential" ]

@@ -47,7 +47,9 @@ RSpec.describe Integrations::Catalog do
   it "binds each provider to its own context and checker" do
     expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
-    expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=")
+    expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
+    expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")
+    expect(described_class.fetch("vsphere").context("server" => "esxi.lan")).to eq("integration:vsphere|server=esxi.lan|certificate_sha256=") # saved boxes keep opening
     expect(described_class.fetch("vsphere").context("server" => "esxi.lan", "user" => "u")).to eq("integration:vsphere|server=esxi.lan|certificate_sha256=")
     expect(described_class::PROVIDERS.map(&:checker)).to all(be < Integrations::Check)
     expect(described_class.fetch("vsphere").field("server").kind).to eq(:host)
