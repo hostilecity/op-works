@@ -24,12 +24,16 @@ work="$(mktemp -d /root/fleet-enroll.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-if ! curl -fsSL -o fleet-server-ca.pem "$raw/trust/${server_ca_file}"; then
-  echo "fleet-enroll: no $tag in hostilecity/fleet-cmdb (or no agent/trust/${server_ca_file} there): check fleet_agent_version" >&2
-  exit 1
-fi
+# fleet-cmdb's certificate is from Cloudflare's Origin CA, ECC or RSA. Both roots are trusted, so which one issued it
+# is never a setting to get wrong: no other certificate is (2026-12-05, the console VM failed on the ECC default).
+for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
+  if ! curl -fsSL "$raw/trust/$root" >> fleet-server-ca.pem; then
+    echo "fleet-enroll: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version" >&2
+    exit 1
+  fi
+done
 if ! curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
-  echo "fleet-enroll: could not download release $version from $server: check it is imported there, the server URL, and fleet_server_ca_file (ECC or RSA)" >&2
+  echo "fleet-enroll: could not download release $version from $server: check it is imported there, the server URL, and that its certificate is from Cloudflare's Origin CA" >&2
   exit 1
 fi
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"

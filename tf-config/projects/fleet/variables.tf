@@ -60,8 +60,3 @@ variable "fleet_server_url" {
   default = "https://fleet-vm.hostilecity.net"
 }
 
-variable "fleet_server_ca_file" {
-  description = "File name only: cloudflare-origin-ecc.pem or cloudflare-origin-rsa.pem. Checked by modules/cloud-init."
-  type        = string
-  default     = "cloudflare-origin-ecc.pem"
-}
