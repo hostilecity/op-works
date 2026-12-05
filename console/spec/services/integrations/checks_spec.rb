@@ -203,7 +203,7 @@ RSpec.describe Integrations::Check do
 
     def envelope(body) = %(<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>#{body}</soapenv:Body></soapenv:Envelope>)
 
-    def content = envelope(%(<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><rootFolder type="Folder">ha-folder-root</rootFolder><about><fullName>VMware ESXi 8.0.3</fullName></about><sessionManager type="SessionManager">ha-sessionmgr</sessionManager><authorizationManager type="AuthorizationManager">ha-authmgr</authorizationManager></returnval></RetrieveServiceContentResponse>))
+    def content = envelope(%(<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><rootFolder type="Folder">ha-folder-root</rootFolder><about><fullName>VMware ESXi 8.0.3</fullName></about><sessionManager type="SessionManager">ha-sessionmgr</sessionManager><authorizationManager type="AuthorizationManager">ha-authmgr</authorizationManager><propertyCollector type="PropertyCollector">ha-property-collector</propertyCollector></returnval></RetrieveServiceContentResponse>))
 
     def privileges(*names) = envelope(%(<FetchUserPrivilegeOnEntitiesResponse xmlns="urn:vim25"><returnval><entity type="Folder">ha-folder-root</entity>#{names.map { "<privileges>#{_1}</privileges>" }.join}</returnval></FetchUserPrivilegeOnEntitiesResponse>))
 
@@ -260,6 +260,55 @@ RSpec.describe Integrations::Check do
       soap("Login", body: envelope("<LoginResponse/>"), headers: { "Set-Cookie" => 'vmware_soap_session="session-cookie-52a1"; Path=/' })
       soap("FetchUserPrivilegeOnEntities", status: 500, body: fault("session session-cookie-52a1 has no privileges"))
       expect(results.last).to eq([ false, "The host answered HTTP 500: session [vsphere_session] has no privileges" ])
+    end
+
+    describe "on a standalone ESXi host, which doesn't support FetchUserPrivilegeOnEntities (ESXi 7.0.3, 2026-12-05)" do
+      let(:known) { [ *described_class::NEEDED, "System.Read", "VirtualMachine.Config.CPUCount", "Host.Config.Network", "Authorization.ModifyPermissions", "Global.Licenses" ] }
+
+      def property(path, body) = stub_request(:post, sdk).with(body: %r{<vim25:RetrievePropertiesEx>.*<vim25:pathSet>#{path}</vim25:pathSet>}).to_return(status: 200, body:, headers: { "Content-Type" => "text/xml" })
+
+      def privilege_list = envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>privilegeList</name><val>#{known.map { "<AuthorizationPrivilege><privId>#{_1}</privId></AuthorizationPrivilege>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>))
+
+      def answers(*values) = envelope(%(<HasPrivilegeOnEntityResponse xmlns="urn:vim25">#{values.map { "<returnval>#{_1}</returnval>" }.join}</HasPrivilegeOnEntityResponse>))
+
+      before do
+        soap("Login", body: envelope(%(<LoginResponse xmlns="urn:vim25"><returnval><key>52a1-session-key</key><userName>svc-console</userName></returnval></LoginResponse>)),
+                      headers: { "Set-Cookie" => 'vmware_soap_session="52a1"; Path=/; HttpOnly' })
+        soap("FetchUserPrivilegeOnEntities", status: 500, body: fault("The operation is not supported on the object."))
+        property("privilegeList", privilege_list)
+      end
+
+      it "asks this session about what Terraform needs and each forbidden privilege the host lists" do
+        asked = [ *described_class::NEEDED, "Host.Config.Network", "Authorization.ModifyPermissions", "Global.Licenses" ]
+        has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { described_class::NEEDED.include?(_1) }))
+        expect(results.last(2)).to eq([ [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Can't change the host's configuration or its permissions" ] ])
+        expect(has).to have_been_requested
+        expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
+        expect(run.log_lines.pluck(:text).join).not_to include("52a1-session-key")
+      end
+
+      it "fails what it lacks and what it shouldn't have" do
+        soap("HasPrivilegeOnEntity", body: answers(*([ true ] * 6), false, true, false, true))
+        expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool" ],
+                                        [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
+      end
+
+      it "reads the account's roles when the host can't answer for a session either" do
+        soap("HasPrivilegeOnEntity", status: 500, body: fault("The operation is not supported on the object."))
+        soap("RetrieveEntityPermissions", body: envelope(%(<RetrieveEntityPermissionsResponse xmlns="urn:vim25"><returnval><principal>SVC-CONSOLE</principal><roleId>10</roleId></returnval><returnval><principal>root</principal><roleId>-1</roleId></returnval><returnval><principal>EXAMPLE\\svc-console</principal><roleId>11</roleId></returnval></RetrieveEntityPermissionsResponse>)))
+        roles = { 10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ] }
+        property("roleList", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>roleList</name><val>#{roles.map { |id, privs| "<AuthorizationRole><roleId>#{id}</roleId>#{privs.map { "<privilege>#{_1}</privilege>" }.join}</AuthorizationRole>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+        expect(results.last(2).map(&:first)).to eq([ true, true ]) # root's Admin role isn't this account's
+        soap("HasPrivilegeOnEntity", body: answers(true)) # an answer that doesn't match what was asked: the roles decide
+        expect(results.last(2).map(&:first)).to eq([ true, true ])
+      end
+
+      it "stops at any other error, from either method" do
+        soap("HasPrivilegeOnEntity", status: 500, body: fault("NoPermission: Sessions.ValidateSession"))
+        expect(results.last).to eq([ false, "The host answered HTTP 500: NoPermission: Sessions.ValidateSession" ])
+        soap("FetchUserPrivilegeOnEntities", status: 500, body: fault("A general system error occurred"))
+        expect(results.last).to eq([ false, "The host answered HTTP 500: A general system error occurred" ])
+      end
     end
 
     it "still finishes when signing out fails" do
