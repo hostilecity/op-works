@@ -14,24 +14,39 @@ class InstanceType < ApplicationRecord
   AUDITED = %w[name vcpus memory_gb disk_gb].freeze
 
   def self.add!(attributes, actor:)
-    transaction do
-      type = create!(attributes)
-      Audit.record(actor:, action: Audit::Actions::INSTANCE_TYPE_ADDED, target: type, changes: type.slice(*AUDITED).transform_values { [ nil, _1 ] })
-      type
+    type = new(attributes)
+    type.saving_name_once do
+      transaction do
+        type.save!
+        Audit.record(actor:, action: Audit::Actions::INSTANCE_TYPE_ADDED, target: type, changes: type.slice(*AUDITED).transform_values { [ nil, _1 ] })
+        type
+      end
     end
   end
 
   # Returns false when nothing changed (and records nothing).
   def change!(attributes, actor:)
-    transaction do
-      assign_attributes(attributes)
-      changes = self.changes.slice(*AUDITED)
-      next false if changes.empty?
+    assign_attributes(attributes)
+    validate! # before "nothing changed", so 2.9 for 2 is refused, not ignored (review R86-8)
+    changes = self.changes.slice(*AUDITED)
+    return false if changes.empty?
 
-      save!
-      Audit.record(actor:, action: Audit::Actions::INSTANCE_TYPE_CHANGED, target: self, changes:)
-      true
+    saving_name_once do
+      transaction do
+        save!
+        Audit.record(actor:, action: Audit::Actions::INSTANCE_TYPE_CHANGED, target: self, changes:)
+        true
+      end
     end
+  end
+
+  # Two saves of one name at once both pass the uniqueness check; the index refuses the second, which reads as the same
+  # "is already used" beside the field (review R86-4).
+  def saving_name_once
+    yield
+  rescue ActiveRecord::RecordNotUnique
+    errors.add(:name, "is already used")
+    raise ActiveRecord::RecordInvalid, self
   end
 
   def remove!(actor:)

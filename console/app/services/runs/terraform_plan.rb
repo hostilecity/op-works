@@ -90,7 +90,6 @@ module Runs
 
     def indexed?(call) = call.key?("for_each_expression") || call.key?("count_expression")
 
-    # module instance address => { resource type => values }, from the refreshed state the plan started from.
     # A VM's planned values, for one the plan would create. Its address and power state are unknown until it exists.
     def planned_vm(address)
       child = Array(@plan.dig("planned_values", "root_module", "child_modules")).find { _1["address"].to_s == address } or return nil
@@ -98,6 +97,7 @@ module Runs
       vm["values"].to_h.slice("num_cpus", "memory", "disk", "guest_id")
     end
 
+    # module instance address => { resource type => values }, from the refreshed state the plan started from.
     def observed
       @observed ||= Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).each_with_object({}) do |child, found|
         resources = Array(child["resources"]).select { _1["mode"] == "managed" }

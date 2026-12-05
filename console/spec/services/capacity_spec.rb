@@ -39,4 +39,24 @@ RSpec.describe Capacity do
     expect(capacity.check(vcpus: 10, memory_gb: 2, disk_gb: 0, releasing: { vcpus: 4 }).status).to eq(:warn)
     expect(capacity.check(vcpus: 10, memory_gb: 2, disk_gb: 0).messages.last).to eq("vCPU would need 18: 8 reserved + 10 requested, over the host's 16 by 2.")
   end
+
+  it "still takes a request that shrinks or doesn't touch a resource already over its total (review R86-1)" do
+    over = described_class.new(host: HostCapacity.new(vcpus: 6, memory_gb: 32, disk_gb: 500))
+    expect(over.usage.first).to have_attributes(reserved: 8, percent: 133, warn?: true)
+    shrink = over.check(vcpus: 2, memory_gb: 0, disk_gb: 0, releasing: { vcpus: 4 })
+    expect(shrink.status).to eq(:fits)
+    expect(shrink.messages.first).to start_with("Frees 2 vCPU: vCPU 6 of 6")
+    expect(over.check(vcpus: 0, memory_gb: 1, disk_gb: 0).status).to eq(:fits)
+    expect(over.check(vcpus: 1, memory_gb: 1, disk_gb: 0).messages).to eq([ "Adds 1 vCPU, 1 GB memory.", "vCPU would need 9: 8 reserved + 1 requested, over the host's 6 by 3." ])
+    expect(over.check(vcpus: 0, memory_gb: 0, disk_gb: 0).messages.first).to start_with("Adds nothing:")
+    expect(described_class.new(host:).check(vcpus: 1, memory_gb: 0, disk_gb: 10, releasing: { memory_gb: 2 }).messages.first).to start_with("Adds 1 vCPU, 10 GB disk; frees 2 GB memory:")
+  end
+
+  it "warns past 80% exactly as the meter turns amber, and not at 80% itself (review R86-2)" do
+    capacity = described_class.new(host: HostCapacity.new(vcpus: 10, memory_gb: 100, disk_gb: 1000))
+    expect(capacity.check(vcpus: 0, memory_gb: 0, disk_gb: 500).status).to eq(:fits) # 800 of 1000: 80%
+    expect(capacity.check(vcpus: 0, memory_gb: 0, disk_gb: 501).status).to eq(:warn) # 801: past 80%, though it rounds to 80
+    expect(capacity.usage.last.with(reserved: 801)).to have_attributes(percent: 80, warn?: true)
+    expect(capacity.usage.last.with(reserved: 800).warn?).to be(false)
+  end
 end

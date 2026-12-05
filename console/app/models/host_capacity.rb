@@ -10,11 +10,13 @@ class HostCapacity < ApplicationRecord
 
   def self.current = find_by(singleton: true)
 
-  # Sets the totals. Returns false when nothing changed (and records nothing).
-  def self.set!(attributes, actor:)
-    transaction do
+  # Sets the totals. Returns false when nothing changed (and records nothing). Two first saves at once both find no row:
+  # the singleton index refuses the second, which then retries once and finds the first's row (review R86-3).
+  def self.set!(attributes, actor:, retried: false)
+    transaction(requires_new: true) do
       capacity = lock.find_by(singleton: true) || new
       capacity.assign_attributes(attributes.slice(*RESOURCES))
+      capacity.validate! # before "nothing changed", so 2.9 for 2 is refused, not ignored (review R86-8)
       changes = capacity.changes.slice(*RESOURCES.map(&:to_s))
       next false if changes.empty? && capacity.persisted?
 
@@ -23,5 +25,9 @@ class HostCapacity < ApplicationRecord
       Audit.record(actor:, action: Audit::Actions::HOST_CAPACITY_CHANGED, target: capacity, target_label: "Host capacity", changes:)
       true
     end
+  rescue ActiveRecord::RecordNotUnique
+    raise if retried
+
+    set!(attributes, actor:, retried: true)
   end
 end

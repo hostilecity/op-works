@@ -6,6 +6,9 @@ class Capacity
   WARN_AT = 0.8
   Use = Data.define(:resource, :label, :unit, :reserved, :total) do
     def percent = total&.positive? ? (reserved * 100.0 / total).round : nil
+
+    # Past 80% of the total: amber on the meter, and the same test check warns with (review R86-2).
+    def warn? = !total.nil? && reserved > total * WARN_AT
   end
   # status: :fits, :warn (fits, past 80%), :refused (over a total) or :unset (no host totals yet). messages: what to show.
   Result = Data.define(:status, :messages) do
@@ -32,27 +35,38 @@ class Capacity
   end
 
   # Whether adding vcpus, memory_gb and disk_gb fits. releasing: what the request gives back (a resize's current size,
-  # P2-RESIZE), as { vcpus:, memory_gb:, disk_gb: }.
+  # P2-RESIZE), as { vcpus:, memory_gb:, disk_gb: }. Only a resource the request adds to can refuse it or warn: a host
+  # already over a total (its total lowered later) still takes a request that shrinks or doesn't touch it (review R86-1).
   def check(vcpus:, memory_gb:, disk_gb:, releasing: {})
     return Result.new(status: :unset, messages: [ "Requests are refused until the host's totals are set in Settings → Sizes and capacity." ]) unless host_set?
 
     adding = { vcpus:, memory_gb:, disk_gb: }
-    after = usage.to_h { |use| [ use, tidy(use.reserved + adding.fetch(use.resource) - releasing.fetch(use.resource, 0)) ] }
-    over = after.select { |use, value| value > use.total }
-    added = "Adds #{adding[:vcpus]} vCPU, #{adding[:memory_gb]} GB memory, #{adding[:disk_gb]} GB disk."
+    net = usage.to_h { |use| [ use, tidy(adding.fetch(use.resource) - releasing.fetch(use.resource, 0)) ] }
+    after = usage.to_h { |use| [ use, tidy(use.reserved + net[use]) ] }
+    growing = after.select { |use, _| net[use].positive? }
+    over = growing.select { |use, value| value > use.total }
+    summary = summary(net)
     if over.any?
-      Result.new(status: :refused, messages: [ added ] + over.map { |use, value|
-        "#{use.label} would need #{value}#{use.unit}: #{use.reserved} reserved + #{tidy(adding.fetch(use.resource) - releasing.fetch(use.resource, 0))} requested, " \
-          "over the host's #{use.total}#{use.unit} by #{tidy(value - use.total)}#{use.unit}."
+      Result.new(status: :refused, messages: [ summary ] + over.map { |use, value|
+        "#{use.label} would need #{value}#{use.unit}: #{use.reserved} reserved + #{net[use]} requested, over the host's #{use.total}#{use.unit} by #{tidy(value - use.total)}#{use.unit}."
       })
-    elsif (high = after.select { |use, value| value > use.total * WARN_AT }).any?
-      Result.new(status: :warn, messages: [ added ] + high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." })
+    elsif (high = growing.select { |use, value| use.with(reserved: value).warn? }).any?
+      Result.new(status: :warn, messages: [ summary ] + high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." })
     else
-      Result.new(status: :fits, messages: [ "#{added.delete_suffix('.')}: " + after.map { |use, value| "#{use.label.downcase.sub('vcpu', 'vCPU')} #{value} of #{use.total}#{use.unit}" }.join(", ") + "." ])
+      Result.new(status: :fits, messages: [ "#{summary.delete_suffix('.')}: " + after.map { |use, value| "#{use.label.downcase.sub('vcpu', 'vCPU')} #{value} of #{use.total}#{use.unit}" }.join(", ") + "." ])
     end
   end
 
   private
+
+  # "Adds 1 vCPU, 2 GB memory, 40 GB disk." with what the request adds net; what it gives back reads as "frees".
+  def summary(net)
+    words = { vcpus: "vCPU", memory_gb: "GB memory", disk_gb: "GB disk" }
+    adds = net.select { |_, value| value.positive? }.map { |use, value| "#{value} #{words.fetch(use.resource)}" }
+    frees = net.select { |_, value| value.negative? }.map { |use, value| "#{-value} #{words.fetch(use.resource)}" }
+    parts = [ ("Adds #{adds.join(', ')}" if adds.any?), ("#{adds.any? ? 'frees' : 'Frees'} #{frees.join(', ')}" if frees.any?) ].compact
+    parts.empty? ? "Adds nothing." : "#{parts.join('; ')}."
+  end
 
   # 19.0 reads as 19; 19.5 stays.
   def tidy(number) = number.to_f == number.to_i ? number.to_i : number.to_f.round(1)

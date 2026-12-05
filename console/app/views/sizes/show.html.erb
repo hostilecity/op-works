@@ -33,16 +33,19 @@
 <% type_field = lambda do |form_id, record, field, width, unit = nil| %>
   <% errors = record.errors[field] %>
   <% label = InstanceType.human_attribute_name(field) %>
+  <%# Named per row, so the new row and the one being edited don't read the same (review R86-5). %>
+  <% name = record.new_record? ? "New size: #{label}" : "#{label} of #{record.name_was || record.name}" %>
+  <% error_id = "#{form_id}_#{field}_error" %>
   <span class="inline-flex items-center gap-1.5">
     <% if field == :name %>
       <%= text_field_tag "instance_type[name]", record.name, form: form_id, id: "#{form_id}_name", maxlength: 40, required: true, placeholder: ("Name" if record.new_record?),
-            class: "field-input #{width}", "aria-label": label, "aria-invalid": (errors.any? ? "true" : nil) %>
+            class: "field-input #{width}", "aria-label": name, "aria-invalid": (errors.any? ? "true" : nil), "aria-describedby": (error_id if errors.any?) %>
     <% else %>
       <%= number_field_tag "instance_type[#{field}]", record.public_send(field), form: form_id, id: "#{form_id}_#{field}", min: 1, step: 1, required: true,
-            class: "field-input #{width}", "aria-label": label, "aria-invalid": (errors.any? ? "true" : nil) %><%= unit %>
+            class: "field-input #{width}", "aria-label": name, "aria-invalid": (errors.any? ? "true" : nil), "aria-describedby": (error_id if errors.any?) %><%= unit %>
     <% end %>
   </span>
-  <% if errors.any? %><div class="text-xs"><%= status(:fail, "#{label} #{errors.first}") %></div><% end %>
+  <% if errors.any? %><div class="text-xs" id="<%= error_id %>"><%= status(:fail, "#{label} #{errors.first}") %></div><% end %>
 <% end %>
 <% new_type = @new_type || InstanceType.new %>
 <%= form_with url: instance_types_path, id: "new_instance_type", class: "hidden" do %><% end %>

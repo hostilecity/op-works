@@ -99,4 +99,18 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     get sizes_path(edit: [ "1" ])
     expect(page.css("form#edit_instance_type")).to be_empty
   end
+
+  it "refuses a fraction rather than calling it unchanged, and names each row's inputs for screen readers (review R86-5, R86-8)" do
+    small = InstanceType.add!({ name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 40 }, actor: operator)
+    patch instance_type_path(small), params: { instance_type: { memory_gb: "2.9" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#edit_instance_type_memory_gb")["aria-describedby"]).to eq("edit_instance_type_memory_gb_error")
+    expect(page.at_css("#edit_instance_type_memory_gb_error").text).to include("Memory (GB) must be a whole number")
+    expect(page.at_css("#edit_instance_type_name")["aria-label"]).to eq("Name of Small")
+    expect(page.at_css("#new_instance_type_vcpus")["aria-label"]).to eq("New size: vCPU")
+    set_totals
+    set_totals(memory_gb: "32.5")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(HostCapacity.current.memory_gb).to eq(32)
+  end
 end

@@ -9,7 +9,7 @@
       </div>
       <div role="meter" aria-label="<%= use.label %> reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= [ use.percent, 100 ].min %>"
            aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}" %>" class="h-2 overflow-hidden rounded bg-line-soft">
-        <div class="h-full <%= use.percent > Capacity::WARN_AT * 100 ? 'bg-[#f9ab00]' : 'bg-primary' %>" style="width: <%= [ use.percent, 100 ].min %>%"></div>
+        <div class="h-full <%= use.warn? ? 'bg-[#f9ab00]' : 'bg-primary' %>" style="width: <%= [ use.percent, 100 ].min %>%"></div>
       </div>
     </div>
   <% end %>
