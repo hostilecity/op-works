@@ -74,7 +74,7 @@ RSpec.describe Runs::PlanJob do
     expect(clone["args"]).to eq(%w[clone --depth 1 --branch main --single-branch https://github.com/hostilecity/op-works.git repo])
     expect(clone["env"]).to include("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
                                     "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{Base64.strict_encode64("x-access-token:#{token}")}")
-    expect(rev_parse["args"]).to eq(%w[rev-parse HEAD])
+    expect(rev_parse["args"]).to eq(%w[rev-parse --verify HEAD^{commit}])
     expect(init["args"]).to eq(%w[init -input=false -no-color])
     expect(init["dir"]).to end_with("/repo/tf-config/projects/fleet")
     # Where the credentials go is the worker's to say, after every var file, with the certificate checked (R76-1, R76-2).
@@ -201,7 +201,7 @@ RSpec.describe Runs::PlanJob do
     fake.join("plan_exit").write("2")
     missing = plan("platform")
     described_class.perform_now(missing.id)
-    expect(lines(missing).last).to eq("Failed: main has no project platform (tf-config/projects/platform)")
+    expect(lines(missing).last).to eq("Failed: the repository has no project platform (tf-config/projects/platform)")
     fake.join("plan.json").write("not json")
     broken = plan
     described_class.perform_now(broken.id)
@@ -225,6 +225,6 @@ RSpec.describe Runs::PlanJob do
     fake.join("git").write(fake.join("git").read.sub(%(echo "#{'a' * 40}"), "echo nope"))
     run = plan
     described_class.perform_now(run.id)
-    expect(lines(run).last).to eq("Failed: git gave no commit")
+    expect(lines(run).last).to eq("Failed: git gave no commit for HEAD")
   end
 end

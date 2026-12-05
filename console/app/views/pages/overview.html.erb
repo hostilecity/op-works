@@ -32,11 +32,16 @@
   <% end %>
   <%= tile.("Newest image", "—") do %><span class="hint">Weekly hardened builds start in Phase 3.</span><% end %>
   <%= tile.("Backups, last night", "—") do %><span class="hint">Backups start in Phase 5.</span><% end %>
-  <%= tile.("Waiting for you", @waiting) do %>
-    <% if @waiting.zero? %>
-      <span class="hint">Nothing waits for your approval. Plans to approve arrive with Phase 2.</span>
+  <%= tile.("Waiting for you", @waiting.size) do %>
+    <% if @waiting.empty? %>
+      <span class="hint">Nothing waits for your approval.</span>
     <% else %>
-      <%= link_to activity_query_path(state: "waiting_for_approval", project: current_project), class: "text-primary" do %><%= status(:warn, "#{pluralize(@waiting, "run")} to approve") %><% end %>
+      <span class="flex flex-col gap-1">
+        <% @waiting.first(3).each do |change| %>
+          <%= link_to change_request_path(change), class: "text-primary" do %><%= status(:warn, change.audit_label) %><% end %>
+        <% end %>
+        <% if @waiting.size > 3 %><span class="hint">and <%= @waiting.size - 3 %> more</span><% end %>
+      </span>
     <% end %>
   <% end %>
 </div>

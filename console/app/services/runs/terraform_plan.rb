@@ -42,6 +42,28 @@ module Runs
       "#{parts.join(', ')}."
     end
 
+    # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
+    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
+    # they move between two plans minutes apart without the change being any different.
+    def fingerprint
+      changes = Array(@plan["resource_changes"]).filter_map do |change|
+        actions = change.dig("change", "actions")
+        next if change["mode"] == "data" || [ %w[no-op], %w[read] ].include?(actions)
+
+        # deposed and index tell apart objects sharing an address (review R88-6).
+        [ change["address"], change["deposed"], change["index"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ].to_json
+      end
+      outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
+      # Keyed: planned values hold sensitive ones in clear, and the fingerprint is stored and shown (review R88-7).
+      OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ changes.sort, outputs ].to_json)
+    end
+
+    # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
+    def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
+
+    # Module addresses of instances the plan would destroy, alone or by replacing them.
+    def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
+
     private
 
     def instance(address)

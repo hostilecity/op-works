@@ -29,13 +29,18 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(tile("Backups, last night")).to include("Phase 5")
   end
 
-  it "counts what waits for approval, linking to it on Activity" do
+  it "lists the changes waiting for approval, each linking to its page" do
     get root_path
     expect(tile("Waiting for you")).to include("0 Nothing waits for your approval")
-    2.times { run(state: "waiting_for_approval") }
+    changes = Array.new(4) do |i|
+      ChangeRequest.create!(project: "fleet", title: "Change #{i}", state: "waiting_for_approval", files: [ { "delete" => "tf-config/projects/fleet/instance_vm#{i}.tf" } ],
+                            **ChangeRequest.requested_by(operator))
+    end
     get root_path
-    expect(tile("Waiting for you")).to eq("Waiting for you2 2 runs to approve")
-    expect(page.at_css("section[aria-label='Waiting for you'] a")["href"]).to eq("/activity?state=waiting_for_approval")
+    expect(tile("Waiting for you")).to eq("Waiting for you4 Change ##{changes[0].id}: Change 0 Change ##{changes[1].id}: Change 1 Change ##{changes[2].id}: Change 2 and 1 more")
+    expect(page.css("section[aria-label='Waiting for you'] a").pluck("href")).to eq(changes.first(3).map { change_request_path(_1) })
+    get root_path(project: "shadetree")
+    expect(tile("Waiting for you")).to start_with("Waiting for you0")
   end
 
   it "shows the five newest runs, each opening its log, and refreshes when runs or instances change" do

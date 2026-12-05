@@ -15,7 +15,7 @@ class PagesController < ApplicationController
     project = helpers.current_project
     runs = project ? Run.where(project:) : Run.all
     @instances = (project ? Instance.current.where(project:) : Instance.current).to_a
-    @waiting = runs.where(state: "waiting_for_approval").count
+    @waiting = (project ? ChangeRequest.where(project:) : ChangeRequest.all).waiting.order(:id).to_a
     @recent = runs.order(created_at: :desc, id: :desc).limit(RECENT_RUNS)
     @capacity = Capacity.new # the whole host, whichever project is picked
   end

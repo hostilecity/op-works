@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_020500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -43,6 +43,39 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010000) do
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
+
+  create_table "change_requests", force: :cascade do |t|
+    t.string "project", limit: 64, null: false
+    t.string "title", limit: 120, null: false
+    t.jsonb "files", default: [], null: false
+    t.string "state", limit: 32, default: "proposing", null: false
+    t.string "requested_by_type", limit: 16, null: false
+    t.bigint "requested_by_id"
+    t.string "requested_by_label", limit: 254, null: false
+    t.string "branch", limit: 120
+    t.integer "pr_number"
+    t.string "base_sha", limit: 40
+    t.string "head_sha", limit: 40
+    t.bigint "plan_run_id"
+    t.string "plan_hash", limit: 64
+    t.string "approved_plan_hash", limit: 64
+    t.string "approved_head_sha", limit: 40
+    t.string "approved_base_sha", limit: 40
+    t.string "approved_by_label", limit: 254
+    t.datetime "approved_at"
+    t.string "merge_sha", limit: 40
+    t.bigint "apply_run_id"
+    t.string "ended_by_label", limit: 254
+    t.text "failure"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
+    t.index ["plan_run_id"], name: "index_change_requests_on_plan_run_id"
+    t.index ["state"], name: "index_change_requests_on_state"
+    t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
+    t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
+    t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying, 'waiting_for_approval'::character varying, 'applying'::character varying, 'applied'::character varying, 'rejected'::character varying, 'failed'::character varying]::text[])", name: "change_requests_state"
   end
 
   create_table "deploy_pauses", force: :cascade do |t|
@@ -200,8 +233,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010000) do
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
-    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying, 'not_queued'::character varying, 'exit_status'::character varying, 'error'::character varying, 'locked'::character varying, 'check_failed'::character varying]::text[]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying, 'not_queued'::character varying, 'exit_status'::character varying, 'error'::character varying, 'locked'::character varying, 'check_failed'::character varying, 'needs_approval'::character varying, 'refused'::character varying]::text[]))", name: "runs_failure_reason_known"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -230,6 +263,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010000) do
     t.index ["operator_id"], name: "index_second_factors_on_operator_id", unique: true
   end
 
+  add_foreign_key "change_requests", "runs", column: "apply_run_id"
+  add_foreign_key "change_requests", "runs", column: "plan_run_id"
   add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "operator_sessions", "operators"

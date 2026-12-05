@@ -1,18 +1,92 @@
 module Runs
-  # terraform apply of an approved plan, from a merged commit on main (FR-S.2, ADR 0001). One apply at a time per
-  # project's Terraform root: Solid Queue's concurrency limit queues the others, and Runs::TerraformLock is the guard
-  # inside the worker; Terraform's own state lock is the last backstop (FR-S.1).
+  # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if Infra CI passed and its
+  # head is the approved commit, then plans the merged commit on main and applies only when main didn't move under it
+  # and the plan's fingerprint is the approved one. Otherwise the new plan waits for a new approval and nothing is
+  # applied. One apply at a time per project's Terraform root: Solid Queue's concurrency limit queues the others, and
+  # Terraform's state lock is the backstop (FR-S.1).
   class ApplyJob < RunJob
-    job_type "apply", arrives_in: "P2-APPROVE-APPLY"
-    parameter :project, :project
-    parameter :plan_run, :run, type: "plan", state: %w[succeeded]
+    include TerraformWork
+    include ChangeRequestWork
 
-    # The plan must be for the same project, so the apply holds the right root (review R71-9).
-    validate_parameters do |values|
-      { "plan_run" => "is a plan for another project" } unless Run.find(values["plan_run"]).project == values["project"]
-    end
-
+    job_type "apply"
+    parameter :change_request, :change_request, state: %w[applying]
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 8.hours
+
+    HISTORY = 50 # commits cloned: enough to read the merge commit's parent
+
+    def execute(run, log)
+      change = change_request(run)
+      failing_change(change, from: "applying") do
+        raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
+
+        merged_now = merge!(change, log) unless change.merged?
+        in_workspace(run) do |workspace|
+          main = clone(log, workspace, depth: HISTORY)
+          run.update_columns(commit_sha: main)
+          moved = moved(change, merged_now, main, log, workspace)
+          root = project_root(workspace, change.project)
+          refuse_bound_values!(workspace, root)
+          plan = terraform_plan(log, workspace, root, lock: true)
+          refuse_protected!(plan, change.project)
+          run.update_columns(summary: plan.summary)
+
+          if moved || plan.fingerprint != change.approved_plan_hash
+            change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+            reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
+            raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
+          end
+
+          terraform_apply(log, workspace, root)
+          change.update!(state: "applied")
+          log.console("Applied #{main[0, 7]}.")
+        end
+      end
+      refresh(change, log)
+    end
+
+    private
+
+    # Merges the approved head, once Infra CI passed on it. Returns the merge commit.
+    def merge!(change, log)
+      case (checks = github.checks(change.approved_head_sha))
+      when :passed then nil
+      when :pending then refuse_unmerged!(change, "Infra CI is still running on the pull request: approve again once it has passed")
+      else refuse_unmerged!(change, "Infra CI failed on the pull request (#{checks.last.first(3).to_sentence}): nothing was merged")
+      end
+      merge = begin
+        github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id})")
+      rescue Integrations::Github::HeadMoved
+        raise
+      rescue Runs::Failure
+        # The answer was lost, or it was merged already: what GitHub says the pull request is decides (review R88-2).
+        github.merged_commit(change.pr_number, head: change.approved_head_sha) || raise
+      end
+      change.update!(merge_sha: merge)
+      log.console("Merged pull request ##{change.pr_number} as #{merge[0, 7]}.")
+      merge
+    end
+
+    # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
+    def refresh(change, log)
+      Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM)
+    rescue StandardError => e
+      log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
+    end
+
+    # The approval stands for nothing unmerged: the change waits again with the same plan.
+    def refuse_unmerged!(change, message)
+      change.update!(state: "waiting_for_approval", approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
+      raise Runs::Failure.new("refused", message)
+    end
+
+    # Whether main moved after the approved plan (FR-S.2). Just merged: main must be the merge commit, and the commit under
+    # it on main the one the plan was made on. Merged before (a new plan approved since): main must be that plan's commit.
+    def moved(change, merged_now, main, log, workspace)
+      return main != change.approved_head_sha unless merged_now
+      return true unless main == merged_now
+
+      rev_parse(log, workspace, "#{merged_now}^1") != change.approved_base_sha
+    end
   end
 end

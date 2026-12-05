@@ -1,0 +1,68 @@
+# Stand-ins for git and terraform on the tool path, for the jobs that run them (P2-APPROVE-APPLY): each records its
+# arguments, folder and environment as a JSON line in calls, and answers as the files in fake say. No real repository,
+# state bucket or vSphere is reached; GitHub's API is stubbed with WebMock.
+RSpec.shared_context "terraform stand-ins" do
+  let(:operator) { create(:operator) }
+  let(:fake) { Pathname(Dir.mktmpdir) }
+  let(:workspaces) { Pathname(Dir.mktmpdir) }
+  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:main_sha) { "a" * 40 }
+
+  def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
+
+  def tool_calls(tool, verb = nil) = calls.select { _1["tool"] == tool && (verb.nil? || _1["args"].first == verb) }
+
+  def lines(run) = run.log_lines.pluck(:text)
+
+  def answer(name, value) = fake.join(name).write(value)
+
+  def plan_json(json) = answer("plan.json", json.to_json)
+
+  before do
+    {
+      "github" => [ { repository: "hostilecity/op-works" }, token ], "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
+      "cloudflare" => [ { zones: "example.net" }, "cf-token-#{'c' * 30}" ],
+      "state_bucket" => [ { bucket: "tf-state-example", prefix: "projects/" },
+                          { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
+                            client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
+    }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
+    FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
+    answer("plan_exit", "2")
+    answer("head", main_sha) # what HEAD is after clone; a commit writes the next one
+    answer("next_head", "b" * 40)
+    answer("parent", main_sha) # the merge commit's first parent
+    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    fake.join("git").write(<<~SH)
+      #!/bin/sh
+      FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
+      #{record}
+      for last; do :; done
+      case "$1" in
+        clone) mkdir -p "$last/tf-config/projects/fleet" "$last/tf-config/projects/shadetree" && cp -R "#{fake}/files/." "$last/" 2>/dev/null; echo "Cloning into '$last'..." ;;
+        rev-parse) case "$3" in HEAD*) cat "#{fake}/head" ;; *^1*) cat "#{fake}/parent" ;; esac ;;
+        commit) cp "#{fake}/next_head" "#{fake}/head" ;;
+        push) [ -f "#{fake}/push_fails" ] && { echo "rejected" >&2; exit 1; }; echo "pushed" ;;
+      esac
+    SH
+    fake.join("terraform").write(<<~SH)
+      #!/bin/sh
+      FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
+      #{record}
+      case "$1" in
+        init) echo "Terraform has been successfully initialized!" ;;
+        plan) echo "Plan: 2 to add, 0 to change, 0 to destroy."; exit "$(cat "#{fake}/plan_exit")" ;;
+        show) cat "#{fake}/plan.json" ;;
+        apply) [ -f "#{fake}/apply_fails" ] && exit 1; echo "Apply complete! Resources: 2 added, 0 changed, 0 destroyed." ;;
+      esac
+    SH
+    FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])
+    FileUtils.mkdir_p(fake.join("files"))
+    stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
+    [ Runs::PlanJob, Runs::ProposeJob, Runs::ApplyJob ].each do |job|
+      stub_const("#{job}::WORKSPACES", -> { workspaces })
+      stub_const("#{job}::PLUGIN_CACHE", -> { workspaces.join("plugins") })
+    end
+  end
+
+  after { FileUtils.rm_rf([ fake, workspaces ]) }
+end

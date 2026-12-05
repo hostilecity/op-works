@@ -41,6 +41,14 @@ Rails.application.routes.draw do
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"
   resources :runs, only: :show
+  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a fresh second factor.
+  resources :change_requests, only: :show, path: "changes" do
+    member do
+      post :approve
+      post :reject
+      post :plan_again
+    end
+  end
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
   get "activity/audit" => "audit_events#index", as: :audit_log
   # Settings → Integrations (P1-INTEGRATIONS, mockup integrations.html): one per provider, edited in place. A credential is

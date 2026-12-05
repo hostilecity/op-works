@@ -1,0 +1,63 @@
+<%# A change's plan and approval (P2-APPROVE-APPLY, FR-S.2; mockup run.html, "Plan and approval"). %>
+<% content_for :title, @change.audit_label %>
+<%# Live while the worker moves the change on. Never while it waits for approval: a refresh could put a newer plan under
+    a code being typed (review R88-4), so a stale page's approval is refused instead and says so. %>
+<% unless @change.waiting_for_approval? %>
+  <%= turbo_stream_from :runs %>
+  <% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<% end %>
+<% states = { "proposing" => [ :warn, "Opening the pull request and planning it" ], "waiting_for_approval" => [ :warn, "Waiting for your approval" ],
+              "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ] } %>
+<p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
+<section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
+  <span><%= status(*states.fetch(@change.state)) %></span>
+  <span class="hint">Project <span class="chip"><%= @change.project %></span></span>
+  <% if @change.failure %><span><%= @change.failure %></span><% end %>
+</section>
+<div class="flex flex-wrap gap-4">
+  <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
+    <section class="card flex flex-col gap-2" aria-labelledby="plan_heading">
+      <div class="flex flex-wrap justify-between gap-2">
+        <h2 id="plan_heading" class="text-base font-medium">Plan</h2>
+        <% if @change.plan_run %><%= link_to "Its full log →", run_path(@change.plan_run), class: "text-primary" %><% end %>
+      </div>
+      <% if @change.plan_run&.summary.present? %>
+        <pre class="whitespace-pre-wrap font-mono text-xs"><%= @change.plan_run.summary %></pre>
+        <p class="hint">terraform plan, read-only, of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
+      <% else %>
+        <p class="hint">The plan appears here when the worker has made it.</p>
+      <% end %>
+    </section>
+    <section class="card flex flex-col gap-2" aria-labelledby="files_heading">
+      <h2 id="files_heading" class="text-base font-medium">Changed files</h2>
+      <ul class="flex flex-col gap-1">
+        <% @change.files.each do |file| %>
+          <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= file["delete"] || Generated::Writer.path_for(@change.project, file.dig("write", "name")) %></span>
+            <span class="chip"><%= file.key?("delete") ? "deleted" : "generated" %></span></li>
+        <% end %>
+      </ul>
+      <% if (url = pull_request_url(@change)) %><p><%= link_to "View pull request ##{@change.pr_number} on GitHub ↗", url, class: "text-primary", target: "_blank", rel: "noopener noreferrer" %></p><% end %>
+    </section>
+  </div>
+  <section class="card flex min-w-0 flex-[1_1_320px] flex-col gap-3 self-start" aria-labelledby="approve_heading">
+    <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
+    <% if @change.waiting_for_approval? %>
+      <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
+      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
+        <%= hidden_field_tag :plan_hash, @change.plan_hash %>
+        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" %>
+        <button type="submit" class="btn self-start">Approve and apply</button>
+      <% end %>
+      <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+    <% elsif @change.plan_again? %>
+      <p><%= @change.merged? ? "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan." :
+               "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so." %></p>
+      <%= button_to "Plan again", plan_again_change_request_path(@change), class: "btn self-start" %>
+    <% elsif @change.approved_by_label %>
+      <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
+    <% else %>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}Make a new request to try again." }.fetch(@change.state, "") %></p>
+    <% end %>
+    <p class="hint">Requested by <%= @change.requested_by_label %>.<% if @change.apply_run %> Apply: <%= link_to "##{@change.apply_run_id}", run_path(@change.apply_run), class: "text-primary" %>.<% end %></p>
+  </section>
+</div>

@@ -21,6 +21,9 @@ module Audit
     DEPLOY_RESUMED = "deploy.resumed"
     INSTANCE_PROTECTED = "instance.protected"
     INSTANCE_UNPROTECTED = "instance.unprotected"
+    CHANGE_PROPOSED = "change_request.proposed"
+    CHANGE_APPROVED = "change_request.approved"
+    CHANGE_REJECTED = "change_request.rejected"
     INSTANCE_TYPE_ADDED = "instance_type.added"
     INSTANCE_TYPE_CHANGED = "instance_type.changed"
     INSTANCE_TYPE_REMOVED = "instance_type.removed"
@@ -46,6 +49,9 @@ module Audit
       DEPLOY_RESUMED => "Runs resumed after a deploy",
       INSTANCE_PROTECTED => "Instance protected",
       INSTANCE_UNPROTECTED => "Instance no longer protected",
+      CHANGE_PROPOSED => "Change proposed",
+      CHANGE_APPROVED => "Change approved",
+      CHANGE_REJECTED => "Change rejected",
       INSTANCE_TYPE_ADDED => "Size added",
       INSTANCE_TYPE_CHANGED => "Size changed",
       INSTANCE_TYPE_REMOVED => "Size removed",
