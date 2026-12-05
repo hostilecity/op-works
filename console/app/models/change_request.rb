@@ -91,11 +91,14 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # A change merged but not applied (its apply failed after the merge) plans main again, then waits for a new approval.
+  # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
+  # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
+  def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
+
   def plan_again!(actor:)
     self.class.transaction do
       lock!
-      next false unless failed? && merged?
+      next false unless plan_again?
 
       update!(state: "proposing", failure: nil)
       Runs.start!(job_type: "propose", parameters: { project:, change_request: id }, actor:)

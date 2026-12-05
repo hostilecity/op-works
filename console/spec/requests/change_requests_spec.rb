@@ -88,4 +88,24 @@ RSpec.describe "Changes", :signed_in, type: :request do
     get run_path(run)
     expect(page.at_css("a[href='#{change_request_path(change)}']").text).to eq("Change ##{change.id}")
   end
+
+  it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do
+    get change_request_path(change)
+    expect(page.css("turbo-cable-stream-source")).to be_empty
+    change.update!(state: "applying", approved_plan_hash: change.plan_hash)
+    get change_request_path(change)
+    expect(page.css("turbo-cable-stream-source").size).to eq(1)
+  end
+
+  it "says what a failure leaves: an open pull request and a new request, or Plan again when the merge may have happened (review R88-9)" do
+    change.update!(state: "failed", failure: "GitHub wouldn't open the pull request (HTTP 422)")
+    get change_request_path(change)
+    expect(page.text).to include("Nothing was merged or applied. The pull request stays open on GitHub: close it there. Make a new request to try again.")
+    expect(page.css("form[action='#{plan_again_change_request_path(change)}']")).to be_empty
+    change.update!(approved_at: Time.current)
+    get change_request_path(change)
+    expect(page.text).to include("The apply stopped around the merge: Plan again asks GitHub whether it was merged")
+    post plan_again_change_request_path(change)
+    expect(change.reload.state).to eq("proposing")
+  end
 end

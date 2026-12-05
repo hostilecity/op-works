@@ -23,17 +23,20 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **Propose run** (new job type `propose`, read-only on infrastructure):
   - clones main and writes the files on `console/change-<id>` with `Generated::Writer` (FR-2.4);
   - commits as "Homelab Cloud console", pushes with the token in the environment only, and opens the pull request;
-  - plans the head and records the plan's **fingerprint**: SHA-256 of each managed resource's address, actions and planned values, plus changed outputs. Refreshed "before" values are left out, because they move between two plans without the change being different.
+  - plans the head and records the plan's **fingerprint**: HMAC-SHA256 (keyed from `SECRET_KEY_BASE`, since planned values hold sensitive ones in clear) of each managed resource's address, deposed key, index, actions and planned values, plus changed outputs. Refreshed "before" values are left out, because they move between two plans without the change being different.
 - **Approval** (`ChangeRequestsController#approve`) needs a fresh second factor, asked even inside the step-up window. It binds to:
   - the fingerprint shown on the page (a plan replaced since then can't be approved);
   - the head commit;
   - main's commit under it.
 - **Apply run:**
-  - **Merge.** It merges the pull request only when every Infra CI check passed on the approved head, and only that head (GitHub refuses if the branch moved). Otherwise the change waits for a new approval with the same plan.
+  - **Merge.** It merges the pull request only when the required check (`Infra CI`, the workflow's final job) passed on the approved head, and only that head (GitHub refuses if the branch moved). Other apps' check runs don't count. Otherwise the change waits for a new approval with the same plan. If the merge's answer is lost, GitHub's record of the pull request decides whether it was merged at the approved head.
   - **Plan the merge.** It clones main and plans holding the state lock. **Main moved** if main isn't the merge commit, or the merge commit's first parent isn't the approved base. For a change approved again after merging, it moved if main isn't the approved commit.
   - **Apply or wait.** If main moved, or the fingerprint differs, the new plan waits for approval and nothing is applied (the run fails with `needs_approval`). Otherwise it applies the saved plan file exactly and starts a plan of main to refresh the instances.
 - **Protection.** A plan that destroys or replaces a protected instance is refused at propose and at apply (`refused`).
-- **Plan again.** A change merged but not applied (its apply failed) offers "Plan again". That plans main, which already holds the change, and waits for a new approval.
+- **Plan again.** A change merged but not applied, or whose apply stopped around the merge, offers "Plan again". That asks GitHub whether the merge happened, plans main, and waits for a new approval. A change that failed before its merge needs a new request; its pull request stays open for the owner to close.
+- **Recovery.** A propose or apply run the worker stopped during (`recover_interrupted!`) fails its change too.
+- **Waiting pages don't refresh themselves**, so no newer plan can slip under a code being typed. A stale page's approval is refused.
+- **No operator address** goes into pull requests or merge commits, which are permanent.
 - **Pull request link.** It's built from the configured repository and the number, never from a URL GitHub sent back.
 - **GitHub token** needs contents and pull requests (read and write) and checks (read). There's no branch protection on this plan, so the merge is the console's own gate.
 - **Overview's "Waiting for you"** lists the changes waiting for approval.

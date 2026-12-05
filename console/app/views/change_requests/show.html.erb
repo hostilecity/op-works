@@ -1,7 +1,11 @@
 <%# A change's plan and approval (P2-APPROVE-APPLY, FR-S.2; mockup run.html, "Plan and approval"). %>
 <% content_for :title, @change.audit_label %>
-<%= turbo_stream_from :runs %>
-<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<%# Live while the worker moves the change on. Never while it waits for approval: a refresh could put a newer plan under
+    a code being typed (review R88-4), so a stale page's approval is refused instead and says so. %>
+<% unless @change.waiting_for_approval? %>
+  <%= turbo_stream_from :runs %>
+  <% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<% end %>
 <% states = { "proposing" => [ :warn, "Opening the pull request and planning it" ], "waiting_for_approval" => [ :warn, "Waiting for your approval" ],
               "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ] } %>
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
@@ -45,13 +49,14 @@
         <button type="submit" class="btn self-start">Approve and apply</button>
       <% end %>
       <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
-    <% elsif @change.failed? && @change.merged? %>
-      <p>The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan.</p>
+    <% elsif @change.plan_again? %>
+      <p><%= @change.merged? ? "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan." :
+               "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so." %></p>
       <%= button_to "Plan again", plan_again_change_request_path(@change), class: "btn self-start" %>
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged." }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}Make a new request to try again." }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.<% if @change.apply_run %> Apply: <%= link_to "##{@change.apply_run_id}", run_path(@change.apply_run), class: "text-primary" %>.<% end %></p>
   </section>

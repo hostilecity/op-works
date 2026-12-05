@@ -41,8 +41,8 @@ module Runs
           change.update!(state: "applied")
           log.console("Applied #{main[0, 7]}.")
         end
-        Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM) # the instances as they are now
       end
+      refresh(change, log)
     end
 
     private
@@ -54,10 +54,24 @@ module Runs
       when :pending then refuse_unmerged!(change, "Infra CI is still running on the pull request: approve again once it has passed")
       else refuse_unmerged!(change, "Infra CI failed on the pull request (#{checks.last.first(3).to_sentence}): nothing was merged")
       end
-      merge = github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id}, approved by #{change.approved_by_label})")
+      merge = begin
+        github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id})")
+      rescue Integrations::Github::HeadMoved
+        raise
+      rescue Runs::Failure
+        # The answer was lost, or it was merged already: what GitHub says the pull request is decides (review R88-2).
+        github.merged_commit(change.pr_number, head: change.approved_head_sha) || raise
+      end
       change.update!(merge_sha: merge)
       log.console("Merged pull request ##{change.pr_number} as #{merge[0, 7]}.")
       merge
+    end
+
+    # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
+    def refresh(change, log)
+      Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM)
+    rescue StandardError => e
+      log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan.

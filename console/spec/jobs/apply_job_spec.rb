@@ -12,13 +12,19 @@ RSpec.describe Runs::ApplyJob do
                           pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
-  let!(:checks) { check_runs([ { status: "completed", conclusion: "success", name: "Terraform (fleet)" }, { status: "completed", conclusion: "skipped", name: "Console" } ]) }
+  let!(:checks) { check_runs([ { status: "completed", conclusion: "success", name: "Infra CI" } ]) }
   let!(:merge) do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
-  def check_runs(runs) = stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/commits/#{'b' * 40}/check-runs?per_page=100").to_return(status: 200, body: { check_runs: runs }.to_json)
+  def check_runs(runs)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/commits/#{'b' * 40}/check-runs?check_name=Infra%20CI&per_page=100").to_return(status: 200, body: { check_runs: runs }.to_json)
+  end
+
+  def pull_request(merged:, head: "b" * 40, sha: merge_sha)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: { merged:, head: { sha: head }, merge_commit_sha: sha }.to_json)
+  end
 
   def approve = change.approve!(actor: operator, plan_hash: change.plan_hash)
 
@@ -29,7 +35,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: merge_sha)
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
-    expect(merge.with(body: hash_including("sha" => "b" * 40, "merge_method" => "merge"))).to have_been_made
+    expect(merge.with(body: { sha: "b" * 40, merge_method: "merge", commit_title: "Add stg-fleet (change ##{change.id})" }.to_json)).to have_been_made # no address in git (R88-5)
     terraform = tool_calls("terraform")
     expect(terraform.map { _1["args"].first }).to eq(%w[init plan show apply])
     expect(terraform[1]["args"]).to include("-lock-timeout=5m", "-out=plan.tfplan")
@@ -42,7 +48,7 @@ RSpec.describe Runs::ApplyJob do
   end
 
   it "merges nothing until Infra CI has passed, and the change waits for a new approval" do
-    check_runs([ { status: "in_progress", name: "Terraform (fleet)" } ])
+    check_runs([ { status: "in_progress", name: "Infra CI" } ])
     approve
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
@@ -50,11 +56,11 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Failed: Infra CI is still running on the pull request: approve again once it has passed")
     expect(merge).not_to have_been_made
 
-    check_runs([ { status: "completed", conclusion: "failure", name: "Terraform (fleet)" } ])
+    check_runs([ { status: "completed", conclusion: "failure", name: "Infra CI" } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
     expect(change.reload.state).to eq("waiting_for_approval")
-    expect(lines(change.apply_run).last).to include("Infra CI failed on the pull request (Terraform (fleet)): nothing was merged")
+    expect(lines(change.apply_run).last).to include("Infra CI failed on the pull request (Infra CI): nothing was merged")
     check_runs([])
     approve
     described_class.perform_now(change.reload.apply_run_id)
@@ -139,5 +145,33 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(applying.id)
     expect(change.reload).to have_attributes(state: "failed", failure: "the change has no approval")
     expect(merge).not_to have_been_made
+  end
+
+  it "carries on when the merge's answer was lost but GitHub merged the approved head, and fails honestly when it didn't (review R88-2)" do
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_timeout
+    pull_request(merged: true)
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+
+    other = ChangeRequest.create!(change.attributes.slice("project", "title", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
+                                    .merge("pr_number" => 42, "state" => "waiting_for_approval"))
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
+    pull_request(merged: false, sha: nil)
+    other.approve!(actor: operator, plan_hash: other.plan_hash)
+    described_class.perform_now(other.apply_run_id)
+    expect(other.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "GitHub wouldn't merge pull request #42 (HTTP 405: Pull Request is not mergeable)")
+    expect(other.plan_again?).to be(true) # Plan again asks GitHub once more
+    pull_request(merged: true, head: "9" * 40) # merged, but not at the approved head
+    expect { Integrations::Github.new(repository: "hostilecity/op-works", token:).merged_commit(42, head: "b" * 40) }.not_to raise_error
+  end
+
+  it "keeps a successful apply successful when the refresh can't start (review R88-8)" do
+    allow(Runs).to receive(:refresh_plans!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    approve
+    described_class.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(change.reload.state).to eq("applied")
+    expect(lines(run).last).to include("Couldn't start a plan to refresh the instances")
   end
 end

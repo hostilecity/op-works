@@ -14,6 +14,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        recover_merge(change) if !change.merged? && change.pr_number
         next plan_main(change, run, log) if change.merged?
 
         in_workspace(run) do |workspace|
@@ -42,6 +43,15 @@ module Runs
 
     private
 
+    # Plan again for a change whose apply stopped around the merge: GitHub says whether it was merged at the approved head
+    # (review R88-2). If it wasn't, there is nothing to plan again: a new request is needed.
+    def recover_merge(change)
+      merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
+      raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request") unless merge
+
+      change.update!(merge_sha: merge)
+    end
+
     def plan_main(change, run, log)
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
@@ -68,7 +78,8 @@ module Runs
     end
 
     def pull_body(change)
-      "Change ##{change.id}, requested by #{change.requested_by_label} in the Homelab Cloud console.\n\n" \
+      # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
+      "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

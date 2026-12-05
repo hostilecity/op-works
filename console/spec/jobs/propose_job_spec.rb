@@ -33,6 +33,7 @@ RSpec.describe Runs::ProposeJob do
                      headers: { "Authorization" => "Bearer #{token}" })).to have_been_made
     expect(lines(run).join("\n")).to include("Created tf-config/projects/fleet/instance_stg-fleet.tf", "Waiting for approval: https://github.com/hostilecity/op-works/pull/42")
     expect(lines(run).join("\n")).not_to include(token)
+    expect(pull.with { |request| !request.body.include?(operator.email) }).to have_been_made # no address in a pull request (R88-5)
     expect(Instance.count).to eq(0) # a pull request's plan isn't main: instances keep what main's plans say
     expect(workspaces.children.reject { _1.basename.to_s == "plugins" }).to be_empty
   end
@@ -77,5 +78,23 @@ RSpec.describe Runs::ProposeJob do
     expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "d" * 40, base_sha: nil, plan_run: again)
     expect(tool_calls("git").map { _1["args"].first }).to eq(%w[clone rev-parse])
     expect(lines(again).last).to include("Main, with the change merged, waits for approval.")
+  end
+
+  it "asks GitHub, on Plan again, whether a change whose apply stopped around the merge was merged (review R88-2)" do
+    described_class.perform_now(run.id)
+    change.update!(state: "failed", approved_head_sha: "b" * 40, approved_at: Time.current)
+    pull_state = stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+      .to_return(status: 200, body: { merged: true, head: { sha: "b" * 40 }, merge_commit_sha: "c" * 40 }.to_json)
+    change.plan_again!(actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(pull_state).to have_been_made
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: "c" * 40)
+
+    other = ChangeRequest.propose!(project: "fleet", title: "Again", files: [ write ], actor: operator)
+    other.update!(state: "failed", pr_number: 43, approved_head_sha: "b" * 40, approved_at: Time.current)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/43").to_return(status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json)
+    other.plan_again!(actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(other.reload).to have_attributes(state: "failed", failure: "pull request #43 wasn't merged: close it on GitHub and make a new request")
   end
 end

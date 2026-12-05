@@ -16,15 +16,17 @@ RSpec.describe Integrations::Github do
     expect { client.open_pull(branch: "b", title: "t", body: "b") }.to raise_error(Runs::Failure, /\AGitHub: couldn't reach api.github.com/)
   end
 
-  it "reads a commit's checks as passed, pending or failed" do
+  it "reads only the required Infra CI check as passed, pending or failed: other apps' runs don't count (review R88-3)" do
     sha = "b" * 40
-    stub = ->(runs, status = 200) { stub_request(:get, "#{api}/commits/#{sha}/check-runs?per_page=100").to_return(status:, body: { check_runs: runs }.to_json) }
-    stub.([ { status: "completed", conclusion: "success", name: "a" }, { status: "completed", conclusion: "neutral", name: "b" } ])
+    stub = ->(runs, status = 200) { stub_request(:get, "#{api}/commits/#{sha}/check-runs?check_name=Infra%20CI&per_page=100").to_return(status:, body: { check_runs: runs }.to_json) }
+    stub.([ { status: "completed", conclusion: "success", name: "Infra CI" }, { status: "completed", conclusion: "success", name: "Infra CI" } ])
     expect(client.checks(sha)).to eq(:passed)
-    stub.([ { status: "completed", conclusion: "success", name: "a" }, { status: "queued", name: "b" } ])
+    stub.([ { status: "completed", conclusion: "success", name: "Console CI" } ]) # another workflow's success is no pass
     expect(client.checks(sha)).to eq(:pending)
-    stub.([ { status: "completed", conclusion: "failure", name: "a" }, { status: "completed", conclusion: "cancelled", name: "b" } ])
-    expect(client.checks(sha)).to eq([ :failed, %w[a b] ])
+    stub.([ { status: "queued", name: "Infra CI" } ])
+    expect(client.checks(sha)).to eq(:pending)
+    stub.([ { status: "completed", conclusion: "success", name: "Infra CI" }, { status: "completed", conclusion: "cancelled", name: "Infra CI" } ])
+    expect(client.checks(sha)).to eq([ :failed, [ "Infra CI" ] ])
     stub.([], 404)
     expect { client.checks(sha) }.to raise_error(Runs::Failure, "GitHub wouldn't read the checks on bbbbbbb (HTTP 404)")
   end
@@ -37,5 +39,18 @@ RSpec.describe Integrations::Github do
     expect { client.merge(7, sha: "b" * 40, title: "t") }.to raise_error(Runs::Failure, "GitHub wouldn't merge pull request #7 (HTTP 405: Pull Request is not mergeable)")
     stub_request(:put, "#{api}/pulls/7/merge").to_return(status: 200, body: { merged: true, sha: "nope" }.to_json)
     expect { client.merge(7, sha: "b" * 40, title: "t") }.to raise_error(Runs::Failure, "GitHub gave no merge commit")
+    stub_request(:put, "#{api}/pulls/7/merge").to_return(status: 409, body: { message: "Head branch was modified" }.to_json)
+    expect { client.merge(7, sha: "b" * 40, title: "t") }.to raise_error(Integrations::Github::HeadMoved)
+  end
+
+  it "tells whether a pull request was merged at a given head" do
+    reply = ->(body, status = 200) { stub_request(:get, "#{api}/pulls/7").to_return(status:, body: body.to_json) }
+    reply.(merged: true, head: { sha: "b" * 40 }, merge_commit_sha: "c" * 40)
+    expect(client.merged_commit(7, head: "b" * 40)).to eq("c" * 40)
+    expect(client.merged_commit(7, head: "d" * 40)).to be_nil
+    reply.(merged: false, head: { sha: "b" * 40 }, merge_commit_sha: "c" * 40) # GitHub's test merge, not a merge
+    expect(client.merged_commit(7, head: "b" * 40)).to be_nil
+    reply.({ message: "Not Found" }, 404)
+    expect { client.merged_commit(7, head: "b" * 40) }.to raise_error(Runs::Failure, "GitHub wouldn't read pull request #7 (HTTP 404: Not Found)")
   end
 end

@@ -50,11 +50,16 @@ module Runs
         actions = change.dig("change", "actions")
         next if change["mode"] == "data" || [ %w[no-op], %w[read] ].include?(actions)
 
-        [ change["address"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ]
+        # deposed and index tell apart objects sharing an address (review R88-6).
+        [ change["address"], change["deposed"], change["index"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ].to_json
       end
       outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
-      Digest::SHA256.hexdigest([ changes.sort_by { _1.first.to_s }, outputs ].to_json)
+      # Keyed: planned values hold sensitive ones in clear, and the fingerprint is stored and shown (review R88-7).
+      OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ changes.sort, outputs ].to_json)
     end
+
+    # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
+    def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)

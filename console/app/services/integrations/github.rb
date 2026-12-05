@@ -5,6 +5,11 @@ module Integrations
   class Github
     API = "https://api.github.com".freeze
     PASSING = %w[success neutral skipped].freeze
+    # The check runs that must pass before a merge (FR-S.2): Infra CI's final job, which needs every other (review R88-3).
+    REQUIRED = [ "Infra CI" ].freeze
+
+    # The pull request's head moved after the approval: GitHub refused the merge, so nothing was merged.
+    class HeadMoved < Runs::Failure; end
 
     def initialize(repository:, token:, beat: -> { })
       @repository = repository
@@ -19,25 +24,37 @@ module Integrations
       { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
     end
 
-    # :passed when every check run on sha finished as passing (and there is at least one), :pending while any runs, or
-    # [:failed, names] with the ones that didn't pass. Infra CI must pass before the console merges (FR-S.2).
+    # :passed when every required check finished as passing on sha, :pending while one hasn't run or finished, or
+    # [:failed, names]. Other apps' and workflows' check runs don't count (review R88-3).
     def checks(sha)
-      response = call(:get, "/repos/#{@repository}/commits/#{sha}/check-runs?per_page=100")
-      refuse(response, "read the checks on #{sha[0, 7]}") unless response.ok?
-      runs = Array(response.json["check_runs"])
-      return :pending if runs.empty? || runs.any? { _1["status"] != "completed" }
+      results = REQUIRED.map do |name|
+        response = call(:get, "/repos/#{@repository}/commits/#{sha}/check-runs?check_name=#{ERB::Util.url_encode(name)}&per_page=100")
+        refuse(response, "read the checks on #{sha[0, 7]}") unless response.ok?
+        runs = Array(response.json["check_runs"]).select { _1["name"] == name }
+        next :pending if runs.empty? || runs.any? { _1["status"] != "completed" }
 
-      failed = runs.reject { PASSING.include?(_1["conclusion"]) }.map { _1["name"].to_s }
+        runs.all? { PASSING.include?(_1["conclusion"]) } ? :passed : name
+      end
+      return :pending if results.include?(:pending)
+
+      failed = results - [ :passed ]
       failed.empty? ? :passed : [ :failed, failed ]
+    end
+
+    # The merge commit of a pull request merged at head, or nil: for a merge whose answer was lost (review R88-2).
+    def merged_commit(number, head:)
+      response = call(:get, "/repos/#{@repository}/pulls/#{number}")
+      refuse(response, "read pull request ##{number}") unless response.ok?
+      pull = response.json
+      sha = pull["merge_commit_sha"].to_s
+      pull["merged"] == true && pull.dig("head", "sha") == head && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
     end
 
     # Merges the pull request if its head is still sha, so nothing pushed after the approval is merged. Returns the merge
     # commit's id.
     def merge(number, sha:, title:)
       response = call(:put, "/repos/#{@repository}/pulls/#{number}/merge", { sha:, merge_method: "merge", commit_title: title })
-      if response.status == 409
-        raise Runs::Failure.new("error", "the pull request's head moved after the approval: nothing was merged")
-      end
+      raise HeadMoved.new("error", "the pull request's head moved after the approval: nothing was merged") if response.status == 409
       refuse(response, "merge pull request ##{number}") unless response.ok? && response.json["merged"] == true
 
       merged = response.json.fetch("sha").to_s

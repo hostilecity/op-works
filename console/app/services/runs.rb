@@ -109,7 +109,14 @@ module Runs
       next false unless yield(run)
 
       RunLog.new(run).console(note.(run))
-      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state)
+      run.finish!("failed", reason:, actor: Audit::SYSTEM, now:, from: run.state).tap { fail_change(run, note.(run)) }
     end
+  end
+
+  # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
+  # left to move it on (review R88-1). One merged before the stop offers Plan again.
+  def fail_change(run, message)
+    from = { "propose" => "proposing", "apply" => "applying" }[run.job_type] or return
+    ChangeRequest.find_by(id: run.parameters["change_request"])&.failed!(from:, message:)
   end
 end
