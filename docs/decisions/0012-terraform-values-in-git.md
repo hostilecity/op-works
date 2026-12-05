@@ -37,4 +37,5 @@ Rejected:
 - Changing an OVA path or a zone is a pull request.
 - The owner moves the plain settings out of `terraform.tfvars` into the committed files once. Until then, the console's plans fail with Terraform's "No value for required variable".
 - An OVF or OVA path is part of the VM's recorded configuration: changing it shows a change to the VM, so it stays as it was at creation.
-- Follow-up: commit each project's `.terraform.lock.hcl`, so the worker and the laptop use the same provider versions. The root `.gitignore` now allows them. Today none is committed, and the vSphere provider is unpinned.
+- Each project's `.terraform.lock.hcl` is committed (2026-12-05: cloudflare 4.52.8, vsphere 2.12.0), so the worker and the laptop use the same provider versions. The vSphere provider has no version constraint, so the lock file is what pins it.
+- The plain values moved into `shared.tfvars` and `projects/platform/terraform.auto.tfvars` on 2026-12-05. The laptop's ignored `terraform.tfvars` may keep them too, since it is read last, but should keep only credentials.
