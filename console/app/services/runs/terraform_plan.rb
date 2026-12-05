@@ -8,7 +8,8 @@ module Runs
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent)
 
-    VM_MODULE = %r{(?:\A|/)modules/vm\z}
+    # modules/vm, or modules/vm/imported for VMs that existed before the console (#102).
+    VM_MODULE = %r{(?:\A|/)modules/vm(?:/imported)?\z}
     ADDRESS = /\Amodule\.([^.\[]+)(?:\["([^"\]]+)"\]|\[(\d+)\])?\z/
 
     def initialize(json) = @plan = json

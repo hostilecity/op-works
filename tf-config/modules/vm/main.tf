@@ -1,7 +1,8 @@
 # One VM and its A record. Instances call this module from their project's instance files
-# (ADR 0004). Every VM is deployed from an OVF: the existing ones from the hand-built image,
-# new ones from the Packer image (images/output/<version>/<version>.ova). The clone
-# path (template_uuid) needs vCenter, which this homelab does not have.
+# (ADR 0004). New VMs are deployed from the Packer image's OVA on the worker's volume, which
+# must stay there while the VM exists: the vSphere provider checks the file on every plan.
+# VMs that existed before the console use modules/vm/imported, which has no source (#102).
+# The clone path (template_uuid) needs vCenter, which this homelab does not have.
 
 terraform {
   required_providers {

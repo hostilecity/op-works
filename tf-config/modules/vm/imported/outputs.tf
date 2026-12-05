@@ -1,0 +1,7 @@
+output "ipv4" {
+  value = vsphere_virtual_machine.vm.default_ip_address
+}
+
+output "dns_name" {
+  value = cloudflare_record.this.hostname
+}

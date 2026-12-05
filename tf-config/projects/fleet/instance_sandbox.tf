@@ -3,7 +3,7 @@
 # instance_*.tf files are generated; do not hand-edit them then.
 
 module "sandbox" {
-  source = "../../modules/vm"
+  source = "../../modules/vm/imported"
 
   name        = "sandbox"
   placement   = module.placement.placement
@@ -12,7 +12,6 @@ module "sandbox" {
   memory      = 2048
   disk_gb     = 20
   guest_id    = "debian11_64Guest"
-  ovf_path    = var.local_ovf_path
   zone_id     = var.cloudflare_zone_id
   fleet_agent = true
 }
