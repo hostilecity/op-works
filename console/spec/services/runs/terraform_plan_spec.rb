@@ -28,6 +28,14 @@ RSpec.describe Runs::TerraformPlan do
     expect(action.(changes.([ "update" ], %w[delete create]))).to eq("replace")
     expect(action.(changes.([ "update" ], [ "delete" ]))).to eq("delete")
     expect(action.(changes.([ "update" ]))).to eq("update")
+    expect(action.(changes.([ "forget" ], [ "no-op" ]))).to eq("no-op") # a re-import changes nothing in vSphere (R103-6)
+  end
+
+  it "reads an imported VM's call, from modules/vm/imported, as in git with its agent (#102, R103-5)" do
+    json = { "configuration" => { "root_module" => { "module_calls" => {
+      "fleet" => { "source" => "../../modules/vm/imported", "expressions" => { "fleet_agent" => { "constant_value" => true } } }
+    } } } }
+    expect(described_class.new(json).instances.sole).to have_attributes(name: "fleet", in_git: true, fleet_agent: true)
   end
 
   it "lists a for_each or count call's instances by key, not the call itself (R76-3)" do

@@ -148,7 +148,9 @@ module Runs
 
     # The strongest action on any of the module instance's resources.
     def action(address)
-      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") }
+      # Forgetting a resource (a removed block) changes nothing in vSphere, nor does an import that plans no update
+      # (review R103-6).
+      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
       return "no-op" if actions.empty?
       return "replace" if actions.any? { _1.include?("create") && _1.include?("delete") }
       return "delete" if actions.any? { _1 == [ "delete" ] }
