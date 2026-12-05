@@ -13,14 +13,14 @@ RSpec.describe Runs::ApplyJob do
                           pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
-  let!(:checks) { check_runs([ { status: "completed", conclusion: "success", name: "Infra CI" } ]) }
+  let!(:checks) { check_runs([ { status: "completed", conclusion: "success", head_sha: "b" * 40 } ]) }
   let!(:merge) do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
   def check_runs(runs)
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/commits/#{'b' * 40}/check-runs?check_name=Infra%20CI&per_page=100").to_return(status: 200, body: { check_runs: runs }.to_json)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&per_page=100").to_return(status: 200, body: { workflow_runs: runs }.to_json)
   end
 
   def pull_request(merged:, head: "b" * 40, sha: merge_sha)
@@ -49,7 +49,7 @@ RSpec.describe Runs::ApplyJob do
   end
 
   it "merges nothing until Infra CI has passed, and the change waits for a new approval" do
-    check_runs([ { status: "in_progress", name: "Infra CI" } ])
+    check_runs([ { status: "in_progress", head_sha: "b" * 40 } ])
     approve
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
@@ -57,7 +57,7 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Failed: Infra CI is still running on the pull request: approve again once it has passed")
     expect(merge).not_to have_been_made
 
-    check_runs([ { status: "completed", conclusion: "failure", name: "Infra CI" } ])
+    check_runs([ { status: "completed", conclusion: "failure", head_sha: "b" * 40 } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
     expect(change.reload.state).to eq("waiting_for_approval")

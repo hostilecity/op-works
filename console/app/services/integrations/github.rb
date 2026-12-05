@@ -5,8 +5,9 @@ module Integrations
   class Github
     API = "https://api.github.com".freeze
     PASSING = %w[success neutral skipped].freeze
-    # The check runs that must pass before a merge (FR-S.2): Infra CI's final job, which needs every other (review R88-3).
-    REQUIRED = [ "Infra CI" ].freeze
+    # The workflow that must pass before a merge (FR-S.2), by its file, so another workflow given the same name doesn't
+    # count (review R88-3). Read through Actions: a fine-grained token can't be given Checks, which only GitHub Apps get.
+    REQUIRED = { "Infra CI" => "infra-ci.yml" }.freeze
 
     # The pull request's head moved after the approval: GitHub refused the merge, so nothing was merged.
     class HeadMoved < Runs::Failure; end
@@ -24,13 +25,13 @@ module Integrations
       { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
     end
 
-    # :passed when every required check finished as passing on sha, :pending while one hasn't run or finished, or
-    # [:failed, names]. Other apps' and workflows' check runs don't count (review R88-3).
+    # :passed when every required workflow finished as passing on sha, :pending while one hasn't run or finished, or
+    # [:failed, names]. Every run of it on sha counts, so a cancelled or failed one isn't hidden by a later success.
     def checks(sha)
-      results = REQUIRED.map do |name|
-        response = call(:get, "/repos/#{@repository}/commits/#{sha}/check-runs?check_name=#{ERB::Util.url_encode(name)}&per_page=100")
+      results = REQUIRED.map do |name, file|
+        response = call(:get, "/repos/#{@repository}/actions/workflows/#{file}/runs?head_sha=#{sha}&per_page=100")
         refuse(response, "read the checks on #{sha[0, 7]}") unless response.ok?
-        runs = Array(response.json["check_runs"]).select { _1["name"] == name }
+        runs = Array(response.json["workflow_runs"]).select { _1["head_sha"] == sha }
         next :pending if runs.empty? || runs.any? { _1["status"] != "completed" }
 
         runs.all? { PASSING.include?(_1["conclusion"]) } ? :passed : name

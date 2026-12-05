@@ -16,16 +16,17 @@ RSpec.describe Integrations::Github do
     expect { client.open_pull(branch: "b", title: "t", body: "b") }.to raise_error(Runs::Failure, /\AGitHub: couldn't reach api.github.com/)
   end
 
-  it "reads only the required Infra CI check as passed, pending or failed: other apps' runs don't count (review R88-3)" do
+  it "reads only Infra CI's workflow, by its file, as passed, pending or failed, with what a fine-grained token can have" do
     sha = "b" * 40
-    stub = ->(runs, status = 200) { stub_request(:get, "#{api}/commits/#{sha}/check-runs?check_name=Infra%20CI&per_page=100").to_return(status:, body: { check_runs: runs }.to_json) }
-    stub.([ { status: "completed", conclusion: "success", name: "Infra CI" }, { status: "completed", conclusion: "success", name: "Infra CI" } ])
+    stub = ->(runs, status = 200) { stub_request(:get, "#{api}/actions/workflows/infra-ci.yml/runs?head_sha=#{sha}&per_page=100").to_return(status:, body: { workflow_runs: runs }.to_json) }
+    run = ->(status, conclusion = nil, head_sha: sha) { { status:, conclusion:, head_sha: } }
+    stub.([ run.("completed", "success"), run.("completed", "skipped") ])
     expect(client.checks(sha)).to eq(:passed)
-    stub.([ { status: "completed", conclusion: "success", name: "Console CI" } ]) # another workflow's success is no pass
+    stub.([ run.("completed", "success", head_sha: "c" * 40) ]) # another commit's run is no pass
     expect(client.checks(sha)).to eq(:pending)
-    stub.([ { status: "queued", name: "Infra CI" } ])
+    stub.([ run.("queued") ])
     expect(client.checks(sha)).to eq(:pending)
-    stub.([ { status: "completed", conclusion: "success", name: "Infra CI" }, { status: "completed", conclusion: "cancelled", name: "Infra CI" } ])
+    stub.([ run.("completed", "success"), run.("completed", "cancelled") ])
     expect(client.checks(sha)).to eq([ :failed, [ "Infra CI" ] ])
     stub.([], 404)
     expect { client.checks(sha) }.to raise_error(Runs::Failure, "GitHub wouldn't read the checks on bbbbbbb (HTTP 404)")

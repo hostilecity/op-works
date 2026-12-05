@@ -20,6 +20,10 @@ module Integrations
         pulls = get("/repos/#{repository}/pulls?per_page=1&state=all")
         pulls.ok? ? passed("Reads its pull requests") : failed("Can't read its pull requests: #{said(pulls, 'message')} (needs pull requests access)")
 
+        # Infra CI's result, read before a merge (Integrations::Github#checks).
+        runs = get("/repos/#{repository}/actions/runs?per_page=1")
+        runs.ok? ? passed("Reads its workflow runs") : failed("Can't read its workflow runs: #{said(runs, 'message')} (needs Actions: Read-only)")
+
         names = writable_repositories
         return if names.nil?
 

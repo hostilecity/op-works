@@ -26,6 +26,8 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works").with(headers: auth).to_return(json(body, status:, headers:))
     end
 
+    before { stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/runs?per_page=1").to_return(json({ total_count: 0, workflow_runs: [] })) }
+
     def writable(*names) = stub_request(:get, %r{/user/repos}).to_return(json(names.map { { full_name: _1, permissions: { push: true } } } + [ { full_name: "rails/rails", permissions: { push: false } } ]))
 
     it "passes a fine-grained token limited to the repository, recording its expiry" do
@@ -33,17 +35,19 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls?per_page=1&state=all").to_return(json([]))
       writable("hostilecity/op-works")
       expect(results).to eq([ [ true, "The token expires 2027-03-01" ], [ true, "Reads hostilecity/op-works" ], [ true, "Reads its pull requests" ],
-                              [ true, "Can write to hostilecity/op-works only" ] ])
+                              [ true, "Reads its workflow runs" ], [ true, "Can write to hostilecity/op-works only" ] ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 3, 1))
       expect(run.log_lines.pluck(:text)).to include("OK: Reads hostilecity/op-works")
     end
 
-    it "fails a token that reaches other repositories or can't read pull requests, and notes one with no expiry" do
+    it "fails a token that reaches other repositories or can't read pull requests or workflow runs, and notes one with no expiry" do
       repo(headers: {})
       stub_request(:get, %r{/pulls}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
+      stub_request(:get, %r{/actions/runs}).to_return(json({ message: "Resource not accessible by personal access token" }, status: 403))
       writable("hostilecity/op-works", "hostilecity/fleet-cmdb")
       expect(results).to eq([ [ true, "The token has no expiry date" ], [ true, "Reads hostilecity/op-works" ],
                               [ false, "Can't read its pull requests: HTTP 403: Resource not accessible by personal access token (needs pull requests access)" ],
+                              [ false, "Can't read its workflow runs: HTTP 403: Resource not accessible by personal access token (needs Actions: Read-only)" ],
                               [ false, "Can also write to hostilecity/fleet-cmdb: limit the token to hostilecity/op-works (NFR-1)" ] ])
     end
 
@@ -72,7 +76,7 @@ RSpec.describe Integrations::Check do
       stub_request(:get, %r{/pulls}).to_return(json([]))
       stub_request(:get, %r{/user/repos}).to_return(status: 502, body: "<html>")
       expect(results).to eq([ [ true, "GitHub gave an expiry date that couldn't be read" ], [ true, "Reads hostilecity/op-works" ], [ true, "Reads its pull requests" ],
-                              [ false, "Couldn't list the repositories the token reaches: HTTP 502" ] ])
+                              [ true, "Reads its workflow runs" ], [ false, "Couldn't list the repositories the token reaches: HTTP 502" ] ])
       repo(headers: { "github-authentication-token-expiration" => "2027-13-45 00:00:00 UTC" })
       expect(results.first).to eq([ true, "GitHub gave an expiry date that couldn't be read" ])
     end
