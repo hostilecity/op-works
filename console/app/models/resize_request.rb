@@ -1,0 +1,100 @@
+# Resize an instance (P2-RESIZE-RETIRE, FR-2.3, AC-2.2; mockup instance.html card E): a new size from the catalog or
+# custom, checked against the host's capacity net of the size it has now, and proposed as a change that writes its
+# generated file again with the console's last values and the new size. The disk can grow, never shrink; a protected
+# instance doesn't shrink at all. Only a file the console generated can be resized: a hand-written one is converted in a
+# pull request first. vCPU or memory changes need the VM off, which approval confirms (ChangeRequest#approve!).
+class ResizeRequest
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include SizeFields
+
+  attribute :size, :string # an InstanceType id, or "custom"
+  attribute :vcpus, :integer
+  attribute :memory_gb, :integer
+  attribute :disk_gb, :integer
+  attribute :accept_warning, :boolean, default: false
+
+  attr_reader :instance
+
+  validate :resizable
+  validate :size_is_known, if: -> { errors.none? }
+  validate :size_allowed, if: -> { errors.none? }
+  validate :fits_capacity, if: -> { errors.none? }
+
+  def initialize(instance:, **attributes)
+    @instance = instance
+    super(**attributes)
+  end
+
+  # What it has now, as vSphere last reported it.
+  def current = { vcpus: instance.num_cpus, memory_gb: instance.memory_mb && (instance.memory_mb / 1024.0).then { _1 == _1.floor ? _1.to_i : _1 }, disk_gb: instance.disk_gb }
+
+  def generated_values = (@generated_values ||= ChangeRequest.generated_values(instance))
+
+  # Why it can't be resized here at all, or nil. Shown in place of the form.
+  def refusal
+    return "#{instance.name} isn't created yet: resize it once main is applied." unless instance.in_state && instance.in_git
+    return "Its size isn't known yet: refresh, then resize." unless current.values.all?
+    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then resize here." unless generated_values
+    return "#{instance.name} already has an open change (##{open_change.id}): approve, apply or reject it first." if open_change
+
+    nil
+  end
+
+  def power_off? = resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
+
+  # A bigger disk grows inside the guest by itself only on the console's image (cloud-init's grow-root timer).
+  def grows_in_guest? = generated_values&.dig("image_ovf").present?
+
+  def capacity = (@capacity ||= Capacity.new)
+
+  def capacity_result
+    @capacity_result ||= resources_known? && current.values.all? ? capacity.check(**resources, releasing: current) : nil
+  end
+
+  # Creates the change and starts its propose run. Returns the change, or nil when the form has errors.
+  def submit!(actor:)
+    return nil unless valid?
+
+    under_request_lock do
+      @generated_values = nil
+      values = generated_values.merge("num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb])
+      size = "#{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB, #{resources[:disk_gb]} GB"
+      ChangeRequest.propose!(project: instance.project, title: "Resize #{instance.name} (#{instance.project}) to #{size}", files: [ { "write" => values } ],
+                             actor:, kind: "resize")
+    end
+  end
+
+  private
+
+  # A disk left empty keeps the size it has: a catalog size's smaller default would otherwise read as a shrink.
+  def default_disk_gb(_type) = current[:disk_gb]
+
+  def disk_required? = false
+
+  def open_change
+    return @open_change if defined?(@open_change)
+
+    path = instance.instance_file
+    @open_change = ChangeRequest.where(state: ChangeRequest::OPEN, project: instance.project).order(:id).find { |change| change.paths.include?(path) }
+  end
+
+  def resizable
+    reason = refusal and errors.add(:base, reason)
+  end
+
+  def size_allowed
+    wanted = resources
+    if wanted[:disk_gb] < current[:disk_gb]
+      errors.add(:disk_gb, "can't shrink: #{wanted[:disk_gb]} GB is less than the #{current[:disk_gb]} GB it has")
+    end
+    if instance.protected
+      %i[vcpus memory_gb].each do |field|
+        errors.add(field, "can't shrink: #{instance.name} is protected") if wanted[field] < current[field]
+      end
+    end
+    errors.add(:base, "That is the size it has: choose a different size or a bigger disk.") if errors.none? && wanted == current
+  end
+
+  def fits_capacity = warn_or_refuse(capacity_result)
+end

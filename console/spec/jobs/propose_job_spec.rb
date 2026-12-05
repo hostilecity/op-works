@@ -136,4 +136,32 @@ RSpec.describe Runs::ProposeJob do
     expect(again.reload).to have_attributes(state: "failed", failure: "tf-config/projects/fleet/instance_stg-two.tf is already on main: stg-two exists or was requested before")
     expect(tool_calls("git", "push")).to be_empty
   end
+
+  it "resizes only a file on main with new values, and retires only a file on main (P2-RESIZE-RETIRE)" do
+    described_class.perform_now(run.id) # stg-fleet: requested, written to the fake main below
+    file = change.file_operations.sole.last
+    FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+
+    missing = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => write["write"].merge("disk_gb" => 60) } ], actor: operator, kind: "resize")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(missing.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was retired or never created")
+
+    fake.join("files", file.path).write(file.content)
+    same = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ write ], actor: operator, kind: "resize")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(same.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf already has this size on main: nothing to resize")
+
+    grown = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => write["write"].merge("disk_gb" => 60) } ], actor: operator, kind: "resize")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(grown.reload.state).to eq("waiting_for_approval")
+    expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Updated tf-config/projects/fleet/instance_stg-fleet.tf")
+
+    retire = ChangeRequest.propose!(project: "fleet", title: "Retire", files: [ { "delete" => file.path } ], actor: operator, kind: "retire")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(retire.reload.state).to eq("waiting_for_approval")
+    fake.join("files", file.path).delete
+    gone = ChangeRequest.propose!(project: "fleet", title: "Retire", files: [ { "delete" => file.path } ], actor: operator, kind: "retire")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(gone.reload.failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was already retired")
+  end
 end

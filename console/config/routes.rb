@@ -37,6 +37,9 @@ Rails.application.routes.draw do
   post "instances/request" => "vm_requests#create", as: :vm_request
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
+    # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
+    post :resize, on: :member
+    post :retire, on: :member
   end
   get "images" => "pages#images"
   get "services" => "pages#services"

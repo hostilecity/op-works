@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -72,9 +72,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_030000) do
     t.datetime "updated_at", null: false
     t.binary "token_box"
     t.datetime "token_saved_at"
+    t.string "kind", limit: 16, default: "request", null: false
+    t.boolean "needs_power_off", default: false, null: false
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["plan_run_id"], name: "index_change_requests_on_plan_run_id"
     t.index ["state"], name: "index_change_requests_on_state"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
     t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"

@@ -17,7 +17,10 @@ class ChangeRequest < ApplicationRecord
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
 
+  KINDS = %w[request resize retire].freeze
+
   validates :state, inclusion: { in: STATES }
+  validates :kind, inclusion: { in: KINDS }
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
@@ -51,8 +54,13 @@ class ChangeRequest < ApplicationRecord
   TOKEN_LIFETIME = 24.hours
   APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
 
-  # The sensitive variable a requested VM's file declares for its agent's token, or nil.
-  def token_variable = file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+  # The sensitive variable a requested VM's file declares for its agent's token, or nil. Only a request creates the VM:
+  # a resize leaves its user data alone (modules/vm ignores later extra_config), so it needs no token.
+  def token_variable
+    return nil unless kind == "request"
+
+    file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+  end
 
   # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
   def seal_token!(token)
@@ -90,9 +98,9 @@ class ChangeRequest < ApplicationRecord
 
   # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
   # Runs::Refused with nothing created.
-  def self.propose!(project:, title:, files:, actor:)
+  def self.propose!(project:, title:, files:, actor:, kind: "request")
     transaction do
-      change = create!(project:, title:, files:, **requested_by(actor))
+      change = create!(project:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths })
       Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
@@ -107,11 +115,13 @@ class ChangeRequest < ApplicationRecord
   # Approves the plan waiting now, binding the approval to it: its fingerprint, the commit it was made from and, before
   # the merge, main's commit under it. Starts the apply run. The caller has checked a fresh second factor (FR-S.2).
   # Returns false when there is nothing to approve (approved, rejected or replanned elsewhere since the page loaded).
-  def approve!(actor:, plan_hash:)
+  # power_off: the operator confirmed the VM may be powered off, which a plan changing vCPU or memory needs (FR-2.3).
+  def approve!(actor:, plan_hash:, power_off: false)
     self.class.transaction do
       lock!
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if token_expired? # the VM would be created without enrolling: a new request with a new token
+      next false if needs_power_off && !power_off
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -134,6 +144,16 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # The values the console last generated an instance's file with: its last applied change's, or nil for a file it
+  # didn't generate (the six VMs from before the console). Resize writes them again with the new size (P2-RESIZE-RETIRE).
+  def self.generated_values(instance)
+    where(project: instance.project, state: "applied").where.not(kind: "retire").order(id: :desc).each do |change|
+      write = change.files.find { _1.dig("write", "name") == instance.name }
+      return write["write"] if write
+    end
+    nil
+  end
+
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
@@ -151,7 +171,7 @@ class ChangeRequest < ApplicationRecord
 
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
   def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
-    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:,
+    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:, needs_power_off: plan.power_off?,
             approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
   end
 

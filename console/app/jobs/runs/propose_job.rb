@@ -71,13 +71,29 @@ module Runs
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
         result = operation == :write ? writer.write(target) : writer.delete(target)
-        # A requested VM is new: its file must not be on main already (review R89-6).
-        raise Runs::Failure.new("refused", "#{target.path} is already on main: #{target.name} exists or was requested before") if operation == :write && target.requested? && result != :created
+        refuse_unexpected!(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
     rescue Generated::Refused => e
       log.console(e.diff) if e.diff
       raise Runs::Failure.new("refused", e.message)
+    end
+
+    # What each kind of change must find on main: a requested VM is new, so its file isn't there yet (review R89-6); a
+    # resize changes a VM that exists, so its file is; a retire removes a file that is. Anything else would create or
+    # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
+    EXPECTED = { "request" => :created, "resize" => :updated, "retire" => :deleted }.freeze
+
+    def refuse_unexpected!(change, operation, target, result)
+      return if result == EXPECTED.fetch(change.kind)
+
+      path = operation == :write ? target.path : target
+      name = File.basename(path, ".tf").delete_prefix("instance_")
+      raise Runs::Failure.new("refused", {
+        "request" => "#{path} is already on main: #{name} exists or was requested before",
+        "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
+        "retire" => "#{path} isn't on main: #{name} was already retired"
+      }.fetch(change.kind))
     end
 
     def pull_body(change)

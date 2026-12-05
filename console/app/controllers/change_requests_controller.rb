@@ -11,7 +11,9 @@ class ChangeRequestsController < ApplicationController
 
   def approve
     plan_hash = params[:plan_hash].is_a?(String) ? params[:plan_hash] : nil
-    if @change.approve!(actor: Current.operator, plan_hash:)
+    if @change.needs_power_off && params[:power_off] != "1"
+      redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
+    elsif @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
       redirect_to change_request_path(@change), notice: "Approved. The worker merges the pull request and applies the merged commit."
     else
       redirect_to change_request_path(@change), alert: "Nothing was approved: the plan on this page is no longer the one waiting. Review the current plan."

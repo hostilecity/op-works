@@ -163,4 +163,18 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(kept.reload).to have_attributes(token_box: nil, token_saved_at: nil)
     end
   end
+
+  it "needs the VM-off confirmation to approve a plan that changes vCPU or memory (FR-2.3)" do
+    change.update!(needs_power_off: true, kind: "resize")
+    get change_request_path(change)
+    expect(page.text).to include("Needs the VM off", "I understand the VM is powered off")
+    expect(page.at_css("input#power_off")["required"]).to be_present
+    approve
+    expect(response).to redirect_to(change_request_path(change))
+    expect(flash[:alert]).to eq("Nothing was approved: confirm that the VM may be powered off for this change.")
+    expect(change.reload.state).to eq("waiting_for_approval")
+    expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) # the model checks it too
+    post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret, offset: 1), plan_hash: change.plan_hash, power_off: "1" }
+    expect(change.reload.state).to eq("applying")
+  end
 end

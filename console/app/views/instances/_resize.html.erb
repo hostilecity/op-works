@@ -1,0 +1,67 @@
+<%# Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). A refusal is said in place of the form. %>
+<%# locals: (instance:, resize:) %>
+<% errors = resize.errors %>
+<% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "resize_request_#{field}_error", class: "block text-xs") : nil } %>
+<% invalid = ->(field) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": "resize_request_#{field}_error" } : {} } %>
+<section class="card flex flex-col gap-3" id="resize" aria-labelledby="resize_heading">
+  <h2 id="resize_heading" class="text-base font-medium">Resize</h2>
+  <% if (refusal = resize.refusal) %>
+    <p><%= status(:warn, "Can't resize here") %></p>
+    <p class="hint"><%= refusal %></p>
+  <% else %>
+    <p class="text-ink-soft">Now <%= instance.size %>. Through a pull request, approved like a request.</p>
+    <%= form_with model: resize, scope: :resize_request, url: resize_instance_path(instance), method: :post, data: { turbo: false } do |f| %>
+      <div class="flex flex-col gap-3">
+        <% if errors[:base].any? %>
+          <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+        <% end %>
+        <%= tag.fieldset class: "flex flex-wrap gap-2.5", "aria-describedby": ("resize_request_size_error" if errors[:size].any?) do %>
+          <legend class="sr-only">Size</legend>
+          <% InstanceType.by_size.each do |type| %>
+            <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
+              <%= f.radio_button :size, type.id.to_s, class: "mt-1" %><span><strong><%= type.name %></strong><br><span class="hint"><%= type.summary %></span></span>
+            </label>
+          <% end %>
+          <label class="card flex flex-[1_1_140px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary">
+            <%= f.radio_button :size, SizeFields::CUSTOM, class: "mt-1" %><span><strong>Custom</strong><br><span class="hint">Your own vCPU and memory</span></span>
+          </label>
+        <% end %>
+        <%= field_error.(:size) %>
+        <div class="flex flex-wrap gap-4">
+          <% [ [ :vcpus, "vCPU (custom)", "" ], [ :memory_gb, "Memory (custom)", "GB" ], [ :disk_gb, "Disk", "GB" ] ].each do |field, label, unit| %>
+            <div class="flex flex-col gap-1 text-xs text-muted">
+              <%= f.label field, label %>
+              <span class="flex items-center gap-1.5"><%= f.number_field field, min: (field == :disk_gb ? resize.current[:disk_gb] : 1), step: 1, class: "field-input w-24", **invalid.(field) %><span class="text-sm text-ink"><%= unit %></span></span>
+              <%= field_error.(field) %>
+            </div>
+          <% end %>
+        </div>
+        <p class="hint">Disk at least <%= resize.current[:disk_gb] %> GB: a disk can grow, never shrink.<%= " #{instance.name} is protected: vCPU and memory can grow, never shrink." if instance.protected %></p>
+        <% if resize.power_off? %>
+          <div class="flex flex-col gap-1">
+            <p><%= status(:warn, "Needs the VM off") %></p>
+            <p class="hint">vCPU and memory change only while <%= instance.name %> is powered off: the apply shuts it down and starts it again. Approval asks you to confirm.</p>
+          </div>
+        <% end %>
+        <% if (result = resize.capacity_result) && result.allowed? && errors.none? %>
+          <p><%= status(result.status == :fits ? :ok : :warn, result.status == :fits ? "Fits" : "Fits, past 80%") %> <span class="text-ink-soft"><%= result.messages.first %></span></p>
+        <% end %>
+        <% if errors[:accept_warning].any? %>
+          <label class="flex items-start gap-2"><%= f.check_box :accept_warning, class: "mt-1", **invalid.(:accept_warning) %> Resize anyway, past 80% of the host</label>
+          <%= field_error.(:accept_warning) %>
+        <% end %>
+        <p class="hint">
+          <% if resize.grows_in_guest? %>
+            A bigger disk grows inside the guest by itself within a few minutes (no shell session).
+          <% else %>
+            This VM's image doesn't grow its disk by itself: follow the README's disk-resize runbook after the apply.
+          <% end %>
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="btn">Open pull request</button>
+          <button type="submit" name="check" value="1" class="btn-outline" formnovalidate>Check</button>
+        </div>
+      </div>
+    <% end %>
+  <% end %>
+</section>

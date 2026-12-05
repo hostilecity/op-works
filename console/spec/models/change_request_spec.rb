@@ -25,4 +25,25 @@ RSpec.describe ChangeRequest do
     end
     expect([ described_class.count, Run.count ]).to eq([ 0, 0 ])
   end
+
+  describe "resize and retire (P2-RESIZE-RETIRE)" do
+    let(:instance) { Instance.create!(project: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
+
+    it "finds the values the console last generated an instance's file with, skipping retires and other projects" do
+      expect(described_class.generated_values(instance)).to be_nil
+      first = described_class.propose!(project: "fleet", title: "a", files: [ write ], actor: operator)
+      expect(described_class.generated_values(instance)).to be_nil # not applied yet
+      first.update!(state: "applied")
+      described_class.propose!(project: "shadetree", title: "b", files: [ { "write" => write["write"].merge("num_cpus" => 8) } ], actor: operator).update!(state: "applied")
+      described_class.propose!(project: "fleet", title: "c", files: [ { "write" => write["write"].merge("name" => "other") } ], actor: operator).update!(state: "applied")
+      described_class.propose!(project: "fleet", title: "d", files: [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" } ], actor: operator, kind: "retire").update!(state: "applied")
+      expect(described_class.generated_values(instance)).to eq(write["write"])
+      described_class.propose!(project: "fleet", title: "e", files: [ { "write" => write["write"].merge("disk_gb" => 60) } ], actor: operator, kind: "resize").update!(state: "applied")
+      expect(described_class.generated_values(instance)).to include("disk_gb" => 60)
+    end
+
+    it "knows only its kinds" do
+      expect { described_class.propose!(project: "fleet", title: "x", files: [ write ], actor: operator, kind: "move") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
+    end
+  end
 end
