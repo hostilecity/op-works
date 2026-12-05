@@ -14,3 +14,8 @@ Gate for Phase 2.
 
 - [ ] AC-1.1 to AC-1.4 each have recorded evidence in the delivery note.
 - [ ] Page load times at the current fleet size are recorded against NFR-5.
+
+## Notes
+
+- **The delivery note** is [`docs/delivery/phase-1.md`](../../delivery/phase-1.md). It records the automated evidence for each criterion and the local NFR-5 timings. A checklist covers the steps only the deployed console can prove, each with a blank Result.
+- **AC-1.4 is met in part.** Live fleet-cmdb state needs fleet-cmdb's operator API (FLEET-API), and the note asks the owner to decide.
