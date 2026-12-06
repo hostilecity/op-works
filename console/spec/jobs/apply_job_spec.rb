@@ -198,4 +198,30 @@ RSpec.describe Runs::ApplyJob do
     expect(tool_calls("terraform", "apply").sole["env"]).to include("TF_VAR_fleet_token_stg_fleet" => token)
     expect(lines(run).join("\n")).not_to include(token)
   end
+
+  describe "a fleet agent version change (FR-1.5, review R106-2)" do
+    let(:change) do
+      ChangeRequest.create!(project: ChangeRequest.agent_version_project, title: "Fleet agent 0.2.0 for new VMs", state: "waiting_for_approval", plan_hash: plan.fingerprint,
+                            head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", files: [ { "agent_version" => "0.2.0" } ],
+                            kind: "agent_version", **ChangeRequest.requested_by(operator))
+    end
+
+    it "merges it and applies nothing, carrying nothing else on main along" do
+      approve
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+      expect(merge).to have_been_made
+      expect(fake.join("calls")).not_to exist # no clone, no terraform
+      expect(lines(run).join("\n")).to include("Merged: VMs requested and images built from now on use fleet agent 0.2.0. Nothing to apply: no VM changes.")
+      expect(Run.where(job_type: "plan")).to be_empty # no instance changed
+    end
+
+    it "settles one merged before, whose apply stopped, without merging again" do
+      change.update!(merge_sha:, merged_at: Time.current)
+      approve
+      described_class.perform_now(run.id)
+      expect(change.reload.state).to eq("applied")
+      expect(merge).not_to have_been_made
+    end
+  end
 end

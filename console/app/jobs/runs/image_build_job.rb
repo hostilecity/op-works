@@ -39,7 +39,6 @@ module Runs
     # a mismatch counts only when no provisioning ran, so a guest's output can't pass for one (review R93-5).
     CHECKSUM_MISMATCH = "^==> [a-z0-9.-]+: .*checksums? (did not|didn't) match"
     PROVISIONED = "^==> [a-z0-9.-]+: (Provisioning with|Uploading)"
-    AGENT_VERSION = /^\s*fleet_agent_version\s*=\s*"(\d{1,4}\.\d{1,4}\.\d{1,4})"/
 
     def secrets_for(_run)
       open_integrations!
@@ -211,7 +210,13 @@ module Runs
       packages = output.join("packages.txt")
       list = packages.file? ? packages.read.lines.map(&:strip).grep(/\A[a-z0-9][a-z0-9+.:-]* \S+\z/).join("\n") : ""
       image.update!(state: "built", ova_path: ova.to_s, ova_sha256: actual, packages: list, package_count: list.lines.size, built_at: Time.current,
-                    agent_version: workspace.join("repo/tf-config/shared.tfvars").then { _1.file? ? _1.read[AGENT_VERSION, 1] : nil })
+                    agent_version: agent_version(workspace))
+    end
+
+    # The release the build records: the console's version file (ADR 0013), else shared.tfvars as before it existed.
+    def agent_version(workspace)
+      [ Generated::AgentVersionFile::PATH, "tf-config/shared.tfvars" ].lazy.map { workspace.join("repo", _1) }.select(&:file?)
+        .map { Generated::AgentVersionFile.read(_1.read) }.find(&:itself)
     end
 
     # In chunks, with a heartbeat between them: hashing a multi-GB OVA takes longer than a run may go silent (R93-8).

@@ -135,6 +135,6 @@ The console still changes infrastructure only through pull requests, and applies
 1. **The Phase 1 actions** in [phase-1.md](phase-1.md) → "Before acceptance": the deploy, the plain tfvars and lock files, and the ESXi certificate pin.
 2. **Give the GitHub token Actions: Read-only**, so the apply can see Infra CI's result before merging. Fine-grained tokens have no Checks permission.
 3. **The image.** Copy the Packer OVA onto the worker's volume (`console_worker`, mounted at `/rails/storage`). Set `default_image.ovf_path` and `label` in `console/config/console.yml`.
-4. **Shared values.** Put `admin_ssh_public_keys` and `fleet_agent_version` in `tf-config/shared.tfvars` (ADR 0012).
+4. **Shared values.** `admin_ssh_public_keys` is in `tf-config/shared.tfvars` (ADR 0012), and `fleet_agent_version` in `tf-config/generated/fleet_agent.tfvars`, set in Settings, Fleet agent (ADR 0013). Done 2026-12-05.
 5. **The host's totals.** Set them in Settings → Sizes and capacity, and add at least one size.
 6. **Run the checklists above** and fill in each Result. Then tick #33 and close it.

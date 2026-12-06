@@ -61,6 +61,8 @@ module Runs
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
+      return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
+
       address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
       action = plan.instances.find { _1.address == address }&.planned_action
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)

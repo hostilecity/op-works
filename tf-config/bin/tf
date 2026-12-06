@@ -17,14 +17,17 @@ cmd="${1:-}"
 case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
-    # Later files win: shared values, then the project's own (given again so it beats shared), then the credentials.
+    # Later files win: shared values, the fleet agent version the console sets (ADR 0013), then the project's own (given
+    # again so it beats both), then the credentials.
     shared="-var-file=$here/shared.tfvars"
+    agent_vars="-var-file=$here/generated/fleet_agent.tfvars"
     project_vars="-var-file=$root/terraform.auto.tfvars"
     local_vars="-var-file=$here/terraform.tfvars"
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"
+    [ -f "$here/generated/fleet_agent.tfvars" ] || agent_vars="-var-file=/dev/null"
     [ -f "$root/terraform.auto.tfvars" ] || project_vars="-var-file=/dev/null"
     [ -f "$here/terraform.tfvars" ] || local_vars="-var-file=/dev/null"
-    exec terraform -chdir="$root" "$cmd" "$shared" "$project_vars" "$local_vars" "$@" ;;
+    exec terraform -chdir="$root" "$cmd" "$shared" "$agent_vars" "$project_vars" "$local_vars" "$@" ;;
   *)
     exec terraform -chdir="$root" "$@" ;;
 esac

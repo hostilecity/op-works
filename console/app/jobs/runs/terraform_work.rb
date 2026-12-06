@@ -109,7 +109,8 @@ module Runs
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
-      files = [ workspace.join("repo/tf-config/shared.tfvars"), *root.glob("*.tfvars"), *root.glob("*.tfvars.json") ].select(&:file?)
+      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), *root.glob("*.tfvars"),
+                *root.glob("*.tfvars.json") ].select(&:file?)
       pattern = /^\s*"?(#{self.class::BOUND_VARIABLES.join('|')})"?\s*[=:]/
       found = files.filter_map { |file| (name = file.read[pattern, 1]) && "#{name} in #{file.relative_path_from(workspace.join('repo'))}" }
       return if found.empty?
@@ -156,9 +157,11 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace), chdir: root.to_s)
     end
 
-    # Shared values first, then the project's own again so they win (review R76-2). The worker's -var flags come after both.
+    # Shared values first, then the fleet agent version the console sets (ADR 0013), then the project's own again so they
+    # win (review R76-2). The worker's -var flags come after all three.
     def var_files(workspace, root)
-      [ workspace.join("repo/tf-config/shared.tfvars"), root.join("terraform.auto.tfvars") ].select(&:file?).map { "-var-file=#{_1}" }
+      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), root.join("terraform.auto.tfvars") ]
+        .select(&:file?).map { "-var-file=#{_1}" }
     end
 
     # The ESXi host's certificate, checked before Terraform sends it the password (review R76-1). With a pin, the

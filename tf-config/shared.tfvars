@@ -11,6 +11,5 @@ admin_ssh_public_keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICsm881UmEuQzfqYGMH66uBO7CpvxLk/85M0ltx2FEF6 op-works-admin",
 ]
 
-# The fleet agent release new VMs install at first boot, and image builds record: the bare version, imported in
-# fleet-cmdb. Agents already running update through fleet-cmdb's own rollouts, not this.
-fleet_agent_version = "0.1.1"
+# The fleet agent release is in tf-config/generated/fleet_agent.tfvars, which the console writes (ADR 0013): change it in
+# Settings, Fleet agent.

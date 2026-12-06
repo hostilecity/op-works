@@ -44,7 +44,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     built.update!(agent_version: nil, packages: "base-files 13.8\ncloud-init 25.1-1") # built before the role (review R94-5)
     Integration.for("github").update_columns(settings: {})
     get image_path(built)
-    expect(page.text).to include("Not pinned: set fleet_agent_version", "a" * 40, "Not in this build")
+    expect(page.text).to include("Not pinned: set it in Settings, Fleet agent", "a" * 40, "Not in this build")
     expect(page.text).not_to include("Applied")
   end
 

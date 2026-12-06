@@ -1,6 +1,7 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
-  # it touches are tf-config/projects/<project>/instance_<name>.tf for a configured project, never through a symlink;
+  # it touches are tf-config/projects/<project>/instance_<name>.tf for a configured project, and the fleet agent version
+  # file (AgentVersionFile, ADR 0013), never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
   class Writer
@@ -31,6 +32,7 @@ module Generated
     # Deletes the generated file at path (retiring an instance). Returns :deleted or :absent; raises Refused.
     def delete(path)
       path = path.to_s
+      raise Refused.new(:outside, path, "The console never deletes #{path}.") if path == AgentVersionFile::PATH # review R106-10
       absolute, folder = checked(path)
       existing = read(absolute)
       return :absent if existing.nil?
@@ -48,8 +50,8 @@ module Generated
     def checked(path)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path)
-      unless match && Rails.configuration.x.console.fetch(:projects).include?(match[:project])
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf files in a project's folder, not #{path.inspect}.")
+      unless path == AgentVersionFile::PATH || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf files in a project's folder, and #{AgentVersionFile::PATH}, not #{path.inspect}.")
       end
 
       absolute = File.join(@root, path)
@@ -88,6 +90,8 @@ module Generated
     # Another file of the project already declaring this module or output: Terraform would refuse the plan, after the pull
     # request is open (review R87-1).
     def refuse_conflicts(file, absolute)
+      return if file.declarations.empty?
+
       declares = /^\s*(?:#{file.declarations.map { |kind, name| "#{kind}\\s+\"#{Regexp.escape(name)}\"" }.join('|')})\s*\{/
       Dir.glob(File.join(File.dirname(absolute), "*.tf")).sort.each do |other|
         next if other == absolute || File.symlink?(other) || !File.file?(other)

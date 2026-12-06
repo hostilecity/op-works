@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -82,7 +82,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_060000) do
     t.index ["state"], name: "index_change_requests_on_state"
     t.index ["target_path", "merged_at"], name: "index_change_requests_on_target_path_and_merged_at"
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY ((ARRAY['proposing'::character varying, 'waiting_for_approval'::character varying, 'applying'::character varying])::text[])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
     t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -262,6 +262,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_060000) do
     t.string "worker", limit: 255
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "agent_version", limit: 14
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"

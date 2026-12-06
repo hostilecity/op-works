@@ -36,7 +36,6 @@ module Runs
           plan = terraform_plan(log, workspace, root)
           refuse_protected!(plan, change.project)
           refuse_unexpected_plan!(plan, change)
-        refuse_unexpected_plan!(plan, change)
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
@@ -85,7 +84,7 @@ module Runs
     # What each kind of change must find on main: a requested VM is new, so its file isn't there yet (review R89-6); a
     # resize changes a VM that exists, so its file is; a retire removes a file that is. Anything else would create or
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
-    EXPECTED = { "request" => :created, "resize" => :updated, "retire" => :deleted }.freeze
+    EXPECTED = { "request" => :created, "resize" => :updated, "retire" => :deleted, "agent_version" => :updated }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
       return if result == EXPECTED.fetch(change.kind)
@@ -95,7 +94,8 @@ module Runs
       raise Runs::Failure.new("refused", {
         "request" => "#{path} is already on main: #{name} exists or was requested before",
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
-        "retire" => "#{path} isn't on main: #{name} was already retired"
+        "retire" => "#{path} isn't on main: #{name} was already retired",
+        "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
     end
 

@@ -21,7 +21,7 @@ How to work on this repository. Most of it is hand-run infrastructure (`tf-confi
 
 - The console changes infrastructure only through pull requests and applies only merged commits on `main` (ADR 0001).
 - The web app never holds provider credentials; the worker runs only catalog job types with typed parameters (ADR 0003).
-- The console writes only files it generated, named `instance_*` under `tf-config/projects/<project>/`; hand-written Terraform is never edited by it (ADR 0004).
+- The console writes only files it generated: `instance_*` under `tf-config/projects/<project>/`, and the files under `tf-config/generated/` an ADR names (today `fleet_agent.tfvars`, ADR 0013); hand-written Terraform is never edited by it (ADR 0004).
 - Application config (an app's own cloud services, deploys, runtime secrets) does not belong here; it lives in the app's repository (ADR 0010).
 - No secrets in the repository, issues, logs or pull-request text. Tokens reach VMs only through user data (ADR 0008).
 - Hardening text is written in our own words and called "CIS-aligned", never "compliant".
