@@ -14,7 +14,12 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Design (owner, 2026-12-06)
 
-- **Roles.** `ansible/roles/docker` and `ansible/roles/postgres` replace `tasks/*.yml`. Variable names are unchanged, so the role on an existing host is the task file it replaces. Both are idempotent: Docker restarts only from a handler, and PostgreSQL looks for the user, tests the password over TCP and lists the databases before creating anything, even in check mode. So `--check --diff` reports drift only, which P4-INSTALL's Check relies on. The password stays out of the log (`no_log`).
+- **Roles.** `ansible/roles/docker` and `ansible/roles/postgres` replace `tasks/*.yml`. Variable names are unchanged, so the role on an existing host is the task file it replaces. Both are idempotent: Docker restarts only from a handler, and PostgreSQL reads before it writes, and those reads run in check mode too:
+  - it looks for the user;
+  - it tests the password over the container's own address (the image trusts `127.0.0.1`, so a loopback test proves nothing);
+  - it lists the databases.
+
+  `docker_container_exec` has no check mode, so in `--check` each write it would make is reported as a change and not run. So `--check --diff` reports drift only, which P4-INSTALL's Check relies on. The password goes in through the environment and psql's `\getenv`, never a command line or the log. The role asserts its identifiers itself, and a run fails on an inventory the script refuses (`unparsed_is_failed`).
 - **Catalog entries.** Each role's `meta/console.yml` has these fields: name, title, version, description, `installed_by` (`ansible` or `cloud-init`), `depends_on`, inputs, ports, check, uninstall. Inputs use a closed set of types:
   - `identifier`, and `identifiers` (a list of them);
   - `subnet24`, a private IPv4 /24;

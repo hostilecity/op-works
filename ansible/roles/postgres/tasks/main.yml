@@ -2,7 +2,25 @@
 # The PostgreSQL container with the app's user and databases (P4-ROLES, FR-4.1; was tasks/postgres-container.yml).
 # Inputs: postgres_app_user, postgres_app_databases, postgres_app_password, and optionally postgres_kamal_network with
 # postgres_kamal_subnet (ADR 0011). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
-# only (FR-4.2). Reads run even in check mode; the password never reaches the log.
+# only (FR-4.2): reads run even in check mode, and each write is reported as a change there instead of run, since
+# docker_container_exec has no check mode (R116-3). The password never reaches the log or a process's arguments.
+- name: Check the inputs (the inventory checks them too; a break-glass -e doesn't, R116-12)
+  ansible.builtin.assert:
+    that:
+      - postgres_app_user is match('^[a-z_][a-z0-9_]{0,62}$')
+      - postgres_app_databases | length > 0
+      - postgres_app_databases | reject('match', '^[a-z_][a-z0-9_]{0,62}$') | list | length == 0
+    fail_msg: The app user and each database must be lowercase identifiers (a-z, 0-9, _), and there must be a database.
+    quiet: true
+
+- name: Check the password is set
+  ansible.builtin.assert:
+    that:
+      - postgres_app_password | default('') | length > 0
+    fail_msg: The app user's password is empty. Set the environment variable its services file names.
+    quiet: true
+  no_log: true
+
 - name: Deploy the PostgreSQL container
   become: true
   block:
@@ -28,7 +46,8 @@
     - name: Generate password
       ansible.builtin.command: openssl rand -base64 32
       register: postgres_generated_password
-      changed_when: true
+      changed_when: false # writing it is the change
+      check_mode: false # only reads, so the next task has a value in check mode too (R116-7)
       no_log: true
       when: not postgres_pgpass_file.stat.exists
 
@@ -87,82 +106,128 @@
           - postgres.yml
         state: present
 
-    # In check mode on a host without the container yet, the reads below have nothing to read: what they guard shows
-    # as a change instead.
+    # After the deploy, so it describes the running container. In check mode on a host without it yet, the reads below
+    # have nothing to read, and what they guard shows as a change.
     - name: Look for the container
       community.docker.docker_container_info:
         name: postgres
       register: postgres_container
 
+    - name: Note whether the database can be read
+      ansible.builtin.set_fact:
+        postgres_readable: "{{ postgres_container.exists }}"
+        # The container's own address on its networks: connections from it fall under the image's scram-sha-256 line,
+        # not the trust lines for 127.0.0.1 and ::1 (R116-1).
+        postgres_address: >-
+          {{ (postgres_container.container.NetworkSettings.Networks | default({}) | dict2items
+              | map(attribute='value.IPAddress') | select | list + ['']) | first if postgres_container.exists else '' }}
+
     - name: Wait for postgres to be ready
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
-        command: pg_isready -U {{ postgres_user }}
+        argv: [pg_isready, -U, "{{ postgres_user }}"]
       register: postgres_pg_ready
       retries: 10
       delay: 3
       until: postgres_pg_ready.rc == 0
       changed_when: false
       check_mode: false
-      when: not ansible_check_mode or postgres_container.exists
+      when: postgres_readable
 
     - name: Look for the app user
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
-        argv: [psql, -U, "{{ postgres_user }}", -tAc, "SELECT 1 FROM pg_roles WHERE rolname = '{{ postgres_app_user }}'"]
+        argv: [psql, -X, -U, "{{ postgres_user }}", -tAc, "SELECT 1 FROM pg_roles WHERE rolname = '{{ postgres_app_user }}'"]
       register: postgres_app_user_found
       changed_when: false
+      failed_when: postgres_app_user_found.rc != 0
       check_mode: false
-      when: not ansible_check_mode or postgres_container.exists
+      when: postgres_readable
+
+    - name: Report the app user to create
+      ansible.builtin.debug:
+        msg: Would create the user {{ postgres_app_user }}.
+      changed_when: true
+      when: ansible_check_mode and postgres_app_user_found.stdout | default('') | trim != '1'
 
     - name: Create app user
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
         argv: [createuser, -U, "{{ postgres_user }}", "{{ postgres_app_user }}"]
+      register: postgres_created_user
       changed_when: true
-      when: postgres_app_user_found.stdout | default('') | trim != '1'
+      failed_when: postgres_created_user.rc != 0
+      when: not ansible_check_mode and postgres_app_user_found.stdout | default('') | trim != '1'
 
-    # Over TCP, so the password is checked (the image trusts only local socket connections).
     - name: Check the app user's password
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
-        argv: [psql, -h, 127.0.0.1, -U, "{{ postgres_app_user }}", -d, "{{ postgres_db }}", -tAc, SELECT 1]
+        argv: [psql, -X, -h, "{{ postgres_address }}", -U, "{{ postgres_app_user }}", -d, "{{ postgres_db }}", -tAc, SELECT 1]
         env:
           PGPASSWORD: "{{ postgres_app_password }}"
       register: postgres_app_password_check
       changed_when: false
       failed_when: false
       check_mode: false
-      when: not ansible_check_mode or postgres_container.exists
       no_log: true
+      when: postgres_readable and postgres_address | length > 0
 
+    - name: Report the app user's password to set
+      ansible.builtin.debug:
+        msg: Would set the password of {{ postgres_app_user }}.
+      changed_when: true
+      when: ansible_check_mode and postgres_app_password_check.rc | default(1) != 0
+
+    # The password goes in through the environment and psql's \getenv, never a command line, and is quoted by psql
+    # (R116-6).
     - name: Set app user password
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
-        argv: [psql, -U, "{{ postgres_user }}", -c, "ALTER USER {{ postgres_app_user }} PASSWORD '{{ postgres_app_password }}';"]
+        argv: [psql, -X, -v, ON_ERROR_STOP=1, -U, "{{ postgres_user }}", -d, "{{ postgres_db }}"]
+        env:
+          POSTGRES_APP_PASSWORD: "{{ postgres_app_password }}"
+        stdin: |-
+          \getenv app_password POSTGRES_APP_PASSWORD
+          ALTER ROLE "{{ postgres_app_user }}" PASSWORD :'app_password';
+      register: postgres_set_password
       changed_when: true
+      failed_when: postgres_set_password.rc != 0
       no_log: true
-      when: postgres_app_password_check.rc | default(1) != 0
+      when: not ansible_check_mode and postgres_app_password_check.rc | default(1) != 0
 
     - name: List the databases
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
-        argv: [psql, -U, "{{ postgres_user }}", -tAc, SELECT datname FROM pg_database]
+        argv: [psql, -X, -U, "{{ postgres_user }}", -tAc, SELECT datname FROM pg_database]
       register: postgres_databases_found
       changed_when: false
+      failed_when: postgres_databases_found.rc != 0
       check_mode: false
-      when: not ansible_check_mode or postgres_container.exists
+      when: postgres_readable
+
+    - name: Note the databases to create
+      ansible.builtin.set_fact:
+        postgres_missing_databases: "{{ postgres_app_databases | difference(postgres_databases_found.stdout_lines | default([]) | map('trim') | list) }}"
+
+    - name: Report the databases to create
+      ansible.builtin.debug:
+        msg: Would create {{ postgres_missing_databases | join(', ') }}.
+      changed_when: true
+      when: ansible_check_mode and postgres_missing_databases | length > 0
 
     - name: Create application databases
       community.docker.docker_container_exec:
         container: postgres
         user: postgres
         argv: [createdb, -U, "{{ postgres_user }}", "{{ item }}", "--owner={{ postgres_app_user }}"]
+      register: postgres_created_database
       changed_when: true
-      loop: "{{ postgres_app_databases | difference(postgres_databases_found.stdout_lines | default([]) | map('trim') | list) }}"
+      failed_when: postgres_created_database.rc != 0
+      loop: "{{ postgres_missing_databases }}"
+      when: not ansible_check_mode

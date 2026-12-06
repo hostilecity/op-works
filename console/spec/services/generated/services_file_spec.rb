@@ -38,6 +38,8 @@ RSpec.describe Generated::ServicesFile do
     expect { described_class.read(content.sub("docker: {}", "docker: { }"), catalog:) }.to raise_error(ServiceCatalog::Invalid, /edited since/)
     expect { described_class.read(Generated::Header.wrap("- docker\n"), catalog:) }.to raise_error(ServiceCatalog::Invalid, "must map services to their inputs")
     expect(described_class.read(Generated::Header.wrap(""), catalog:)).to eq({})
+    expect { described_class.read(Generated::Header.wrap("postgres:\n  app_user: a\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"), catalog:) }
+      .to raise_error(ServiceCatalog::Invalid, "postgres needs docker on the same instance") # as the inventory refuses it (R116-11)
   end
 
   it "keeps the committed files valid, matching today's group_vars (AC-4.1, FR-4.3)" do

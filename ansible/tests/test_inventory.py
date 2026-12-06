@@ -1,5 +1,8 @@
 """inventory.py against the repository's own instance and services files, and the files it must refuse (P4-ROLES)."""
+import contextlib
 import hashlib
+import io
+import json
 import shutil
 import sys
 import tempfile
@@ -47,6 +50,35 @@ class RefusalTest(unittest.TestCase):
     def test_refuses_files_the_console_did_not_write_or_that_were_edited(self):
         self.refused("docker: {}\n", "not generated")
         self.refused(generated("docker: {}\n").replace("docker: {}", "docker: {} "), "edited by hand")
+
+    def test_refuses_what_ruby_refuses_too(self):
+        self.refused(generated("docker: {}\n").replace("Change it through", "Change it via"), "edited by hand")
+        self.path.write_bytes(generated("docker: {}\n").replace("\n", "\r\n").encode())
+        with self.assertRaises(inventory.Refused):  # CRLF lines aren't the header's
+            inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.path.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(inventory.Refused, "not UTF-8"):
+            inventory.body(self.path)
+        base = "docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  kamal_network: k\n"
+        for subnet in ("127.0.0.0/24", "169.254.1.0/24", "192.0.2.0/24", "198.18.0.0/24"):
+            self.refused(generated(base + f"  app_databases: [a]\n  kamal_subnet: {subnet}\n"), "valid subnet24")
+        self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
+
+    def test_main_refuses_cleanly(self):
+        original = inventory.PROJECTS
+        project = self.dir / "fleet"
+        project.mkdir()
+        (project / "instance_xy.tf").write_text('module "x" {}\n')
+        (project / "instance_xy.services.yml").write_text(generated("docker: [unclosed\n"))
+        inventory.PROJECTS = self.dir
+        try:
+            self.assertEqual(inventory.main(["inventory.py", "--list"]), 1)
+            (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_project": "fleet"})
+        finally:
+            inventory.PROJECTS = original
 
     def test_refuses_inputs_outside_the_catalog(self):
         base = "app_user: a\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"

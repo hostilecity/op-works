@@ -52,6 +52,19 @@ class ServiceCatalog
     given
   end
 
+  # A whole instance's services, { role => inputs }: each checked, and each one's dependencies on the same instance. Both
+  # Generated::ServicesFile.new and .read use it, as ansible/inventory.py does the same (R116-11).
+  def check_services(services)
+    raise Invalid, "must map services to their inputs" unless services.is_a?(Hash)
+
+    services.each { |service, inputs| check_inputs(service, inputs || {}) }
+    services.each_key do |service|
+      missing = fetch(service).depends_on - services.keys
+      raise Invalid, "#{service} needs #{missing.join(', ')} on the same instance" if missing.any?
+    end
+    services
+  end
+
   private
 
   def entry(role, data)

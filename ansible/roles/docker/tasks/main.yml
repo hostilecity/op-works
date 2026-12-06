@@ -25,6 +25,7 @@
           - amd64
         signed_by: https://download.docker.com/linux/debian/gpg
         state: present
+      register: docker_repository
       notify: Restart Docker
 
     - name: Install Docker Engine
@@ -33,8 +34,9 @@
           - docker-ce
           - docker-ce-cli
           - containerd.io
+        # A repository just added or changed needs its lists now, however fresh the cache is (R116-2).
         update_cache: true
-        cache_valid_time: 3600
+        cache_valid_time: "{{ 0 if docker_repository.changed else 3600 }}"
       notify: Restart Docker
 
     - name: Add the remote user to the docker group

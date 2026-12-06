@@ -46,7 +46,11 @@ RSpec.describe ServiceCatalog do
       good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.1/24") => "postgres.kamal_subnet isn't a valid subnet24",
       good.merge("kamal_network" => "kamal", "kamal_subnet" => "nope") => "postgres.kamal_subnet isn't a valid subnet24",
       good.merge("kamal_network" => "kamal", "kamal_subnet" => 24) => "postgres.kamal_subnet isn't a valid subnet24",
-      good.merge("kamal_network" => "kamal", "kamal_subnet" => "fd00::/24") => "postgres.kamal_subnet isn't a valid subnet24"
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "fd00::/24") => "postgres.kamal_subnet isn't a valid subnet24",
+      # Only RFC 1918, as ansible/inventory.py checks it (R116-8).
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "127.0.0.0/24") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "169.254.1.0/24") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "192.0.2.0/24") => "postgres.kamal_subnet isn't a valid subnet24"
     }.each { |inputs, message| expect { catalog.check_inputs("postgres", inputs) }.to raise_error(described_class::Invalid, message) }
     expect { catalog.check_inputs("postgres", "x") }.to raise_error(described_class::Invalid, "postgres's inputs must be a mapping")
     expect { catalog.check_inputs("fleet_agent", {}) }.to raise_error(described_class::Invalid, "fleet_agent isn't a service Ansible installs")

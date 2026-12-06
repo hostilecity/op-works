@@ -13,11 +13,7 @@ module Generated
     def self.read(text, catalog:)
       raise ServiceCatalog::Invalid, "not a file the console generated, or edited since" unless Header.state(text) == :intact
 
-      text.sub(/\A(?:#[^\n]*\n)+\n/, "").then { YAML.safe_load(_1) || {} }.tap do |services|
-        raise ServiceCatalog::Invalid, "must map services to their inputs" unless services.is_a?(Hash)
-
-        services.each { |service, inputs| catalog.check_inputs(service, inputs || {}) }
-      end
+      catalog.check_services(text.sub(/\A(?:#[^\n]*\n)+\n/, "").then { YAML.safe_load(_1) || {} })
     end
 
     # services: { role => { input => value } }, each role one Ansible installs, its dependencies on the same instance.
@@ -27,13 +23,9 @@ module Generated
 
       @project = project
       @name = name
-      given = services.to_h { |service, inputs| [ service.to_s, catalog.check_inputs(service.to_s, inputs.to_h.deep_stringify_keys) ] }
+      given = catalog.check_services(services.to_h { |service, inputs| [ service.to_s, inputs.to_h.deep_stringify_keys ] })
       @services = catalog.entries.keys.select { given.key?(_1) }.to_h do |service|
         [ service, catalog.fetch(service).inputs.keys.select { given[service].key?(_1) }.index_with { given[service][_1] } ]
-      end
-      @services.each_key do |service|
-        missing = catalog.fetch(service).depends_on - @services.keys
-        raise ServiceCatalog::Invalid, "#{service} needs #{missing.join(', ')} on the same instance" if missing.any?
       end
     end
 
