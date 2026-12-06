@@ -22,7 +22,8 @@ def generated(body):
 class RepositoryTest(unittest.TestCase):
     def test_groups_hosts_by_service_and_project(self):
         listing = inventory.inventory()
-        self.assertEqual(sorted(listing["postgres"]["hosts"]), sorted(listing["docker"]["hosts"]))
+        # Every PostgreSQL host has Docker; lb has Docker alone, for the Actions runner until #50.
+        self.assertEqual(sorted(listing["docker"]["hosts"]), sorted(listing["postgres"]["hosts"] + ["lb.hostilecity.net"]))
         self.assertIn("stg-shadetree-vm.hostilecity.net", listing["postgres"]["hosts"])
         self.assertNotIn("sandbox-vm.hostilecity.net", listing["docker"]["hosts"])
         self.assertIn("lb.hostilecity.net", listing["project_platform"]["hosts"])
