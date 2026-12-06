@@ -1,5 +1,6 @@
 """inventory.py against the repository's own instance and services files, and the files it must refuse (P4-ROLES)."""
 import contextlib
+import os
 import hashlib
 import io
 import json
@@ -32,6 +33,31 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(stg["postgres_app_password"], "{{ lookup('env', 'SHADETREE_STAGING_DB_PASSWORD') }}")
         self.assertEqual((stg["postgres_kamal_network"], stg["postgres_kamal_subnet"]), ("kamal", "172.30.5.0/24"))
         self.assertNotIn("postgres_kamal_network", listing["_meta"]["hostvars"]["security-vm.hostilecity.net"])
+
+
+class AnsiblePythonTest(unittest.TestCase):
+    def test_reads_the_python_ansible_runs_on(self):
+        from unittest import mock
+        out = "ansible [core 2.19.4]\n  python version = 3.13.1 (main, Dec  3 2024) [Clang 16.0.0 (clang-1600.0.26.4)] (%s)\n" % sys.executable
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(inventory.ansible_python(), sys.executable)
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="python version = 3.13 (no path)\n")):
+            self.assertIsNone(inventory.ansible_python())
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertIsNone(inventory.ansible_python())
+        spaced = "/Users/a b/proj (old)/.venv/bin/python"
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="  python version = 3.13.1 (main) [Clang] (%s)\n" % spaced)), \
+                mock.patch("os.access", return_value=True):
+            self.assertEqual(inventory.ansible_python(), spaced)
+
+    def test_reexecutes_once_without_pyyaml(self):
+        import subprocess
+        script = [sys.executable, "-S", inventory.__file__, "--list"]  # -S: no site-packages, so no PyYAML
+        env = dict(os.environ, OP_WORKS_INVENTORY_REEXEC="1")
+        guarded = subprocess.run(script, env=env, capture_output=True, text=True)
+        self.assertEqual((guarded.returncode, "needs PyYAML" in guarded.stderr), (1, True))
+        no_ansible = subprocess.run(script, env=dict(os.environ, PATH="/nonexistent"), capture_output=True, text=True)
+        self.assertEqual((no_ansible.returncode, "needs PyYAML" in no_ansible.stderr), (1, True))
 
 
 class RefusalTest(unittest.TestCase):
