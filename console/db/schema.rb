@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -129,10 +129,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.text "failure"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "gates", default: {}, null: false
+    t.string "failed_gate", limit: 32
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
     t.index ["version"], name: "index_images_on_version", unique: true
     t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
     t.check_constraint "state::text = ANY (ARRAY['building'::character varying, 'built'::character varying, 'failed'::character varying]::text[])", name: "images_state"
+    t.check_constraint "jsonb_typeof(gates) = 'object'::text", name: "images_gates_is_object"
   end
 
   create_table "instance_types", force: :cascade do |t|

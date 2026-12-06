@@ -58,22 +58,46 @@ write_files:
 
       [Install]
       WantedBy=timers.target
-%{ if fleet_enroll_script_b64 != "" ~}
+%{ if fleet_enroll_token_b64 != "" ~}
   # Fleet agent enrollment (#14). curl and minisign are in the image. The token is single-use; it is deleted after the
   # install, and redacted from guestinfo by the metadata (redact).
   - path: /root/.fleet-enroll-token
     permissions: "0600"
     encoding: b64
     content: ${fleet_enroll_token_b64}
+%{ endif ~}
+%{ if fleet_enroll_script_b64 != "" ~}
   - path: /root/fleet-enroll.sh
     permissions: "0700"
     encoding: b64
     content: ${fleet_enroll_script_b64}
 %{ endif ~}
+%{ if test_script_b64 != "" ~}
+  # The image test boot (P3-GATES, ADR 0014): once cloud-init has finished, a unit checks the gates and reports them
+  # through guestinfo, which the worker reads over the vSphere API.
+  - path: /root/test-boot.sh
+    permissions: "0700"
+    encoding: b64
+    content: ${test_script_b64}
+  - path: /etc/systemd/system/op-works-test-boot.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Report the image test boot's gates through guestinfo
+      After=cloud-init.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/root/test-boot.sh
+%{ endif ~}
 runcmd:
   # Units written by write_files this boot: reload so systemd reads them before enabling (review R91-9).
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, grow-root.timer]
-%{ if fleet_enroll_script_b64 != "" ~}
+%{ if fleet_enroll_token_b64 != "" ~}
   - [sh, -c, "/root/fleet-enroll.sh; status=$?; shred -u /root/.fleet-enroll-token; exit $status"]
+%{ endif ~}
+%{ if test_script_b64 != "" ~}
+  # Started without waiting: it waits for cloud-init itself, which this command runs inside.
+  - [systemctl, start, --no-block, op-works-test-boot.service]
 %{ endif ~}

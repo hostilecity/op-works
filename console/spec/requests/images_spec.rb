@@ -21,7 +21,7 @@ RSpec.describe "Images", :signed_in, type: :request do
   end
 
   it "lists builds newest first with their state, and shows one image's recorded facts and log (FR-3.1)" do
-    built = Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, **facts)
+    built = Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, **facts)
     failed = Image.create!(version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")
     Image.create!(version: "debian13-2026-w49", build_run: run)
     get images_path
@@ -30,13 +30,18 @@ RSpec.describe "Images", :signed_in, type: :request do
 
     get image_path(built)
     expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
-    expect(page.text).to include("Build from ISO", "Arrives with P3-GATES", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
+    expect(page.text.squish).to include("Boots Passed", "cloud-init completes Passed", "Disk grows Passed", "Agent release verifies Passed")
+    expect(page.text).to include("Build from ISO", "Check the hardening score and vulnerabilities in fleet-cmdb", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
                                  "4 packages", "cloud-init 25.1-1", "by system")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
     get image_path(failed)
     expect(page.at_css("[role=alert]").text).to include("didn't match")
+    expect(page.text).not_to include("Passed")
+    failed.update!(gates: { "boots" => "ok", "cloud_init" => "ok", "disk" => "the root filesystem is 9 GB, not grown to the 20 GB disk", "agent" => "not reached" }, failed_gate: "disk")
+    get image_path(failed) # the gate that failed, and why (AC-3.2)
+    expect(page.text.squish).to include("Disk grows Failed the root filesystem is 9 GB, not grown to the 20 GB disk")
     expect(page.text).not_to include("Applied")
     get image_path(Image.find_by!(version: "debian13-2026-w49"))
     expect(page.text).to include("With the build")

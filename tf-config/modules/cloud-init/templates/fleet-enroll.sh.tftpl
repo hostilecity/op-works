@@ -45,5 +45,10 @@ minisign -V -p fleet-release-key.pub -m fleet-agent.manifest.json -o \
   | sed -n 's/^{"format":"fleet-agent-release-manifest\/1","version":"${version_regex}","target":"x86_64-unknown-linux-musl","sha256":"\([0-9a-f]\{64\}\)","size":[0-9]*}$/\1  fleet-agent/p' \
   | sha256sum -c
 
+%{ if verify_only ~}
+# The image test boot (P3-GATES): the release downloaded and passed its signature and checksum; nothing is installed.
+echo "fleet-enroll: release $version verified (test boot: not installed)"
+%{ else ~}
 chmod +x fleet-agent
 ./fleet-agent install --server "$server" --token-stdin < /root/.fleet-enroll-token
+%{ endif ~}

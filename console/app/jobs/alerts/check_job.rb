@@ -1,7 +1,8 @@
 module Alerts
   # Every 15 minutes on the worker (config/recurring.yml): raises or clears the alerts for what the console can see
   # today. Integrations: a failed connection test, a credential close to its expiry, and one due for rotation (FR-S.5).
-  # Images: no image built for more than a week (P3-BUILD). Backups and drift add theirs in their phases.
+  # Images: no image built for more than a week (P3-BUILD), and the last build failing a gate (P3-GATES, AC-3.2).
+  # Backups and drift add theirs in their phases.
   class CheckJob < ApplicationJob
     queue_as :default
 
@@ -31,6 +32,10 @@ module Alerts
     def check_images(now)
       since = Image.last_built_at || Run.where(job_type: "image_build").minimum(:created_at)
       last = Image.newest_first.first
+      gated = Image.newest_first.where.not(state: "building").first
+      toggle("images.gate_failed", gated&.failed_gate.present?, now:,
+             subject: "Images: #{gated&.version} failed the #{gated&.failed_gate_label} gate",
+             body: "#{gated&.failure}\n\nIt didn't become an image to promote, and the default is unchanged (AC-3.2). See Images.")
       toggle("images.overdue", since.present? && since < now - Image::OVERDUE_AFTER, now:,
              subject: "Images: none built since #{since&.utc&.to_date&.iso8601}",
              body: "The weekly build is due every Sunday at 03:00 UTC. #{last ? "The last build, #{last.version}, #{last.failed? ? "failed: #{last.failure}" : last.state}." : 'No build has run yet.'}\n\nSee Images.")

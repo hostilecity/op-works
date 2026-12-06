@@ -21,9 +21,26 @@
           <%= @image.failed? ? tag.span("—", class: "hint") : status(:warn, "With the build") %>
         <% end %>
       </li>
-      <% [ [ "Scan", "P3-GATES" ], [ "Test boot: disk grows, agent enrolls", "P3-GATES" ] ].each do |step, issue| %>
-        <li class="flex flex-wrap items-center justify-between gap-2"><span><%= step %></span><span class="hint">Arrives with <%= issue %></span></li>
-      <% end %>
+      <%# Scan results (hardening score, vulnerabilities) are read in fleet-cmdb until its operator API brings them here (FR-3.2). %>
+      <li class="flex flex-wrap items-center justify-between gap-2"><span>Scan</span><span class="hint">Check the hardening score and vulnerabilities in fleet-cmdb before promoting</span></li>
+      <li class="flex flex-col gap-1">
+        <span>Test boot <span class="hint">(a throwaway VM, removed after)</span></span>
+        <ul class="flex flex-col gap-1 pl-4">
+          <% Runs::ImageBuildJob::GATES.each do |key, label| %>
+            <% result = @image.gates[key] %>
+            <li class="flex flex-wrap items-center justify-between gap-2">
+              <span><%= label %></span>
+              <% if result == "ok" %>
+                <%= status(:ok, "Passed") %>
+              <% elsif result.nil? || result == "not reached" %>
+                <%= @image.building? ? status(:warn, "With the build") : tag.span("—", class: "hint") %>
+              <% else %>
+                <span class="text-right"><%= status(:fail, "Failed") %> <span class="hint block"><%= result %></span></span>
+              <% end %>
+            </li>
+          <% end %>
+        </ul>
+      </li>
     </ol>
     <% if @image.failed? %>
       <div class="notice-alert" role="alert"><p><%= @image.failure %></p></div>

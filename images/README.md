@@ -51,6 +51,8 @@ The console records the build's facts on its Images page: the Debian release, th
 
 **A worker stopped mid-build** (killed, or the host went down) leaves its build VM on the host, named after the image version (`debian13-<year>-w<week>`). Delete it in the ESXi host client. The console fails that build's image, and removes its partial output when the worker starts again.
 
+**The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. A worker stopped during the test leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
+
 ## Check a VM from the image (for #16)
 
 Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the OVA in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
