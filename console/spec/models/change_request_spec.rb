@@ -64,10 +64,13 @@ RSpec.describe ChangeRequest do
 
     it "matches the files to the kind (review R91-7)" do
       delete = { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }
-      [ [ "request", [ delete ] ], [ "request", [ { "write" => write["write"].except("image_ovf") } ] ], [ "resize", [ delete ] ], [ "retire", [ write ] ] ].each do |kind, files|
+      [ [ "request", [ delete ] ], [ "request", [ { "write" => write["write"].except("image_ovf") } ] ], [ "resize", [ delete ] ], [ "retire", [ write ] ],
+        [ "agent_version", [ write ] ], [ "request", [ { "agent_version" => "0.2.0" } ] ] ].each do |kind, files|
         expect { described_class.propose!(project: "fleet", title: "x", files:, actor: operator, kind:) }.to raise_error(ActiveRecord::RecordInvalid, /Files must/), [ kind, files ].inspect
       end
       expect(described_class.propose!(project: "fleet", title: "x", files: [ delete ], actor: operator, kind: "retire").target_path).to eq(delete["delete"])
+      expect { described_class.propose!(project: "fleet", title: "x", files: [ { "agent_version" => "v1" } ], actor: operator, kind: "agent_version") }
+        .to raise_error(ActiveRecord::RecordInvalid, /Files aren't generated files/) # FR-1.5: a bare release only
     end
 
     it "approves a plan that needs the VM off only with the confirmation" do

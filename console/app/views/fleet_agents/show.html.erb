@@ -1,0 +1,62 @@
+<%# Settings → Fleet agent (FR-1.5, ADR 0013; mockup fleet-agent.html). %>
+<% content_for :title, "Settings" %>
+<%= render "integrations/tabs" %>
+<% states = { "proposing" => "Opening the pull request", "waiting_for_approval" => "Waiting for approval", "applying" => "Merging and applying",
+              "applied" => "Applied", "rejected" => "Rejected", "failed" => "Failed" } %>
+<section class="card flex flex-col gap-3" aria-labelledby="version_heading">
+  <div class="flex flex-wrap justify-between gap-2">
+    <h2 id="version_heading" class="text-base font-medium">Version for new VMs</h2>
+    <% if @current %><span class="hint">set by <%= link_to "change ##{@current.id}", change_request_path(@current), class: "text-primary" %>, merged <%= @current.merged_at.utc.strftime("%-d %b %H:%M UTC") %> by <%= @current.requested_by_label %></span><% end %>
+  </div>
+  <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+    <% if @current %>
+      <span class="font-mono text-3xl"><%= @current.agent_version %></span>
+    <% else %>
+      <span>Not set through the console yet: the version in <span class="font-mono text-xs">tf-config/generated/fleet_agent.tfvars</span> on main applies.</span>
+    <% end %>
+    <span class="hint">Used by Request a VM (cloud-init installs it on first boot) and Images, Build now (recorded in the build).</span>
+  </div>
+  <%= form_with model: @request, url: fleet_agent_path, method: :post, scope: :agent_version_request, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3" do |f| %>
+    <% if @request.errors[:base].any? %><div class="notice-alert w-full" role="alert"><%= @request.errors[:base].to_sentence %></div><% end %>
+    <div class="flex flex-col gap-1 text-xs text-muted">
+      <%= f.label :version, "New version" %>
+      <%= f.text_field :version, required: true, maxlength: 14, spellcheck: false, autocomplete: "off", class: "field-input w-32 font-mono",
+            "aria-invalid": (@request.errors[:version].any? ? "true" : nil), "aria-describedby": "agent_version_request_version_hint" %>
+      <span id="agent_version_request_version_hint"><%= @request.errors[:version].any? ? status(:fail, "Version #{@request.errors[:version].first}") : "The bare version, as fleet-cmdb imported it: 0.2.0, not v0.2.0." %></span>
+    </div>
+    <div class="min-w-56"><%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %></div>
+    <button type="submit" class="btn">Propose change</button>
+  <% end %>
+  <% if @request.checks.any? %>
+    <div class="flex flex-col gap-1.5" aria-live="polite">
+      <span class="hint">Checked before the change opens:</span>
+      <% @request.checks.each do |check| %><span><%= status(check.ok ? :ok : :fail, check.text) %></span><% end %>
+    </div>
+  <% end %>
+  <p class="hint">Propose change checks that fleet-cmdb serves the release and that the agent-v tag first boot reads exists, then opens a pull request that changes only <span class="font-mono">fleet_agent_version</span> in <span class="font-mono">tf-config/generated/fleet_agent.tfvars</span>. Its plan, of the <%= ChangeRequest.agent_version_project %> project, must show no changes: the version changes no VM that exists. Approve it on the change's page; requests and builds use the new version once it is merged. Agents already running update through fleet-cmdb's rollouts, not this.</p>
+</section>
+<section class="card flex flex-col gap-3" aria-labelledby="history_heading">
+  <div class="flex flex-wrap justify-between gap-2">
+    <h2 id="history_heading" class="text-base font-medium">History</h2>
+    <span class="hint">from the changes that set it</span>
+  </div>
+  <% if @history.empty? %>
+    <p>No fleet agent changes yet.</p>
+  <% else %>
+    <div class="overflow-x-auto">
+      <table class="table min-w-[560px]">
+        <thead><tr><th scope="col">Version</th><th scope="col">Change</th><th scope="col">By</th><th scope="col">State</th></tr></thead>
+        <tbody>
+          <% @history.each do |change| %>
+            <tr>
+              <td class="font-mono"><%= change.agent_version %></td>
+              <td><%= link_to "##{change.id}", change_request_path(change), class: "text-primary" %></td>
+              <td><%= change.requested_by_label %></td>
+              <td><%= change.merged? && !change.applied? ? "Merged #{change.merged_at.utc.strftime('%-d %b %H:%M UTC')}" : states.fetch(change.state) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+</section>

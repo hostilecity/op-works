@@ -1,8 +1,9 @@
-<%# Settings' tabs, beside the page's heading: Integrations (P1-INTEGRATIONS) and Sizes and capacity (P2-SIZES; mockup
-    sizes.html). %>
+<%# Settings' tabs, beside the page's heading: Integrations (P1-INTEGRATIONS), Sizes and capacity (P2-SIZES; mockup
+    sizes.html) and Fleet agent (FR-1.5; mockup fleet-agent.html). %>
 <% content_for :actions do %>
-  <nav aria-label="Settings" class="flex gap-1">
-    <% [ [ "Integrations", integrations_path, controller_name == "integrations" ], [ "Sizes and capacity", sizes_path, controller_name.in?(%w[sizes instance_types]) ] ].each do |label, path, current| %>
+  <nav aria-label="Settings" class="flex flex-wrap gap-1">
+    <% [ [ "Integrations", integrations_path, controller_name == "integrations" ], [ "Sizes and capacity", sizes_path, controller_name.in?(%w[sizes instance_types]) ],
+       [ "Fleet agent", fleet_agent_path, controller_name == "fleet_agents" ] ].each do |label, path, current| %>
       <%= link_to label, path, class: [ "text-action", ("bg-primary-soft" if current) ], "aria-current": (current ? "page" : nil) %>
     <% end %>
   </nav>

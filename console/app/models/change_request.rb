@@ -10,8 +10,10 @@
 #   applied, rejected, failed
 #
 # files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "tf-config/projects/<p>/instance_<n>.tf" }],
-# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. target_path
-# is that file's path: an instance has at most one pending change, which the database enforces (review R91-1).
+# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. An
+# agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). target_path
+# is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
+# (review R91-1).
 class ChangeRequest < ApplicationRecord
   STATES = %w[proposing waiting_for_approval applying applied rejected failed].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
@@ -19,7 +21,11 @@ class ChangeRequest < ApplicationRecord
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire].freeze
+  KINDS = %w[request resize retire agent_version].freeze
+  # The project an agent_version change plans, the first configured: the file is read by every project, but creates or
+  # changes no resource in any (modules/vm ignores guestinfo after creation), so one project's plan, which must show no
+  # changes, stands for all.
+  def self.agent_version_project = Rails.configuration.x.console.fetch(:projects).first
 
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
@@ -53,6 +59,8 @@ class ChangeRequest < ApplicationRecord
     files.map do |file|
       if file.key?("write")
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
+      elsif file.key?("agent_version")
+        [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       else
         [ :delete, file.fetch("delete") ]
       end
@@ -168,6 +176,17 @@ class ChangeRequest < ApplicationRecord
     last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil
   end
 
+  # Fleet agent version changes (FR-1.5), newest first; the version on main is the newest merged one's, when the console
+  # has set it.
+  def self.agent_versions = where(kind: "agent_version").order(id: :desc)
+
+  def self.current_agent_version = where(kind: "agent_version").merged_newest_first.first
+
+  # The version an agent_version change sets, or nil for other kinds.
+  def agent_version
+    kind == "agent_version" ? files.first["agent_version"] : nil
+  end
+
   # The instance's pending change (open, or merged and not applied), or nil.
   def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
 
@@ -219,8 +238,8 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     shape = files.map(&:keys)
-    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ] }[kind]
-    return errors.add(:files, "must be one #{kind == 'retire' ? 'delete' : 'write'} for a #{kind}") if wanted && shape != wanted
+    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ] }[kind]
+    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
   end

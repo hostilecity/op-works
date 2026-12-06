@@ -61,11 +61,22 @@ module Runs
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
+      return refuse_any_change!(plan, change) if change.kind == "agent_version"
+
       address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
       action = plan.instances.find { _1.address == address }&.planned_action
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # The fleet agent version changes no VM that exists (FR-1.5): a plan that would change any instance is refused,
+    # whatever main holds, so approving the version never carries another change along.
+    def refuse_any_change!(plan, change)
+      touched = plan.instances.reject { _1.planned_action == "no-op" }.map(&:name)
+      return if touched.empty?
+
+      raise Runs::Failure.new("refused", "the plan would change #{touched.to_sentence}, which a fleet agent version change never does: nothing was changed")
     end
 
     def committer_env(workspace)

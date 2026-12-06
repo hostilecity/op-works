@@ -18,7 +18,8 @@ module SecondFactors
     "replace_second_factor" => "moving to a new phone",
     "replace_recovery_codes" => "making new recovery codes",
     "change_integration" => "changing an integration",
-    "change_host_capacity" => "changing the host's capacity"
+    "change_host_capacity" => "changing the host's capacity",
+    "change_agent_version" => "changing the fleet agent version"
   }.freeze
 
   class NotEnrolled < StandardError; end

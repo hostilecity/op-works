@@ -177,7 +177,14 @@ RSpec.describe Runs::ImageBuildJob do
     expect(image).to have_attributes(state: "failed", failure: "the build stopped (EACCES)")
   end
 
-  it "records no agent release when shared.tfvars pins none" do
+  it "records the console's agent version file over shared.tfvars, and no release when neither pins one (ADR 0013)" do
+    FileUtils.mkdir_p(fake.join("files/tf-config/generated"))
+    fake.join("files/tf-config/generated/fleet_agent.tfvars").write(Generated::AgentVersionFile.new(version: "0.5.0").content)
+    described_class.perform_now(run.id)
+    expect(image).to have_attributes(state: "built", agent_version: "0.5.0")
+  end
+
+  it "records no agent release when nothing pins one" do
     fake.join("files/tf-config/shared.tfvars").delete
     described_class.perform_now(run.id)
     expect(image).to have_attributes(state: "built", agent_version: nil)

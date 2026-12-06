@@ -165,4 +165,24 @@ RSpec.describe Generated::Writer do
     File.write(at("tf-config/projects/fleet/other.tf"), "module \"stg-fleet_cloud_init\" {\n  source = \"x\"\n}\n")
     expect { writer.write(requested) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:conflict) }
   end
+
+  describe "the fleet agent version file (FR-1.5, ADR 0013)" do
+    let(:version) { ->(v) { Generated::AgentVersionFile.new(version: v) } }
+
+    it "writes and updates it in tf-config/generated, and refuses one edited by hand" do
+      expect { writer.write(version.("0.2.0")) }.to raise_error(Generated::Refused, /tf-config\/generated is not a folder/)
+      FileUtils.mkdir_p(at("tf-config/generated"))
+      FileUtils.mkdir_p(at("tf-config/projects/fleet"))
+      File.write(at("tf-config/projects/fleet/x.tf"), %(module "a" {}\n)) # declares nothing the version file could clash with
+      expect(writer.write(version.("0.2.0"))).to eq(:created)
+      expect(writer.write(version.("0.2.0"))).to eq(:unchanged)
+      expect(writer.write(version.("0.3.0"))).to eq(:updated)
+      File.write(at(Generated::AgentVersionFile::PATH), File.read(at(Generated::AgentVersionFile::PATH)).sub("0.3.0", "0.3.1"))
+      expect { writer.write(version.("0.4.0")) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:edited) }
+    end
+
+    it "still refuses any other path outside a project's instance files" do
+      expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /and tf-config\/generated\/fleet_agent.tfvars, not/)
+    end
+  end
 end

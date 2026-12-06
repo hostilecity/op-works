@@ -176,4 +176,45 @@ RSpec.describe Runs::ProposeJob do
     described_class.perform_now(run.id)
     expect(change.reload.failure).to eq("the plan would not touch module.stg-fleet, which a request never does: nothing was changed")
   end
+
+  describe "a fleet agent version change (FR-1.5, ADR 0013)" do
+    let(:path) { Generated::AgentVersionFile::PATH }
+    let(:project) { ChangeRequest.agent_version_project }
+    let(:quiet) do # main's instances, none changing
+      json = JSON.parse(file_fixture("plan_fleet.json").read)
+      json.dig("configuration", "root_module", "module_calls").delete("newbox")
+      json.merge("resource_changes" => [])
+    end
+
+    def propose(version)
+      proposed = ChangeRequest.propose!(project:, title: "Fleet agent #{version}", files: [ { "agent_version" => version } ], kind: "agent_version", actor: operator)
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? }
+    end
+
+    before do
+      change.update!(state: "rejected")
+      FileUtils.mkdir_p(fake.join("files/tf-config/generated"))
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects", project))
+      fake.join("files", path).write(Generated::AgentVersionFile.new(version: "0.1.1").content)
+    end
+
+    it "updates only the version file, and waits for approval of a plan that changes no instance" do
+      plan_json(quiet)
+      expect(propose("0.2.0")).to have_attributes(state: "rejected", failure: nil)
+      run = Run.where(job_type: "propose").last
+      expect(tool_calls("git", "add").last["args"]).to eq([ "add", "--", path ])
+      expect(lines(run).join("\n")).to include("Updated #{path}")
+      expect(tool_calls("terraform", "plan").last["dir"]).to end_with("/repo/tf-config/projects/#{project}")
+    end
+
+    it "refuses a plan that would change any instance, and a version main already sets" do
+      plan_json(fleet_plan_with("stg-fleet", "update"))
+      expect(propose("0.2.0").failure).to eq("the plan would change newbox, sandbox, and stg-fleet, which a fleet agent version change never does: nothing was changed")
+      plan_json(quiet)
+      expect(propose("0.1.1").failure).to eq("main already sets fleet agent 0.1.1: nothing to change")
+      fake.join("files", path).delete
+      expect(propose("0.2.0").failure).to eq("#{path} isn't on main")
+    end
+  end
 end
