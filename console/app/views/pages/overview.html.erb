@@ -81,7 +81,7 @@
   <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
     <section class="card flex flex-col gap-3" aria-labelledby="fleet_heading">
       <div class="flex flex-wrap justify-between gap-2"><h2 id="fleet_heading" class="text-base font-medium">Fleet health</h2><span class="hint">from fleet-cmdb</span></div>
-      <p class="hint">Hardening scores and agent check-ins per group, once fleet-cmdb has an operator API (FLEET-API). Until then, each instance links to its host in fleet-cmdb.</p>
+      <p class="hint">Each instance shows its agent install status and links to its host in fleet-cmdb; scores and check-ins stay in fleet-cmdb.</p>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
       <div class="flex flex-wrap justify-between gap-2"><h2 id="capacity_heading" class="text-base font-medium">Capacity</h2><%= link_to "Sizes and capacity →", sizes_path, class: "text-primary" %></div>

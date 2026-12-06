@@ -259,7 +259,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.2 Gates
 
 - Each build is hardened by the CIS-aligned role (FR-3.4), then tested on a throwaway VM: it boots, cloud-init runs, the disk grows, and the fleet agent's release downloads and passes its signature check.
-- The hardening score and vulnerability comparison against the current default come from fleet-cmdb. Until the operator API exists (FLEET-API, optional), the operator checks them in fleet-cmdb before promoting; with it, they become automatic gates.
+- Hardening and vulnerability results stay in fleet-cmdb: the operator checks them there before promoting, from a link on the image page. The console shows no compliance scores or counts (owner, 2026-12-06).
 - The throwaway VM and its fleet-cmdb host are removed after the test, whatever the result.
 - A failure at any gate leaves the current default image in place, marks the build failed with the gate that failed, and raises an alert.
 
