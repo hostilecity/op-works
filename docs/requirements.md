@@ -352,7 +352,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - `/health` reports the database, the worker's last heartbeat, the age of the newest image, and overdue backups.
 - Alerts (failed build, failed or overdue backup, drift, expiring credential) go to one configurable channel (email through the existing SES setup to start).
-- Errors go to an error tracker (Sentry, ADR 0016) when `SENTRY_DSN` is set: unhandled errors and those the console handles itself, without personal data or exception messages, at most 10 of one kind an hour per process. Off without the setting.
+- Errors go to an error tracker (Sentry, ADR 0016) when `SENTRY_DSN` is set: unhandled errors and those the console handles itself, without personal data or exception messages, at most 10 of one kind an hour and 30 a day per process. Off without the setting.
 
 ### NFR-4 Maintainability
 
