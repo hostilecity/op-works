@@ -196,7 +196,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.3 Agents
 
 - Each instance shows whether it was provisioned with the fleet agent and links to the host's page in fleet-cmdb. (DEC-08)
-- Live enrollment state and liveness, read through fleet-cmdb's operator API, come later; the MVP does not need them. The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0014).
+- Live enrollment state, liveness and the compliance summary, read through fleet-cmdb's operator API, come later (FLEET-STATE); the MVP does not need them. The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0014).
 - For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
 
 ### FR-1.4 Overview and activity
@@ -237,7 +237,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
-- Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0014)
+- Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0014)
 
 ### FR-2.4 Generated files
 
