@@ -20,6 +20,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
     fleet = page.at_css("section[aria-labelledby=fleet_heading]") # agent status per instance; no scores (FR-3.2, 2026-12-06)
     expect(fleet.text).to include("scores and check-ins stay in fleet-cmdb")
     expect(fleet.at_css("a")["href"]).to eq(instances_path)
+    expect(page.css("link[rel~=icon], link[rel=apple-touch-icon]").size).to eq(3) # the signed-in layout links the favicons too
     instance("a")
     instance("b")
     instance("c", power_state: "off", drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])

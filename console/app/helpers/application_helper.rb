@@ -1,4 +1,6 @@
 module ApplicationHelper
+  # The favicons' and logo's version in their URLs (shared/_icon_links): public/ is cached for a year without digests.
+  ICON_VERSION = 2
   # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon.
   NAV = [
     [ "Overview", :root_path, :overview ],

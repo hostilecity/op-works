@@ -15,11 +15,16 @@ RSpec.describe "Operator sign-in", type: :request do
     form = page.at_css("form[action='/auth/google_oauth2'][method=post]")
     expect(form.text).to include("Sign in with Google")
     expect(page.css("input[type=password]")).to be_empty
-    # The mark beside the name, hidden from screen readers; the favicons it shares (owner, 2026-12-06).
-    expect(page.at_css("section > div svg[aria-hidden=true]")).to be_present
-    expect(page.css("link[rel~=icon], link[rel=apple-touch-icon]").map { _1["href"] }).to eq(%w[/icon.svg /icon.png /apple-touch-icon.png])
+    # The mark beside the name, decorative (empty alt); the favicons, versioned (owner, 2026-12-06).
+    expect(page.at_css("section > div img[alt='']")["src"]).to eq("/icon.svg?v=#{ApplicationHelper::ICON_VERSION}")
+    expect(page.css("link[rel~=icon], link[rel=apple-touch-icon]").map { _1["href"] })
+      .to eq(%w[/icon.svg /icon.png /apple-touch-icon.png].map { "#{_1}?v=#{ApplicationHelper::ICON_VERSION}" })
+  end
+
+  it "ships the favicons: the mark, not Rails' placeholder, and an opaque touch icon for iOS" do
     %w[icon.svg icon.png apple-touch-icon.png favicon.ico].each { expect(Rails.public_path.join(_1)).to be_file }
-    expect(Rails.public_path.join("icon.svg").read).to include("#1967d2") # not the Rails placeholder
+    expect(Rails.public_path.join("icon.svg").read).to include("#1967d2")
+    expect(Rails.public_path.join("apple-touch-icon.png").binread[25].ord).to eq(2) # PNG colour type 2: RGB, no alpha
   end
 
   it "signs in an allowlisted, verified Google account and shows it in the account menu" do
