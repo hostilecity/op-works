@@ -1,9 +1,10 @@
 # Console CI (P1-APP, NFR-4).
 # Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
-# (ADR 0011). Every job runs on the homelab runner labelled op-works-ci (owner, 2026-12-06: the free plan's hosted
-# minutes ran out), inside containers where it needs a toolchain, since the runner is Debian with only Docker and Git.
-# No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
+# (ADR 0011). On the homelab's runners (owner, 2026-12-06: the free plan's hosted minutes ran out): pull requests on
+# the one labelled op-works-ci, pushes to main on the trusted one labelled op-works-deploy, whose result the Deploy
+# workflow trusts. Toolchains run in containers, since the runners are Debian with only Docker and Git. No job here is
+# given a secret; see spec/config/workflows_spec.rb and issue #50.
 #
 # Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
@@ -28,7 +29,9 @@ concurrency:
 jobs:
   changes:
     name: Detect console changes
-    runs-on: [self-hosted, op-works-ci]
+    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
     steps:
@@ -46,7 +49,7 @@ jobs:
     name: bin/ci
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: [self-hosted, op-works-ci]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 30
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
@@ -89,29 +92,25 @@ jobs:
       - name: Fetch Kamal's gems as the deploy does
         run: bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
 
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   image:
     name: Image and Kamal config
     needs: changes
     if: needs.changes.outputs.console == 'true'
     # On the runner itself: it builds and runs images. Ruby runs in its official image (ruby() below).
-    runs-on: [self-hosted, op-works-ci]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: console
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    env:
+      # This run's own names, so nothing else on the runner's Docker is touched, and two runs never collide (R117-8).
+      CI_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,7 +118,6 @@ jobs:
 
       - name: Install the gems, in Ruby's image
         run: |
-          docker rm -f web worker > /dev/null 2>&1 || true # a cancelled run's
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle -v "$PWD:/console" -w /console \
             "ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
 
@@ -136,10 +134,10 @@ jobs:
             echo "CREDENTIALS_PUBLIC_KEY=not-used-here"; echo "CREDENTIALS_PRIVATE_KEY=not-used-here"
           } > "$RUNNER_TEMP/deploy.env"
           cat "$RUNNER_TEMP/deploy.env" >> "$GITHUB_ENV"
-          # Ruby, in its official image, with these settings and the host's network (the PostgreSQL service's port).
+          # Ruby, in its official image, with these settings.
           cat > "$RUNNER_TEMP/ruby" <<SH
           #!/bin/sh
-          exec docker run --rm -i --user "\$(id -u):\$(id -g)" --network host -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
+          exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
             --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
           SH
           chmod +x "$RUNNER_TEMP/ruby"
@@ -148,10 +146,19 @@ jobs:
         run: '"$RUNNER_TEMP/ruby" bundle exec kamal config --version "$GITHUB_SHA" > /dev/null'
 
       - name: Build the image
-        run: docker build --label service=console -t console:ci .
+        run: docker build --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
+
+      # PostgreSQL on a network of this run's own, never published on the host (R117-8).
+      - name: Start PostgreSQL
+        run: |
+          docker network create --label op-works-ci="$CI_NAME" "$CI_NAME" > /dev/null
+          docker run -d --name "$CI_NAME-postgres" --label op-works-ci="$CI_NAME" --network "$CI_NAME" --network-alias postgres \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s postgres:17 > /dev/null
+          for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$CI_NAME-postgres")" = healthy ] && exit 0; sleep 1; done
+          echo "::error::PostgreSQL never became healthy"; exit 1
 
       # Each role starts with the options Kamal renders for it (bin/kamal-docker-flags: hardening, tmpfs sizes, memory),
-      # so a change to deploy.yml is what is tested. Only the network differs: the host's, to reach the PostgreSQL service.
+      # so a change to deploy.yml is what is tested. Only the network differs: this run's own, with PostgreSQL on it.
       - name: Run web and worker as Kamal would, and check /up, hosts, HTTPS and the worker
         run: |
           mapfile -t web_flags < <("$RUNNER_TEMP/ruby" bundle exec bin/kamal-docker-flags web)
@@ -162,47 +169,56 @@ jobs:
           done
           # A fresh credentials key pair (P1-INTEGRATIONS): the public half for both roles, the private half for the worker.
           read -r public_key private_key < <("$RUNNER_TEMP/ruby" ruby -ropenssl -rbase64 -e 'k = OpenSSL::PKey.generate_key("X25519"); puts [k.raw_public_key, k.raw_private_key].map { Base64.strict_encode64(_1) }.join(" ")')
-          env_flags=(--network host -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
+          web="$CI_NAME-web"; worker="$CI_NAME-worker"
+          env_flags=(--network "$CI_NAME" --label op-works-ci="$CI_NAME" -e PGHOST=postgres -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
             -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com -e CREDENTIALS_PUBLIC_KEY="$public_key")
-          docker run -d --name web "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
-            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" console:ci
+          # Published on loopback only, at a port Docker picks.
+          docker run -d --name "$web" -p 127.0.0.1::3000 "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
+            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" "console:$CI_NAME"
+          port="$(docker port "$web" 3000/tcp | head -1 | sed 's/.*://')"
           up=no
-          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && { up=yes; break; }; sleep 1; done
-          docker logs web | tail -20
+          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:$port/up && { up=yes; break; }; sleep 1; done
+          docker logs "$web" | tail -20
           [ "$up" = yes ] || { echo "::error::the web container never answered /up"; exit 1; }
-          test "$(docker exec web id -u)" = 1000
-          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:3000$2"; }
+          test "$(docker exec "$web" id -u)" = 1000
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:$port$2"; }
           # /up answers on any host and over plain HTTP, as kamal-proxy checks it; pages only on APP_HOST, and only
           # after sign-in (P1-ACCESS).
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/up)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$port/up)" = 200
           test "$(code other.example /up)" = 200
           test "$(code other.example /)" = 403
           test "$(code console.example.com /)" = 302
           test "$(code console.example.com /sign_in)" = 200
           # HSTS on pages, and an outdated browser is turned away (allow_browser).
-          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/ | grep -qi '^strict-transport-security: max-age='
+          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:$port/ | grep -qi '^strict-transport-security: max-age='
           test "$(code console.example.com / -A 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko')" = 406
           # The worker boots without web's sign-in settings.
-          docker run -d --name worker "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" console:ci bin/jobs
+          docker run -d --name "$worker" "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" "console:$CI_NAME" bin/jobs
           sleep 15
-          docker logs worker | tail -20
-          test "$(docker inspect -f '{{.State.Running}}' worker)" = true
+          docker logs "$worker" | tail -20
+          test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
           # The worker's tools run as the container's user in its read-only file system, at the versions the Dockerfile
           # pins (P1-RUNS). HOME is a writable place, as Runs::Command sets it to the run's workspace.
           for tool in "terraform version" "packer version" "ansible-playbook --version" "restic version"; do
-            docker exec -e HOME=/tmp worker $tool
+            docker exec -e HOME=/tmp "$worker" $tool
           done
 
-      # The runner is kept between jobs, unlike a hosted one: leave no containers or image behind.
+      # The runner is kept between jobs, unlike a hosted one: leave nothing of this run behind, and keep the disk in check
+      # (R117-9).
       - name: Clean up
         if: always()
-        run: docker rm -f web worker > /dev/null 2>&1; docker image rm -f console:ci > /dev/null 2>&1; true
+        run: |
+          docker ps -aq --filter label=op-works-ci="$CI_NAME" | xargs -r docker rm -f > /dev/null
+          docker network rm "$CI_NAME" > /dev/null 2>&1 || true
+          docker image rm -f "console:$CI_NAME" > /dev/null 2>&1 || true
+          docker builder prune -f --filter until=72h > /dev/null || true
+          docker image prune -af --filter until=168h > /dev/null || true
 
   result:
     name: Console CI
     needs: [changes, test, image]
     if: always()
-    runs-on: [self-hosted, op-works-ci]
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     steps:
       - name: Fail if the console check failed
         if: >-
