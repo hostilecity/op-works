@@ -1,0 +1,27 @@
+# The console's catalog entry for this role (ADR 0009, FR-4.1; #50). Each input is the role variable
+# github_runner_<input>. One runner per VM, with the labels workflows pick it by: op-works-deploy for main and deploys
+# (trusted), op-works-ci for pull requests (spec/config/workflows_spec.rb).
+name: github_runner
+title: GitHub Actions runner
+version: 1
+description: A self-hosted GitHub Actions runner for one repository, running jobs as its own user with Docker.
+installed_by: ansible
+depends_on: [docker]
+inputs:
+  repository:
+    label: Repository
+    type: repository
+    required: true
+  labels:
+    label: Labels
+    type: labels
+    required: true
+    description: Besides self-hosted, Linux and X64. Workflows choose a runner by these.
+  registration_token:
+    label: Registration token
+    type: secret
+    required: false
+    description: Only to register; GitHub's token lasts an hour (Settings, Actions, Runners, New runner).
+ports: []
+check: The runner's files, user and service are as the role sets them, checked with --check --diff.
+uninstall: Not offered. Remove the runner in GitHub's settings, then retire the VM.

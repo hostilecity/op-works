@@ -1,0 +1,7 @@
+---
+# Only when the repository or the packages changed: a restart every run stopped every container on each run (P4-ROLES).
+- name: Restart Docker
+  become: true
+  ansible.builtin.service:
+    name: docker
+    state: restarted

@@ -1,0 +1,121 @@
+# The service catalog (P4-ROLES, FR-4.1, ADR 0009): one entry per role in ansible/roles/, from its meta/console.yml.
+# Read from a checkout of the repository (the worker's clone, or the repository in specs); the console never edits it.
+# Inputs are a closed set of types, so a form (P4-INSTALL) and the inventory (ansible/inventory.py) check them alike.
+class ServiceCatalog
+  ROLES = "ansible/roles".freeze
+  NAME = /\A[a-z][a-z0-9_]{0,62}\z/
+  INSTALLERS = %w[ansible cloud-init].freeze
+  # identifier: a PostgreSQL or Docker name. identifiers: a non-empty list of them, none twice. labels: the same for
+  # runner labels (lowercase, digits, hyphens). repository: a GitHub owner/name. subnet24: a private IPv4 /24. secret:
+  # the name of an environment variable the run reads it from, never the value.
+  TYPES = %w[identifier identifiers labels repository subnet24 secret].freeze
+  IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
+  LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
+  REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
+  ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
+  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall].freeze
+  INPUT_FIELDS = %w[label type required together_with description].freeze
+
+  class Invalid < StandardError; end
+
+  Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall) do
+    def ansible? = installed_by == "ansible"
+  end
+
+  attr_reader :entries
+
+  def initialize(root)
+    @entries = Pathname(root).join(ROLES).glob("*/meta/console.yml").sort.to_h do |path|
+      role = path.dirname.dirname.basename.to_s
+      [ role, entry(role, YAML.safe_load_file(path)) ]
+    end
+    @entries.each_value do |entry|
+      unknown = entry.depends_on - @entries.keys
+      raise Invalid, "#{entry.name} depends on #{unknown.join(', ')}, not in the catalog" if unknown.any?
+    end
+  end
+
+  def fetch(name) = entries.fetch(name) { raise Invalid, "#{name} isn't in the catalog" }
+
+  # The inputs a service is given, checked against its entry: { input => value } for the services file, or Invalid.
+  def check_inputs(name, given)
+    entry = fetch(name)
+    raise Invalid, "#{name} isn't a service Ansible installs" unless entry.ansible?
+    raise Invalid, "#{name}'s inputs must be a mapping" unless given.is_a?(Hash)
+
+    unknown = given.keys - entry.inputs.keys
+    raise Invalid, "#{name} has no input #{unknown.join(', ')}" if unknown.any?
+
+    entry.inputs.each do |key, spec|
+      raise Invalid, "#{name}.#{key} is required" if spec["required"] && !given.key?(key)
+      partner = spec["together_with"]
+      raise Invalid, "#{name}.#{key} and #{name}.#{partner} are set together" if partner && given.key?(key) != given.key?(partner)
+      raise Invalid, "#{name}.#{key} isn't a valid #{spec['type']}" if given.key?(key) && !valid?(spec["type"], given[key])
+    end
+    given
+  end
+
+  # A whole instance's services, { role => inputs }: each checked, and each one's dependencies on the same instance. Both
+  # Generated::ServicesFile.new and .read use it, as ansible/inventory.py does the same (R116-11).
+  def check_services(services)
+    raise Invalid, "must map services to their inputs" unless services.is_a?(Hash)
+
+    services.each { |service, inputs| check_inputs(service, inputs || {}) }
+    services.each_key do |service|
+      missing = fetch(service).depends_on - services.keys
+      raise Invalid, "#{service} needs #{missing.join(', ')} on the same instance" if missing.any?
+    end
+    services
+  end
+
+  private
+
+  def entry(role, data)
+    raise Invalid, "#{role}: its catalog entry must be a mapping" unless data.is_a?(Hash)
+    raise Invalid, "#{role}: unknown fields #{(data.keys - FIELDS).join(', ')}" if (data.keys - FIELDS).any?
+    raise Invalid, "#{role}: name must be #{role}" unless data["name"] == role && NAME.match?(role)
+    raise Invalid, "#{role}: installed_by must be one of #{INSTALLERS.join(', ')}" unless INSTALLERS.include?(data["installed_by"])
+    raise Invalid, "#{role}: version must be a whole number" unless data["version"].is_a?(Integer) && data["version"].positive?
+    %w[title description check uninstall].each { |field| raise Invalid, "#{role}: #{field} is required" if data[field].to_s.strip.empty? }
+
+    inputs = data["inputs"] || {}
+    raise Invalid, "#{role}: inputs must be a mapping" unless inputs.is_a?(Hash)
+    inputs.each { |key, spec| check_spec(role, inputs, key, spec) }
+    raise Invalid, "#{role}: a role cloud-init installs takes no inputs" if data["installed_by"] == "cloud-init" && inputs.any?
+
+    Entry.new(name: role, title: data["title"], version: data["version"], description: data["description"], installed_by: data["installed_by"],
+              depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"])
+  end
+
+  def check_spec(role, inputs, key, spec)
+    raise Invalid, "#{role}.#{key}: input names are lowercase identifiers" unless IDENTIFIER.match?(key.to_s)
+    raise Invalid, "#{role}.#{key}: must be a mapping" unless spec.is_a?(Hash)
+    raise Invalid, "#{role}.#{key}: unknown fields #{(spec.keys - INPUT_FIELDS).join(', ')}" if (spec.keys - INPUT_FIELDS).any?
+    raise Invalid, "#{role}.#{key}: type must be one of #{TYPES.join(', ')}" unless TYPES.include?(spec["type"])
+    raise Invalid, "#{role}.#{key}: label is required" if spec["label"].to_s.strip.empty?
+    partner = spec["together_with"]
+    raise Invalid, "#{role}.#{key}: together_with must name an input that names it back" if partner && inputs.dig(partner, "together_with") != key
+  end
+
+  def valid?(type, value)
+    case type
+    when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
+    when "identifiers" then list_of?(value, IDENTIFIER)
+    when "labels" then list_of?(value, LABEL)
+    when "repository" then value.is_a?(String) && REPOSITORY.match?(value)
+    when "subnet24" then subnet24?(value)
+    when "secret" then value.is_a?(Hash) && value.keys == [ "secret" ] && value["secret"].is_a?(String) && ENV_NAME.match?(value["secret"])
+    end
+  end
+
+  def list_of?(value, pattern) = value.is_a?(Array) && value.any? && value.all? { _1.is_a?(String) && pattern.match?(_1) } && value.uniq.size == value.size
+
+  def subnet24?(value)
+    return false unless value.is_a?(String)
+
+    network = IPAddr.new(value)
+    network.ipv4? && network.prefix == 24 && network.private? && "#{network}/24" == value
+  rescue IPAddr::InvalidAddressError
+    false
+  end
+end

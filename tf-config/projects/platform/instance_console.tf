@@ -1,6 +1,6 @@
 # Instance: console (project platform)
 # The Homelab Cloud console's own VM (P1-DEPLOY, OQ-4): Kamal runs its web and worker containers here, beside their
-# PostgreSQL container (ansible/group_vars/console.yml). Hand-written; imported without its source OVF (#102), so
+# PostgreSQL container (instance_console.services.yml). Hand-written; imported without its source OVF (#102), so
 # recreating it means a new instance file from the current image.
 #
 # Protected: the console refuses any plan that destroys this VM (enforced when plans are reviewed, P2-APPROVE-APPLY).

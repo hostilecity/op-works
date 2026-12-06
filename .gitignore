@@ -11,3 +11,6 @@ ansible/.secrets
 images/*.pkrvars.hcl
 images/manifest.json
 images/output/
+
+# Python bytecode (ansible/inventory.py and its tests)
+__pycache__/

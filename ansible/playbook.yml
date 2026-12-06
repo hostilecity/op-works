@@ -1,10 +1,30 @@
 ---
-- name: Security, Fleet, Shadetree and console VMs
-  hosts: security,fleet,shadetree,console
+# Every service on the hosts that have it (P4-ROLES, ADR 0009). The inventory (inventory.py) groups hosts by service,
+# from each instance's services file. The worker runs one service on one host:
+#   ansible-playbook playbook.yml --limit <host> --tags <service> [--check --diff]
+- name: Docker
+  hosts: docker
   remote_user: engineer
   gather_subset:
-      - min
+    - min
+  roles:
+    - role: docker
+      tags: docker
 
-  tasks:
-    - import_tasks: tasks/docker.yml
-    - import_tasks: tasks/postgres-container.yml
+- name: PostgreSQL
+  hosts: postgres
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: postgres
+      tags: postgres
+
+- name: GitHub Actions runner
+  hosts: github_runner
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: github_runner
+      tags: github_runner

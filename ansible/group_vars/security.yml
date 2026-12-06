@@ -1,6 +1,0 @@
-postgres_app_user: homealert
-postgres_app_password: "{{ lookup('env', 'HOMEALERT_DB_PASSWORD') }}"
-postgres_app_databases:
-  - homealert_production
-  - homealert_production_cache
-  - homealert_production_queue
