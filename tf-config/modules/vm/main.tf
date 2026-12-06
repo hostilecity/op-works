@@ -78,9 +78,17 @@ resource "vsphere_virtual_machine" "this" {
 }
 
 resource "cloudflare_record" "this" {
+  count = var.dns_record ? 1 : 0
+
   zone_id = var.zone_id
   name    = coalesce(var.dns_name, "${var.name}-vm")
   content = vsphere_virtual_machine.this.default_ip_address
   type    = "A"
   ttl     = 3600
+}
+
+# The record became optional for the image test boot (P3-GATES); existing VMs keep theirs at the new address.
+moved {
+  from = cloudflare_record.this
+  to   = cloudflare_record.this[0]
 }

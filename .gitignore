@@ -3,6 +3,7 @@
 *.hcl
 # Provider lock files are committed, so the console's worker and a laptop use the same providers (ADR 0012).
 !tf-config/projects/*/.terraform.lock.hcl
+!tf-config/test-boot/.terraform.lock.hcl
 tf-config/terraform.tfvars
 ansible/.secrets
 # Packer templates are committed; variable files (which may hold credentials) are not.

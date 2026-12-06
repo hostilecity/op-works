@@ -3,5 +3,5 @@ output "ipv4" {
 }
 
 output "dns_name" {
-  value = cloudflare_record.this.hostname
+  value = var.dns_record ? cloudflare_record.this[0].hostname : null
 }
