@@ -80,7 +80,7 @@
   </section>
   <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
     <section class="card flex flex-col gap-3" aria-labelledby="fleet_heading">
-      <div class="flex flex-wrap justify-between gap-2"><h2 id="fleet_heading" class="text-base font-medium">Fleet health</h2><span class="hint">from fleet-cmdb</span></div>
+      <div class="flex flex-wrap justify-between gap-2"><h2 id="fleet_heading" class="text-base font-medium">Fleet health</h2><%= link_to "Instances →", instances_path(project: current_project), class: "text-primary" %></div>
       <p class="hint">Each instance shows its agent install status and links to its host in fleet-cmdb; scores and check-ins stay in fleet-cmdb.</p>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">

@@ -21,7 +21,7 @@ Screens: [Overview](../../mockups/console/overview.html).
   - Instances by state (the same states as Instances), with drifted ones linking to Instances.
   - Waiting for you: runs in `waiting_for_approval`, which start in Phase 2, linking to Activity filtered on that state.
   - The five newest runs.
-  - Newest image, last night's backups, fleet health (FLEET-API) and capacity (Phase 2) are empty states that say which phase fills them.
+  - Newest image, last night's backups and capacity (Phase 2) are empty states that say which phase fills them; fleet health points to each instance's host in fleet-cmdb, where scores stay (2026-12-06).
   - Refresh plans the projects and comes back to Overview.
 - **Activity → Runs** (`RunList`):
   - Filters by type, instance and state, plus the project from the picker, all in the address. Blank fields are dropped, and a value the console doesn't know is ignored.

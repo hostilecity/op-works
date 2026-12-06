@@ -329,7 +329,7 @@
   blocked_by: []
 
 - key: P3-GATES
-  title: "FR-3.2: scan and test-boot gates"
+  title: "FR-3.2: test-boot gates"
   milestone: 3
   labels:
   - "area:images"
@@ -339,7 +339,7 @@
   goal: "Each build is test-booted on a throwaway VM that must boot, run cloud-init, grow its disk and verify the agent release, and a failure never becomes default."
   done:
   - "A build that fails any gate is marked failed with the gate named in the alert, and the default is unchanged (AC-3.2)."
-  - "The throwaway VM and its fleet-cmdb host are removed whatever the result."
+  - "The throwaway VM, which never enrolls, is removed whatever the result."
   blocked_by: [P3-BUILD, P3-HARDEN]
 
 - key: P3-PROMOTE

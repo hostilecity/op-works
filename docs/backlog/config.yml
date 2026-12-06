@@ -16,7 +16,7 @@ milestones:
     description: "Request, resize and retire VMs through pull requests, with approval and apply from main. Exit criteria: AC-2.1 to AC-2.4."
     gate: P1-ACCEPT
   - title: "Console Phase 3 — Images"
-    description: "The weekly image factory: build, harden, scan, test, approve, promote, retire. Exit criteria: AC-3.1 to AC-3.3."
+    description: "The weekly image factory: build, harden, test, approve, promote, retire. Exit criteria: AC-3.1 to AC-3.3."
     gate: P2-ACCEPT
   - title: "Console Phase 4 — Services"
     description: "Ansible roles as a service catalog with install, check and drift. Exit criteria: AC-4.1 to AC-4.3."
@@ -27,7 +27,7 @@ milestones:
   - title: "Platform operations"
     description: "Ops work on the homelab platform outside the console phases. Deferred by the owner until the platform works."
   - title: "Console improvements"
-    description: "Optional work after the MVP, no gate: the fleet-cmdb operator API (FLEET-API), which replaces the pasted enrollment token and adds live agent state and automatic CIS gates."
+    description: "Optional work after the MVP, no gate: the fleet-cmdb operator API (FLEET-API), which replaces the pasted enrollment token and adds live agent state."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }

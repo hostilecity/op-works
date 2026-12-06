@@ -14,7 +14,7 @@ fleet-cmdb supports unattended installs by pre-registration: an operator creates
 - The token is write-only in the console, passed to the worker as a sensitive Terraform variable at apply time, written only into the VM's cloud-init user data (guestinfo, redacted after first boot), and deleted after the apply. Never in git, a log or a command line.
 - First boot runs fleet-cmdb's verified install steps with `--token-stdin`. The image pins the agent release and the release public key.
 - The console never shows agent install commands; for existing VMs it links to fleet-cmdb.
-- **Later, optional:** a fleet-cmdb operator API (proposed there as its ADR 0033) lets the console pre-register hosts itself and read their state and CIS results. It replaces the pasted token; nothing in the MVP waits for it (FLEET-API).
+- **Later, optional:** a fleet-cmdb operator API (proposed there as its ADR 0033) lets the console pre-register hosts itself and read their state and CIS results. *(2026-12-06: the console reads host state only; CIS results stay in fleet-cmdb, FR-3.2.)* It replaces the pasted token; nothing in the MVP waits for it (FLEET-API).
 
 Rejected: dashboard approval on first boot with no token (the installer waits a limited time for the approval, so provisioning would depend on someone watching); a shared enrollment token baked into the image (fleet-cmdb forbids shared credentials).
 

@@ -49,7 +49,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Terraform | `tf-config/` with a shared `vm` module and one root per project, `tf-config/projects/<project>/`, each with its own state (DEC-10) | VMs and their DNS records |
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
-| fleet-cmdb | Separate app | Agent enrollment, inventory, CIS results (through a new operator API, DEC-08) |
+| fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
 | Backups | restic on each VM; local mount and B2 or S3 | Snapshots, pruning, restore tests (DEC-07) |
 
 Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, Tailwind, RSpec.
@@ -259,8 +259,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.2 Gates
 
 - Each build is hardened by the CIS-aligned role (FR-3.4), then tested on a throwaway VM: it boots, cloud-init runs, the disk grows, and the fleet agent's release downloads and passes its signature check.
-- Hardening and vulnerability results stay in fleet-cmdb: the operator checks them there before promoting, from a link on the image page. The console shows no compliance scores or counts (owner, 2026-12-06).
-- The throwaway VM and its fleet-cmdb host are removed after the test, whatever the result.
+- Hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks; the console shows no compliance scores or counts and gates on none (owner, 2026-12-06).
+- The throwaway VM never enrolls, and is removed after the test, whatever the result.
 - A failure at any gate leaves the current default image in place, marks the build failed with the gate that failed, and raises an alert.
 
 ### FR-3.3 Promotion and retirement

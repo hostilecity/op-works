@@ -1,4 +1,4 @@
-# P3-GATES: scan and test-boot gates
+# P3-GATES: test-boot gates
 
 Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-3.2, AC-3.2).
 
@@ -11,7 +11,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - The automatic gates are: boots, cloud-init completes, the root filesystem grows to the test disk size, and the pinned agent release downloads and passes its signature and checksum check (without enrolling).
 - **How (ADR 0014):** after the build, the worker applies `tf-config/test-boot` (local state, in the run's workspace) to make `test-<version>` from the OVA with a 20 GB disk, no DNS record and no token, reads the gates the VM writes to `guestinfo.opworks.test` and whether its guest tools run, and destroys it whatever happened. 20 minutes for the report. Each gate is recorded on the image ("ok" or why not), and the first that failed is named in the failure and the alert (`images.gate_failed`).
 - The test VM never enrolls, so it leaves no fleet-cmdb host to remove.
-- Hardening score and vulnerabilities: the image page links the operator to fleet-cmdb to check before approving promotion. They are never shown or gated in the console (owner, 2026-12-06).
+- No scan gate: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks, and are never shown or gated in the console (owner, 2026-12-06).
 
 ## Acceptance criteria
 

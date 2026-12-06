@@ -17,6 +17,9 @@ RSpec.describe "Overview", :signed_in, type: :request do
   it "counts instances by state with the drifted ones, and says when there are none" do
     get root_path
     expect(tile("Instances")).to include("0 None yet")
+    fleet = page.at_css("section[aria-labelledby=fleet_heading]") # agent status per instance; no scores (FR-3.2, 2026-12-06)
+    expect(fleet.text).to include("scores and check-ins stay in fleet-cmdb")
+    expect(fleet.at_css("a")["href"]).to eq(instances_path)
     instance("a")
     instance("b")
     instance("c", power_state: "off", drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])

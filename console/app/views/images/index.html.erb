@@ -1,5 +1,5 @@
-<%# Images (P3-BUILD, FR-3.1; mockup images.html): the weekly builds, newest first. Scores, CVEs and which image new VMs
-    use arrive with P3-GATES and P3-PROMOTE. %>
+<%# Images (P3-BUILD, FR-3.1; mockup images.html): the weekly builds, newest first. Which image new VMs use arrives with
+    P3-PROMOTE; hardening and vulnerability results stay in fleet-cmdb (FR-3.2). %>
 <% content_for :title, "Images" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :images %>
@@ -39,5 +39,5 @@
       </tbody>
     </table>
   </section>
-  <p class="hint">Hardening, the scan and the test boot (P3-HARDEN, P3-GATES), then promotion to the default image (P3-PROMOTE), come next.</p>
+  <p class="hint">Promotion to the default image (P3-PROMOTE) comes next.</p>
 <% end %>
