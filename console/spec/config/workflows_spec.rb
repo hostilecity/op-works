@@ -82,6 +82,24 @@ RSpec.describe "GitHub workflows" do
     end
   end
 
+  # GitHub refuses the whole workflow file when a context is used where it isn't available, and reports that as a failed
+  # run with no jobs (2026-12-06). In expressions only (R119-2), over every key that takes them before a job runs (R119-1).
+  JOB_LEVEL = %w[env runs-on container services concurrency timeout-minutes strategy continue-on-error if environment].freeze
+  UNAVAILABLE = /\$\{\{[^}]*\b(?:runner|steps|job|env)\./
+
+  it "uses no context where GitHub doesn't offer it: runner, steps, job or env at job level, secrets in an if" do
+    WORKFLOWS.each do |name, workflow|
+      expect(workflow.slice("env", "concurrency", "run-name").to_yaml).not_to match(UNAVAILABLE), "#{name}: workflow level"
+      workflow["jobs"].each do |job_name, job|
+        expect(job.slice(*JOB_LEVEL).to_yaml).not_to match(UNAVAILABLE), "#{name}: #{job_name}"
+        conditions = [ job["if"], *job["steps"].to_a.map { _1["if"] } ].compact.join("\n")
+        expect(conditions).not_to match(/\bsecrets\b/), "#{name}: #{job_name} reads a secret in an if"
+      end
+    end
+    expect({ "env" => { "A" => "${{ runner.temp }}/x", "B" => "runner.lan" } }.slice(*JOB_LEVEL).to_yaml).to match(UNAVAILABLE)
+    expect({ "env" => { "B" => "runner.lan" } }.to_yaml).not_to match(UNAVAILABLE)
+  end
+
   it "counts only GitHub's hosted images as hosted" do
     expect([ "ubuntu-24.04", "ubuntu-latest", "macos-15" ].map { hosted?("runs-on" => _1) }).to all(be(true))
     expect([ "self-hosted", "homelab", [ "ubuntu-24.04" ], "${{ inputs.runner }}", { "group" => "x" } ].map { hosted?("runs-on" => _1) }).to all(be(false))
