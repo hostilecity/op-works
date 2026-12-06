@@ -28,16 +28,18 @@ def ansible_python():
         out = subprocess.run(["ansible", "--version"], capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    match = re.search(r"^\s*python version = .*\((?P<path>/[^()]+)\)\s*$", out, re.MULTILINE)
+    match = re.search(r"^\s*python version = .*?\((?P<path>/.*)\)\s*$", out, re.MULTILINE)
     return match["path"] if match and os.access(match["path"], os.X_OK) else None
 
 
 try:
     import yaml
 except ImportError:
+    if __name__ != "__main__":  # imported (tests): say what's missing, never replace the importer's process
+        raise
     python = None if os.environ.get("OP_WORKS_INVENTORY_REEXEC") else ansible_python()
     if not python:
-        sys.exit("inventory.py: needs PyYAML, which Ansible's own Python has; run it with that Python, or install PyYAML")
+        sys.exit("inventory.py: needs PyYAML, which Ansible's own Python has: put ansible on PATH (or activate its venv), or install PyYAML")
     os.environ["OP_WORKS_INVENTORY_REEXEC"] = "1"  # once: never a loop
     os.execv(python, [python, __file__, *sys.argv[1:]])
 
