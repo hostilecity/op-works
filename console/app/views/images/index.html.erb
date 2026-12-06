@@ -1,5 +1,5 @@
-<%# Images (P3-BUILD, FR-3.1; mockup images.html): the weekly builds, newest first. Which image new VMs use arrives with
-    P3-PROMOTE; hardening and vulnerability results stay in fleet-cmdb (FR-3.2). %>
+<%# Images (P3-BUILD, P3-PROMOTE, FR-3.1, FR-3.3; mockup images.html): the weekly builds, newest first, with which one new
+    requests use and how many instances each made. Hardening and vulnerability results stay in fleet-cmdb (FR-3.2). %>
 <% content_for :title, "Images" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :images %>
@@ -25,12 +25,13 @@
   <section class="card overflow-x-auto" aria-labelledby="builds_heading">
     <h2 id="builds_heading" class="sr-only">Builds</h2>
     <table class="data-table">
-      <thead><tr><th scope="col">Image</th><th scope="col">Status</th><th scope="col">Debian</th><th scope="col">Packages</th><th scope="col">Built</th></tr></thead>
+      <thead><tr><th scope="col">Image</th><th scope="col">Status</th><th scope="col">Used by</th><th scope="col">Debian</th><th scope="col">Packages</th><th scope="col">Built</th></tr></thead>
       <tbody>
         <% @images.each do |image| %>
           <tr>
             <td><%= link_to image.version, image_path(image), class: "font-mono text-primary" %></td>
-            <td><%= image_state(image) %><% if image.failed? %><div class="hint"><%= image.failure.to_s.truncate(120) %></div><% end %></td>
+            <td><%= image_status(image, default: @default, used: @used[image.ova_path]) %><% if image.failed? %><div class="hint"><%= image.failure.to_s.truncate(120) %></div><% end %></td>
+            <td><%= image.built? ? @used[image.ova_path].to_i : "—" %></td>
             <td><%= image.debian_version || "—" %></td>
             <td><%= image.package_count || "—" %></td>
             <td><%= image.built_at ? clock(image.built_at) : "—" %></td>
@@ -39,5 +40,5 @@
       </tbody>
     </table>
   </section>
-  <p class="hint">Promotion to the default image (P3-PROMOTE) comes next.</p>
+  <p class="hint">New requests use the default<%= ": #{@default.version}" if @default %>. A build passing every gate is a candidate until promoted on its page. Builds no instance uses are retired after <%= Image.retention.in_weeks.to_i %> weeks: their OVA is deleted.</p>
 <% end %>

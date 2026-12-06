@@ -28,6 +28,8 @@ module Audit
     INSTANCE_TYPE_CHANGED = "instance_type.changed"
     INSTANCE_TYPE_REMOVED = "instance_type.removed"
     HOST_CAPACITY_CHANGED = "host_capacity.changed"
+    IMAGE_PROMOTED = "image.promoted"
+    IMAGE_RETIRED = "image.retired"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -55,7 +57,9 @@ module Audit
       INSTANCE_TYPE_ADDED => "Size added",
       INSTANCE_TYPE_CHANGED => "Size changed",
       INSTANCE_TYPE_REMOVED => "Size removed",
-      HOST_CAPACITY_CHANGED => "Host capacity changed"
+      HOST_CAPACITY_CHANGED => "Host capacity changed",
+      IMAGE_PROMOTED => "Image promoted",
+      IMAGE_RETIRED => "Image retired"
     }.freeze
 
     ALL = LABELS.keys.freeze

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -138,9 +138,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.datetime "updated_at", null: false
     t.jsonb "gates", default: {}, null: false
     t.string "failed_gate", limit: 32
+    t.datetime "promoted_at"
+    t.string "promoted_by_label", limit: 255
+    t.datetime "retired_at"
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
+    t.index ["promoted_at"], name: "index_images_on_promoted_at"
     t.index ["version"], name: "index_images_on_version", unique: true
     t.check_constraint "jsonb_typeof(gates) = 'object'::text", name: "images_gates_is_object"
+    t.check_constraint "promoted_at IS NULL OR state::text = 'built'::text", name: "images_promoted_is_built"
     t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
     t.check_constraint "state::text = ANY (ARRAY['building'::character varying::text, 'built'::character varying::text, 'failed'::character varying::text])", name: "images_state"
   end
@@ -180,6 +185,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.datetime "updated_at", null: false
     t.jsonb "drift", default: [], null: false
     t.boolean "fleet_agent"
+    t.string "ovf_path", limit: 255
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"

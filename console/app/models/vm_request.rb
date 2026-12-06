@@ -27,7 +27,13 @@ class VmRequest
   validate :image_is_set
   validate :fits_capacity
 
-  def self.image = Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
+  # The promoted image (FR-3.3), else console.yml's default_image from before the first promotion.
+  def self.image
+    promoted = Image.default
+    return { label: promoted.version, ovf_path: promoted.ova_path } if promoted
+
+    Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
+  end
 
   def self.image_set? = image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
 
@@ -45,6 +51,7 @@ class VmRequest
     return nil unless valid?
 
     under_request_lock do
+      Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)

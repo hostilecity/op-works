@@ -107,6 +107,20 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.text).to include("No longer in git : in vSphere, not in git", "A protected instance never is", "module.orphan[\"a\"]")
     end
 
+    it "shows the image an instance was created from, how old it is, and whether it is the default (AC-3.3)" do
+      build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
+      image = Image.create!(version: "debian13-2026-w46", state: "built", build_run: build, built_at: 3.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64,
+                            ova_sha256: "c" * 64, ova_path: "/rails/storage/images/debian13-2026-w46/debian13-2026-w46.ova")
+      image.promote!(actor: operator)
+      get instance_path(instance(ovf_path: image.ova_path))
+      expect(page.at_xpath("//th[text()='Image']/following-sibling::td").text.squish).to eq("debian13-2026-w46 built 21 days ago, the default")
+      expect(page.at_css("a[href='#{image_path(image)}']")).to be_present
+      get instance_path(instance(name: "handmade", address: "module.handmade", ovf_path: "/Users/me/debian.ova"))
+      expect(page.at_xpath("//th[text()='Image']/following-sibling::td").text.squish).to eq("/Users/me/debian.ova not a console build")
+      get instance_path(instance(name: "older", address: "module.older"))
+      expect(page.at_xpath("//th[text()='Image']/following-sibling::td").text.squish).to start_with("None recorded")
+    end
+
     it "refreshes the instance's project from its page and comes back to it, and hides removed instances" do
       shown = instance
       Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator))
