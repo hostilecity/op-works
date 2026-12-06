@@ -13,4 +13,4 @@ Gate for Phase 4.
 ## Acceptance criteria
 
 - [ ] AC-3.1 to AC-3.3 each have recorded evidence in the delivery note.
-- [ ] The README's manual image steps are replaced by a pointer to `images/`.
+- [x] The README's manual image steps are replaced by a pointer to `images/`.

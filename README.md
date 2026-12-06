@@ -2,7 +2,7 @@
 
 ## Homelab Cloud console (planned)
 
-A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, backups with an offsite copy, and fleet agents enrolled on first boot. Phase 0 is done and Phase 1 has started. Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
+A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, backups with an offsite copy, and fleet agents enrolled on first boot. Phases 1 to 3 are built and await acceptance on the console VM; Phase 4 is next. Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
 
 ## Running Terraform
 
@@ -37,30 +37,9 @@ The single state was split per project once, in #53 (`split-state.sh`, removed a
 
 ---
 
-### ISO Management
+### Images
 
-New VMs will use the Packer template in [`images/`](images/README.md) instead of these manual steps (#12). The steps below remain for the existing VMs until they are rebuilt.
-
-1. Download latest stable ISO here: https://www.debian.org/releases/
-
-    - Example for [Debian 12.7](https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.7.0-amd64-netinst.iso)
-    
-2. Upload the ISO to the /images/ directory in datastore1
-
-3. Manually provision a VM with the ISO:
-    - complete installation
-    - install ssh keys
-    - disable password auth
-    - configure sudo
-    - configure hostname
-
-4. Export OVF, NVRAM, and VMDK files 
-5. Download VMware OVF Tool: https://developer.broadcom.com/tools/open-virtualization-format-ovf-tool/latest
-6. Convert to OVA to be used with terraform
-```
-~ $ cd Downloads/VMwareOVFTool/
-./ovftool ~/Downloads/vm01.ovf ~/Downloads/vm01.ova
-```
+Images are built weekly by the console from the Packer template in [`images/`](images/README.md): the latest Debian 13 netinst, hardened with a CIS-aligned role, test-booted, then promoted on the console's Images page. Requests use the promoted image. The manual ISO, export and `ovftool` steps used for the original VMs are in this file's git history.
 
 ---
 
