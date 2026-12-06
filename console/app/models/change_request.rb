@@ -48,6 +48,10 @@ class ChangeRequest < ApplicationRecord
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
   scope :pending, -> { where(state: OPEN).or(where(state: "failed").where.not(merge_sha: nil)) }
+  # Holds its name, and its fleet-cmdb host: pending, or still holding a sealed token it may use, such as a change whose
+  # apply stopped around the merge, which Plan again can still re-propose (review R107-S1). No other change may take the
+  # name, or ask fleet-cmdb for a new token for that host, which would undo this one's.
+  scope :holding, -> { pending.or(where.not(token_box: nil)) }
   # Changes that reached main, newest first: what main's file says is the first one's (review R91-3).
   scope :merged_newest_first, -> { where.not(merged_at: nil).order(merged_at: :desc, id: :desc) }
 
@@ -158,10 +162,10 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Whether an instance or another pending change, in any project, has this change's name now.
+  # Whether an instance or another change holding its name (ChangeRequest.holding), in any project, has it now.
   def name_in_use?
     Instance.current.exists?(name: instance_name) ||
-      self.class.pending.where.not(id:).where("target_path LIKE ?", "%/#{self.class.sanitize_sql_like("instance_#{instance_name}.tf")}").exists?
+      self.class.holding.where.not(id:).where("target_path LIKE ?", "%/#{self.class.sanitize_sql_like("instance_#{instance_name}.tf")}").exists?
   end
 
   # A retire's fleet-cmdb run ended: retired, absent (no host with the hostname) or by_hand, with its note. False if
@@ -186,9 +190,9 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false unless again ? fleet_retire_again? : fleet_retire?
 
-      unless Integration.for("fleet_cmdb").set_up?
-        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up in Settings, Integrations, so the console couldn't retire #{instance_name}'s host. " \
-                                                       "Set it up and retire it here again, or retire it in fleet-cmdb.")
+      unless Integrations::FleetCmdb.ready?
+        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up (Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml), " \
+                                                       "so the console couldn't retire #{instance_name}'s host. Set it up and retire it here again, or retire it in fleet-cmdb.")
         next false
       end
       update!(fleet_state: "retiring", fleet_note: nil)

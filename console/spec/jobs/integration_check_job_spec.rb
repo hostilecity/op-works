@@ -2,6 +2,7 @@ require "rails_helper"
 
 # The connection test as a run (P1-INTEGRATIONS, FR-S.5): on the worker, the only place a credential is opened.
 RSpec.describe Runs::IntegrationCheckJob do
+  before { stub_fleet_cmdb_dashboard }
   let(:operator) { create(:operator) }
   let(:token) { "fleet-svc-#{'e' * 32}" }
   let(:integration) { Integration.for("fleet_cmdb") }

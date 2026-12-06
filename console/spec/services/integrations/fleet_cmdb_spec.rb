@@ -2,6 +2,7 @@ require "rails_helper"
 
 # The worker's fleet-cmdb client (ADR 0015), against fleet-cmdb's operator API contract (its docs/api/operator), stubbed.
 RSpec.describe Integrations::FleetCmdb do
+  before { stub_fleet_cmdb_dashboard }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }
   let(:waits) { [] }
@@ -67,6 +68,14 @@ RSpec.describe Integrations::FleetCmdb do
     expect { described_class.new(settings: { "url" => "https://FLEET.example.com" }, credential:) }
       .to raise_error(Runs::Failure, "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations")
     expect { described_class.new(settings: { "url" => "https://fleet.example.lan" }, credential:) }.not_to raise_error
+  end
+
+  it "tolerates a trailing dot on either name, and refuses to write at all until the dashboard is known (review R107-N3)" do
+    stub_fleet_cmdb_dashboard("https://fleet.example.com.")
+    expect { described_class.new(settings: { "url" => "https://fleet.example.com" }, credential:) }.to raise_error(Runs::Failure, /public dashboard name/)
+    stub_fleet_cmdb_dashboard(nil)
+    expect { described_class.new(settings: { "url" => "https://fleet.example.lan" }, credential:) }.to raise_error(Runs::Failure, described_class::UNGUARDED)
+    expect(described_class.ready?).to be(false)
   end
 
   it "reads hosts by hostname and retires one with its hostname" do

@@ -186,10 +186,11 @@ RSpec.describe Runs::ApplyJob do
   it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0015)" do
     approve
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up in Settings, Integrations"))
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up (Settings, Integrations, and fleet_cmdb_dashboard_url"))
     expect(Run.where(job_type: "fleet_retire")).to be_empty
 
     Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+    stub_fleet_cmdb_dashboard
     change.update_columns(state: "applying", fleet_state: nil, fleet_note: nil, merge_sha: nil)
     run.update_columns(state: "queued")
     described_class.perform_now(run.id)

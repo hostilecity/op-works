@@ -28,10 +28,17 @@ module Integrations
     Host = Data.define(:id, :hostname, :enrollment_state, :managed)
     Issued = Data.define(:host, :token, :expires_at)
 
+    UNGUARDED = "fleet_cmdb_dashboard_url isn't set in config/console.yml, so the console can't refuse fleet-cmdb's public name: set it before " \
+                "the console pre-registers or retires hosts".freeze
+
+    # Whether the console may write to fleet-cmdb: the integration is set up, and the public-name guard can work.
+    def self.ready? = Integration.for("fleet_cmdb").set_up? && Catalog.public_dashboard_host.present?
+
     # settings: the integration's (url, certificate_sha256). wait: sleeps that many seconds (a stand-in in specs).
     def initialize(settings:, credential:, beat: -> { }, wait: ->(seconds) { sleep(seconds) })
       @url = settings.fetch("url")
       # Checked when saved too; again here, for settings saved before that check (review R107-S4).
+      raise Runs::Failure.new("refused", UNGUARDED) unless Catalog.public_dashboard_host
       raise Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url)
 
       @credential = credential

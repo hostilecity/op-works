@@ -4,6 +4,7 @@ require "rails_helper"
 # already: whatever happens here leaves the change applied. Only the host the console pre-registered for this VM is
 # retired, by the id its request stored (review R107-B1).
 RSpec.describe Runs::FleetRetireJob do
+  before { stub_fleet_cmdb_dashboard }
   let(:operator) { create(:operator) }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }

@@ -28,6 +28,9 @@ RSpec.describe Integrations::Catalog do
     allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
     expect(clean("fleet_cmdb", { "url" => "https://Fleet.Example.com" }).last).to eq("url" => "must be fleet-cmdb's private agent hostname, not its public dashboard name")
     expect(clean("fleet_cmdb", { "url" => "https://fleet.example.lan" }).last).to eq({}) # ADR 0015, review R107-S4
+    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com.")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.com" }).last).to include("url") # a trailing dot on the setting (R107-N3)
+    expect(described_class.public_dashboard?("https://exa mple")).to be(false) # an address that can't be read isn't the dashboard's
     allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://exa mple")
     expect(clean("fleet_cmdb", { "url" => "https://fleet.example.com" }).last).to eq({})
     expect(clean("github", nil).last).to eq("repository" => "can't be blank")

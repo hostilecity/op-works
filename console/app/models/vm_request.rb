@@ -57,7 +57,7 @@ class VmRequest
     return errors.add(:name, "must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)
     return errors.add(:name, "is reserved") if Generated::InstanceFile::RESERVED.include?(name)
     return errors.add(:name, "is already an instance") if Instance.current.exists?(name:)
-    return errors.add(:name, "is already requested") if ChangeRequest.pending.where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").exists?
+    return errors.add(:name, "is already requested") if ChangeRequest.holding.where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").exists?
 
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
@@ -65,9 +65,10 @@ class VmRequest
 
   # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0015).
   def fleet_cmdb_set_up_for_agent
-    return if !fleet_agent || Integration.for("fleet_cmdb").set_up?
+    return if !fleet_agent || Integrations::FleetCmdb.ready?
 
-    errors.add(:fleet_agent, "needs fleet-cmdb set up in Settings, Integrations: the console pre-registers the host through its operator API")
+    errors.add(:fleet_agent, "needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml: the console " \
+                             "pre-registers the host through its operator API")
   end
 
   def image_is_set

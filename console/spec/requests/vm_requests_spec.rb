@@ -55,6 +55,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(ChangeRequest.count).to eq(0)
 
     Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+    ask(fleet_agent: "1")
+    expect(page.at_css("#vm_request_fleet_agent_error").text).to include("fleet_cmdb_dashboard_url in config/console.yml") # the public-name guard needs it (R107-N3)
+    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
     ask(fleet_agent: "1", check: true)
     expect(page.text).to include("Pre-register stg-fleet in fleet-cmdb")
     ask(fleet_agent: "1", fleet_token: token) # a pasted token is no longer a field: ignored, never kept

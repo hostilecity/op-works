@@ -48,16 +48,28 @@ module Runs
       new_token(change, e.host_id, hostname)
     end
 
-    # Another change that holds the host: open, or merged (its VM may exist, or be created by a later apply).
+    # Another change that holds the host: open, merged (its VM may exist, or be created by a later apply), or still
+    # holding a sealed token it may use (review R107-S1).
     def held_elsewhere!(change, id, hostname)
       return if id == change.fleet_host_id
 
       others = ChangeRequest.where(kind: "request", fleet_host_id: id).where.not(id: change.id)
-      holder = others.where(state: ChangeRequest::OPEN).or(others.where.not(merged_at: nil)).first
+      holder = others.where(state: ChangeRequest::OPEN).or(others.where.not(merged_at: nil)).or(others.where.not(token_box: nil)).first
       return unless holder
 
-      raise Runs::Failure.new("refused", "fleet-cmdb's host #{hostname} (##{id}) belongs to change ##{holder.id}, which is still in progress or merged: " \
-                                         "nothing was taken from it. Finish or reject that change, or request another name")
+      raise Runs::Failure.new("refused", retired_since(holder, id, hostname) ||
+        "fleet-cmdb's host #{hostname} (##{id}) belongs to change ##{holder.id}, which is still in progress or merged: nothing was taken from it. " \
+        "Finish or reject that change, or request another name")
+    end
+
+    # When the holder's VM was retired since, by a later retire whose fleet-cmdb step didn't retire the host, that retire
+    # is the way out (review R107-S2).
+    def retired_since(holder, id, hostname)
+      return unless holder.merged_at
+
+      retire = ChangeRequest.where(kind: "retire", target_path: holder.target_path).where("merged_at > ?", holder.merged_at).order(merged_at: :desc).first or return
+      "fleet-cmdb's host #{hostname} (##{id}) is the old VM's: change ##{retire.id} retired that VM, but not its host in fleet-cmdb. " \
+        "Use \"Retire in fleet-cmdb again\" on change ##{retire.id}, or retire host ##{id} in fleet-cmdb, then pre-register again"
     end
 
     def new_token(change, id, hostname)

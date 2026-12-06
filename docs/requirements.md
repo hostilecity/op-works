@@ -392,7 +392,7 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-05 | Weekly image rebuilt from the Debian 13 ISO with Packer vsphere-iso; fixed disk layout; gated promotion | [0005](decisions/0005-weekly-image-from-iso.md) |
 | DEC-06 | Google OAuth allowlist behind Cloudflare Access; TOTP for approvals | [0006](decisions/0006-operator-authentication.md) |
 | DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
-| DEC-08 | The agent is opt-in per VM and needs a fleet-cmdb pre-registration token, which the console now gets through fleet-cmdb's operator API (ADR 0015) | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md), [0014](decisions/0015-console-uses-fleet-cmdb-operator-api.md) |
+| DEC-08 | The agent is opt-in per VM and needs a fleet-cmdb pre-registration token, which the console now gets through fleet-cmdb's operator API (ADR 0015) | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md), [0015](decisions/0015-console-uses-fleet-cmdb-operator-api.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |

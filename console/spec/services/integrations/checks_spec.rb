@@ -185,6 +185,7 @@ RSpec.describe Integrations::Check do
   end
 
   describe Integrations::Checks::FleetCmdb do
+    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
     let(:settings) { { "url" => "https://fleet.lan" } }
     let(:credential) { "fleet-svc-#{'c' * 32}" }
@@ -218,6 +219,13 @@ RSpec.describe Integrations::Check do
       allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.lan")
       expect(results).to eq([ [ false, "The API address is fleet-cmdb's public dashboard name: use its private agent hostname" ] ])
       expect(a_request(:any, %r{fleet.lan})).not_to have_been_made
+    end
+
+    it "fails, saying so, while the public dashboard name isn't known (review R107-N3)" do
+      stub_fleet_cmdb_dashboard(nil)
+      answer(200, hosts: [])
+      expect(results.first).to eq([ false, "Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then requests with the agent are refused" ])
+      expect(results.drop(1).map(&:first)).to all(be(true))
     end
 
     it "stops at the read, and says why when it can't" do
@@ -408,6 +416,7 @@ RSpec.describe Integrations::Check do
   end
 
   describe "what every test shares" do
+    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
     let(:settings) { { "url" => "https://fleet.lan" } }
     let(:credential) { "fleet-svc-#{'d' * 32}" }

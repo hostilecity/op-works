@@ -2,6 +2,7 @@ require "rails_helper"
 
 # Pre-registering a requested VM's host in fleet-cmdb (ADR 0015, FR-2.2), against its operator API, stubbed.
 RSpec.describe Runs::FleetPreregisterJob do
+  before { stub_fleet_cmdb_dashboard }
   let(:operator) { create(:operator) }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }
@@ -180,7 +181,7 @@ RSpec.describe Runs::FleetPreregisterJob do
     it "won't pre-register again while the name is taken in any project, and never takes a host a live change holds" do
       expect(a.request_token!(actor: operator)).to be(false)
       Instance.create!(project: "platform", name: "web", address: "module.web", in_git: true, in_state: true)
-      b.update_columns(state: "applied", merge_sha: "e" * 40, merged_at: Time.current)
+      b.update_columns(state: "applied", merge_sha: "e" * 40, merged_at: Time.current, token_box: nil, token_saved_at: nil) # its apply used the token
       expect(a.request_token!(actor: operator)).to be(false) # an instance has the name
       Instance.update_all(removed_at: Time.current)
       expect(a.request_token!(actor: operator)).to be(true)
@@ -193,13 +194,63 @@ RSpec.describe Runs::FleetPreregisterJob do
     end
 
     it "reuses a host only a rejected change held, as requesting the name again does (owner, 2026-12-05)" do
-      b.update!(state: "rejected")
+      b.update!(state: "rejected", token_box: nil, token_saved_at: nil) # as reject! leaves it
       expect(a.request_token!(actor: operator)).to be(true)
       stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 500))
       stub_request(:post, "#{api}/hosts/500/enrollment_token").to_return(issued(500))
       described_class.perform_now(a.reload.fleet_run_id)
       expect(a.reload).to have_attributes(fleet_state: "registered", fleet_host_id: 500)
     end
+  end
+
+  # The reviewer's case (R107-S1): A's apply stopped around the merge, so A is failed but keeps its sealed token for Plan
+  # again. Another project's request for the same name must neither pass the name check nor take A's host.
+  it "counts a failed change that still holds its sealed token as the holder of its name and host" do
+    change.update_columns(state: "applying", fleet_state: "registered", fleet_host_id: 412, approved_plan_hash: "f" * 64, approved_at: Time.current, pr_number: 7)
+    change.seal_token!(token)
+    change.failed!(from: "applying", message: "interrupted around the merge")
+    expect(change.reload).to have_attributes(state: "failed", plan_again?: true, merge_sha: nil)
+    expect(change.token_box).to be_present
+
+    form = VmRequest.new(project: "shadetree", name: "stg-fleet", size: "custom", vcpus: 1, memory_gb: 2, disk_gb: 40)
+    form.validate
+    expect(form.errors[:name]).to include("is already requested")
+    other = ChangeRequest.create!(project: "shadetree", title: "Request stg-fleet (shadetree)", files: [ write ], fleet_state: "registering", **ChangeRequest.requested_by(operator))
+    expect(other.name_in_use?).to be(true)
+    other.update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { project: "shadetree", change_request: other.id }, actor: operator))
+    stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
+    described_class.perform_now(other.fleet_run_id)
+    expect(a_request(:post, "#{api}/hosts/412/enrollment_token")).not_to have_been_made
+    expect(other.reload).to have_attributes(state: "failed", fleet_note: include("belongs to change ##{change.id}"))
+    expect(change.reload.token).to eq(token)
+  end
+
+  it "never takes a host an open change holds (review R107-N2)" do
+    holder = ChangeRequest.create!(project: "shadetree", title: "Request stg-fleet (shadetree)", state: "proposing", files: [ write ], fleet_state: "registering", fleet_host_id: 412,
+                                   **ChangeRequest.requested_by(operator))
+    stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
+    described_class.perform_now(run.id)
+    expect(a_request(:post, "#{api}/hosts/412/enrollment_token")).not_to have_been_made
+    expect(change.reload.fleet_note).to include("belongs to change ##{holder.id}, which is still in progress or merged")
+  end
+
+  it "names the retire whose fleet-cmdb step left the old VM's host behind, as the way out (review R107-S2)" do
+    old = ChangeRequest.create!(project: "fleet", title: "Request stg-fleet", state: "applied", files: [ write ], fleet_host_id: 412, merge_sha: "a" * 40, merged_at: 3.days.ago,
+                                **ChangeRequest.requested_by(operator))
+    retire = ChangeRequest.create!(project: "fleet", title: "Retire stg-fleet", kind: "retire", state: "applied", files: [ { "delete" => old.target_path } ], fleet_host_id: 412,
+                                   fleet_state: "retire_failed", merge_sha: "b" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
+    stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
+    described_class.perform_now(run.id)
+    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) is the old VM's: change ##{retire.id} retired that VM, but not its host in fleet-cmdb. " \
+                                          "Use \"Retire in fleet-cmdb again\" on change ##{retire.id}, or retire host #412 in fleet-cmdb, then pre-register again")
+    expect(retire.reload.fleet_retire_again?).to be(true) # the way out it names is open: this request failed, so the name is free
+  end
+
+  it "asks a merged change's new token without the name check, since its own instance has the name (review R107-N2)" do
+    change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: Time.current, fleet_state: "register_failed", fleet_host_id: 412)
+    Instance.create!(project: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: false)
+    expect(change.name_in_use?).to be(true)
+    expect(change.request_token!(actor: operator)).to be(true)
   end
 
   it "says a merged change whose VM enrolled needs nothing more, rather than to retire its host (review R107-5)" do
