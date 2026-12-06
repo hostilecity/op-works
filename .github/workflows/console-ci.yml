@@ -38,6 +38,9 @@ jobs:
           filters: |
             console:
               - 'console/**'
+              # The catalog and the services files the console's specs check (P4-ROLES).
+              - 'ansible/roles/*/meta/console.yml'
+              - 'tf-config/projects/*/instance_*.services.yml'
               # Every workflow: spec/config/workflows_spec.rb keeps pull-request code off the self-hosted runner (#50).
               - '.github/workflows/**'
 
