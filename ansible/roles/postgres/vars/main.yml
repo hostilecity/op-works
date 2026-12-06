@@ -1,0 +1,4 @@
+---
+# The server's own superuser and database, the same on every host (was vars/postgres.yml). Not inputs.
+postgres_user: postgres
+postgres_db: postgres

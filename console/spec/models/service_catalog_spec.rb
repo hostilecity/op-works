@@ -1,0 +1,79 @@
+require "rails_helper"
+
+# The service catalog (P4-ROLES, FR-4.1, ADR 0009): ansible/roles/*/meta/console.yml, with closed input types.
+RSpec.describe ServiceCatalog do
+  let(:repo) { Rails.root.join("..") }
+  let(:catalog) { described_class.new(repo) }
+  let(:root) { Pathname(Dir.mktmpdir) }
+
+  after { FileUtils.rm_rf(root) }
+
+  def role(name, entry)
+    root.join(described_class::ROLES, name, "meta").tap(&:mkpath).join("console.yml").write(entry.is_a?(String) ? entry : entry.to_yaml)
+  end
+
+  def entry(name, **more)
+    { "name" => name, "title" => name.capitalize, "version" => 1, "description" => "d", "installed_by" => "ansible", "depends_on" => [],
+      "inputs" => {}, "ports" => [], "check" => "c", "uninstall" => "u" }.merge(more.stringify_keys)
+  end
+
+  it "reads the repository's entries: Docker and PostgreSQL from Ansible, the fleet agent from cloud-init" do
+    expect(catalog.entries.keys).to eq(%w[docker fleet_agent postgres])
+    expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
+    expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
+                                                                                 "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
+    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "cloud-init", ansible?: false, inputs: {})
+    expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
+  end
+
+  it "checks inputs against their types, closed: no unknown input, no shell, no value for a secret" do
+    good = { "app_user" => "shadetree", "app_databases" => %w[a b], "app_password" => { "secret" => "SHADETREE_DB_PASSWORD" } }
+    expect(catalog.check_inputs("postgres", good)).to eq(good)
+    expect(catalog.check_inputs("postgres", good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/24"))).to be_present
+    expect(catalog.check_inputs("docker", {})).to eq({})
+    {
+      good.merge("shell" => "rm -rf /") => "postgres has no input shell",
+      good.except("app_user") => "postgres.app_user is required",
+      good.merge("kamal_network" => "kamal") => "postgres.kamal_network and postgres.kamal_subnet are set together",
+      good.merge("app_user" => "a'; DROP ROLE x; --") => "postgres.app_user isn't a valid identifier",
+      good.merge("app_user" => 7) => "postgres.app_user isn't a valid identifier",
+      good.merge("app_databases" => []) => "postgres.app_databases isn't a valid identifiers",
+      good.merge("app_databases" => %w[a a]) => "postgres.app_databases isn't a valid identifiers",
+      good.merge("app_password" => "hunter2") => "postgres.app_password isn't a valid secret",
+      good.merge("app_password" => { "secret" => "lower" }) => "postgres.app_password isn't a valid secret",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "8.8.8.0/24") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/16") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.1/24") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "nope") => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => 24) => "postgres.kamal_subnet isn't a valid subnet24",
+      good.merge("kamal_network" => "kamal", "kamal_subnet" => "fd00::/24") => "postgres.kamal_subnet isn't a valid subnet24"
+    }.each { |inputs, message| expect { catalog.check_inputs("postgres", inputs) }.to raise_error(described_class::Invalid, message) }
+    expect { catalog.check_inputs("postgres", "x") }.to raise_error(described_class::Invalid, "postgres's inputs must be a mapping")
+    expect { catalog.check_inputs("fleet_agent", {}) }.to raise_error(described_class::Invalid, "fleet_agent isn't a service Ansible installs")
+  end
+
+  it "refuses a malformed entry" do
+    input = { "label" => "L", "type" => "identifier" }
+    {
+      "not a mapping" => "x: its catalog entry must be a mapping",
+      entry("x", "extra" => 1) => "x: unknown fields extra",
+      entry("y") => "x: name must be x",
+      entry("x", "installed_by" => "hand") => "x: installed_by must be one of ansible, cloud-init",
+      entry("x", "version" => "1") => "x: version must be a whole number",
+      entry("x", "check" => " ") => "x: check is required",
+      entry("x", "inputs" => []) => "x: inputs must be a mapping",
+      entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
+      entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
+      entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, subnet24, secret",
+      entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
+      entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
+      entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
+      entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog"
+    }.each do |data, message|
+      FileUtils.rm_rf(root.join(described_class::ROLES))
+      role("x", data)
+      expect { described_class.new(root) }.to raise_error(described_class::Invalid, message)
+    end
+  end
+end

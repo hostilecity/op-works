@@ -98,51 +98,37 @@ Notes:
 
 ---
 
-### Install Docker
+### Services: Docker and PostgreSQL
+
+Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. A secret input, such as a database password, names an environment variable; set it when you run.
+
+Break-glass runs from a laptop, in `ansible/` (`ansible.cfg` points at the inventory):
 
 ```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags docker --ask-become-pass
+cd ansible
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook playbook.yml --tags docker --ask-become-pass --check --diff          # what would change, everywhere
+SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
 ```
 
-### Install Postgres
-
-```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
-```
-
-
-### Setup database
-```
-HOMEALERT_DB_PASSWORD=yourpassword CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
-```
-
-To configure only the Fleet database:
-```
-CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit fleet --tags postgres-container --ask-become-pass
-```
-
-To configure only the Shadetree databases (production and staging use separate passwords):
-```
-SHADETREE_DB_PASSWORD=yourpassword SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree --tags postgres-container --ask-become-pass
-```
-
-Use `--limit shadetree_staging` or `--limit shadetree_production` to target one environment.
+Each host's password variable is named in its services file: `HOMEALERT_DB_PASSWORD` (security), `CMDB_DB_PASSWORD` (fleet), `SHADETREE_DB_PASSWORD` (shadetree), `SHADETREE_STAGING_DB_PASSWORD` (stg-shadetree) and `CONSOLE_DB_PASSWORD` (console). Limit a run to the hosts whose variables you set. A run with `--check --diff` reads the database and changes nothing; on the existing hosts it should report no changes.
 
 ### Shadetree and Kamal
 
-Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from `ansible/group_vars/shadetree.yml`, no other project is affected):
+Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from the `postgres` inputs `kamal_network` and `kamal_subnet` in their services files; the console VM sets its own):
 
 - creates the network `kamal` with a fixed subnet, `172.30.5.0/24`, before Kamal can create it with one of its own (a subnet it picks would not match the app's `TRUSTED_PROXIES`); and
-- joins the `postgres` container to it, beside `postgres_net`, so the app reaches it as `postgres`. `--tags postgres-container` does both; the playbook stops if `kamal` already exists with another subnet.
+- joins the `postgres` container to it, beside `postgres_net`, so the app reaches it as `postgres`. `--tags postgres` does both; the run stops if `kamal` already exists with another subnet.
 
 Joining a network recreates the container, so the database restarts for a few seconds. Do staging first, check the app, then production in a quiet period:
 
 ```
-SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_staging --tags postgres-container --ask-become-pass
-SHADETREE_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_production --tags postgres-container --ask-become-pass
+cd ansible
+SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
+SHADETREE_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
 ```
 
-Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the playbook's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The playbook now also creates the `_cable` databases Shadetree uses (four per environment).
+Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the role's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The role also creates the `_cable` databases Shadetree uses (four per environment).
 
 In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172.30.5.0/24` and delete the `DB_NETWORK` variable. The first Kamal deploy then replaces the old container, with a short outage (Shadetree's runbook). Cloudflare's tunnel keeps its origin `https://<vm>:443`; its TLS server name must be the VM's name (`ORIGIN_HOST`), which the Origin CA certificate covers. Shadetree runs two app containers during a deploy: production has 4 GB for that, staging 2 GB.
 

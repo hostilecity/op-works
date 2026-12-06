@@ -1,0 +1,168 @@
+---
+# The PostgreSQL container with the app's user and databases (P4-ROLES, FR-4.1; was tasks/postgres-container.yml).
+# Inputs: postgres_app_user, postgres_app_databases, postgres_app_password, and optionally postgres_kamal_network with
+# postgres_kamal_subnet (ADR 0011). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
+# only (FR-4.2). Reads run even in check mode; the password never reaches the log.
+- name: Deploy the PostgreSQL container
+  become: true
+  block:
+    - name: Install dependencies
+      ansible.builtin.apt:
+        name:
+          - python3-docker
+        state: present
+
+    - name: Create host data directory
+      ansible.builtin.file:
+        path: /opt/postgres/data
+        state: directory
+        owner: 999
+        group: 999
+        mode: '0700'
+
+    - name: Check if password file exists
+      ansible.builtin.stat:
+        path: /opt/postgres/.pgpass
+      register: postgres_pgpass_file
+
+    - name: Generate password
+      ansible.builtin.command: openssl rand -base64 32
+      register: postgres_generated_password
+      changed_when: true
+      no_log: true
+      when: not postgres_pgpass_file.stat.exists
+
+    - name: Write password file
+      ansible.builtin.copy:
+        content: "{{ postgres_generated_password.stdout }}"
+        dest: /opt/postgres/.pgpass
+        owner: 999
+        group: 999
+        mode: '0600'
+      no_log: true
+      when: not postgres_pgpass_file.stat.exists
+
+    - name: Look for the Kamal network
+      community.docker.docker_network_info:
+        name: "{{ postgres_kamal_network }}"
+      register: postgres_kamal_network_info
+      when: postgres_kamal_network is defined
+
+    - name: Stop if the Kamal network exists with another subnet
+      ansible.builtin.assert:
+        that:
+          - postgres_kamal_subnet in (postgres_kamal_network_info.network.IPAM.Config | map(attribute='Subnet') | list)
+        fail_msg: >-
+          The Docker network {{ postgres_kamal_network }} already exists with another subnet. Kamal creates
+          it with a subnet of its own if it finds none, which the app's TRUSTED_PROXIES would not match.
+          Stop the app and kamal-proxy, remove the network (docker network rm {{ postgres_kamal_network }}) and run this again.
+      when: postgres_kamal_network is defined and postgres_kamal_network_info.exists
+
+    - name: Create the Kamal network with a fixed subnet
+      community.docker.docker_network:
+        name: "{{ postgres_kamal_network }}"
+        driver: bridge
+        ipam_config:
+          - subnet: "{{ postgres_kamal_subnet }}"
+        state: present
+      when: postgres_kamal_network is defined and not postgres_kamal_network_info.exists
+
+    - name: Create docker-compose directory
+      ansible.builtin.file:
+        path: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        state: directory
+        mode: '0755'
+
+    - name: Create compose file
+      ansible.builtin.template:
+        src: postgres-compose.yml.j2
+        dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
+        mode: '0644'
+
+    - name: Stack deploy
+      community.docker.docker_compose_v2:
+        project_name: postgres
+        project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        files:
+          - postgres.yml
+        state: present
+
+    # In check mode on a host without the container yet, the reads below have nothing to read: what they guard shows
+    # as a change instead.
+    - name: Look for the container
+      community.docker.docker_container_info:
+        name: postgres
+      register: postgres_container
+
+    - name: Wait for postgres to be ready
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        command: pg_isready -U {{ postgres_user }}
+      register: postgres_pg_ready
+      retries: 10
+      delay: 3
+      until: postgres_pg_ready.rc == 0
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or postgres_container.exists
+
+    - name: Look for the app user
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [psql, -U, "{{ postgres_user }}", -tAc, "SELECT 1 FROM pg_roles WHERE rolname = '{{ postgres_app_user }}'"]
+      register: postgres_app_user_found
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or postgres_container.exists
+
+    - name: Create app user
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [createuser, -U, "{{ postgres_user }}", "{{ postgres_app_user }}"]
+      changed_when: true
+      when: postgres_app_user_found.stdout | default('') | trim != '1'
+
+    # Over TCP, so the password is checked (the image trusts only local socket connections).
+    - name: Check the app user's password
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [psql, -h, 127.0.0.1, -U, "{{ postgres_app_user }}", -d, "{{ postgres_db }}", -tAc, SELECT 1]
+        env:
+          PGPASSWORD: "{{ postgres_app_password }}"
+      register: postgres_app_password_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: not ansible_check_mode or postgres_container.exists
+      no_log: true
+
+    - name: Set app user password
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [psql, -U, "{{ postgres_user }}", -c, "ALTER USER {{ postgres_app_user }} PASSWORD '{{ postgres_app_password }}';"]
+      changed_when: true
+      no_log: true
+      when: postgres_app_password_check.rc | default(1) != 0
+
+    - name: List the databases
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [psql, -U, "{{ postgres_user }}", -tAc, SELECT datname FROM pg_database]
+      register: postgres_databases_found
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or postgres_container.exists
+
+    - name: Create application databases
+      community.docker.docker_container_exec:
+        container: postgres
+        user: postgres
+        argv: [createdb, -U, "{{ postgres_user }}", "{{ item }}", "--owner={{ postgres_app_user }}"]
+      changed_when: true
+      loop: "{{ postgres_app_databases | difference(postgres_databases_found.stdout_lines | default([]) | map('trim') | list) }}"

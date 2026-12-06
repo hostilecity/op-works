@@ -1,0 +1,37 @@
+# The console's catalog entry for this role (ADR 0009, FR-4.1). The console reads it; Ansible doesn't. Each input is
+# the role variable postgres_<input>. A secret input is named in an instance's services file, never stored: the
+# inventory reads it from that environment variable (break-glass runs), the worker from the console (P4-INSTALL).
+name: postgres
+title: PostgreSQL
+version: 1
+description: A PostgreSQL 17 container with the app's user and databases. The data stays in /opt/postgres on the VM.
+installed_by: ansible
+depends_on: [docker]
+inputs:
+  app_user:
+    label: Application user
+    type: identifier
+    required: true
+  app_databases:
+    label: Databases
+    type: identifiers
+    required: true
+  app_password:
+    label: Application user's password
+    type: secret
+    required: true
+  kamal_network:
+    label: Kamal network
+    type: identifier
+    required: false
+    together_with: kamal_subnet
+    description: The Docker network a Kamal-deployed app runs on; PostgreSQL joins it. Set with its subnet.
+  kamal_subnet:
+    label: Kamal network's subnet
+    type: subnet24
+    required: false
+    together_with: kamal_network
+    description: A /24 the app trusts as its proxy network. If the network exists with another subnet, the run stops.
+ports: []
+check: The container, its compose file, the user, its password and every database are present, checked with --check --diff.
+uninstall: Not offered. The databases are the app's data; back them up and retire the VM instead.
