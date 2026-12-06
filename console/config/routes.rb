@@ -54,7 +54,9 @@ Rails.application.routes.draw do
       post :approve
       post :reject
       post :plan_again
-      post :replace_token
+      # fleet-cmdb (ADR 0015): a new token for a requested VM, and retiring a retired VM's host again.
+      post :request_token
+      post :retire_fleet_host
     end
   end
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.

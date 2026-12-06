@@ -20,15 +20,24 @@ class ChangeRequest < ApplicationRecord
 
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
+  # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
+  belongs_to :fleet_run, class_name: "Run", optional: true
 
   KINDS = %w[request resize retire agent_version].freeze
   # The project an agent_version change plans, the first configured: the file is read by every project, but creates or
   # changes no resource in any (modules/vm ignores guestinfo after creation), so one project's plan, which must show no
   # changes, stands for all.
   def self.agent_version_project = Rails.configuration.x.console.fetch(:projects).first
+  # Where the change's fleet-cmdb host stands (ADR 0015). A request with the agent: registering, registered or
+  # register_failed. An applied retire: retiring, then retired, absent (no such host), by_hand (not the console's to
+  # retire) or retire_failed. nil: fleet-cmdb has no part in it.
+  FLEET_STATES = %w[registering registered register_failed retiring retired absent by_hand unchecked retire_failed].freeze
+  # fleet_host_id: on a request, the host fleet-cmdb pre-registered for it; on a retire, its request's, copied when the
+  # retire opens, so the retire acts on that host and no other (review R107-B1).
 
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
+  validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
@@ -39,6 +48,10 @@ class ChangeRequest < ApplicationRecord
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
   scope :pending, -> { where(state: OPEN).or(where(state: "failed").where.not(merge_sha: nil)) }
+  # Holds its name, and its fleet-cmdb host: pending, or still holding a sealed token it may use, such as a change whose
+  # apply stopped around the merge, which Plan again can still re-propose (review R107-S1). No other change may take the
+  # name, or ask fleet-cmdb for a new token for that host, which would undo this one's.
+  scope :holding, -> { pending.or(where.not(token_box: nil)) }
   # Changes that reached main, newest first: what main's file says is the first one's (review R91-3).
   scope :merged_newest_first, -> { where.not(merged_at: nil).order(merged_at: :desc, id: :desc) }
 
@@ -69,8 +82,13 @@ class ChangeRequest < ApplicationRecord
 
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
-  # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008); counted from when it was saved here.
-  # Approval closes an hour earlier, so the apply that follows (CI, merge, plan) still finds it valid (review R89-4).
+  # The instance this change is for, by its file's name: also the VM's hostname.
+  def instance_name = File.basename(target_path.to_s, ".tf").delete_prefix("instance_")
+
+  # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
+  # just after the worker got it from fleet-cmdb, and also by the expiry fleet-cmdb gave, whichever comes first, since
+  # fleet-cmdb's lifetime is a setting (ADR 0015, review R107-6). Approval closes an hour earlier, so the apply that
+  # follows (CI, merge, plan) still finds it valid (review R89-4).
   TOKEN_LIFETIME = 24.hours
   APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
 
@@ -82,51 +100,136 @@ class ChangeRequest < ApplicationRecord
     file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
   end
 
-  # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
-  def seal_token!(token)
-    update!(token_box: CredentialBox.seal(token, context: token_context), token_saved_at: Time.current)
+  # The worker got the host's token from fleet-cmdb (Runs::FleetPreregisterJob): sealed here (CredentialBox), so it is
+  # never stored in clear, and opened only by the propose and apply runs. Returns false, keeping nothing, when the change
+  # is no longer waiting for it.
+  def registered!(host_id:, token:, expires_at: nil)
+    self.class.transaction do
+      lock!
+      next false unless proposing? && fleet_state == "registering"
+
+      seal_token!(token, expires_at:)
+      update!(fleet_host_id: host_id, fleet_state: "registered", fleet_note: nil)
+      true
+    end
   end
+
+  # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
+  def seal_token!(token, expires_at: nil)
+    update!(token_box: CredentialBox.seal(token, context: token_context), token_saved_at: Time.current, token_expires_at: expires_at)
+  end
+
+  # When approval closes: an hour before the token stops working, by either count. nil without a token.
+  def approve_by = token_saved_at && [ token_saved_at + APPROVABLE_FOR, token_expires_at&.-(1.hour) ].compact.min
 
   # On the worker only: the token, for the plan and apply runs, as TF_VAR_<token_variable>.
   def token = token_box && CredentialBox.open(token_box, context: token_context)
 
-  def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || token_saved_at < now - APPROVABLE_FOR)
+  def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || approve_by < now)
 
-  # A merged change's file is on main already: when its token expired, a new one is sealed here and main planned again,
-  # since rejecting would leave the file to create the VM unenrolled in a later apply (review R89-1).
-  def replace_token? = token_variable.present? && merged? && (waiting_for_approval? || failed?)
+  # A new token from fleet-cmdb (ADR 0015): after the pre-registration failed, or for a merged change, whose file is on
+  # main already, when its token expired or its apply failed. Rejecting a merged change would leave the file to create
+  # the VM unenrolled in a later apply (review R89-1), so the worker asks fleet-cmdb again and main is planned again.
+  def new_token?
+    token_variable.present? && ((merged? && (waiting_for_approval? || failed?)) || (failed? && fleet_state == "register_failed"))
+  end
 
-  def replace_token!(token, actor:)
+  # Starts the pre-registration run. Returns false when there is nothing to do, or, for a change not merged yet, when its
+  # name has been taken since it failed, in any project: by an instance or another change (review R107-B2). Checked
+  # under the request lock, as Request a VM checks it.
+  def request_token!(actor:)
+    self.class.transaction(requires_new: true) do
+      RequestLock.take
+      lock!
+      next false unless new_token?
+      next false if !merged? && name_in_use?
+
+      update!(state: "proposing", failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil)
+      start_preregistration!(actor:)
+      true
+    end
+  end
+
+  # A fleet-cmdb run failed (Runs::FleetCmdbWork, or the worker stopped under it): the change says why and offers to try
+  # again. A failed pre-registration fails the change, which can't be planned without its token; a failed retire leaves
+  # the applied change as it is, since the VM is gone either way.
+  def fleet_failed!(message)
+    message = message.to_s.first(1000)
+    if self.class.where(id:, fleet_state: "registering").update_all(fleet_state: "register_failed", fleet_note: message, updated_at: Time.current).positive?
+      failed!(from: "proposing", message: "fleet-cmdb: #{message}")
+    else
+      self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: "retire_failed", fleet_note: message, updated_at: Time.current).positive?
+    end
+  end
+
+  # Whether an instance or another change holding its name (ChangeRequest.holding), in any project, has it now.
+  def name_in_use?
+    Instance.current.exists?(name: instance_name) ||
+      self.class.holding.where.not(id:).where("target_path LIKE ?", "%/#{self.class.sanitize_sql_like("instance_#{instance_name}.tf")}").exists?
+  end
+
+  # A retire's fleet-cmdb run ended: retired, absent (no host with the hostname) or by_hand, with its note. False if
+  # the change moved on meanwhile.
+  def fleet_done!(state, note)
+    raise ArgumentError, "#{state} doesn't end a retire" unless %w[retired absent by_hand].include?(state)
+
+    self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: state, fleet_note: note.to_s.first(1000), updated_at: Time.current).positive?.tap { reload }
+  end
+
+  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0015): the host its request pre-registered,
+  # by id, and no other. The apply starts it. The change's page offers it again after it failed, or when fleet-cmdb
+  # wasn't set up, but never while an instance or a pending change has the name again (review R107-B1): its new host
+  # isn't this one, and fleet-cmdb's answers are about hosts as they are now.
+  def fleet_retire? = kind == "retire" && applied? && fleet_state.nil?
+
+  def fleet_retire_again? = kind == "retire" && applied? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state) && !name_in_use?
+
+  # again: from the change's page, so the name must be free too.
+  def retire_fleet_host!(actor:, again: false)
     self.class.transaction do
       lock!
-      next false unless replace_token?
+      next false unless again ? fleet_retire_again? : fleet_retire?
 
-      seal_token!(token)
-      update!(state: "proposing", failure: nil)
-      Runs.start!(job_type: "propose", parameters: { project:, change_request: id }, actor:)
+      unless Integrations::FleetCmdb.ready?
+        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up (Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml), " \
+                                                       "so the console couldn't retire #{instance_name}'s host. Set it up and retire it here again, or retire it in fleet-cmdb.")
+        next false
+      end
+      update!(fleet_state: "retiring", fleet_note: nil)
+      update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { project:, change_request: id }, actor:))
       true
     end
   end
 
   # Tokens past their lifetime are of no use to anyone: removed by the hourly refresh (review R89-5).
   def self.forget_expired_tokens!(now: Time.current)
-    where(token_saved_at: ...(now - TOKEN_LIFETIME)).update_all(token_box: nil, token_saved_at: nil)
+    where(token_saved_at: ...(now - TOKEN_LIFETIME)).or(where(token_expires_at: ...now)).update_all(token_box: nil, token_saved_at: nil, token_expires_at: nil)
   end
 
   # Once the VM exists or the change is dropped, the token has no use left.
-  def forget_token! = update_columns(token_box: nil, token_saved_at: nil)
+  def forget_token! = update_columns(token_box: nil, token_saved_at: nil, token_expires_at: nil)
 
-  # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
-  # Runs::Refused with nothing created.
+  # Creates the change and starts its first run, in one transaction: the propose run, or for a requested VM with the
+  # agent the fleet-cmdb pre-registration, which starts the propose run once it has the token (ADR 0015). Raises
+  # ActiveRecord::RecordInvalid or Runs::Refused with nothing created.
   # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
   def self.propose!(project:, title:, files:, actor:, kind: "request", audit: {})
     transaction do
       change = create!(project:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
-      Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
+      if change.token_variable
+        change.start_preregistration!(actor:)
+      else
+        Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
+      end
       change
     end
+  end
+
+  def start_preregistration!(actor:)
+    update!(fleet_state: "registering", fleet_note: nil)
+    update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { project:, change_request: id }, actor:))
   end
 
   def self.requested_by(actor)
@@ -159,7 +262,7 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false unless waiting_for_approval?
 
-      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil)
+      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil, token_expires_at: nil)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true
     end

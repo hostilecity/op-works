@@ -18,3 +18,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0012](0012-terraform-values-in-git.md) | Non-secret Terraform values live in git; credentials come from the worker (proposed) | #23 |
 | [0013](0013-console-owned-settings-file.md) | The console may write one generated settings file: the fleet agent version (proposed) | #104 |
 | [0014](0014-image-test-boot.md) | The image test boot is a throwaway VM the worker makes with Terraform, outside git (proposed) | #36 |
+| [0015](0015-console-uses-fleet-cmdb-operator-api.md) | The console pre-registers and retires fleet-cmdb hosts through its operator API; the credential stays in the worker (proposed; amends 0008) | #15 |

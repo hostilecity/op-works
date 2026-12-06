@@ -1,0 +1,163 @@
+require "rails_helper"
+
+# Retiring an applied retire's host in fleet-cmdb (ADR 0015, FR-2.3), against its operator API, stubbed. The VM is gone
+# already: whatever happens here leaves the change applied. Only the host the console pre-registered for this VM is
+# retired, by the id its request stored (review R107-B1).
+RSpec.describe Runs::FleetRetireJob do
+  before { stub_fleet_cmdb_dashboard }
+  let(:operator) { create(:operator) }
+  let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
+  let(:api) { "https://fleet.example.lan/api/operator/v1" }
+  let(:sandbox) do
+    { "write" => { "name" => "sandbox", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => true,
+                   "image_ovf" => "/rails/storage/images/d.ova" } }
+  end
+  let(:host_id) { 245 }
+  let(:change) do
+    ChangeRequest.create!(project: "fleet", title: "Retire sandbox (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
+                          fleet_host_id: host_id, **ChangeRequest.requested_by(operator))
+  end
+  let(:run) { change.reload.fleet_run }
+
+  before do
+    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: credential, actor: operator) }
+    change.retire_fleet_host!(actor: operator)
+  end
+
+  def json(body, status: 200) = { status:, body: body.to_json, headers: { "Content-Type" => "application/json" } }
+
+  def host(id, managed:, state: "active") = { id:, name: "sandbox", hostname: "sandbox", enrollment_state: state, liveness: nil, agent_version: nil, first_seen_at: nil, last_seen_at: nil, tags: [], managed: }
+
+  def hosts(*list) = stub_request(:get, "#{api}/hosts?hostname=sandbox").with(headers: { "Authorization" => "Bearer #{credential}" }).to_return(json({ hosts: list, next_after: nil }))
+
+  def retiring(id) = stub_request(:post, "#{api}/hosts/#{id}/retire").with(body: { hostname: "sandbox" }.to_json, headers: { "Authorization" => "Bearer #{credential}" })
+
+  def lines = run.reload.log_lines.pluck(:text)
+
+  # Another run for the change, as a retry starts one.
+  def again
+    change.update_columns(fleet_state: "retiring")
+    change.update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: change.id }, actor: operator))
+    described_class.perform_now(change.fleet_run_id)
+  end
+
+  it "is a catalog job for an applied retire only, never one whose VM may still exist" do
+    expect(change.reload).to have_attributes(fleet_state: "retiring")
+    expect(run).to have_attributes(job_type: "fleet_retire", parameters: { "project" => "fleet", "change_request" => change.id })
+    request = ChangeRequest.create!(project: "fleet", title: "R", state: "applied", files: [ sandbox ], **ChangeRequest.requested_by(operator))
+    expect { Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: request.id }, actor: operator) }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is a request, not a retire") }
+    %w[proposing waiting_for_approval failed rejected].each do |state|
+      change.update_columns(state:)
+      expect { Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: change.id }, actor: operator) }
+        .to raise_error(Runs::Refused) { expect(_1.errors["change_request"]).to start_with("is #{state.humanize(capitalize: false)}, not applied") }
+    end
+    change.update_columns(state: "applied")
+    expect(change.retire_fleet_host!(actor: operator)).to be(false) # one at a time
+  end
+
+  it "copies the host its request pre-registered when the retire opens" do
+    request = ChangeRequest.create!(project: "fleet", title: "Request sandbox", state: "applied", files: [ sandbox ], merge_sha: "c" * 40, merged_at: 1.day.ago,
+                                    fleet_host_id: 412, **ChangeRequest.requested_by(operator))
+    instance = Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
+    expect(instance.instance_file).to eq(request.target_path)
+    retire = RetireRequest.new(instance:).submit!(actor: operator)
+    expect(retire.fleet_host_id).to eq(412)
+  end
+
+  it "retires that host by its id, with its hostname" do
+    stub = retiring(245).to_return(json({ host: host(245, managed: true, state: "retired") }))
+    described_class.perform_now(run.id)
+    expect(stub).to have_been_made.once
+    expect(a_request(:get, %r{/hosts\?})).not_to have_been_made # never chosen by name
+    expect(run.reload.state).to eq("succeeded")
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
+    expect(lines.join).not_to include(credential)
+  end
+
+  it "counts a host retired meanwhile as retired, and leaves one that isn't the console's any more, or was renamed, to the operator" do
+    retiring(245).to_return(json({ error: { code: "host_retired" } }, status: 409))
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "fleet-cmdb's host #245 for sandbox was retired already.")
+
+    { "not_found" => [ 404, "isn't the console's to retire any more" ], "hostname_mismatch" => [ 422, "isn't named sandbox any more, so nothing was retired" ] }.each do |code, (status, note)|
+      retiring(245).to_return(json({ error: { code: } }, status:))
+      again
+      expect(change.reload).to have_attributes(fleet_state: "by_hand", fleet_note: include(note))
+      expect(change.fleet_retire_again?).to be(false) # the stored host isn't one the console may retire
+    end
+  end
+
+  describe "without a host the console pre-registered" do
+    let(:host_id) { nil }
+
+    it "only looks the hostname up, to say what to retire by hand, and retires nothing by name" do
+      hosts(host(900, managed: true), host(901, managed: false))
+      described_class.perform_now(run.id)
+      expect(a_request(:post, %r{/retire})).not_to have_been_made
+      expect(change.reload).to have_attributes(fleet_state: "by_hand", fleet_note: include("fleet-cmdb has #900 and #901 with that hostname"))
+    end
+
+    it "warns, rather than reassures, when no host has the hostname" do
+      hosts
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(fleet_state: "absent",
+                                               fleet_note: "fleet-cmdb has no host with the hostname sandbox. If its agent was enrolled under another name, retire that host in fleet-cmdb.")
+      expect(change.fleet_retire_again?).to be(false)
+    end
+  end
+
+  it "fails the fleet-cmdb part only, keeping the change applied, and offers to try again" do
+    stub_request(:post, "#{api}/hosts/245/retire").to_timeout
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: "fleet-cmdb couldn't be reached: fleet.example.lan didn't answer within 10 seconds")
+    expect(change.fleet_retire_again?).to be(true)
+
+    { [ 500, "internal_error" ] => "fleet-cmdb answered HTTP 500 (internal_error)", [ 401, "unauthorized" ] => "fleet-cmdb refused the console's service credential",
+      [ 403, "scope_required" ] => "Replace keeps a credential's scopes" }.each do |(status, code), message|
+      change.retire_fleet_host!(actor: operator, again: true)
+      retiring(245).to_return(json({ error: { code: } }, status:))
+      described_class.perform_now(change.reload.fleet_run_id)
+      expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: include(message))
+    end
+  end
+
+  # The reviewer's case (R107-B1): sandbox is retired, its fleet-cmdb step fails, sandbox is requested again and enrolls
+  # as host #900; the old change's retry must never reach #900.
+  it "never lets an old retire's retry reach the host of a VM requested again under the name" do
+    stub_request(:post, "#{api}/hosts/245/retire").to_timeout
+    described_class.perform_now(run.id)
+    expect(change.reload.fleet_state).to eq("retire_failed")
+
+    again = ChangeRequest.create!(project: "shadetree", title: "Request sandbox again", state: "waiting_for_approval", files: [ sandbox ], fleet_host_id: 900,
+                                  **ChangeRequest.requested_by(operator))
+    expect(change.fleet_retire_again?).to be(false)
+    expect(change.retire_fleet_host!(actor: operator, again: true)).to be(false)
+    again.update!(state: "applied", merge_sha: "d" * 40, merged_at: Time.current)
+    Instance.create!(project: "shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
+    expect(change.retire_fleet_host!(actor: operator, again: true)).to be(false)
+    expect(Run.where(job_type: "fleet_retire").count).to eq(1)
+
+    Instance.update_all(removed_at: Time.current) # gone again: the retry may go, and it names the old host alone
+    expect(change.retire_fleet_host!(actor: operator, again: true)).to be(true)
+    retiring(245).to_return(json({ host: host(245, managed: true, state: "retired") }))
+    described_class.perform_now(change.reload.fleet_run_id)
+    expect(change.reload.fleet_state).to eq("retired")
+    expect(a_request(:post, "#{api}/hosts/900/retire")).not_to have_been_made
+  end
+
+  it "fails the fleet-cmdb part when the worker stops under it" do
+    run.update_columns(state: "running", heartbeat_at: 5.minutes.ago)
+    Runs.recover_interrupted!
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: include("Interrupted"))
+  end
+
+  it "refuses to end anything but a retire, and keeps nothing for a change that moved on" do
+    expect { change.fleet_done!("registered", "x") }.to raise_error(ArgumentError)
+    retiring(245).to_return(json({ host: host(245, managed: true, state: "retired") }))
+    change.update_columns(fleet_state: "retired")
+    described_class.perform_now(run.id)
+    expect(lines.last).to eq("Failed: the change moved on while fleet-cmdb answered")
+  end
+end

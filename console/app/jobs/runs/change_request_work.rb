@@ -21,12 +21,12 @@ module Runs
         secrets = super
         next secrets unless change.token_variable
         # Never plan a requested VM without its token: it would be created without enrolling (review R89-1).
-        raise Runs::Failure.new("refused", "the fleet-cmdb token for #{change.token_variable} isn't held any more: replace it on the change's page") unless change.token_box
+        raise Runs::Failure.new("refused", "the fleet-cmdb token for #{change.token_variable} isn't held any more: get a new one on the change's page") unless change.token_box
 
         token = begin
           change.token
         rescue CredentialBox::Unreadable, CredentialBox::NoKey
-          raise Runs::Failure.new("error", "the fleet-cmdb token can't be opened by this worker: request the VM again")
+          raise Runs::Failure.new("error", "the fleet-cmdb token can't be opened by this worker: get a new one on the change's page")
         end
         @token_env = { "TF_VAR_#{change.token_variable}" => token }
         secrets.merge("fleet_token" => token)

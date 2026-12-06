@@ -50,6 +50,7 @@ module Runs
         end
       end
       refresh(change, log) unless change.kind == "agent_version"
+      retire_fleet_host(change, run, log)
     end
 
     private
@@ -99,6 +100,16 @@ module Runs
       Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
+    end
+
+    # A retire's host in fleet-cmdb, now that the VM is gone (ADR 0015): its own run, so fleet-cmdb being down or refusing
+    # never touches the applied change. A failure to start it is only logged; the change's page offers it again.
+    def retire_fleet_host(change, run, log)
+      return unless change.kind == "retire"
+
+      log.console("Retiring #{change.instance_name}'s host in fleet-cmdb in a run of its own.") if change.retire_fleet_host!(actor: run.starter)
+    rescue StandardError => e
+      log.console("Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again.")
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan.

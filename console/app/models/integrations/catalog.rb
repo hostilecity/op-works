@@ -73,15 +73,19 @@ module Integrations
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
         fields: [
-          Field.new(name: "url", label: "API address", kind: :url, hint: "fleet-cmdb's private agent hostname, https://", destination: true),
+          Field.new(name: "url", label: "API address", kind: :private_url, destination: true,
+                    hint: "fleet-cmdb's private agent hostname, https://. Never its public dashboard name: the credential would go through the tunnel. " \
+                          "The console knows that name from fleet_cmdb_dashboard_url in config/console.yml, and refuses to pre-register or retire hosts until it is set"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     bound_when_blank: false,
                     hint: "For a certificate the console doesn't trust, such as a Cloudflare Origin one: only this certificate is accepted. " \
                           "A test of an untrusted host shows its fingerprint; compare it with openssl x509 -noout -fingerprint -sha256 -in " \
                           "the certificate on the server. A new certificate needs a new pin, and the credential typed again.")
         ],
-        secret: Secret.new(name: "api_token", label: "Service credential", hint: "From fleet-cmdb's operator API (its ADR 0033)"),
-        checks: [ "Reads hosts through fleet-cmdb's operator API", "Scopes are fixed by fleet-cmdb when it issues the credential" ]
+        secret: Secret.new(name: "api_token", label: "Service credential",
+                           hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister and hosts:retire only. " \
+                                 "When it is replaced or expires, save the new one here (ADR 0015)"),
+        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, and not hosts:reenroll (NFR-1)" ]
       )
     ].freeze
 
@@ -121,7 +125,7 @@ module Integrations
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
-      when :url then url(value)
+      when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)
       when :zones then zones(value)
       end
@@ -135,6 +139,32 @@ module Integrations
       ok ? [ "https://#{uri.host.downcase}#{":#{uri.port}" unless uri.port == 443}#{uri.path.chomp('/')}", nil ] : [ nil, "must be an https:// address with no user, query or fragment" ]
     rescue URI::InvalidURIError
       [ nil, "must be an https:// address with no user, query or fragment" ]
+    end
+
+    # fleet-cmdb's operator API address: refused when its host is the public dashboard's (fleet_cmdb_dashboard_url), so the
+    # service credential never goes through the tunnel (ADR 0015, review R107-S4).
+    def private_url(value)
+      clean, error = url(value)
+      return [ nil, error ] if error
+      return [ nil, "must be fleet-cmdb's private agent hostname, not its public dashboard name" ] if public_dashboard?(clean)
+
+      [ clean, nil ]
+    end
+
+    # Whether url's host is the public dashboard's, as config/console.yml names it (a trailing dot ignored on either).
+    def public_dashboard?(url)
+      dashboard = public_dashboard_host
+      dashboard.present? && URI.parse(url.to_s).host.to_s.chomp(".").casecmp?(dashboard)
+    rescue URI::InvalidURIError
+      false
+    end
+
+    # fleet_cmdb_dashboard_url's host, or nil when it's unset or unreadable. Without it the guard above can't work, so
+    # fleet-cmdb writes stay off until it is set (Integrations::FleetCmdb.ready?, review R107-N3).
+    def public_dashboard_host
+      URI.parse(Rails.configuration.x.console[:fleet_cmdb_dashboard_url].to_s).host&.chomp(".").presence
+    rescue URI::InvalidURIError
+      nil
     end
 
     def fingerprint(value)
