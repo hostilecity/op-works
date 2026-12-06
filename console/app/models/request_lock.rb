@@ -7,10 +7,13 @@ module RequestLock
 
   module_function
 
+  # Takes the lock for the rest of the transaction the caller is in.
+  def take = ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", KEY ]))
+
   # Yields inside the transaction; returns what the block returns, or nil when the form has errors.
   def hold(form)
     ChangeRequest.transaction do
-      ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", KEY ]))
+      take
       form.send(:reset_checks)
       raise ActiveRecord::Rollback unless form.valid?
 

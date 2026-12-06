@@ -57,21 +57,16 @@
       <section class="card flex flex-col gap-3" aria-labelledby="agent_heading">
         <h2 id="agent_heading" class="text-base font-medium">4. Backups and agent</h2>
         <p class="hint">Backup policies arrive with Phase 5.</p>
-        <label class="flex items-center gap-2"><%= f.check_box :fleet_agent %> Install the fleet agent</label>
-        <div class="flex flex-col gap-1">
-          <%= f.label :fleet_token, "fleet-cmdb token (required with the agent)" %>
-          <%# one-time-code and the password managers' ignore attributes: browsers don't offer to save it (review R89-9). %>
-          <%= f.password_field :fleet_token, value: nil, class: "field-input", autocomplete: "one-time-code", spellcheck: false, data: { "1p-ignore": "", lpignore: "true" },
-                **invalid.(:fleet_token, hint: "fleet_token_hint") %>
-          <%= field_error.(:fleet_token) %>
-          <span class="hint" id="fleet_token_hint">Pre-register the host in fleet-cmdb first and paste its one-time token. It works once and expires 24 hours after it was issued; approve within 23 hours of saving it here. It goes only into the VM's user data: never into git, the plan, logs or back to this page.</span>
-        </div>
+        <label class="flex items-center gap-2"><%= f.check_box :fleet_agent, **invalid.(:fleet_agent, hint: "fleet_agent_hint") %> Install the fleet agent</label>
+        <%= field_error.(:fleet_agent) %>
+        <span class="hint" id="fleet_agent_hint">The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the VM's user data: never into git, the plan, logs or this page. Approve before the time the change's page shows: within 23 hours, sooner if fleet-cmdb's tokens live shorter.</span>
       </section>
     </div>
     <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
       <section class="card flex flex-col gap-3" aria-labelledby="happen_heading">
         <h2 id="happen_heading" class="text-base font-medium">What will happen</h2>
         <ol class="flex list-decimal flex-col gap-1.5 pl-5">
+          <% if @request.fleet_agent %><li>Pre-register <%= @request.name.presence || "the host" %> in fleet-cmdb</li><% end %>
           <li>Open a pull request adding <span class="font-mono text-xs"><%= Generated::Writer.path_for(@request.project.presence || "<project>", @request.name.presence || "<name>") %></span></li>
           <li>Run terraform plan: one VM and its DNS record</li>
           <li>Wait for your approval and second factor</li>

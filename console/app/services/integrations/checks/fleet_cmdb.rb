@@ -1,23 +1,56 @@
 module Integrations
   module Checks
-    # fleet-cmdb through its operator API (fleet-cmdb ADR 0033, proposed): the credential reads hosts. fleet-cmdb fixes a
-    # credential's scopes when it issues one, so there is nothing more here to prove.
+    # fleet-cmdb through its operator API (fleet-cmdb ADR 0033; ADR 0015 here): the credential holds the scopes the
+    # console uses (hosts:read, hosts:preregister, hosts:retire) and not hosts:reenroll, which could hand over an enrolled
+    # host's identity (NFR-1). The write scopes are proved without writing: fleet-cmdb checks the scope before the body
+    # and before looking up a host, so a request with an empty body, or for a host id that doesn't exist, answers 403
+    # without the scope and 400, 422 or 404 with it, and changes nothing.
     class FleetCmdb < Check
       PROBE = "console-integration-check.invalid".freeze
+      NO_HOST = 999_999_999_999_999_999 # 18 digits, as fleet-cmdb's routes allow, and no host's id
+      USED = { "hosts:preregister" => [ "/hosts", {} ], "hosts:retire" => [ "/hosts/#{NO_HOST}/retire", { hostname: PROBE } ] }.freeze
+      UNWANTED = { "hosts:reenroll" => [ "/hosts/#{NO_HOST}/reenroll", {} ] }.freeze
+      # fleet-cmdb's Replace keeps a credential's scopes, so other scopes need a new credential, which doesn't manage the
+      # hosts the old one pre-registered (its lineage; fleet-cmdb ADR 0033).
+      NEW_CREDENTIAL = "Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; " \
+                       "the hosts the console pre-registered with the old one are then retired there by hand".freeze
 
       private
 
       def http = @http ||= Http.new(pin: @settings["certificate_sha256"], pinnable: true, beat: @beat)
 
       def checks
-        response = http.get("#{@settings['url']}/api/operator/v1/hosts?hostname=#{PROBE}", headers: { "Authorization" => "Bearer #{@credential}" })
+        stop("The API address is fleet-cmdb's public dashboard name: use its private agent hostname") if Catalog.public_dashboard?(@settings["url"])
+        failed("Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then requests with the agent are refused") unless Catalog.public_dashboard_host
+        response = http.get("#{api}/hosts?hostname=#{PROBE}", headers: auth)
         case response.status
         when 200 then passed("Reads hosts through fleet-cmdb's operator API#{', its certificate the pinned one' if @settings['certificate_sha256']}")
-        when 401, 403 then failed("fleet-cmdb refused the credential: #{said(response, 'error', 'message')}")
-        when 404 then failed("No operator API at this address: fleet-cmdb serves it on its private agent hostname once its ADR 0033 is built")
-        else failed("fleet-cmdb answered #{said(response, 'error', 'message')}")
+        when 401 then stop("fleet-cmdb refused the credential: #{said(response, 'error', 'message')}")
+        when 403 then stop("The credential lacks hosts:read: #{said(response, 'error', 'message')}")
+        when 404 then stop("No operator API at this address: fleet-cmdb serves it on its private agent hostname (its ADR 0033)")
+        else stop("fleet-cmdb answered #{said(response, 'error', 'message')}")
         end
+        held = USED.keys.select { scope?(_1, USED) }
+        missing = USED.keys - held
+        missing.empty? ? passed("Holds #{USED.keys.to_sentence}, to pre-register and retire its own hosts") : failed("The credential lacks #{missing.to_sentence}. #{NEW_CREDENTIAL}")
+        extra = UNWANTED.keys.select { scope?(_1, UNWANTED) }
+        extra.empty? ? passed("Doesn't hold hosts:reenroll") : failed("The credential holds #{extra.to_sentence}, which the console doesn't use. #{NEW_CREDENTIAL}")
       end
+
+      # Whether fleet-cmdb let the request past its scope check. Anything but a 403 or a 404 for the probe's own reason
+      # is a refusal the test can't read, so it stops.
+      def scope?(scope, probes)
+        path, body = probes.fetch(scope)
+        response = http.post("#{api}#{path}", body: body.to_json, headers: auth.merge("Content-Type" => "application/json"))
+        return false if response.status == 403
+        return true if [ 400, 404, 422 ].include?(response.status)
+
+        stop("fleet-cmdb answered #{said(response, 'error', 'message')} when the test checked #{scope}")
+      end
+
+      def api = "#{@settings['url']}/api/operator/v1"
+
+      def auth = { "Authorization" => "Bearer #{@credential}" }
     end
   end
 end

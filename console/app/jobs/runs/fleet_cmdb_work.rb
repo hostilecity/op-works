@@ -1,0 +1,70 @@
+module Runs
+  # What the fleet-cmdb job types share (ADR 0015): a change request of one kind, the fleet-cmdb integration's service
+  # credential opened here on the worker alone (ADR 0003) and masked in the log, and the change told when the run fails,
+  # whichever way it fails, so its page says why and offers to try again. fleet-cmdb audits every write itself (its ADR
+  # 0033); the console's audit log has the run.
+  module FleetCmdbWork
+    extend ActiveSupport::Concern
+
+    included do
+      parameter :project, :project
+      validate_parameters do |values|
+        change = ChangeRequest.find(values["change_request"])
+        next { "change_request" => "is for another project" } unless change.project == values["project"]
+
+        { "change_request" => "is a #{change.kind}, not a #{self::KIND}" } unless change.kind == self::KIND
+      end
+      # One fleet-cmdb run per change at a time.
+      limits_concurrency to: 1, key: ->(run_id) { "fleet_cmdb:#{Run.find(run_id).parameters['change_request']}" }, duration: 15.minutes
+    end
+
+    def secrets_for(run)
+      failing(change_request(run)) do
+        integration = Integration.for("fleet_cmdb")
+        raise Runs::Failure.new("error", "fleet-cmdb isn't set up in Settings, Integrations") unless integration.set_up?
+
+        credential = begin
+          integration.credential
+        rescue CredentialBox::Unreadable, CredentialBox::NoKey
+          raise Runs::Failure.new("error", "fleet-cmdb's saved credential can't be opened by this worker: save it again in Settings, Integrations")
+        end
+        @fleet = Integrations::FleetCmdb.new(settings: integration.settings, credential:, beat: -> { run.beat! })
+        { "fleet_cmdb_credential" => credential }
+      end
+    end
+
+    private
+
+    def change_request(run) = @change ||= ChangeRequest.find(run.parameters.fetch("change_request"))
+
+    # Tells the change when the block fails, then lets the run fail as usual.
+    def failing(change)
+      yield
+    rescue Integrations::Http::Unreachable => e
+      message = "fleet-cmdb couldn't be reached: #{e.message}"
+      change.fleet_failed!(message)
+      raise Runs::Failure.new("error", message)
+    rescue Integrations::FleetCmdb::Refused => e
+      message = explain(e)
+      change.fleet_failed!(message)
+      raise Runs::Failure.new("refused", message)
+    rescue Runs::Failure, StandardError => e
+      change.fleet_failed!(e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})")
+      raise
+    end
+
+    # fleet-cmdb's refusals the jobs don't handle themselves, in words an operator can act on.
+    def explain(refused)
+      case refused.code
+      when "unauthorized"
+        "fleet-cmdb refused the console's service credential: it expired, or was revoked or replaced. Save the current one in Settings, Integrations"
+      when "scope_required"
+        "the console's service credential lacks the scope this needs (hosts:read, hosts:preregister and hosts:retire). Replace keeps a credential's " \
+          "scopes, so this needs a new credential in fleet-cmdb; the hosts the console pre-registered with the old one are then retired there by hand"
+      when "overloaded", "rate_limited"
+        "fleet-cmdb is busy#{" (it asked to wait #{refused.retry_after} seconds)" if refused.retry_after}: try again"
+      else refused.message
+      end
+    end
+  end
+end

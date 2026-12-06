@@ -8,5 +8,5 @@ en:
         vcpus: "vCPU"
         memory_gb: "Memory"
         disk_gb: "Disk"
-        fleet_token: "fleet-cmdb token"
+        fleet_agent: "Install the fleet agent"
         accept_warning: "Going ahead past 80%"

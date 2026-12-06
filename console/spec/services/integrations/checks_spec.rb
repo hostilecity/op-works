@@ -185,21 +185,59 @@ RSpec.describe Integrations::Check do
   end
 
   describe Integrations::Checks::FleetCmdb do
+    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
     let(:settings) { { "url" => "https://fleet.lan" } }
     let(:credential) { "fleet-svc-#{'c' * 32}" }
+    let(:api) { "https://fleet.lan/api/operator/v1" }
+    let(:no_host) { Integrations::Checks::FleetCmdb::NO_HOST }
 
-    def answer(status, body = {}) = stub_request(:get, "https://fleet.lan/api/operator/v1/hosts?hostname=console-integration-check.invalid").with(headers: { "Authorization" => "Bearer #{credential}" }).to_return(json(body, status:))
+    def answer(status, body = {}) = stub_request(:get, "#{api}/hosts?hostname=console-integration-check.invalid").with(headers: { "Authorization" => "Bearer #{credential}" }).to_return(json(body, status:))
 
-    it "reads hosts through the operator API, and says why when it can't" do
+    # How fleet-cmdb answers each write probe: 403 without the scope, the body's or the lookup's refusal with it.
+    def scopes(preregister: 400, retire: 404, reenroll: 403)
+      stub_request(:post, "#{api}/hosts").with(body: "{}", headers: { "Authorization" => "Bearer #{credential}" }).to_return(json({ error: { code: "x" } }, status: preregister))
+      stub_request(:post, "#{api}/hosts/#{no_host}/retire").with(body: { hostname: "console-integration-check.invalid" }.to_json).to_return(json({}, status: retire))
+      stub_request(:post, "#{api}/hosts/#{no_host}/reenroll").with(body: "{}").to_return(json({}, status: reenroll))
+    end
+
+    before { scopes }
+
+    it "reads hosts and holds the scopes the console uses and no other, writing nothing (ADR 0015)" do
       answer(200, hosts: [])
-      expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ] ])
+      expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ], [ true, "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts" ],
+                              [ true, "Doesn't hold hosts:reenroll" ] ])
+      scopes(preregister: 422, retire: 403, reenroll: 404)
+      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ],
+                                      [ false, "The credential holds hosts:reenroll, which the console doesn't use. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ] ])
+      scopes(preregister: 500)
+      expect(results.last).to eq([ false, "fleet-cmdb answered HTTP 500 when the test checked hosts:preregister" ])
+    end
+
+    it "stops before sending anything to the public dashboard name (review R107-S4)" do
+      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.lan")
+      expect(results).to eq([ [ false, "The API address is fleet-cmdb's public dashboard name: use its private agent hostname" ] ])
+      expect(a_request(:any, %r{fleet.lan})).not_to have_been_made
+    end
+
+    it "fails, saying so, while the public dashboard name isn't known (review R107-N3)" do
+      stub_fleet_cmdb_dashboard(nil)
+      answer(200, hosts: [])
+      expect(results.first).to eq([ false, "Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then requests with the agent are refused" ])
+      expect(results.drop(1).map(&:first)).to all(be(true))
+    end
+
+    it "stops at the read, and says why when it can't" do
       answer(401, error: { message: "unknown credential" })
       expect(results).to eq([ [ false, "fleet-cmdb refused the credential: HTTP 401: unknown credential" ] ])
+      answer(403, error: { message: "This credential does not have the scope this endpoint needs." })
+      expect(results).to eq([ [ false, "The credential lacks hosts:read: HTTP 403: This credential does not have the scope this endpoint needs." ] ])
       answer(404)
       expect(results.sole.last).to start_with("No operator API at this address")
       answer(500)
       expect(results).to eq([ [ false, "fleet-cmdb answered HTTP 500" ] ])
+      expect(a_request(:post, %r{fleet.lan})).not_to have_been_made
     end
 
     it "accepts an origin certificate the console doesn't trust only by its pinned fingerprint" do
@@ -208,7 +246,7 @@ RSpec.describe Integrations::Check do
       allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
       answer(200, hosts: [])
       outcome = described_class.for(Integration.new(provider:, settings: settings.merge("certificate_sha256" => pin)), credential:, log:).call
-      expect(outcome.results.sole["text"]).to eq("Reads hosts through fleet-cmdb's operator API, its certificate the pinned one")
+      expect(outcome.results.first["text"]).to eq("Reads hosts through fleet-cmdb's operator API, its certificate the pinned one")
     end
 
     it "gives an untrusted host's fingerprint to pin" do
@@ -378,19 +416,20 @@ RSpec.describe Integrations::Check do
   end
 
   describe "what every test shares" do
+    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
     let(:settings) { { "url" => "https://fleet.lan" } }
     let(:credential) { "fleet-svc-#{'d' * 32}" }
 
     it "masks a credential a provider echoes back, in the log and in the results" do
       stub_request(:get, %r{fleet.lan}).to_return(json({ error: { message: "credential #{credential} is revoked" } }, status: 403))
-      expect(results).to eq([ [ false, "fleet-cmdb refused the credential: HTTP 403: credential [credential] is revoked" ] ])
+      expect(results).to eq([ [ false, "The credential lacks hosts:read: HTTP 403: credential [credential] is revoked" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(credential)
     end
 
     it "masks the encoded forms of a credential a provider echoes, in the results too" do
       stub_request(:get, %r{fleet.lan}).to_return(json({ error: { message: "#{CGI.escape(credential)} / #{Base64.strict_encode64(credential)}" } }, status: 403))
-      expect(results.sole.last).to eq("fleet-cmdb refused the credential: HTTP 403: [credential] / [credential]")
+      expect(results.sole.last).to eq("The credential lacks hosts:read: HTTP 403: [credential] / [credential]")
     end
 
     it "turns an answer that isn't the JSON or HTTP it expects into a failed result" do
