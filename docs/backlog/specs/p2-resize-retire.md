@@ -9,7 +9,7 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
 ## Scope
 
 - Changes that need power-off are shown in the plan and need a confirmation.
-- Retire requires typing the name, retires the host in fleet-cmdb, and keeps backups until their policy expires them.
+- Retire requires typing the name, retires the host in fleet-cmdb (ADR 0014), and keeps backups until their policy expires them.
 
 ## Acceptance criteria
 
@@ -44,5 +44,9 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
   - Typing the name is checked again by the server (`ConfirmsName`).
   - It opens a change that deletes the generated file. The apply destroys the VM and its disk.
   - A protected instance is refused on the page, and again by the plan check (`refuse_protected!`). Also refused: a hand-written file, an instance no longer in git, and one with an open change.
-- **fleet-cmdb host.** fleet-cmdb has no operator API yet (FLEET-API). The retire card links to the host's search in fleet-cmdb and asks the operator to retire it there. The console will do it once the API exists.
+- **fleet-cmdb host (ADR 0014, 2026-12-05).** Once the apply has destroyed the VM, it starts a `fleet_retire` run (`fleet_state` retiring). The worker finds the hosts with the VM's hostname (`GET /hosts?hostname=`) and retires the console's own (`managed`) one with `POST /hosts/:id/retire`, passing the hostname.
+  - **Outcomes,** on the change's fleet-cmdb card: retired; absent (no host by that name); by hand (a host the console didn't pre-register, or fleet-cmdb's `404`, or the integration not set up), with a link to the host or the host search in fleet-cmdb; or failed, with the reason.
+  - **Failures never touch the VM change.** The change stays applied. "Retire in fleet-cmdb again" (or "Check fleet-cmdb again" after by hand) starts another run. A worker stopping under the run marks it failed too.
+  - A host already retired counts as retired. A hostname mismatch (`422`) retires nothing and says to check the host.
+  - The retire card on the instance page says the console retires the host it pre-registered, and links the host search for a host enrolled by hand.
 - **Backups** don't exist until Phase 5. Their policy keeps them past a retire (P5-POLICIES).

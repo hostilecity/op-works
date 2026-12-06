@@ -64,7 +64,7 @@
   goal: "fleet-cmdb has a scoped operator API that can pre-register a host, read host state and CIS results, and retire a host, with an audit entry per use."
   done:
   - "The work is specified, decided (ADR) and merged in fleet-cmdb under that repository's rules, and this issue links it."
-  - "The console's service credential can do exactly those four things and nothing else."
+  - "The console's service credential can do only what the console uses, and the connection test checks its scopes (ADR 0014)."
   blocked_by: []
 
 - key: P0-ACCEPT
