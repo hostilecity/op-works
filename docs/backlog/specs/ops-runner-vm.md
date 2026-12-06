@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key (#50). The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal and acceptance criteria live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (NFR-1).
 
-**Deferred by the owner until the platform works** (2026-11-22). Not in any console phase.
+**Started 2026-12-06** (owner): the free plan's hosted Actions minutes ran out, so CI moved to the homelab's runner (#117). Not in any console phase.
 
 ## Context
 
@@ -13,6 +13,13 @@ Implementation details for the GitHub issue with this key (#50). The issue state
 - A `runner` VM in the platform project, created through `modules/vm` from the Packer image.
 - Register the runner there and remove it from `lb`; update any `runs-on` labels in the app repositories if they change.
 - Limit the VM's network to what deploys need (SSH to the app VMs, the container registry, GitHub, and the gem and package registries a Kamal deploy installs from), and write the limits down. Deploys of Shadetree and the console are Kamal runs: the runner needs Ruby and installs Kamal per job, so it must reach rubygems.org and github.com (`setup-ruby` fetches Ruby) as well.
+
+## Design (owner, 2026-12-06)
+
+- **Two VMs, one per trust level.** `runner` (label `op-works-deploy`) runs pushes to main and the Deploy workflow. `ci` (label `op-works-ci`) runs pull requests, and `spec/config/workflows_spec.rb` keeps them off `op-works-deploy`. Both are requested through the console, in platform.
+- **The runner role.** It is `ansible/roles/github_runner` (catalog entry `github_runner`, depends on `docker`). It installs the pinned release, checked by SHA-256, as its own user in the docker group. It registers once with a one-hour token, which a secret input names and the run reads from the environment, then runs the runner under systemd. Host tools are limited to what jobs run outside containers: git, curl, openssl, openssh-client, and Ruby for Kamal.
+- **The services files** are written by `bin/rails services:write` until P4-INSTALL's form does it.
+- **Network limits** are OPNsense rules, written down in [`docs/runbooks/runner-vms.md`](../../runbooks/runner-vms.md): DNS, SSH to the console VM (`runner` only), no RFC 1918, and HTTPS out to the hosts jobs need.
 
 ## Acceptance criteria
 

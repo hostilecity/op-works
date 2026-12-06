@@ -38,6 +38,8 @@ SECOND_LINES = (  # Header::LINES and Header::FORMER_LINES
 CHECKSUM = re.compile(r"# checksum: sha256:(?P<hex>[0-9a-f]{64})\n\n")
 IDENTIFIER = re.compile(r"\A[a-z_][a-z0-9_]{0,62}\Z")
 ENV_NAME = re.compile(r"\A[A-Z][A-Z0-9_]{0,62}\Z")
+LABEL = re.compile(r"\A[a-z][a-z0-9-]{0,62}\Z")
+REPOSITORY = re.compile(r"\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\Z")
 # RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).
 PRIVATE = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
@@ -78,6 +80,11 @@ def value(path, role, key, spec, given):
         return given
     if kind == "identifiers" and isinstance(given, list) and given \
             and all(isinstance(item, str) and IDENTIFIER.match(item) for item in given) and len(set(given)) == len(given):
+        return given
+    if kind == "labels" and isinstance(given, list) and given \
+            and all(isinstance(item, str) and LABEL.match(item) for item in given) and len(set(given)) == len(given):
+        return given
+    if kind == "repository" and isinstance(given, str) and REPOSITORY.match(given):
         return given
     if kind == "subnet24" and isinstance(given, str):
         try:

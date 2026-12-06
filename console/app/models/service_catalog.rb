@@ -5,10 +5,13 @@ class ServiceCatalog
   ROLES = "ansible/roles".freeze
   NAME = /\A[a-z][a-z0-9_]{0,62}\z/
   INSTALLERS = %w[ansible cloud-init].freeze
-  # identifier: a PostgreSQL or Docker name. identifiers: a non-empty list of them, none twice. subnet24: a private
-  # IPv4 /24. secret: the name of an environment variable the run reads it from, never the value.
-  TYPES = %w[identifier identifiers subnet24 secret].freeze
+  # identifier: a PostgreSQL or Docker name. identifiers: a non-empty list of them, none twice. labels: the same for
+  # runner labels (lowercase, digits, hyphens). repository: a GitHub owner/name. subnet24: a private IPv4 /24. secret:
+  # the name of an environment variable the run reads it from, never the value.
+  TYPES = %w[identifier identifiers labels repository subnet24 secret].freeze
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
+  LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
+  REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
   ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
   FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall].freeze
   INPUT_FIELDS = %w[label type required together_with description].freeze
@@ -97,11 +100,15 @@ class ServiceCatalog
   def valid?(type, value)
     case type
     when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
-    when "identifiers" then value.is_a?(Array) && value.any? && value.uniq.size == value.size && value.all? { _1.is_a?(String) && IDENTIFIER.match?(_1) }
+    when "identifiers" then list_of?(value, IDENTIFIER)
+    when "labels" then list_of?(value, LABEL)
+    when "repository" then value.is_a?(String) && REPOSITORY.match?(value)
     when "subnet24" then subnet24?(value)
     when "secret" then value.is_a?(Hash) && value.keys == [ "secret" ] && value["secret"].is_a?(String) && ENV_NAME.match?(value["secret"])
     end
   end
+
+  def list_of?(value, pattern) = value.is_a?(Array) && value.any? && value.all? { _1.is_a?(String) && pattern.match?(_1) } && value.uniq.size == value.size
 
   def subnet24?(value)
     return false unless value.is_a?(String)

@@ -19,3 +19,12 @@
   roles:
     - role: postgres
       tags: postgres
+
+- name: GitHub Actions runner
+  hosts: github_runner
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: github_runner
+      tags: github_runner

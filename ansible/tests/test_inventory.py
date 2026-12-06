@@ -64,6 +64,14 @@ class RefusalTest(unittest.TestCase):
             self.refused(generated(base + f"  app_databases: [a]\n  kamal_subnet: {subnet}\n"), "valid subnet24")
         self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
 
+    def test_runner_inputs(self):
+        good = "docker: {}\ngithub_runner:\n  repository: hostilecity/op-works\n  labels: [op-works-ci]\n"
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found["github_runner_labels"], roles), (["op-works-ci"], ["docker", "github_runner"]))
+        self.refused(generated(good.replace("op-works-ci", "Op_CI")), "valid labels")
+        self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
+
     def test_main_refuses_cleanly(self):
         original = inventory.PROJECTS
         project = self.dir / "fleet"

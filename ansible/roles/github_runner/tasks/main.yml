@@ -1,0 +1,137 @@
+---
+# A self-hosted GitHub Actions runner (#50): its own user in the docker group, the pinned release checked by SHA-256,
+# registered once with a one-hour token, and run by systemd. Idempotent: on a registered host a run changes nothing.
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - github_runner_repository is match('^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$')
+      - github_runner_labels | length > 0
+      - github_runner_labels | reject('match', '^[a-z][a-z0-9-]{0,62}$') | list | length == 0
+    fail_msg: The repository must be owner/name, and each label lowercase letters, digits and hyphens.
+    quiet: true
+
+- name: Install the runner
+  become: true
+  block:
+    # What jobs run on the host itself: checkout (git), the image check (curl, openssl) and the deploy job (Kamal on
+    # Debian's Ruby, over SSH). Everything else runs in containers.
+    - name: Install the tools jobs use on the host
+      ansible.builtin.apt:
+        name:
+          - git
+          - curl
+          - openssl
+          - openssh-client
+          - ruby
+        state: present
+
+    - name: Create the runner's user
+      ansible.builtin.user:
+        name: "{{ github_runner_user }}"
+        groups: docker
+        append: true
+        shell: /bin/bash
+        system: true
+        create_home: true
+
+    - name: Create the runner's folder
+      ansible.builtin.file:
+        path: "{{ github_runner_home }}"
+        state: directory
+        owner: "{{ github_runner_user }}"
+        group: "{{ github_runner_user }}"
+        mode: '0750'
+
+    - name: Look for a registered runner
+      ansible.builtin.stat:
+        path: "{{ github_runner_home }}/.runner"
+      register: github_runner_registered
+
+    # Only before registering: a registered runner updates itself, so its files no longer match the release.
+    - name: Download the release
+      ansible.builtin.get_url:
+        url: https://github.com/actions/runner/releases/download/v{{ github_runner_version }}/actions-runner-linux-x64-{{ github_runner_version }}.tar.gz
+        dest: "{{ github_runner_home }}/actions-runner.tar.gz"
+        checksum: sha256:{{ github_runner_sha256 }}
+        owner: "{{ github_runner_user }}"
+        mode: '0640'
+      when: not github_runner_registered.stat.exists
+
+    - name: Unpack the release
+      ansible.builtin.unarchive:
+        src: "{{ github_runner_home }}/actions-runner.tar.gz"
+        dest: "{{ github_runner_home }}"
+        remote_src: true
+        owner: "{{ github_runner_user }}"
+        group: "{{ github_runner_user }}"
+        creates: "{{ github_runner_home }}/config.sh"
+      when: not github_runner_registered.stat.exists
+
+    - name: Install the runner's dependencies
+      ansible.builtin.command: "{{ github_runner_home }}/bin/installdependencies.sh"
+      args:
+        creates: "{{ github_runner_home }}/.dependencies-installed"
+      when: not github_runner_registered.stat.exists
+
+    - name: Note the dependencies are installed
+      ansible.builtin.file:
+        path: "{{ github_runner_home }}/.dependencies-installed"
+        state: touch
+        modification_time: preserve
+        access_time: preserve
+        mode: '0644'
+      when: not github_runner_registered.stat.exists
+
+    - name: Check a registration token is set
+      ansible.builtin.assert:
+        that:
+          - github_runner_registration_token | default('') | length > 0
+        fail_msg: >-
+          This runner isn't registered yet: set the environment variable its services file names to a token from
+          the repository's Settings, Actions, Runners, New self-hosted runner (it lasts an hour).
+        quiet: true
+      no_log: true
+      when: not github_runner_registered.stat.exists
+
+    # The token is a one-hour registration token, useless once used; it stays out of the log.
+    - name: Register the runner
+      become: true
+      become_user: "{{ github_runner_user }}"
+      ansible.builtin.command:
+        argv:
+          - ./config.sh
+          - --unattended
+          - --url
+          - https://github.com/{{ github_runner_repository }}
+          - --token
+          - "{{ github_runner_registration_token }}"
+          - --name
+          - "{{ inventory_hostname.split('.')[0] }}"
+          - --labels
+          - "{{ github_runner_labels | join(',') }}"
+          - --work
+          - _work
+          - --replace
+        chdir: "{{ github_runner_home }}"
+        creates: "{{ github_runner_home }}/.runner"
+      no_log: true
+
+    - name: Install the runner's service
+      ansible.builtin.command:
+        argv: [./svc.sh, install, "{{ github_runner_user }}"]
+        chdir: "{{ github_runner_home }}"
+        creates: "{{ github_runner_home }}/.service"
+
+    - name: Read the service's name
+      ansible.builtin.slurp:
+        src: "{{ github_runner_home }}/.service"
+      register: github_runner_service
+      check_mode: false
+      failed_when: false
+
+    - name: Start the runner's service
+      ansible.builtin.systemd_service:
+        name: "{{ github_runner_service.content | b64decode | trim }}"
+        state: started
+        enabled: true
+      when: github_runner_service.content is defined

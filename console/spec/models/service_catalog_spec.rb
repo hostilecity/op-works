@@ -18,7 +18,7 @@ RSpec.describe ServiceCatalog do
   end
 
   it "reads the repository's entries: Docker and PostgreSQL from Ansible, the fleet agent from cloud-init" do
-    expect(catalog.entries.keys).to eq(%w[docker fleet_agent postgres])
+    expect(catalog.entries.keys).to eq(%w[docker fleet_agent github_runner postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
@@ -31,6 +31,12 @@ RSpec.describe ServiceCatalog do
     expect(catalog.check_inputs("postgres", good)).to eq(good)
     expect(catalog.check_inputs("postgres", good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/24"))).to be_present
     expect(catalog.check_inputs("docker", {})).to eq({})
+    runner = { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci], "registration_token" => { "secret" => "RUNNER_TOKEN" } }
+    expect(catalog.check_inputs("github_runner", runner)).to eq(runner)
+    expect(catalog.check_inputs("github_runner", runner.except("registration_token"))).to be_present # only to register (#50)
+    expect { catalog.check_inputs("github_runner", runner.merge("labels" => [ "Op_Works" ])) }.to raise_error(described_class::Invalid, /labels isn't a valid labels/)
+    expect { catalog.check_inputs("github_runner", runner.merge("labels" => %w[a a])) }.to raise_error(described_class::Invalid, /labels isn't a valid labels/)
+    expect { catalog.check_inputs("github_runner", runner.merge("repository" => "op-works")) }.to raise_error(described_class::Invalid, /repository isn't a valid repository/)
     {
       good.merge("shell" => "rm -rf /") => "postgres has no input shell",
       good.except("app_user") => "postgres.app_user is required",
@@ -69,7 +75,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, subnet24, secret",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, repository, subnet24, secret",
       entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
       entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
       entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
