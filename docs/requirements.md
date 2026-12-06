@@ -49,7 +49,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Terraform | `tf-config/` with a shared `vm` module and one root per project, `tf-config/projects/<project>/`, each with its own state (DEC-10) | VMs and their DNS records |
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
-| fleet-cmdb | Separate app | Agent enrollment, inventory, CIS results (through a new operator API, DEC-08) |
+| fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
 | Backups | restic on each VM; local mount and B2 or S3 | Snapshots, pruning, restore tests (DEC-07) |
 
 Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, Tailwind, RSpec.
@@ -196,7 +196,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.3 Agents
 
 - Each instance shows whether it was provisioned with the fleet agent and links to the host's page in fleet-cmdb. (DEC-08)
-- Live enrollment state, liveness and the compliance summary, read through fleet-cmdb's operator API, come later (FLEET-STATE); the MVP does not need them. The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0015).
+- Each instance's agent install status (enrollment state with liveness), read through fleet-cmdb's operator API, with a link to its host there, comes later (FLEET-STATE); the MVP does not need it. No compliance scores are shown (owner, 2026-12-06). The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0015).
 - For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
 
 ### FR-1.4 Overview and activity
@@ -261,8 +261,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.2 Gates
 
 - Each build is hardened by the CIS-aligned role (FR-3.4), then tested on a throwaway VM: it boots, cloud-init runs, the disk grows, and the fleet agent's release downloads and passes its signature check.
-- The hardening score and vulnerability comparison against the current default come from fleet-cmdb. Until the operator API exists (FLEET-API, optional), the operator checks them in fleet-cmdb before promoting; with it, they become automatic gates.
-- The throwaway VM and its fleet-cmdb host are removed after the test, whatever the result.
+- Hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks; the console shows no compliance scores or counts and gates on none (owner, 2026-12-06).
+- The throwaway VM never enrolls, and is removed after the test, whatever the result.
 - A failure at any gate leaves the current default image in place, marks the build failed with the gate that failed, and raises an alert.
 
 ### FR-3.3 Promotion and retirement

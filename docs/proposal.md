@@ -4,6 +4,8 @@ Proposed 2026-11-22. Status: **awaiting owner review.** This is the narrative be
 
 > **Scope update, 2026-11-22.** The console manages VMs (Terraform), services (Ansible) and hardened images (Packer), with backups and agent enrollment for those VMs. Applications, their deploys, secrets and repositories are out of scope; the console is deployed the way Shadetree and fleet-cmdb are. VMs are grouped into **projects** (homealert, fleet, shadetree, platform), each its own Terraform root and state, and Shadetree's SES and email config moves to the Shadetree repository ([ADR 0010](decisions/0010-one-terraform-root-per-project.md), FR-S.7, FR-0.4, FR-0.5). Where this document says otherwise, `requirements.md` wins.
 
+> **Scope update, 2026-12-06.** The console shows no compliance scores or vulnerability counts and has no scan gate: hardening and vulnerability results stay in fleet-cmdb, and the console shows each instance's agent install status with a link to its host there (FR-3.2, #109). Where this document describes a Scan stage, scores or a minimum-score gate, that is superseded.
+
 ## Summary
 
 Build a Rails console inside op-works that turns today's manual steps into a self-service pipeline: a hardened image rebuilt every week, VMs requested through a form that becomes a reviewed Terraform change, services installed from a catalog of Ansible roles, backup policies with an offsite copy, and fleet agents enrolled on first boot.

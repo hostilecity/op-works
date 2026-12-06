@@ -33,4 +33,4 @@ Rejected:
 - A rejected or abandoned request leaves its pending host in fleet-cmdb (owner, 2026-12-05). It counts toward the credential's cap of never-enrolled pending hosts (25 by default) until it is retired there or the same name is requested again, which reuses it. The change's page says so.
 - The connection test spends three of fleet-cmdb's ten writes a minute per credential (the scope probes, which change nothing); testing just before a request can make that request wait for its one retry.
 - When the credential expires or is replaced in fleet-cmdb, both job types fail with that reason until the new one is saved in Settings.
-- FR-1.3's live enrollment state and P3-GATES' CIS results can use the same credential later, with `compliance:read` added for the gates.
+- FR-1.3's live enrollment state can use the same credential later, with `hosts:read`. *(2026-12-06: no CIS results or gates in the console, so `compliance:read` is never added; FR-3.2.)*

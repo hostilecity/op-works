@@ -41,7 +41,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["actor_type", "actor_id", "occurred_at"], name: "index_audit_events_on_actor"
     t.index ["occurred_at", "id"], name: "index_audit_events_newest_first", order: :desc
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
-    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "audit_events_actor_type_valid"
+    t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
   end
 
@@ -87,13 +87,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["plan_run_id"], name: "index_change_requests_on_plan_run_id"
     t.index ["state"], name: "index_change_requests_on_state"
     t.index ["target_path", "merged_at"], name: "index_change_requests_on_target_path_and_merged_at"
-    t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY ((ARRAY['proposing'::character varying, 'waiting_for_approval'::character varying, 'applying'::character varying])::text[])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying]::text[])", name: "change_requests_kind"
+    t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying, 'registered'::character varying, 'register_failed'::character varying, 'retiring'::character varying, 'retired'::character varying, 'absent'::character varying, 'by_hand'::character varying, 'unchecked'::character varying, 'retire_failed'::character varying]::text[]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying::text, 'resize'::character varying::text, 'retire'::character varying::text, 'agent_version'::character varying::text])", name: "change_requests_kind"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
-    t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying, 'waiting_for_approval'::character varying, 'applying'::character varying, 'applied'::character varying, 'rejected'::character varying, 'failed'::character varying]::text[])", name: "change_requests_state"
+    t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text])", name: "change_requests_state"
+    t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
   end
 
   create_table "deploy_pauses", force: :cascade do |t|
@@ -140,9 +140,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.string "failed_gate", limit: 32
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
     t.index ["version"], name: "index_images_on_version", unique: true
-    t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
-    t.check_constraint "state::text = ANY (ARRAY['building'::character varying, 'built'::character varying, 'failed'::character varying]::text[])", name: "images_state"
     t.check_constraint "jsonb_typeof(gates) = 'object'::text", name: "images_gates_is_object"
+    t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
+    t.check_constraint "state::text = ANY (ARRAY['building'::character varying::text, 'built'::character varying::text, 'failed'::character varying::text])", name: "images_state"
   end
 
   create_table "instance_types", force: :cascade do |t|
@@ -183,7 +183,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
-    t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying, 'update'::character varying, 'create'::character varying, 'delete'::character varying, 'replace'::character varying]::text[]))", name: "instances_planned_action_known"
+    t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
   end
 
   create_table "integrations", force: :cascade do |t|
@@ -204,8 +204,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.check_constraint "(credential_box IS NULL) = (credential_set_at IS NULL)", name: "integrations_credential_has_time"
     t.check_constraint "jsonb_typeof(check_results) = 'array'::text", name: "integrations_check_results_is_array"
     t.check_constraint "jsonb_typeof(settings) = 'object'::text", name: "integrations_settings_is_object"
-    t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying, 'failed'::character varying]::text[]))", name: "integrations_check_state_valid"
-    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying]::text[])", name: "integrations_provider_known"
+    t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying::text, 'failed'::character varying::text]))", name: "integrations_check_state_valid"
+    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying::text, 'github'::character varying::text, 'cloudflare'::character varying::text, 'state_bucket'::character varying::text, 'fleet_cmdb'::character varying::text])", name: "integrations_provider_known"
   end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|
@@ -249,7 +249,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.text "text", null: false
     t.datetime "created_at", default: -> { "clock_timestamp()" }, null: false
     t.index ["run_id", "position"], name: "index_run_log_lines_on_run_id_and_position", unique: true
-    t.check_constraint "stream::text = ANY (ARRAY['out'::character varying, 'console'::character varying]::text[])", name: "run_log_lines_stream_valid"
+    t.check_constraint "stream::text = ANY (ARRAY['out'::character varying::text, 'console'::character varying::text])", name: "run_log_lines_stream_valid"
   end
 
   create_table "runs", force: :cascade do |t|
@@ -278,12 +278,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
-    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying, 'not_queued'::character varying, 'exit_status'::character varying, 'error'::character varying, 'locked'::character varying, 'check_failed'::character varying, 'needs_approval'::character varying, 'refused'::character varying]::text[]))", name: "runs_failure_reason_known"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
     t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
-    t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying, 'system'::character varying]::text[])", name: "runs_started_by_type_valid"
+    t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'waiting_for_approval'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])", name: "runs_state_valid"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'waiting_for_approval'::character varying::text, 'succeeded'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])", name: "runs_state_valid"
   end
 
   create_table "second_factor_recovery_codes", force: :cascade do |t|

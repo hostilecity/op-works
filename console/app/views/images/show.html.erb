@@ -21,8 +21,7 @@
           <%= @image.failed? ? tag.span("—", class: "hint") : status(:warn, "With the build") %>
         <% end %>
       </li>
-      <%# Scan results (hardening score, vulnerabilities) are read in fleet-cmdb until its operator API brings them here (FR-3.2). %>
-      <li class="flex flex-wrap items-center justify-between gap-2"><span>Scan</span><span class="hint">Check the hardening score and vulnerabilities in fleet-cmdb before promoting</span></li>
+      <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
       <li class="flex flex-col gap-1">
         <span>Test boot <span class="hint">(a throwaway VM, removed after)</span></span>
         <ul class="flex flex-col gap-1 pl-4">

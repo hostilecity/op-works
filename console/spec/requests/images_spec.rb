@@ -31,7 +31,8 @@ RSpec.describe "Images", :signed_in, type: :request do
     get image_path(built)
     expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
     expect(page.text.squish).to include("Boots Passed", "cloud-init completes Passed", "Disk grows Passed", "Agent release verifies Passed")
-    expect(page.text).to include("Build from ISO", "Check the hardening score and vulnerabilities in fleet-cmdb", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
+    expect(page.text).not_to match(/score|scan|CVE/i) # no compliance in the console (FR-3.2)
+    expect(page.text).to include("Build from ISO", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
                                  "4 packages", "cloud-init 25.1-1", "by system")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
