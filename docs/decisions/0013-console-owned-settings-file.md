@@ -1,0 +1,26 @@
+# ADR 0013: The console may write one generated settings file: the fleet agent version
+
+- Status: Proposed
+- Decision issue: #104 (FR-1.5)
+- Requirements: `FR-1.5`, `FR-S.1`
+- Amends: ADR 0004 and the AGENTS.md rule "The console writes only files it generated, named `instance_*`"
+
+## Context
+
+The fleet agent release that new VMs install at first boot, and that image builds record, is `fleet_agent_version` in `tf-config/shared.tfvars` (ADR 0012), a hand-maintained file. The owner wants to change it from the console (2026-12-05). The console writes only its generated `instance_*` files, so it can't edit `shared.tfvars` without breaking the rule that it never edits hand-written Terraform.
+
+## Decision
+
+- **One generated settings file.** `tf-config/generated/fleet_agent.tfvars` holds only `fleet_agent_version`. The console writes it, with the generated-file header and checksum, and refuses to overwrite it if edited by hand, as with instance files.
+- **Precedence.** The worker and `tf-config/bin/tf` pass it after `shared.tfvars` and before each project's `terraform.auto.tfvars`. `fleet_agent_version` leaves `shared.tfvars` once the file exists. Image builds read the version from it.
+- **Only through a change.** Changing the version opens a pull request like any change (ADR 0001): planned, approved with a second factor, merged by the console. One pending fleet agent change at a time. Before it opens, the console checks that fleet-cmdb serves the release and that the GitHub release `agent-v<version>` exists.
+- **The rule, amended.** The console writes only generated files: `instance_*` files under `tf-config/projects/<project>/`, and the files under `tf-config/generated/` that an ADR names. Today that is `fleet_agent.tfvars` alone.
+
+Rejected:
+- The console edits the `fleet_agent_version` line in `shared.tfvars`: a smaller exception, but the console would edit a hand-maintained file, which is what the rule prevents.
+- The version kept in the console's database: unreviewed, and a plan on the laptop would read a different value (ADR 0012).
+
+## Consequences
+
+- Existing VMs see no change when the version changes: guestinfo is ignored after creation. Agents already running update through fleet-cmdb's rollouts, not this.
+- A plan on the laptop reads the same version as the worker's, from git.

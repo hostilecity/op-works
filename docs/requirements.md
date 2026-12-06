@@ -203,6 +203,12 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - The activity page lists every run, filterable by type, instance and state, with its log.
 
+### FR-1.5 Fleet agent version
+
+- Settings shows the fleet agent release that VMs created from now on install at first boot, and that image builds record, with the change that set it and its history. (#104, ADR 0013)
+- An operator proposes a new version with a second factor; the console checks that fleet-cmdb serves the release and that its GitHub release exists, then opens a change that writes only `tf-config/generated/fleet_agent.tfvars`. One such change at a time.
+- Agents already running are updated by fleet-cmdb's rollouts, not by this setting.
+
 ### Phase 1 acceptance criteria
 
 - [ ] **AC-1.1** All six existing VMs appear with their real size, IP address and DNS name, and the Terraform plan after the import shows no changes
