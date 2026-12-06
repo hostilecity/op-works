@@ -127,10 +127,13 @@ jobs:
     env:
       SHA: ${{ needs.gate.outputs.sha }}
       REGISTRY_TOKEN: ${{ github.token }}
-      # This job's own Docker config and builder, removed after it: the runner is kept between jobs (R117-2).
-      DOCKER_CONFIG: ${{ runner.temp }}/docker
+      # This job's own builder, removed after it: the runner is kept between jobs (R117-2). Its Docker config is set by
+      # the first step, as the runner context isn't available to a job's env.
       BUILDER: deploy-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Use a Docker config of this job's own
+        run: echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}

@@ -82,6 +82,15 @@ RSpec.describe "GitHub workflows" do
     end
   end
 
+  # GitHub refuses the whole workflow file otherwise, and reports it as a failed run (2026-12-06).
+  it "uses the runner context only where GitHub allows it: not in a job's env or runs-on" do
+    WORKFLOWS.each do |name, workflow|
+      workflow["jobs"].each do |job_name, job|
+        expect([ job["env"], job["runs-on"], workflow["env"] ].to_yaml).not_to match(/\brunner\./), "#{name}: #{job_name}"
+      end
+    end
+  end
+
   it "counts only GitHub's hosted images as hosted" do
     expect([ "ubuntu-24.04", "ubuntu-latest", "macos-15" ].map { hosted?("runs-on" => _1) }).to all(be(true))
     expect([ "self-hosted", "homelab", [ "ubuntu-24.04" ], "${{ inputs.runner }}", { "group" => "x" } ].map { hosted?("runs-on" => _1) }).to all(be(false))
