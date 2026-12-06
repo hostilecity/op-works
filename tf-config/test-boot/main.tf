@@ -9,7 +9,8 @@
 terraform {
   required_providers {
     vsphere = {
-      source = "hashicorp/vsphere"
+      source  = "hashicorp/vsphere"
+      version = "~> 2.12"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
@@ -40,6 +41,7 @@ module "cloud_init" {
 
   hostname            = var.name
   admin_user          = var.admin_user
+  ssh_keys            = var.admin_ssh_public_keys
   fleet_agent_version = var.fleet_agent_version
   fleet_server_url    = var.fleet_server_url
   test_disk_gb        = var.disk_gb

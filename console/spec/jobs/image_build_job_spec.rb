@@ -69,8 +69,10 @@ RSpec.describe Runs::ImageBuildJob do
 
   def image = Image.sole
 
-  let(:passing) { %({"cloud_init":"ok","disk":"ok","agent":"ok"}) }
-  let(:readings) { [ nil, VsphereGuestinfo::Reading.new(tools_running: true, values: {}) ] }
+  let(:passing) { %({"started":"ok","cloud_init":"ok","disk":"ok","agent":"ok"}) }
+  let(:readings) do # not there yet, booted, its checks started, then the report
+    [ nil, VsphereGuestinfo::Reading.new(tools_running: true, values: {}), VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"started":"ok"}) }) ]
+  end
   let(:readings_last) { VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => passing }) }
 
   it "builds from the latest Debian 13 netinst and main's commit, and records what it built (FR-3.1)" do
@@ -107,9 +109,11 @@ RSpec.describe Runs::ImageBuildJob do
     expect(log).to include("Building debian13-2026-w48.", "Debian 13.2.0:", "Packed debian13-2026-w48:", "Test boot: creating test-debian13-2026-w48",
                            "Test boot: test-debian13-2026-w48 removed.", "Built debian13-2026-w48: it passed every gate.")
     expect(image).to have_attributes(gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, failed_gate: nil)
+    expect(log).not_to include("couldn't read") # every read answered
     apply, destroy = tool_calls("terraform", "apply").sole, tool_calls("terraform", "destroy").sole
     expect(apply["dir"]).to end_with("/repo/tf-config/test-boot")
     expect(apply["args"]).to include("-auto-approve", "-var=name=test-debian13-2026-w48", "-var=image_ovf=#{ova}", "-var=disk_gb=20", "-var=vsphere_server=esxi.lan")
+    expect(apply["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars]) # with the version file too when there is one
     expect(destroy["args"].grep(/\A-var/)).to eq(apply["args"].grep(/\A-var/))
     expect(apply["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
     expect(log).not_to include("cf-token-#{'c' * 30}")
@@ -292,11 +296,11 @@ RSpec.describe Runs::ImageBuildJob do
   describe "the test boot's gates (P3-GATES, AC-3.2)" do
     it "fails the build on a gate the VM reports, naming it, and removes the VM all the same" do
       readings.push(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"cloud_init":"ok","disk":"the root filesystem is 9 GB, not grown to the 20 GB disk","agent":"ok"}) }))
-      readings.shift(2)
+      readings.shift(3)
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "failed", failure_reason: "check_failed")
       expect(image).to have_attributes(state: "failed", failed_gate: "disk", failure: "failed the Disk grows gate: the root filesystem is 9 GB, not grown to the 20 GB disk.")
-      expect(image.gates).to eq("boots" => "ok", "cloud_init" => "ok", "disk" => "the root filesystem is 9 GB, not grown to the 20 GB disk", "agent" => "ok")
+      expect(image.gates).to eq("boots" => "ok", "cloud_init" => "ok", "disk" => "the root filesystem is 9 GB, not grown to the 20 GB disk", "agent" => "ok", "cleanup" => "ok")
       expect(tool_calls("terraform", "destroy").size).to eq(1)
       expect(images.children).to be_empty # a failed build keeps no OVA
     end
@@ -316,11 +320,54 @@ RSpec.describe Runs::ImageBuildJob do
       expect(image).to have_attributes(failed_gate: "boots", failure: "failed the Boots gate: its guest tools didn't start within 0 minutes.")
     end
 
-    it "says cloud-init didn't finish when the tools run but no report comes" do
+    it "tells a VM whose checks never reported from one whose checks hung (R108-6)" do
       stub_const("Runs::ImageBuildJob::TEST_TIMEOUT", 0.seconds)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: {}))
       described_class.perform_now(run.id)
-      expect(image).to have_attributes(failed_gate: "cloud_init", failure: "failed the cloud-init completes gate: no report within 0 minutes: cloud-init didn't finish.")
+      expect(image).to have_attributes(failed_gate: "cloud_init", failure: "failed the cloud-init completes gate: no report within 0 minutes: the checks never ran, or the host keeps guests from writing guestinfo.")
+      Image.delete_all
+      second = Image.build!(actor: operator)
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"started":"ok"}) }))
+      described_class.perform_now(second.id)
+      expect(Image.sole.failure).to eq("failed the cloud-init completes gate: the checks started but didn't finish within 0 minutes: cloud-init or the agent check hung.")
+    end
+
+    it "rides out a few read errors in a row, and gives up after more, or at once on a refused sign-in (R108-4)" do
+      calls = 0
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read) do
+        calls += 1
+        raise Integrations::Http::Unreachable, "esxi.lan didn't answer within 10 seconds" if calls <= 4
+
+        readings_last
+      end
+      described_class.perform_now(run.id)
+      expect(image).to have_attributes(state: "built")
+      expect(lines(run).grep(/couldn't read test-/).size).to eq(4)
+      Image.delete_all
+      second = Image.build!(actor: operator)
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(Integrations::Http::Unreachable, "busy")
+      described_class.perform_now(second.id)
+      expect(Image.sole.failure).to eq("failed the Boots gate: couldn't read the VM over the vSphere API: busy.")
+      Image.delete_all
+      third = Image.build!(actor: operator)
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(VsphereGuestinfo::Refused, "the host refused the sign-in: HTTP 500")
+      described_class.perform_now(third.id)
+      expect(Image.sole.failure).to eq("failed the Boots gate: couldn't read the VM over the vSphere API: the host refused the sign-in: HTTP 500.")
+      expect(lines(third.reload).grep(/couldn't read test-/)).to be_empty # no retry
+    end
+
+    it "stops polling when the run is ended elsewhere, still removing the VM, and never marks the image built (R108-5)" do
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read) { run.update_columns(state: "failed", failure_reason: "interrupted"); raise Runs::Ended }
+      described_class.perform_now(run.id)
+      expect(image.state).to eq("failed") # never built
+      expect(tool_calls("terraform", "destroy").size).to eq(1)
+      expect(lines(run).join("\n")).to include("Test boot: test-#{image.version} removed.")
+    end
+
+    it "doesn't mark the image built when the run ended just after its gates passed" do
+      allow_any_instance_of(Run).to receive(:beat!).and_wrap_original { |original, *args, **kw| Image.sole.gates.empty? ? original.call(*args, **kw) : false }
+      described_class.perform_now(run.id)
+      expect(image.state).to eq("failed")
     end
 
     it "fails on a report that isn't JSON, a gate it leaves out, or a host it can't read" do
@@ -334,17 +381,38 @@ RSpec.describe Runs::ImageBuildJob do
       expect(Image.sole).to have_attributes(failed_gate: "agent", failure: "failed the Agent release verifies gate: not reported.")
       Image.delete_all
       third = Image.build!(actor: operator)
-      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(VsphereGuestinfo::Error, "the host refused the sign-in: HTTP 500")
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(VsphereGuestinfo::Refused, "the host refused the sign-in: HTTP 500")
       described_class.perform_now(third.id)
       expect(Image.sole).to have_attributes(failed_gate: "boots", failure: "failed the Boots gate: couldn't read the VM over the vSphere API: the host refused the sign-in: HTTP 500.")
+      Image.delete_all
+      fourth = Image.build!(actor: operator)
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => "[1]" }))
+      described_class.perform_now(fourth.id)
+      expect(Image.sole.failure).to eq("failed the cloud-init completes gate: the VM's report wasn't JSON.")
     end
 
-    it "says when the test VM couldn't be removed, whether the gates passed or not" do
+    it "fails the cleanup gate when the test VM couldn't be removed, and says so beside another failed gate (R108-8)" do
       FileUtils.touch(fake.join("destroy_fails"))
       described_class.perform_now(run.id)
-      expect(image).to have_attributes(state: "failed", failed_gate: nil, failure: start_with("passed every gate, but test VM test-"))
-      expect(image.failure).to end_with("couldn't be removed: remove it in the ESXi host client.")
-      expect(lines(run).join("\n")).to include("couldn't be removed: remove it in the ESXi host client.")
+      expect(image).to have_attributes(state: "failed", failed_gate: "cleanup",
+                                       failure: "failed the Test VM removed gate: test-#{image.version} couldn't be removed: remove it in the ESXi host client.")
+      expect(lines(run).join("\n")).to include("Test boot: test-#{image.version} couldn't be removed")
+      Image.delete_all
+      second = Image.build!(actor: operator)
+      FileUtils.touch(fake.join("apply_fails"))
+      described_class.perform_now(second.id)
+      expect(Image.sole.failure).to end_with("see the log above. And test-#{Image.sole.version} couldn't be removed: remove it in the ESXi host client.")
+    end
+
+    it "counts a destroy that raises as a VM left behind" do
+      allow_any_instance_of(Runs::Command).to receive(:run).and_wrap_original do |original, argv, **kw|
+        raise Runs::Failure.new("error", "terraform timed out") if argv[1] == "destroy"
+
+        original.call(argv, **kw)
+      end
+      described_class.perform_now(run.id)
+      expect(image.failed_gate).to eq("cleanup")
+      expect(lines(run).join("\n")).to include("Test boot: terraform destroy stopped (Failure).")
     end
 
     it "refuses a repository without the test boot root" do

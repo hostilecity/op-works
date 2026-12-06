@@ -57,7 +57,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "admin_ssh_public_keys" {
-  description = "Not given to the test VM: nobody signs in to it."
+  description = "Given to the test VM as to any new VM, so its user data is a real one, and the owner can look inside one left behind."
   type        = list(string)
   default     = []
 }

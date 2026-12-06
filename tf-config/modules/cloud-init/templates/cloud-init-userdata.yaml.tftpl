@@ -14,10 +14,12 @@ users:
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: true
+%{ if length(ssh_keys) > 0 ~}
     ssh_authorized_keys:
 %{ for key in ssh_keys ~}
       - ${key}
 %{ endfor ~}
+%{ endif ~}
 
 # Grow the root partition and filesystem to the disk size (also set in the image).
 growpart:

@@ -32,7 +32,7 @@ module Alerts
     def check_images(now)
       since = Image.last_built_at || Run.where(job_type: "image_build").minimum(:created_at)
       last = Image.newest_first.first
-      gated = Image.newest_first.where.not(state: "building").first
+      gated = Image.newest_first.where.not(state: "building").where.not(gates: {}).first # the last build that reached its test boot (R108-8)
       toggle("images.gate_failed", gated&.failed_gate.present?, now:,
              subject: "Images: #{gated&.version} failed the #{gated&.failed_gate_label} gate",
              body: "#{gated&.failure}\n\nIt didn't become an image to promote, and the default is unchanged (AC-3.2). See Images.")

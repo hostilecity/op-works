@@ -50,7 +50,10 @@ module Runs
     TEST_DISK_GB = 20
     TEST_TIMEOUT = 20.minutes
     TEST_POLL = 15.seconds
-    GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies" }.freeze
+    # Read errors in a row the poll rides out (a busy host after the import), before it gives up on the VM (R108-4).
+    TEST_READ_FAILURES = 5
+    GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
+              "cleanup" => "Test VM removed" }.freeze
 
     def secrets_for(_run)
       open_integrations!
@@ -80,6 +83,8 @@ module Runs
           record!(image, dir, workspace)
           log.console("Packed #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
           test_boot!(image, workspace, log)
+          raise Runs::Ended unless @run.beat! # a run ended elsewhere meanwhile never makes a built image (R108-5)
+
           image.update!(state: "built", built_at: Time.current)
           log.console("Built #{image.version}: it passed every gate.")
         end
@@ -285,49 +290,83 @@ module Runs
           { "boots" => "Terraform couldn't create or start #{name}: see the log above" }
         end
       ensure
-        destroyed = tool.run([ "terraform", "destroy", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
+        # Whatever happened, and even when the run was ended meanwhile: the VM must not be left (R108-5).
+        destroyed = destroy_test_vm(log, env, root, vars)
         log.console(destroyed ? "Test boot: #{name} removed." : "Test boot: #{name} couldn't be removed: remove it in the ESXi host client.")
       end
-      record_gates!(image, gates, destroyed, name)
+      record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
     end
 
-    # Polls the VM's guest tools and its report until both are in, or TEST_TIMEOUT passes. Each gate is "ok" or why not.
+    # A command that keeps the heartbeat but is never stopped because the run ended, so the destroy runs to its end. Its
+    # own failure, or timeout, means the VM may be left.
+    def destroy_test_vm(log, env, root, vars)
+      tool = Runs::Command.new(log, on_tick: -> { @run.beat! || true }, timeout: self.class::TERRAFORM_TIMEOUT)
+      tool.run([ "terraform", "destroy", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
+    rescue StandardError => e
+      log.console("Test boot: terraform destroy stopped (#{e.class.name.demodulize}).")
+      false
+    end
+
+    # Polls the VM's guest tools and its report until the report is complete, or TEST_TIMEOUT passes. Each gate is "ok"
+    # or why not. A few read errors in a row are ridden out; a refused sign-in, or the run ending, stops at once.
     def watch(name, vsphere, log)
-      reader = VsphereGuestinfo.new(settings: vsphere, password: @credentials["vsphere"], beat: -> { @run.beat! })
+      reader = VsphereGuestinfo.new(settings: vsphere, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
       deadline = monotonic + self.class::TEST_TIMEOUT.to_i
-      booted = false
+      booted = started = false
+      failures = 0
       loop do
-        reading = reader.read(name, prefix: "opworks.test")
+        begin
+          reading = reader.read(name, prefix: "opworks.test")
+          failures = 0
+        rescue VsphereGuestinfo::Refused
+          raise
+        rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+          failures += 1
+          log.console("Test boot: couldn't read #{name} (#{e.message}).")
+          raise if failures >= self.class::TEST_READ_FAILURES
+        end
         booted ||= reading&.tools_running
-        report = reading&.values&.[]("guestinfo.opworks.test")
-        return { "boots" => "ok" }.merge(parse_report(report)) if report.present?
+        report = parse_report(reading&.values&.[]("guestinfo.opworks.test"))
+        started ||= report.present?
+        return { "boots" => "ok" }.merge(report.except("started")) if report.key?("cloud_init")
         break if monotonic > deadline
 
         pause(self.class::TEST_POLL)
       end
-      minutes = self.class::TEST_TIMEOUT.in_minutes.to_i
-      booted ? { "boots" => "ok", "cloud_init" => "no report within #{minutes} minutes: cloud-init didn't finish" } : { "boots" => "its guest tools didn't start within #{minutes} minutes" }
+      timed_out(booted, started)
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      log.console("Test boot: couldn't read #{name} (#{e.message}).")
       { "boots" => "couldn't read the VM over the vSphere API: #{e.message}" }
     end
 
+    def timed_out(booted, started)
+      minutes = self.class::TEST_TIMEOUT.in_minutes.to_i
+      return { "boots" => "its guest tools didn't start within #{minutes} minutes" } unless booted
+      return { "boots" => "ok", "cloud_init" => "the checks started but didn't finish within #{minutes} minutes: cloud-init or the agent check hung" } if started
+
+      { "boots" => "ok", "cloud_init" => "no report within #{minutes} minutes: the checks never ran, or the host keeps guests from writing guestinfo" }
+    end
+
+    # The report so far: {} before the VM writes one, { "started" => "ok" } while its checks run, then every gate.
     def parse_report(text)
+      return {} if text.blank?
+
       report = JSON.parse(text)
       raise JSON::ParserError unless report.is_a?(Hash)
+      return { "started" => "ok" } unless report.key?("cloud_init") || report.keys.intersect?(GATES.keys)
 
-      (GATES.keys - [ "boots" ]).index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
+      %w[cloud_init disk agent].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
     rescue JSON::ParserError
       { "cloud_init" => "the VM's report wasn't JSON" }
     end
 
-    def record_gates!(image, gates, destroyed, name)
+    def record_gates!(image, gates)
       results = GATES.keys.index_with { gates[_1] || "not reached" }
       failed = results.find { |_, result| result != "ok" }&.first
       image.update!(gates: results, failed_gate: failed)
-      left = destroyed ? "" : " The test VM #{name} couldn't be removed: remove it in the ESXi host client."
-      raise Runs::Failure.new("check_failed", "failed the #{GATES.fetch(failed)} gate: #{results.fetch(failed)}.#{left}") if failed
-      raise Runs::Failure.new("error", "passed every gate, but#{left.delete_prefix(' The')}") unless destroyed
+      return unless failed
+
+      left = results["cleanup"] == "ok" || failed == "cleanup" ? "" : " And #{results['cleanup']}."
+      raise Runs::Failure.new("check_failed", "failed the #{GATES.fetch(failed)} gate: #{results.fetch(failed)}.#{left}")
     end
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

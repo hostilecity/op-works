@@ -37,10 +37,18 @@ RSpec.describe VsphereGuestinfo do
     expect(reader.read("test-x", prefix: "opworks.test")).to be_nil
     expect(@logout).to have_been_requested
     soap("Login", status: 500, body: envelope("<soapenv:Fault><faultstring>Cannot complete login</faultstring></soapenv:Fault>"))
-    expect { reader.read("test-x", prefix: "opworks.test") }.to raise_error(described_class::Error, "the host refused the sign-in: HTTP 500: Cannot complete login")
+    expect { reader.read("test-x", prefix: "opworks.test") }.to raise_error(described_class::Refused, "the host refused the sign-in: HTTP 500: Cannot complete login")
     soap("Login", body: envelope("<LoginResponse/>"), headers: { "Set-Cookie" => 'vmware_soap_session="52a1"; Path=/' })
     soap("FindByInventoryPath", status: 500, body: "busy")
     expect { reader.read("test-x", prefix: "opworks.test") }.to raise_error(described_class::Error, "the host answered HTTP 500")
+  end
+
+  it "signs in afresh on every read, sending no cookie from the last one (R108-7)" do
+    soap("RetrievePropertiesEx", body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>guest.toolsRunningStatus</name><val>guestToolsNotRunning</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+    expect(reader.read("test-x", prefix: "opworks.test")).to have_attributes(tools_running: false, values: {})
+    soap("Login", body: envelope("<LoginResponse/>")) # no cookie this time
+    reader.read("test-x", prefix: "opworks.test")
+    expect(a_request(:post, sdk).with(body: /<vim25:RetrieveServiceContent>/) { |request| request.headers["Cookie"].nil? }).to have_been_made.twice
   end
 
   it "still raises the first error when signing out fails" do
