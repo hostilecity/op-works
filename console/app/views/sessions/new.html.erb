@@ -1,7 +1,7 @@
 <%# Sign-in (FR-S.3, ADR 0006; mockup signin.html). One refusal message for every reason, so the page does not say
     which accounts exist. The button POSTs to OmniAuth with the CSRF token; Turbo is off for the redirect to Google. %>
 <section class="card flex w-[360px] max-w-full flex-col gap-4 px-9 py-10">
-  <div class="text-[22px] text-muted">Homelab Cloud</div>
+  <div class="flex items-center gap-3 text-[22px] text-muted"><%= render "shared/logo", size: 40 %>Homelab Cloud</div>
   <h1 class="text-2xl font-normal">Sign in</h1>
   <%= render "shared/flash" %>
   <% unless flash.any? %>

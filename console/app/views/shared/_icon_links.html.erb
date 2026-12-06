@@ -1,0 +1,5 @@
+<%# The favicons (owner, 2026-12-06). public/ is cached for a year without digests, so each link carries the icons'
+    version: bump ApplicationHelper::ICON_VERSION when they change. %>
+<link rel="icon" href="/icon.svg?v=<%= ApplicationHelper::ICON_VERSION %>" type="image/svg+xml">
+<link rel="icon" href="/icon.png?v=<%= ApplicationHelper::ICON_VERSION %>" type="image/png" sizes="512x512">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=<%= ApplicationHelper::ICON_VERSION %>">
