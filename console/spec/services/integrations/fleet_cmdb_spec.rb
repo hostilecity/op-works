@@ -47,6 +47,28 @@ RSpec.describe Integrations::FleetCmdb do
     expect(waits).to eq([ 5, 5 ])
   end
 
+  it "keeps the worker alive across the wait before its one retry" do
+    beats = 0
+    beating = described_class.new(settings: { "url" => "https://fleet.example.lan" }, credential:, beat: -> { beats += 1 }, wait: ->(_) { })
+    stub_request(:get, "#{api}/hosts?hostname=a").to_return(error("rate_limited", status: 429, headers: { "Retry-After" => "5" }), json({ hosts: [] }))
+    expect(beating.hosts("a")).to eq([])
+    expect(beats).to eq(3) # before each request, and once after the wait
+  end
+
+  it "accepts only the pinned certificate when the integration has a pin" do
+    pin = ([ "AB" ] * 32).join(":")
+    expect(Integrations::Http).to receive(:new).with(pin:, pinnable: true, beat: anything).and_call_original
+    described_class.new(settings: { "url" => "https://fleet.example.lan", "certificate_sha256" => pin }, credential:)
+  end
+
+  it "never sends the credential to fleet-cmdb's public dashboard name, whatever was saved (review R107-S4)" do
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+    expect { described_class.new(settings: { "url" => "https://FLEET.example.com" }, credential:) }
+      .to raise_error(Runs::Failure, "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations")
+    expect { described_class.new(settings: { "url" => "https://fleet.example.lan" }, credential:) }.not_to raise_error
+  end
+
   it "reads hosts by hostname and retires one with its hostname" do
     stub_request(:get, "#{api}/hosts?hostname=sandbox").to_return(json({ hosts: [ host.merge(id: 245, hostname: "sandbox", managed: false) ], next_after: nil }))
     expect(client.hosts("sandbox").sole).to have_attributes(id: 245, managed: false)

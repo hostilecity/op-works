@@ -79,7 +79,7 @@ RSpec.describe Runs::FleetPreregisterJob do
   {
     [ 409, "too_many_pending_hosts" ] => [ "refused", "as many pending hosts that never enrolled as fleet-cmdb allows it" ],
     [ 401, "unauthorized" ] => [ "error", "fleet-cmdb refused the console's service credential: it expired, or was revoked or replaced. Save the current one in Settings, Integrations" ],
-    [ 403, "scope_required" ] => [ "error", "lacks the scope this needs. Replace it in fleet-cmdb with hosts:preregister, hosts:read and hosts:retire" ],
+    [ 403, "scope_required" ] => [ "error", "lacks the scope this needs (hosts:read, hosts:preregister and hosts:retire). Replace keeps a credential's scopes, so this needs a new credential" ],
     [ 503, "overloaded" ] => [ "error", "fleet-cmdb is busy (it asked to wait 120 seconds): try again" ],
     [ 400, "validation_failed" ] => [ "refused", "fleet-cmdb answered HTTP 400 (validation_failed)" ]
   }.each do |(status, code), (reason, message)|
@@ -120,6 +120,95 @@ RSpec.describe Runs::FleetPreregisterJob do
     allow_any_instance_of(Integrations::FleetCmdb).to receive(:preregister).and_raise(NoMethodError)
     described_class.perform_now(change.reload.fleet_run_id)
     expect(change.reload).to have_attributes(state: "failed", fleet_note: "the worker hit an error (NoMethodError)")
+  end
+
+  it "keeps the token it got out of the log, even when something echoes it" do
+    stub_request(:post, "#{api}/hosts").to_return(issued)
+    allow(Runs).to receive(:start!).and_wrap_original do |original, **args|
+      raise Runs::Failure.new("error", "echo #{token}") if args[:job_type] == "propose" # a stand-in for anything that might echo it
+
+      original.(**args)
+    end
+    described_class.perform_now(run.id)
+    expect(lines.last).to eq("Failed: echo [fleet_token]")
+  end
+
+  it "records fleet-cmdb's expiry and closes approval at whichever deadline comes first (review R107-6)" do
+    travel_to(Time.utc(2026, 12, 5, 12)) do
+      stub_request(:post, "#{api}/hosts").to_return(json({ host:, enrollment_token: { token:, expires_at: "2026-12-05T20:00:00Z" } }, status: 201))
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(token_expires_at: Time.utc(2026, 12, 5, 20), approve_by: Time.utc(2026, 12, 5, 19))
+      change.update_columns(token_expires_at: Time.utc(2026, 12, 7))
+      expect(change.approve_by).to eq(Time.utc(2026, 12, 6, 11)) # 23 hours after sealing
+    end
+    travel_to(Time.utc(2026, 12, 5, 19, 30)) do
+      change.update_columns(token_expires_at: Time.utc(2026, 12, 5, 20))
+      expect(change.token_expired?).to be(true)
+      ChangeRequest.forget_expired_tokens!(now: Time.utc(2026, 12, 5, 20, 1))
+      expect(change.reload).to have_attributes(token_box: nil, token_saved_at: nil, token_expires_at: nil)
+    end
+  end
+
+  it "seals once: a second answer for a change already registered keeps nothing and starts no second propose run" do
+    stub_request(:post, "#{api}/hosts").to_return(issued)
+    described_class.perform_now(run.id)
+    box = change.reload.token_box
+    expect(change.registered!(host_id: 413, token: "U" * 43, expires_at: 1.day.from_now)).to be(false)
+    expect(change.reload).to have_attributes(token_box: box, fleet_host_id: 412)
+    expect(Run.where(job_type: "propose").count).to eq(1)
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "fleet", change_request: change.id }, actor: operator) }.not_to raise_error # still proposing
+    change.update_columns(state: "waiting_for_approval")
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "fleet", change_request: change.id }, actor: operator) }
+      .to raise_error(Runs::Refused) { expect(_1.errors["change_request"]).to start_with("is waiting for approval, not proposing") }
+  end
+
+  # The reviewer's case (R107-B2): A (fleet, web) failed to pre-register; B (shadetree, web) holds the host with its sealed
+  # token. Pre-registering A again must never take B's host, which would undo B's token without anyone seeing.
+  describe "a name another change holds" do
+    let(:web) { write["write"].merge("name" => "web") }
+    let!(:a) do
+      change.update_columns(state: "rejected")
+      ChangeRequest.propose!(project: "fleet", title: "Request web (fleet)", files: [ { "write" => web } ], actor: operator).tap do |a|
+        a.update_columns(state: "failed", fleet_state: "register_failed")
+      end
+    end
+    let!(:b) do
+      ChangeRequest.create!(project: "shadetree", title: "Request web (shadetree)", state: "waiting_for_approval", files: [ { "write" => web } ], fleet_state: "registered",
+                            fleet_host_id: 500, **ChangeRequest.requested_by(operator)).tap { _1.seal_token!(token) }
+    end
+
+    it "won't pre-register again while the name is taken in any project, and never takes a host a live change holds" do
+      expect(a.request_token!(actor: operator)).to be(false)
+      Instance.create!(project: "platform", name: "web", address: "module.web", in_git: true, in_state: true)
+      b.update_columns(state: "applied", merge_sha: "e" * 40, merged_at: Time.current)
+      expect(a.request_token!(actor: operator)).to be(false) # an instance has the name
+      Instance.update_all(removed_at: Time.current)
+      expect(a.request_token!(actor: operator)).to be(true)
+
+      stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 500))
+      described_class.perform_now(a.reload.fleet_run_id)
+      expect(a_request(:post, "#{api}/hosts/500/enrollment_token")).not_to have_been_made
+      expect(a.reload).to have_attributes(state: "failed", fleet_state: "register_failed",
+                                          fleet_note: "fleet-cmdb's host web (#500) belongs to change ##{b.id}, which is still in progress or merged: nothing was taken from it. Finish or reject that change, or request another name")
+    end
+
+    it "reuses a host only a rejected change held, as requesting the name again does (owner, 2026-12-05)" do
+      b.update!(state: "rejected")
+      expect(a.request_token!(actor: operator)).to be(true)
+      stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 500))
+      stub_request(:post, "#{api}/hosts/500/enrollment_token").to_return(issued(500))
+      described_class.perform_now(a.reload.fleet_run_id)
+      expect(a.reload).to have_attributes(fleet_state: "registered", fleet_host_id: 500)
+    end
+  end
+
+  it "says a merged change whose VM enrolled needs nothing more, rather than to retire its host (review R107-5)" do
+    change.update_columns(merge_sha: "c" * 40, fleet_host_id: 412)
+    stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
+    stub_request(:post, "#{api}/hosts/412/enrollment_token").to_return(error("host_enrolled", status: 409))
+    described_class.perform_now(run.id)
+    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) has enrolled: the VM exists and its agent runs, so it needs no new token. " \
+                                          "Refresh Instances to see it; this change needs nothing more")
   end
 
   it "refuses a request whose VM has no agent" do

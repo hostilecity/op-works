@@ -29,8 +29,11 @@ class RetireRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
-                             actor:, kind: "retire")
+      change = ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
+                                      actor:, kind: "retire")
+      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0014).
+      change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
+      change
     end
   end
 

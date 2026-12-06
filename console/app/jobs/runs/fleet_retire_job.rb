@@ -1,10 +1,12 @@
 module Runs
   # Retires an applied retire's host in fleet-cmdb (ADR 0014, FR-2.3), after the apply destroyed the VM, so a failure
-  # here never touches the VM change: the change stays applied, and its page says what happened and offers to try again.
+  # here never touches the VM change: the change stays applied, and its page says what happened.
   #
-  # The host is found by the VM's hostname. fleet-cmdb lets the console retire only hosts it pre-registered (its ADR
-  # 0033: any other host is 404), so a host enrolled by hand, or with a token pasted before ADR 0014, is left for the
-  # operator to retire in fleet-cmdb, and the change says so.
+  # It retires only the host the console pre-registered for this VM, by the id its request stored (fleet_host_id, copied
+  # onto the retire when it opened). fleet-cmdb's ids never change, and a replaced credential keeps its hosts (its ADR
+  # 0033), so the id names this VM's host and no other, even if the name has been requested again since (review
+  # R107-B1). Without a stored id (a VM enrolled by hand, or with a token pasted before ADR 0014), the hostname is looked
+  # up only to tell the operator what fleet-cmdb has; nothing is retired by name.
   class FleetRetireJob < RunJob
     include FleetCmdbWork
 
@@ -16,40 +18,44 @@ module Runs
       change = change_request(run)
       failing(change) do
         hostname = change.instance_name
-        log.console("Looking for #{hostname} in fleet-cmdb")
-        hosts = @fleet.hosts(hostname)
-        mine = hosts.select(&:managed)
-        next finish(change, log, "absent", "fleet-cmdb has no host named #{hostname}: there is nothing to retire there.") if hosts.empty?
-        next by_hand(change, log, hostname, hosts.first.id) if mine.empty?
-
-        retired = mine.map { retire(_1, hostname) }
-        next by_hand(change, log, hostname, mine.first.id) if retired.all?(false)
-
-        finish(change, log, "retired", "Retired #{hostname} in fleet-cmdb (##{mine.first.id}); its agent credential is revoked.", host_id: mine.first.id)
+        change.fleet_host_id ? retire(change, log, change.fleet_host_id, hostname) : describe(change, log, hostname)
       end
     end
 
     private
 
-    # True when retired, here or already; false when fleet-cmdb says it isn't the console's to retire.
-    def retire(host, hostname)
-      @fleet.retire(host.id, hostname:)
-      true
+    def retire(change, log, id, hostname)
+      log.console("Retiring fleet-cmdb host ##{id}, which the console pre-registered for #{hostname}")
+      @fleet.retire(id, hostname:)
+      finish(change, log, "retired", "Retired #{hostname} in fleet-cmdb (##{id}); its agent credential is revoked.")
     rescue Integrations::FleetCmdb::Refused => e
-      return true if e.code == "host_retired"
-      return false if e.code == "not_found"
-      raise Runs::Failure.new("error", explain(e)) unless e.code == "hostname_mismatch"
-
-      raise Runs::Failure.new("refused", "fleet-cmdb's host ##{host.id} isn't named #{hostname} any more: nothing was retired. Check it in fleet-cmdb")
+      case e.code
+      when "host_retired" then finish(change, log, "retired", "fleet-cmdb's host ##{id} for #{hostname} was retired already.")
+      when "not_found"
+        finish(change, log, "by_hand", "fleet-cmdb's host ##{id} for #{hostname} isn't the console's to retire any more (its credential was revoked " \
+                                       "or made anew rather than replaced): retire it in fleet-cmdb.")
+      when "hostname_mismatch"
+        finish(change, log, "by_hand", "fleet-cmdb's host ##{id} isn't named #{hostname} any more, so nothing was retired: check it in fleet-cmdb.")
+      else raise
+      end
     end
 
-    def by_hand(change, log, hostname, id)
-      finish(change, log, "by_hand", "fleet-cmdb's host #{hostname} (##{id}) wasn't pre-registered by the console, so the console can't retire it: retire it in fleet-cmdb.", host_id: id)
+    # What fleet-cmdb has under the hostname, for the operator: one page (50 hosts) is enough, since any host there
+    # means "retire it by hand", and none means "check by hand under another name".
+    def describe(change, log, hostname)
+      log.console("The console didn't pre-register #{hostname}'s host: looking it up in fleet-cmdb, to say what to retire by hand")
+      ids = @fleet.hosts(hostname).map { "##{_1.id}" }
+      if ids.empty?
+        finish(change, log, "absent", "fleet-cmdb has no host with the hostname #{hostname}. If its agent was enrolled under another name, retire that host in fleet-cmdb.")
+      else
+        finish(change, log, "by_hand", "The console didn't pre-register #{hostname}'s host, so it doesn't retire it. fleet-cmdb has #{ids.to_sentence} with " \
+                                       "that hostname: retire the VM's host there.")
+      end
     end
 
-    def finish(change, log, state, note, host_id: nil)
+    def finish(change, log, state, note)
       log.console(note)
-      raise Runs::Failure.new("refused", "the change moved on while fleet-cmdb answered") unless change.fleet_done!(state, note, host_id:)
+      raise Runs::Failure.new("refused", "the change moved on while fleet-cmdb answered") unless change.fleet_done!(state, note)
     end
   end
 end

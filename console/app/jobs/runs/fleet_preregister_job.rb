@@ -6,7 +6,9 @@ module Runs
   #
   # A retry is safe. If fleet-cmdb already has a host with this hostname (409 host_exists, after an answer that was lost,
   # or for a merged change whose token expired), the job asks for a new token for that host, which fleet-cmdb gives only
-  # when the console pre-registered it and it has never enrolled; earlier tokens for it stop working.
+  # when the console pre-registered it and it has never enrolled; earlier tokens for it stop working. So it reuses the
+  # host only when it is this change's own, or no live change holds it: another change's sealed token is never undone
+  # behind its back (review R107-B2).
   class FleetPreregisterJob < RunJob
     include FleetCmdbWork
 
@@ -24,7 +26,7 @@ module Runs
         issued = obtain(change, hostname, log)
         log.add_secret("fleet_token", issued.token)
         started = ChangeRequest.transaction do
-          change.registered!(host_id: issued.host.id, token: issued.token) &&
+          change.registered!(host_id: issued.host.id, token: issued.token, expires_at: issued.expires_at) &&
             Runs.start!(job_type: "propose", parameters: { project: change.project, change_request: change.id }, actor: run.starter)
         end
         raise Runs::Failure.new("refused", "the change moved on while fleet-cmdb answered: its token wasn't kept") unless started
@@ -41,22 +43,40 @@ module Runs
     rescue Integrations::FleetCmdb::Refused => e
       raise refused(e, hostname) unless e.code == "host_exists" && e.host_id
 
+      held_elsewhere!(change, e.host_id, hostname)
       log.console("fleet-cmdb already has a host named #{hostname} (##{e.host_id}): asking for a new token, which it gives only for a pending host the console pre-registered")
-      new_token(e.host_id, hostname)
+      new_token(change, e.host_id, hostname)
     end
 
-    def new_token(id, hostname)
+    # Another change that holds the host: open, or merged (its VM may exist, or be created by a later apply).
+    def held_elsewhere!(change, id, hostname)
+      return if id == change.fleet_host_id
+
+      others = ChangeRequest.where(kind: "request", fleet_host_id: id).where.not(id: change.id)
+      holder = others.where(state: ChangeRequest::OPEN).or(others.where.not(merged_at: nil)).first
+      return unless holder
+
+      raise Runs::Failure.new("refused", "fleet-cmdb's host #{hostname} (##{id}) belongs to change ##{holder.id}, which is still in progress or merged: " \
+                                         "nothing was taken from it. Finish or reject that change, or request another name")
+    end
+
+    def new_token(change, id, hostname)
       @fleet.enrollment_token(id)
     rescue Integrations::FleetCmdb::Refused => e
-      raise refused(e, hostname, id)
+      raise refused(e, hostname, id, merged: change.merged?)
     end
 
-    def refused(error, hostname, id = nil)
+    def refused(error, hostname, id = nil, merged: false)
       message = case error.code
       when "not_found"
         "fleet-cmdb already has a host named #{hostname} (##{id}) that the console didn't pre-register. Retire it in fleet-cmdb, or request another name"
       when "host_enrolled"
-        "fleet-cmdb's host #{hostname} (##{id}) has enrolled an agent already, so it isn't a new VM's. Retire it in fleet-cmdb first, or request another name"
+        if merged # the apply created the VM before it stopped, and its agent enrolled (review R107-5)
+          "fleet-cmdb's host #{hostname} (##{id}) has enrolled: the VM exists and its agent runs, so it needs no new token. Refresh Instances to see it; " \
+            "this change needs nothing more"
+        else
+          "fleet-cmdb's host #{hostname} (##{id}) has enrolled an agent already, so it isn't a new VM's. Retire it in fleet-cmdb first, or request another name"
+        end
       when "host_retired" then "fleet-cmdb's host #{hostname} (##{id}) was retired while the console asked for its token: pre-register again"
       when "too_many_pending_hosts"
         "the console has as many pending hosts that never enrolled as fleet-cmdb allows it. Finish or retire some in fleet-cmdb, then pre-register again"

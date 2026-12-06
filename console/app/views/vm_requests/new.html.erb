@@ -59,7 +59,7 @@
         <p class="hint">Backup policies arrive with Phase 5.</p>
         <label class="flex items-center gap-2"><%= f.check_box :fleet_agent, **invalid.(:fleet_agent, hint: "fleet_agent_hint") %> Install the fleet agent</label>
         <%= field_error.(:fleet_agent) %>
-        <span class="hint" id="fleet_agent_hint">The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the VM's user data: never into git, the plan, logs or this page. Approve within 23 hours, or ask for a new token on the change's page.</span>
+        <span class="hint" id="fleet_agent_hint">The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the VM's user data: never into git, the plan, logs or this page. Approve before the time the change's page shows: within 23 hours, sooner if fleet-cmdb's tokens live shorter.</span>
       </section>
     </div>
     <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">

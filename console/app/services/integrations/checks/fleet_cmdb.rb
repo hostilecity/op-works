@@ -10,12 +10,17 @@ module Integrations
       NO_HOST = 999_999_999_999_999_999 # 18 digits, as fleet-cmdb's routes allow, and no host's id
       USED = { "hosts:preregister" => [ "/hosts", {} ], "hosts:retire" => [ "/hosts/#{NO_HOST}/retire", { hostname: PROBE } ] }.freeze
       UNWANTED = { "hosts:reenroll" => [ "/hosts/#{NO_HOST}/reenroll", {} ] }.freeze
+      # fleet-cmdb's Replace keeps a credential's scopes, so other scopes need a new credential, which doesn't manage the
+      # hosts the old one pre-registered (its lineage; fleet-cmdb ADR 0033).
+      NEW_CREDENTIAL = "Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; " \
+                       "the hosts the console pre-registered with the old one are then retired there by hand".freeze
 
       private
 
       def http = @http ||= Http.new(pin: @settings["certificate_sha256"], pinnable: true, beat: @beat)
 
       def checks
+        stop("The API address is fleet-cmdb's public dashboard name: use its private agent hostname") if Catalog.public_dashboard?(@settings["url"])
         response = http.get("#{api}/hosts?hostname=#{PROBE}", headers: auth)
         case response.status
         when 200 then passed("Reads hosts through fleet-cmdb's operator API#{', its certificate the pinned one' if @settings['certificate_sha256']}")
@@ -26,9 +31,9 @@ module Integrations
         end
         held = USED.keys.select { scope?(_1, USED) }
         missing = USED.keys - held
-        missing.empty? ? passed("Holds #{USED.keys.to_sentence}, to pre-register and retire its own hosts") : failed("The credential lacks #{missing.to_sentence}: replace it in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire")
+        missing.empty? ? passed("Holds #{USED.keys.to_sentence}, to pre-register and retire its own hosts") : failed("The credential lacks #{missing.to_sentence}. #{NEW_CREDENTIAL}")
         extra = UNWANTED.keys.select { scope?(_1, UNWANTED) }
-        extra.empty? ? passed("Doesn't hold hosts:reenroll") : failed("The credential holds #{extra.to_sentence}, which the console doesn't use: replace it in fleet-cmdb without it")
+        extra.empty? ? passed("Doesn't hold hosts:reenroll") : failed("The credential holds #{extra.to_sentence}, which the console doesn't use. #{NEW_CREDENTIAL}")
       end
 
       # Whether fleet-cmdb let the request past its scope check. Anything but a 403 or a 404 for the probe's own reason

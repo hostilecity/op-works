@@ -24,6 +24,12 @@ RSpec.describe Integrations::Catalog do
     [ "http://fleet.lan", "https://u:p@fleet.lan", "https://fleet.lan?x=1", "https://exa mple", "fleet.lan" ].each do |url|
       expect(clean("fleet_cmdb", { "url" => url }).last).to eq("url" => "must be an https:// address with no user, query or fragment"), url
     end
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+    expect(clean("fleet_cmdb", { "url" => "https://Fleet.Example.com" }).last).to eq("url" => "must be fleet-cmdb's private agent hostname, not its public dashboard name")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.lan" }).last).to eq({}) # ADR 0014, review R107-S4
+    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://exa mple")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.com" }).last).to eq({})
     expect(clean("github", nil).last).to eq("repository" => "can't be blank")
     expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end

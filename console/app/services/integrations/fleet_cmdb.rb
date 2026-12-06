@@ -31,6 +31,9 @@ module Integrations
     # settings: the integration's (url, certificate_sha256). wait: sleeps that many seconds (a stand-in in specs).
     def initialize(settings:, credential:, beat: -> { }, wait: ->(seconds) { sleep(seconds) })
       @url = settings.fetch("url")
+      # Checked when saved too; again here, for settings saved before that check (review R107-S4).
+      raise Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url)
+
       @credential = credential
       @beat = beat
       @wait = wait

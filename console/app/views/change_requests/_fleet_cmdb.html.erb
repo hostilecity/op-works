@@ -4,29 +4,42 @@
 <% states = {
      "registering" => [ :warn, "Pre-registering in fleet-cmdb" ], "registered" => [ :ok, "Pre-registered#{" as host ##{change.fleet_host_id}" if change.fleet_host_id}" ],
      "register_failed" => [ :fail, "Couldn't pre-register" ], "retiring" => [ :warn, "Retiring in fleet-cmdb" ],
-     "retired" => [ :ok, "Retired in fleet-cmdb" ], "absent" => [ :ok, "Nothing to retire in fleet-cmdb" ],
-     "by_hand" => [ :warn, "Retire it in fleet-cmdb yourself" ], "retire_failed" => [ :fail, "Couldn't retire in fleet-cmdb" ]
+     "retired" => [ :ok, "Retired in fleet-cmdb" ], "absent" => [ :warn, "No matching host in fleet-cmdb" ],
+     "by_hand" => [ :warn, "Retire it in fleet-cmdb yourself" ], "unchecked" => [ :warn, "Not checked in fleet-cmdb" ],
+     "retire_failed" => [ :fail, "Couldn't retire in fleet-cmdb" ]
    } %>
 <section class="card flex flex-col gap-3" aria-labelledby="fleet_heading" aria-live="polite">
   <h2 id="fleet_heading" class="text-base font-medium">fleet-cmdb</h2>
   <p><%= status(*states.fetch(change.fleet_state)) %></p>
   <% if change.fleet_note.present? %><p class="hint"><%= change.fleet_note %></p><% end %>
   <% if change.fleet_state == "registered" %>
-    <p class="hint">Its one-time token is sealed to the worker until the apply and goes only into the VM's user data.<% if change.token_saved_at && change.open? %> Approve before <%= clock(change.token_saved_at + ChangeRequest::APPROVABLE_FOR) %>.<% end %></p>
+    <p class="hint">
+      <% if change.token_box %>
+        Its one-time token is sealed to the worker until the apply and goes only into the VM's user data.<% if change.open? && change.approve_by %> Approve before <%= clock(change.approve_by) %>.<% end %>
+      <% elsif change.applied? %>
+        The VM has its token in its user data; the console holds none now.
+      <% else %>
+        The console no longer holds its token. The host stays pending in fleet-cmdb and counts toward the console's cap of pending hosts (25 by default):
+        retire it there, or request the name again to reuse it.
+      <% end %>
+    </p>
   <% elsif change.fleet_state == "retire_failed" %>
     <p class="hint">The VM is retired either way.</p>
+  <% end %>
+  <% if %w[retire_failed unchecked].include?(change.fleet_state) && change.name_in_use? %>
+    <p class="hint"><%= change.instance_name %> is an instance or a change again, so the console won't retire this host from here: its new host isn't this one. Retire the old host in fleet-cmdb.</p>
   <% end %>
   <p class="hint">
     <% if change.fleet_run %><%= link_to "#{change.fleet_run.job_type.humanize} run ##{change.fleet_run_id}", run_path(change.fleet_run), class: "text-primary" %><% end %>
     <% if change.fleet_host_id && (url = fleet_cmdb_url("/hosts/#{change.fleet_host_id}")) %>
       · <%= fleet_cmdb_link("host ##{change.fleet_host_id} in fleet-cmdb", url) %>
-    <% elsif change.fleet_state == "by_hand" && (url = fleet_cmdb_url("/?#{{ q: change.instance_name }.to_query}")) %>
+    <% elsif %w[by_hand absent unchecked].include?(change.fleet_state) && (url = fleet_cmdb_url("/?#{{ q: change.instance_name }.to_query}")) %>
       · <%= fleet_cmdb_link("find #{change.instance_name} in fleet-cmdb", url) %>
     <% end %>
   </p>
   <% if change.new_token? && change.fleet_state == "register_failed" && !change.merged? %>
     <%= button_to "Pre-register again", request_token_change_request_path(change), class: "btn self-start" %>
-  <% elsif change.fleet_retire? %>
-    <%= button_to change.fleet_state == "by_hand" ? "Check fleet-cmdb again" : "Retire in fleet-cmdb again", retire_fleet_host_change_request_path(change), class: "btn self-start" %>
+  <% elsif change.fleet_retire_again? && change.fleet_state %>
+    <%= button_to "Retire in fleet-cmdb again", retire_fleet_host_change_request_path(change), class: "btn self-start" %>
   <% end %>
 </section>

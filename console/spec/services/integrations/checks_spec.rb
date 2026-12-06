@@ -207,10 +207,17 @@ RSpec.describe Integrations::Check do
       expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ], [ true, "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts" ],
                               [ true, "Doesn't hold hosts:reenroll" ] ])
       scopes(preregister: 422, retire: 403, reenroll: 404)
-      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire: replace it in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire" ],
-                                      [ false, "The credential holds hosts:reenroll, which the console doesn't use: replace it in fleet-cmdb without it" ] ])
+      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ],
+                                      [ false, "The credential holds hosts:reenroll, which the console doesn't use. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ] ])
       scopes(preregister: 500)
       expect(results.last).to eq([ false, "fleet-cmdb answered HTTP 500 when the test checked hosts:preregister" ])
+    end
+
+    it "stops before sending anything to the public dashboard name (review R107-S4)" do
+      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.lan")
+      expect(results).to eq([ [ false, "The API address is fleet-cmdb's public dashboard name: use its private agent hostname" ] ])
+      expect(a_request(:any, %r{fleet.lan})).not_to have_been_made
     end
 
     it "stops at the read, and says why when it can't" do
