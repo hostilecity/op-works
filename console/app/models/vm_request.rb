@@ -1,14 +1,14 @@
 # Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html): the form's values, checked, and turned into a change
 # request with one generated file (ChangeRequest.propose!). Name, project, size from the catalog or custom, disk, and the
-# fleet agent, opt-in, which needs a one-time fleet-cmdb token sealed to the worker. The image is the default (Phase 3
-# brings choices); services and backups arrive with Phases 4 and 5.
+# fleet agent, opt-in: the worker then pre-registers the host in fleet-cmdb through its operator API before the pull
+# request opens (ADR 0014), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
+# backups arrive with Phases 4 and 5.
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
   include SizeFields
 
   CUSTOM = SizeFields::CUSTOM
-  TOKEN = /\A[A-Za-z0-9._~+\/=-]{16,512}\z/ # one line of token characters; its value is fleet-cmdb's to check
   GUEST_ID = "debian11_64Guest".freeze # what this ESXi host accepts for Debian 13 (OQ-5)
 
   attribute :project, :string
@@ -18,13 +18,12 @@ class VmRequest
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
   attribute :fleet_agent, :boolean, default: false
-  attribute :fleet_token, :string
   attribute :accept_warning, :boolean, default: false
 
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) }, message: "isn't a project" }
   validate :name_is_free
   validate :size_is_known
-  validate :token_given_with_agent
+  validate :fleet_cmdb_set_up_for_agent
   validate :image_is_set
   validate :fits_capacity
 
@@ -34,26 +33,21 @@ class VmRequest
 
   def name = super.to_s.strip.downcase
 
-  # As pasted, without surrounding spaces, which would reach the VM (review R89-3).
-  def fleet_token = super.to_s.strip.presence
-
   def capacity = (@capacity ||= Capacity.new)
 
   def capacity_result
     @capacity_result ||= resources_known? ? capacity.check(**resources) : nil
   end
 
-  # Creates the change and starts its propose run, sealing the token to the worker. Returns the change, or nil when the
-  # form has errors.
+  # Creates the change and starts its first run: the propose run, or with the agent the fleet-cmdb pre-registration
+  # (ChangeRequest.propose!). Returns the change, or nil when the form has errors.
   def submit!(actor:)
     return nil unless valid?
 
     under_request_lock do
       values = { "name" => name, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
-      change = ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
-      change.seal_token!(fleet_token) if fleet_agent
-      change
+      ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
     end
   end
 
@@ -69,11 +63,11 @@ class VmRequest
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
   end
 
-  def token_given_with_agent
-    return unless fleet_agent
+  # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0014).
+  def fleet_cmdb_set_up_for_agent
+    return if !fleet_agent || Integration.for("fleet_cmdb").set_up?
 
-    errors.add(:fleet_token, "is required with the agent: pre-register the host in fleet-cmdb and paste its one-time token") if fleet_token.blank?
-    errors.add(:fleet_token, "isn't a token: paste it as fleet-cmdb shows it, on one line") if fleet_token.present? && !fleet_token.match?(TOKEN)
+    errors.add(:fleet_agent, "needs fleet-cmdb set up in Settings, Integrations: the console pre-registers the host through its operator API")
   end
 
   def image_is_set

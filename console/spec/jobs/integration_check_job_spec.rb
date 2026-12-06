@@ -7,7 +7,16 @@ RSpec.describe Runs::IntegrationCheckJob do
   let(:integration) { Integration.for("fleet_cmdb") }
   let(:hosts) { "https://fleet.lan/api/operator/v1/hosts?hostname=console-integration-check.invalid" }
 
-  before { Integration.transaction { integration.change!(settings: { url: "https://fleet.lan" }, secret: token, actor: operator) } }
+  before do
+    Integration.transaction { integration.change!(settings: { url: "https://fleet.lan" }, secret: token, actor: operator) }
+    # The scope probes (ADR 0014): past the scope check for the scopes the console uses, refused for hosts:reenroll.
+    stub_request(:post, %r{\Ahttps://fleet.lan/api/operator/v1/hosts(/\d+/retire)?\z}).to_return(status: 404, body: "{}")
+    stub_request(:post, %r{/reenroll\z}).to_return(status: 403, body: "{}")
+  end
+
+  let(:passed) do
+    [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts", "Doesn't hold hosts:reenroll" ]
+  end
 
   # As Settings starts one: the run becomes the integration's latest test.
   def start = Runs.start!(job_type: "integration_check", parameters: { integration: "fleet_cmdb" }, actor: operator).tap { integration.update!(last_check_run: _1) }
@@ -27,8 +36,8 @@ RSpec.describe Runs::IntegrationCheckJob do
       .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ]))
     expect(run.reload.state).to eq("succeeded")
     expect(integration.reload).to have_attributes(last_check_run: run, last_check_state: "passed", status: :passed,
-                                                  check_results: [ { "ok" => true, "text" => "Reads hosts through fleet-cmdb's operator API" } ])
-    expect(lines(run)).to eq([ "Testing fleet-cmdb", "OK: Reads hosts through fleet-cmdb's operator API" ])
+                                                  check_results: passed.map { { "ok" => true, "text" => _1 } })
+    expect(lines(run)).to eq([ "Testing fleet-cmdb", *passed.map { "OK: #{_1}" } ])
   end
 
   it "fails the run as check_failed when a check fails, keeping the credential out of the log and the results" do

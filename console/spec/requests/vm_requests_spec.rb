@@ -22,15 +22,16 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
   end
 
-  it "shows the form from Instances, with the catalog, the default image and the write-only token field" do
+  it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
     get instances_path
     expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
     get new_vm_request_path(project: "shadetree")
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("select#vm_request_project option[selected]").text).to eq("shadetree")
     expect(page.css("input[name='vm_request[size]']").pluck("value")).to eq([ small.id.to_s, "custom" ])
-    expect(page.text).to include("debian13-2026-w47 (default)", "expires 24 hours after it was issued", "Pick a size, then Check.")
-    expect(page.at_css("input#vm_request_fleet_token")["type"]).to eq("password")
+    expect(page.text).to include("debian13-2026-w47 (default)", "pre-registers the host in fleet-cmdb through its operator API", "Pick a size, then Check.")
+    expect(page.css("input[type=password]")).to be_empty
+    expect(page.at_css("#vm_request_fleet_agent")["aria-describedby"]).to eq("fleet_agent_hint")
   end
 
   it "opens one pull request's change with one generated file, without the agent (AC-2.1)" do
@@ -46,29 +47,25 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
 
-  it "needs a token with the agent, seals it to the worker, and never shows it again (FR-2.2)" do
-    ask(fleet_agent: "1", fleet_token: "")
+  it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0014)" do
+    ask(fleet_agent: "1")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("fleet-cmdb token is required with the agent")
+    expect(page.at_css("#vm_request_fleet_agent_error").text).to include("needs fleet-cmdb set up in Settings, Integrations")
+    expect(page.at_css("#vm_request_fleet_agent")["aria-invalid"]).to eq("true")
     expect(ChangeRequest.count).to eq(0)
-    ask(fleet_agent: "1", fleet_token: "has spaces in it, not a token at all")
-    expect(page.text).to include("isn't a token")
-    ask(fleet_agent: "1", fleet_token: token, name: "BAD NAME")
-    expect(response.body).not_to include(token) # never sent back, even with errors
-    expect(page.at_css("input#vm_request_fleet_token")["value"]).to be_nil
 
-    ask(fleet_agent: "1", fleet_token: token)
+    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+    ask(fleet_agent: "1", check: true)
+    expect(page.text).to include("Pre-register stg-fleet in fleet-cmdb")
+    ask(fleet_agent: "1", fleet_token: token) # a pasted token is no longer a field: ignored, never kept
     change = ChangeRequest.sole
-    expect(change.token_box).to be_present
-    expect(change.token_box).not_to include(token)
-    expect(change.token_variable).to eq("fleet_token_stg_fleet")
+    expect(response).to redirect_to(change_request_path(change))
+    expect(flash[:notice]).to eq("Requested stg-fleet. The worker is pre-registering it in fleet-cmdb, then opening the pull request and planning it.")
+    expect(change).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", token_variable: "fleet_token_stg_fleet")
+    expect(Run.sole).to have_attributes(job_type: "fleet_preregister", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(change.fleet_run).to eq(Run.sole)
     content = change.file_operations.sole.last.content
     expect(content).to include("fleet_token         = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
-    expect(content).not_to include(token)
-    expect(change.files.to_json).not_to include(token)
-    expect(AuditEvent.where(action: "change_request.proposed").sole.changeset.to_json).not_to include(token)
-    get change_request_path(change)
-    expect(response.body).not_to include(token)
   end
 
   it "checks the name: a hostname, not reserved, not an instance, not requested, not in DNS" do
@@ -122,17 +119,6 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.text).to include("No default image is set")
     get new_vm_request_path
     expect(page.text).to include("Image: none set")
-  end
-
-  it "seals the token without the spaces around a paste, and keeps browsers from saving it (review R89-3, R89-9)" do
-    ask(fleet_agent: "1", fleet_token: "  #{token} \n")
-    expect(ChangeRequest.sole.token).to eq(token)
-    get new_vm_request_path
-    field = page.at_css("input#vm_request_fleet_token")
-    expect(field.attributes.transform_values(&:value)).to include("autocomplete" => "one-time-code", "data-1p-ignore" => "", "data-lpignore" => "true",
-                                                                 "aria-describedby" => "fleet_token_hint")
-    expect(page.at_css("fieldset")["aria-describedby"]).to be_nil
-    expect(page.at_css("#vm_request_name")["aria-describedby"]).to eq("vm_request_name_hint")
   end
 
   it "checks again under a lock, so two requests at once can't both take a name (review R89-6)" do

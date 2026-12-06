@@ -45,11 +45,21 @@ The `web` role needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `SECOND_FACT
 
 ## Runs and the worker (P1-RUNS)
 
-Every change is a run of one of seven job types (`plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`), started only through `Runs.start!` with typed parameters and executed by the worker (`bin/jobs`). Each job type's work arrives with its own issue; until then it is refused before anything is queued. Logs are kept in `run_log_lines` with every injected secret masked, and stream live on the run's page. A run whose worker stops is ended as `interrupted` within about two minutes.
+Every change is a run of one of the job types in `Runs.job_classes` (`plan`, `propose`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, `integration_check`, `fleet_preregister`, `fleet_retire`), started only through `Runs.start!` with typed parameters and executed by the worker (`bin/jobs`). Each job type's work arrives with its own issue; until then it is refused before anything is queued. Logs are kept in `run_log_lines` with every injected secret masked, and stream live on the run's page. A run whose worker stops is ended as `interrupted` within about two minutes.
 
 ## Integrations (P1-INTEGRATIONS)
 
 Settings → Integrations holds one integration per provider: ESXi host, GitHub, Cloudflare, state bucket and fleet-cmdb. Credentials are sealed to the worker. Both roles need `CREDENTIALS_PUBLIC_KEY`, and only the worker gets `CREDENTIALS_PRIVATE_KEY`: make a pair with `bin/rails credentials:keypair`. A web container started with the private key refuses to boot. Development and test use a fixed example pair that protects nothing. Saving needs an authenticator code and starts a connection test on the worker (`integration_check`). Specs stub every provider request with WebMock, and no spec reaches a real host.
+
+### fleet-cmdb (ADR 0014)
+
+The worker pre-registers a requested VM's host and retires a retired VM's host through fleet-cmdb's operator API (its ADR 0033; contract in fleet-cmdb's `docs/api/operator/`), in the `fleet_preregister` and `fleet_retire` job types. It uses the fleet-cmdb integration, nothing in the environment: the worker's environment holds only `CREDENTIALS_PRIVATE_KEY`, which opens it.
+
+- **API address:** fleet-cmdb's private agent hostname, `https://` (for example `https://fleet.example.lan`). Never the public dashboard name: fleet-cmdb serves the operator API on the agent hostname alone. Pin its certificate if the console doesn't trust it.
+- **Service credential:** create it in fleet-cmdb (Settings, Service credentials, with a second factor) with the scopes `hosts:read`, `hosts:preregister` and `hosts:retire`, and nothing else; fleet-cmdb shows it once. Save it here. The connection test proves it holds those three and not `hosts:reenroll`, without writing anything.
+- **Expiry and rotation:** fleet-cmdb asks for an expiry (90 days, 1 year or never) and warns 14 days ahead. To rotate, use "Replace" in fleet-cmdb, not a new credential: the replacement keeps the hosts the console pre-registered, and the old secret stops working at once. Save the new one here straight away. Until then both job types fail with "fleet-cmdb refused the console's service credential".
+- **Hosts it can't touch:** fleet-cmdb lets the console act only on hosts it pre-registered. A VM enrolled by hand, or with a token pasted before ADR 0014, is retired in fleet-cmdb by hand; the change's page says so and links to it.
+- **Pending hosts:** a rejected request leaves its pending host in fleet-cmdb, which counts toward the credential's cap (25 by default). Retire it there, or request the same name again to reuse it.
 
 ## Deploy (P1-DEPLOY)
 

@@ -24,12 +24,20 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), notice:
   end
 
-  # A new fleet-cmdb token for a merged change whose token expired: sealed to the worker, then main is planned again.
-  def replace_token
-    token = params[:fleet_token].is_a?(String) ? params[:fleet_token].strip : ""
-    return redirect_to(change_request_path(@change), alert: "Paste the new one-time token as fleet-cmdb shows it, on one line.") unless token.match?(VmRequest::TOKEN)
+  # A new fleet-cmdb token (ADR 0014): the worker pre-registers the host again, or asks for a new token for the host
+  # the console pre-registered, then plans the change again for approval.
+  def request_token
+    notice = if @change.request_token!(actor: Current.operator)
+      "Asking fleet-cmdb for a new token. The change is then planned again; the new plan will wait for your approval."
+    else
+      "This change doesn't take a new token, or another change for its VM has started since."
+    end
+    redirect_to change_request_path(@change), notice:
+  end
 
-    notice = @change.replace_token!(token, actor: Current.operator) ? "Saved the new token. Planning main again; the new plan will wait for your approval." : "This change doesn't take a new token."
+  # Retires an applied retire's host in fleet-cmdb again, after that failed or was left to do by hand (ADR 0014).
+  def retire_fleet_host
+    notice = @change.retire_fleet_host!(actor: Current.operator) ? "Retiring the host in fleet-cmdb." : "Nothing was started: this page says where its fleet-cmdb host stands."
     redirect_to change_request_path(@change), notice:
   end
 

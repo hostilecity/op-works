@@ -183,6 +183,31 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to include("Couldn't start a plan to refresh the instances")
   end
 
+  it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0014)" do
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "by_hand", fleet_note: include("fleet-cmdb isn't set up in Settings, Integrations"))
+    expect(Run.where(job_type: "fleet_retire")).to be_empty
+
+    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+    change.update_columns(state: "applying", fleet_state: nil, fleet_note: nil, merge_sha: nil)
+    run.update_columns(state: "queued")
+    described_class.perform_now(run.id)
+    retire = Run.find_by!(job_type: "fleet_retire")
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "retiring", fleet_run: retire)
+    expect(retire).to have_attributes(parameters: { "project" => "fleet", "change_request" => change.id }, started_by_id: operator.id)
+    expect(lines(run).last).to eq("Retiring old's host in fleet-cmdb in a run of its own.")
+  end
+
+  it "keeps a successful retire applied when its fleet-cmdb run can't start" do
+    allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    approve
+    described_class.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(change.reload.state).to eq("applied")
+    expect(lines(run).last).to eq("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+  end
+
   it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
     token = "fleet_prereg_#{'t' * 40}"
     change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",

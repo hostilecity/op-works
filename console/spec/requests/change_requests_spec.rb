@@ -133,20 +133,32 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(change.reload.state).to eq("waiting_for_approval")
     end
 
-    it "takes a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1)" do
-      change.update_columns(merge_sha: "c" * 40, token_saved_at: 25.hours.ago)
+    it "asks fleet-cmdb for a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1, ADR 0014)" do
+      change.update_columns(merge_sha: "c" * 40, token_saved_at: 25.hours.ago, fleet_state: "registered", fleet_host_id: 412)
       get change_request_path(change)
-      expect(page.text).to include("The fleet-cmdb token expired", "can't be rejected")
+      expect(page.text).to include("The fleet-cmdb token expired", "can't be rejected", "Pre-registered as host #412")
       expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
-      expect(page.at_css("input#fleet_token")["autocomplete"]).to eq("one-time-code")
-      post replace_token_change_request_path(change), params: { fleet_token: "not a token" }
-      expect(flash[:alert]).to include("Paste the new one-time token")
-      post replace_token_change_request_path(change), params: { fleet_token: "  fleet_prereg_#{'n' * 40} " }
-      expect(change.reload).to have_attributes(state: "proposing", token: "fleet_prereg_#{'n' * 40}")
-      expect(change.token_saved_at).to be_within(1.minute).of(Time.current)
-      expect(Run.last).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
-      post replace_token_change_request_path(change), params: { fleet_token: "fleet_prereg_#{'n' * 40}" }
-      expect(flash[:notice]).to eq("This change doesn't take a new token.")
+      expect(page.css("input#fleet_token")).to be_empty # nothing to paste
+      post request_token_change_request_path(change)
+      expect(change.reload).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", fleet_run: Run.last)
+      expect(Run.last).to have_attributes(job_type: "fleet_preregister", parameters: { "project" => "fleet", "change_request" => change.id })
+      get change_request_path(change)
+      expect(page.text).to include("Pre-registering the host in fleet-cmdb", "Fleet preregister run ##{Run.last.id}")
+      post request_token_change_request_path(change)
+      expect(flash[:notice]).to eq("This change doesn't take a new token, or another change for its VM has started since.")
+    end
+
+    it "offers to pre-register again after it failed, unless another change for the VM has started since (ADR 0014)" do
+      change.update_columns(state: "failed", pr_number: nil, token_box: nil, token_saved_at: nil, fleet_state: "register_failed",
+                            fleet_note: "fleet-cmdb couldn't be reached: couldn't reach fleet.example.lan (ECONNREFUSED)")
+      get change_request_path(change)
+      expect(page.text).to include("Couldn't pre-register", "couldn't reach fleet.example.lan", "Pre-register again below, or make a new request.")
+      other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "proposing"))
+      post request_token_change_request_path(change)
+      expect(change.reload.state).to eq("failed")
+      other.update!(state: "rejected")
+      post request_token_change_request_path(change)
+      expect(change.reload).to have_attributes(state: "proposing", failure: nil, fleet_state: "registering")
     end
 
     it "forgets the token of a change that fails where Plan again can't help, and every token past its lifetime (review R89-5)" do
@@ -161,6 +173,44 @@ RSpec.describe "Changes", :signed_in, type: :request do
       kept.update_columns(token_saved_at: 25.hours.ago)
       RefreshPlansJob.perform_now
       expect(kept.reload).to have_attributes(token_box: nil, token_saved_at: nil)
+    end
+  end
+
+  describe "a retired VM's fleet-cmdb host (ADR 0014)" do
+    let(:retire) do
+      ChangeRequest.create!(project: "fleet", title: "Retire sandbox (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
+                            **ChangeRequest.requested_by(operator))
+    end
+
+    before do
+      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+    end
+
+    it "shows each outcome, links the host, and retires it again when that failed or was left to do by hand" do
+      retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
+      get change_request_path(retire)
+      expect(page.text).to include("Retired in fleet-cmdb", "its agent credential is revoked")
+      expect(page.at_css("a[href='https://fleet.example.com/hosts/245']").text).to include("host #245 in fleet-cmdb")
+      expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
+
+      retire.update_columns(fleet_state: "by_hand", fleet_host_id: nil, fleet_note: "fleet-cmdb isn't set up in Settings, Integrations")
+      get change_request_path(retire)
+      expect(page.text).to include("Retire it in fleet-cmdb yourself", "Check fleet-cmdb again")
+      expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("find sandbox in fleet-cmdb")
+      post retire_fleet_host_change_request_path(retire)
+      expect(flash[:notice]).to eq("Nothing was started: this page says where its fleet-cmdb host stands.")
+      expect(retire.reload.fleet_state).to eq("by_hand") # still not set up
+
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
+      get change_request_path(retire)
+      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The VM is retired either way.", "Retire in fleet-cmdb again")
+      post retire_fleet_host_change_request_path(retire)
+      expect(flash[:notice]).to eq("Retiring the host in fleet-cmdb.")
+      expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
+      get change_request_path(retire)
+      expect(page.text).to include("Retiring in fleet-cmdb")
     end
   end
 

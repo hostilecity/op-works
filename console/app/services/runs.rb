@@ -45,7 +45,8 @@ module Runs
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
       "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
-      "integration_check" => Runs::IntegrationCheckJob
+      "integration_check" => Runs::IntegrationCheckJob,
+      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob
     }
   end
 
@@ -117,10 +118,12 @@ module Runs
   end
 
   # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
-  # left to move it on (review R88-1). One merged before the stop offers Plan again.
+  # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
+  # to try that again (ADR 0014).
   def fail_change(run, message)
-    from = { "propose" => "proposing", "apply" => "applying" }[run.job_type] or return
-    ChangeRequest.find_by(id: run.parameters["change_request"])&.failed!(from:, message:)
+    from = { "propose" => "proposing", "apply" => "applying", "fleet_preregister" => :fleet, "fleet_retire" => :fleet }[run.job_type] or return
+    change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
+    from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)
   end
 
   # An image whose build run ended this way fails with it, so Images never shows it building forever (review R93-4).

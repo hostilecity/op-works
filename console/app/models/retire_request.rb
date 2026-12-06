@@ -1,7 +1,7 @@
 # Retire an instance (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F): a change that deletes its generated file,
 # so applying main destroys the VM and its disk. Typing the name is checked by the controller (ConfirmsName). A
 # protected instance is never retired (FR-1.2; the plan check refuses it again), and only a file the console generated
-# is deleted. Its fleet-cmdb host is retired by hand until fleet-cmdb has an operator API (FLEET-API).
+# is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0014).
 class RetireRequest
   include ActiveModel::Model
 
