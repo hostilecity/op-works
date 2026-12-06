@@ -42,5 +42,11 @@ RSpec.describe "services tasks" do
     expect { run({}) }.to raise_error(SystemExit).and output(/edited by hand/).to_stderr
     expect { run("NAME" => "other", "SERVICES" => '{"github_runner":{}}') }.to raise_error(SystemExit).and output(/Refused: /).to_stderr
     expect { run("SERVICES" => "{") }.to raise_error(SystemExit).and output(/Refused: /).to_stderr
+    expect { run("SERVICES" => "[]") }.to raise_error(SystemExit).and output(/must be a JSON object/).to_stderr
+    expect { run("SERVICES" => '{"docker":[]}') }.to raise_error(SystemExit).and output(/must be a JSON object/).to_stderr
+    root.join("tf-config/projects/platform/instance_runner.services.yml").delete
+    File.symlink("/tmp/elsewhere.yml", root.join("tf-config/projects/platform/instance_runner.services.yml"))
+    expect { run({}) }.to raise_error(SystemExit).and output(/is a symlink/).to_stderr
+    expect(File).not_to exist("/tmp/elsewhere.yml")
   end
 end

@@ -8,10 +8,14 @@ namespace :services do
   task write: :environment do
     root = Pathname(ENV.fetch("ROOT", Rails.root.join("..").to_s))
     catalog = ServiceCatalog.new(root)
-    file = Generated::ServicesFile.new(project: ENV.fetch("PROJECT"), name: ENV.fetch("NAME"), services: JSON.parse(ENV.fetch("SERVICES")), catalog:)
+    services = JSON.parse(ENV.fetch("SERVICES"))
+    abort "Refused: SERVICES must be a JSON object of services and their inputs" unless services.is_a?(Hash) && services.values.all? { _1.is_a?(Hash) }
+
+    file = Generated::ServicesFile.new(project: ENV.fetch("PROJECT"), name: ENV.fetch("NAME"), services:, catalog:)
     abort "No instance #{file.name} in #{file.project}: its instance file comes first" unless root.join(file.path.sub(/\.services\.yml\z/, ".tf")).file?
 
     target = root.join(file.path)
+    abort "#{file.path} is a symlink: not writing through it" if target.symlink? # R118-13
     existing = target.file? ? target.read : nil
     abort "#{file.path} was edited by hand or isn't the console's: not overwriting it" unless %i[absent intact].include?(Generated::Header.state(existing))
 

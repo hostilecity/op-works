@@ -14,15 +14,19 @@
   become: true
   block:
     # What jobs run on the host itself: checkout (git), the image check (curl, openssl) and the deploy job (Kamal on
-    # Debian's Ruby, over SSH). Everything else runs in containers.
+    # Debian's Ruby over SSH, compiling bcrypt_pbkdf and ed25519, R118-3). Everything else runs in containers. acl lets
+    # Ansible hand its files to the runner's user (R118-2).
     - name: Install the tools jobs use on the host
       ansible.builtin.apt:
         name:
-          - git
+          - acl
+          - build-essential
           - curl
-          - openssl
+          - git
           - openssh-client
+          - openssl
           - ruby
+          - ruby-dev
         state: present
 
     - name: Create the runner's user
@@ -47,25 +51,32 @@
         path: "{{ github_runner_home }}/.runner"
       register: github_runner_registered
 
-    # Only before registering: a registered runner updates itself, so its files no longer match the release.
+    # Only before registering: a registered runner updates itself, so its files no longer match the release. In check
+    # mode on a fresh host nothing is downloaded, so there is nothing to unpack (R118-12).
     - name: Download the release
       ansible.builtin.get_url:
         url: https://github.com/actions/runner/releases/download/v{{ github_runner_version }}/actions-runner-linux-x64-{{ github_runner_version }}.tar.gz
-        dest: "{{ github_runner_home }}/actions-runner.tar.gz"
+        dest: /tmp/actions-runner-{{ github_runner_version }}.tar.gz
         checksum: sha256:{{ github_runner_sha256 }}
-        owner: "{{ github_runner_user }}"
-        mode: '0640'
+        mode: '0644'
+      register: github_runner_download
       when: not github_runner_registered.stat.exists
 
     - name: Unpack the release
       ansible.builtin.unarchive:
-        src: "{{ github_runner_home }}/actions-runner.tar.gz"
+        src: /tmp/actions-runner-{{ github_runner_version }}.tar.gz
         dest: "{{ github_runner_home }}"
         remote_src: true
         owner: "{{ github_runner_user }}"
         group: "{{ github_runner_user }}"
+        extra_opts: [--no-overwrite-dir] # keeps the folder's 0750 (R118-12)
         creates: "{{ github_runner_home }}/config.sh"
-      when: not github_runner_registered.stat.exists
+      when: not github_runner_registered.stat.exists and not ansible_check_mode
+
+    - name: Remove the downloaded release
+      ansible.builtin.file:
+        path: /tmp/actions-runner-{{ github_runner_version }}.tar.gz
+        state: absent
 
     - name: Install the runner's dependencies
       ansible.builtin.command: "{{ github_runner_home }}/bin/installdependencies.sh"
@@ -82,6 +93,26 @@
         mode: '0644'
       when: not github_runner_registered.stat.exists
 
+    # What the runner was registered with, kept beside it: GitHub holds the labels, so this file is what a run (and
+    # --check --diff) compares. A change to a registered runner fails here with the steps to register it again (R118-9).
+    - name: Record the repository and labels
+      ansible.builtin.copy:
+        content: |
+          repository: {{ github_runner_repository }}
+          labels: {{ github_runner_labels | join(',') }}
+        dest: "{{ github_runner_home }}/.op-works-runner"
+        owner: root
+        mode: '0644'
+      register: github_runner_wanted
+
+    - name: Refuse to change a registered runner
+      ansible.builtin.fail:
+        msg: >-
+          This runner is registered with another repository or other labels. To change them, on the VM as root:
+          systemctl stop the runner, run ./config.sh remove with a removal token as user {{ github_runner_user }},
+          delete {{ github_runner_home }}/.runner and .op-works-runner, then run this again with a registration token.
+      when: github_runner_registered.stat.exists and github_runner_wanted.changed and not ansible_check_mode
+
     - name: Check a registration token is set
       ansible.builtin.assert:
         that:
@@ -90,10 +121,10 @@
           This runner isn't registered yet: set the environment variable its services file names to a token from
           the repository's Settings, Actions, Runners, New self-hosted runner (it lasts an hour).
         quiet: true
-      no_log: true
       when: not github_runner_registered.stat.exists
 
-    # The token is a one-hour registration token, useless once used; it stays out of the log.
+    # The token is a one-hour registration token, useless once used. It goes through the environment, never a command
+    # line (R118-11), and stays out of the log.
     - name: Register the runner
       become: true
       become_user: "{{ github_runner_user }}"
@@ -103,8 +134,6 @@
           - --unattended
           - --url
           - https://github.com/{{ github_runner_repository }}
-          - --token
-          - "{{ github_runner_registration_token }}"
           - --name
           - "{{ inventory_hostname.split('.')[0] }}"
           - --labels
@@ -114,7 +143,34 @@
           - --replace
         chdir: "{{ github_runner_home }}"
         creates: "{{ github_runner_home }}/.runner"
+      environment:
+        ACTIONS_RUNNER_INPUT_TOKEN: "{{ github_runner_registration_token | default('') }}"
       no_log: true
+
+    # After every job: nothing a job started outlives it, so a pull request's containers, volumes and networks can't
+    # wait for the next job (R118-10). Images stay, pruned by age, as cache.
+    - name: Install the job-completed clean-up
+      ansible.builtin.copy:
+        content: |
+          #!/bin/sh
+          # After each job (ACTIONS_RUNNER_HOOK_JOB_COMPLETED): remove what the job left in Docker.
+          docker ps -aq | xargs -r docker rm -f > /dev/null 2>&1
+          docker volume prune -af > /dev/null 2>&1
+          docker network prune -f > /dev/null 2>&1
+          docker image prune -af --filter until=168h > /dev/null 2>&1
+          exit 0
+        dest: "{{ github_runner_home }}/job-completed.sh"
+        owner: root
+        mode: '0755'
+
+    - name: Run the clean-up after every job
+      ansible.builtin.lineinfile:
+        path: "{{ github_runner_home }}/.env"
+        regexp: ^ACTIONS_RUNNER_HOOK_JOB_COMPLETED=
+        line: ACTIONS_RUNNER_HOOK_JOB_COMPLETED={{ github_runner_home }}/job-completed.sh
+        create: true
+        owner: "{{ github_runner_user }}"
+        mode: '0644'
 
     - name: Install the runner's service
       ansible.builtin.command:

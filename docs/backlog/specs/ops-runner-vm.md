@@ -16,10 +16,10 @@ Implementation details for the GitHub issue with this key (#50). The issue state
 
 ## Design (owner, 2026-12-06)
 
-- **Two VMs, one per trust level.** `runner` (label `op-works-deploy`) runs pushes to main and the Deploy workflow. `ci` (label `op-works-ci`) runs pull requests, and `spec/config/workflows_spec.rb` keeps them off `op-works-deploy`. Both are requested through the console, in platform.
-- **The runner role.** It is `ansible/roles/github_runner` (catalog entry `github_runner`, depends on `docker`). It installs the pinned release, checked by SHA-256, as its own user in the docker group. It registers once with a one-hour token, which a secret input names and the run reads from the environment, then runs the runner under systemd. Host tools are limited to what jobs run outside containers: git, curl, openssl, openssh-client, and Ruby for Kamal.
+- **Two VMs, one per trust level.** `runner` (label `op-works-deploy`) runs pushes to main and the Deploy workflow. `ci` (label `op-works-ci`) runs pull requests. `spec/config/workflows_spec.rb` keeps the committed workflows' pull-request jobs off `op-works-deploy`. That label is not a boundary on its own: the runbook adds a workflow ruleset and, where the plan allows, a runner group limited to main's workflows. Both VMs are requested through the console, in platform, each on its own VLAN.
+- **The runner role.** It is `ansible/roles/github_runner` (catalog entry `github_runner`, depends on `docker`). It installs the pinned release, checked by SHA-256, as its own user in the docker group. It registers once with a one-hour token, which a secret input names and the run reads from the environment, then runs the runner under systemd. Host tools are limited to what jobs run outside containers: git, curl, openssl, openssh-client, and Ruby with a compiler and headers for Kamal's native gems. A job-completed hook removes what each job started in Docker. A change to a registered runner's labels or repository fails with the steps to register it again.
 - **The services files** are written by `bin/rails services:write` until P4-INSTALL's form does it.
-- **Network limits** are OPNsense rules, written down in [`docs/runbooks/runner-vms.md`](../../runbooks/runner-vms.md): DNS, SSH to the console VM (`runner` only), no RFC 1918, and HTTPS out to the hosts jobs need.
+- **Network limits** are OPNsense rules, written down in [`docs/runbooks/runner-vms.md`](../../runbooks/runner-vms.md): DNS; the fleet agent's API; SSH and HTTPS to the console VM (`runner` only); no RFC 1918; the state bucket and Cloudflare API denied; HTTPS out; no IPv6. Shadetree's runner stays on lb until it moves.
 
 ## Acceptance criteria
 
