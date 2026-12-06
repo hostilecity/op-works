@@ -262,6 +262,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.string "worker", limit: 255
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "agent_version", limit: 14
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
     t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"

@@ -36,7 +36,6 @@ module Runs
           plan = terraform_plan(log, workspace, root)
           refuse_protected!(plan, change.project)
           refuse_unexpected_plan!(plan, change)
-        refuse_unexpected_plan!(plan, change)
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")

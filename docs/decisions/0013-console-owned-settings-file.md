@@ -13,7 +13,7 @@ The fleet agent release that new VMs install at first boot, and that image build
 
 - **One generated settings file.** `tf-config/generated/fleet_agent.tfvars` holds only `fleet_agent_version`. The console writes it, with the generated-file header and checksum, and refuses to overwrite it if edited by hand, as with instance files.
 - **Precedence.** The worker and `tf-config/bin/tf` pass it after `shared.tfvars` and before each project's `terraform.auto.tfvars`. `fleet_agent_version` leaves `shared.tfvars` once the file exists. Image builds read the version from it.
-- **Only through a change.** Changing the version opens a pull request like any change (ADR 0001): planned, approved with a second factor, merged by the console. One pending fleet agent change at a time. Before it opens, the console checks that fleet-cmdb serves the release and that the GitHub release `agent-v<version>` exists.
+- **Only through a change.** Changing the version opens a pull request like any change (ADR 0001): planned, approved with a second factor, merged by the console. The plan, of one project, is for review: the file creates or changes no resource, so the apply merges and applies nothing, and carries nothing else on main along. One pending fleet agent change at a time. Before it opens, the web app checks that fleet-cmdb serves the release and that the tag `agent-v<version>` that first boot reads exists.
 - **The rule, amended.** The console writes only generated files: `instance_*` files under `tf-config/projects/<project>/`, and the files under `tf-config/generated/` that an ADR names. Today that is `fleet_agent.tfvars` alone.
 
 Rejected:
@@ -23,4 +23,5 @@ Rejected:
 ## Consequences
 
 - Existing VMs see no change when the version changes: guestinfo is ignored after creation. Agents already running update through fleet-cmdb's rollouts, not this.
-- A plan on the laptop reads the same version as the worker's, from git.
+- A plan on the laptop reads the same version as the worker's, from git. Each plan run records the version it found on main, which Settings shows.
+- The web app makes two outbound HTTPS requests per proposal, with no credential: fleet-cmdb's release manifest on its agent hostname (with the integration's pin) and the tag on raw.githubusercontent.com. Short timeouts, side by side, keep a slow host from holding a web thread long (ADR 0003 still holds: no provider credential reaches the web app).

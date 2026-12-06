@@ -32,6 +32,7 @@ module Generated
     # Deletes the generated file at path (retiring an instance). Returns :deleted or :absent; raises Refused.
     def delete(path)
       path = path.to_s
+      raise Refused.new(:outside, path, "The console never deletes #{path}.") if path == AgentVersionFile::PATH # review R106-10
       absolute, folder = checked(path)
       existing = read(absolute)
       return :absent if existing.nil?

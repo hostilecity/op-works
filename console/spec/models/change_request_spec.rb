@@ -84,4 +84,15 @@ RSpec.describe ChangeRequest do
       expect { described_class.propose!(project: "fleet", title: "x", files: [ write ], actor: operator, kind: "move") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
     end
   end
+
+  it "lets only one fleet agent change be pending, as the database enforces (FR-1.5, review R106-5)" do
+    files = [ { "agent_version" => "0.2.0" } ]
+    first = described_class.propose!(project: described_class.agent_version_project, title: "a", files:, kind: "agent_version", actor: operator)
+    expect { described_class.create!(project: described_class.agent_version_project, title: "b", files: [ { "agent_version" => "0.3.0" } ], kind: "agent_version", **described_class.requested_by(operator)) }
+      .to raise_error(ActiveRecord::RecordNotUnique)
+    first.update!(state: "rejected")
+    expect(described_class.propose!(project: described_class.agent_version_project, title: "c", files:, kind: "agent_version", actor: operator).agent_version).to eq("0.2.0")
+    expect(first.agent_version).to eq("0.2.0")
+    expect(described_class.new(kind: "retire").agent_version).to be_nil
+  end
 end

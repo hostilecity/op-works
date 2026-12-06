@@ -10,8 +10,7 @@ class FleetAgentsController < ApplicationController
   end
 
   def create
-    form = params[:agent_version_request].is_a?(ActionController::Parameters) ? params[:agent_version_request] : ActionController::Parameters.new
-    @request = AgentVersionRequest.new(form.permit(:version))
+    @request = AgentVersionRequest.new(params.expect(agent_version_request: [ :version ]))
     change = @request.submit!(actor: Current.operator)
     return redirect_to(change_request_path(change), notice: "Proposed fleet agent #{@request.version}. The worker is opening the pull request and planning it.") if change
 
@@ -23,6 +22,9 @@ class FleetAgentsController < ApplicationController
 
   def load_page
     @current = ChangeRequest.current_agent_version
+    @on_main = AgentVersionRequest.on_main
+    @version = @request.current_version
     @history = ChangeRequest.agent_versions.limit(20)
+    @pending = ChangeRequest.pending.find_by(target_path: Generated::AgentVersionFile::PATH)
   end
 end

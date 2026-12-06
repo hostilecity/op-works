@@ -6,18 +6,25 @@
 <section class="card flex flex-col gap-3" aria-labelledby="version_heading">
   <div class="flex flex-wrap justify-between gap-2">
     <h2 id="version_heading" class="text-base font-medium">Version for new VMs</h2>
-    <% if @current %><span class="hint">set by <%= link_to "change ##{@current.id}", change_request_path(@current), class: "text-primary" %>, merged <%= @current.merged_at.utc.strftime("%-d %b %H:%M UTC") %> by <%= @current.requested_by_label %></span><% end %>
+    <% if @current && @current.agent_version == @version %>
+      <span class="hint">set by <%= link_to "change ##{@current.id}", change_request_path(@current), class: "text-primary" %>, merged <%= @current.merged_at.utc.strftime("%-d %b %H:%M UTC") %>, approved by <%= @current.approved_by_label %></span>
+    <% elsif @on_main %>
+      <span class="hint">on main at <span class="font-mono"><%= @on_main.commit_sha&.first(7) %></span>, read by <%= link_to "a plan", run_path(@on_main), class: "text-primary" %> <%= @on_main.finished_at.utc.strftime("%-d %b %H:%M UTC") %></span>
+    <% end %>
   </div>
   <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-    <% if @current %>
-      <span class="font-mono text-3xl"><%= @current.agent_version %></span>
+    <% if @version %>
+      <span class="font-mono text-3xl"><%= @version %></span>
     <% else %>
-      <span>Not set through the console yet: the version in <span class="font-mono text-xs">tf-config/generated/fleet_agent.tfvars</span> on main applies.</span>
+      <span>Not read yet: the next plan of a project (hourly, or Refresh on Instances) reads it from <span class="font-mono text-xs">tf-config/generated/fleet_agent.tfvars</span> on main.</span>
     <% end %>
     <span class="hint">Used by Request a VM (cloud-init installs it on first boot) and Images, Build now (recorded in the build).</span>
   </div>
   <%= form_with model: @request, url: fleet_agent_path, method: :post, scope: :agent_version_request, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3" do |f| %>
-    <% if @request.errors[:base].any? %><div class="notice-alert w-full" role="alert"><%= @request.errors[:base].to_sentence %></div><% end %>
+    <% failed = @request.checks.reject(&:ok) %>
+    <% if @request.errors[:base].any? || failed.any? %>
+      <div class="notice-alert w-full" role="alert">Nothing was opened. <%= (@request.errors[:base] + failed.map(&:text)).to_sentence %></div>
+    <% end %>
     <div class="flex flex-col gap-1 text-xs text-muted">
       <%= f.label :version, "New version" %>
       <%= f.text_field :version, required: true, maxlength: 14, spellcheck: false, autocomplete: "off", class: "field-input w-32 font-mono",
@@ -27,13 +34,14 @@
     <div class="min-w-56"><%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %></div>
     <button type="submit" class="btn">Propose change</button>
   <% end %>
-  <% if @request.checks.any? %>
-    <div class="flex flex-col gap-1.5" aria-live="polite">
+  <% if @request.checks.any? || @pending %>
+    <div class="flex flex-col gap-1.5" id="checks">
       <span class="hint">Checked before the change opens:</span>
       <% @request.checks.each do |check| %><span><%= status(check.ok ? :ok : :fail, check.text) %></span><% end %>
+      <span><%= @pending ? status(:warn, "Change ##{@pending.id} to #{@pending.agent_version} is still open") : status(:ok, "No other fleet agent change is open") %></span>
     </div>
   <% end %>
-  <p class="hint">Propose change checks that fleet-cmdb serves the release and that the agent-v tag first boot reads exists, then opens a pull request that changes only <span class="font-mono">fleet_agent_version</span> in <span class="font-mono">tf-config/generated/fleet_agent.tfvars</span>. Its plan, of the <%= ChangeRequest.agent_version_project %> project, must show no changes: the version changes no VM that exists. Approve it on the change's page; requests and builds use the new version once it is merged. Agents already running update through fleet-cmdb's rollouts, not this.</p>
+  <p class="hint">Propose change checks that fleet-cmdb serves the release and that the agent-v tag first boot reads exists, then opens a pull request that changes only <span class="font-mono">fleet_agent_version</span> in <span class="font-mono">tf-config/generated/fleet_agent.tfvars</span>, with a plan of the <%= ChangeRequest.agent_version_project %> project to review. Approve it on the change's page: the console merges it and applies nothing, since the version changes no VM that exists. Requests and builds use the new version from then on; agents already running update through fleet-cmdb's rollouts, not this. Recorded in the audit log with the old and new versions.</p>
 </section>
 <section class="card flex flex-col gap-3" aria-labelledby="history_heading">
   <div class="flex flex-wrap justify-between gap-2">
@@ -41,7 +49,7 @@
     <span class="hint">from the changes that set it</span>
   </div>
   <% if @history.empty? %>
-    <p>No fleet agent changes yet.</p>
+    <p>No fleet agent changes yet<%= ": #{@on_main.agent_version} was set in git before the console" if @on_main %>.</p>
   <% else %>
     <div class="overflow-x-auto">
       <table class="table min-w-[560px]">

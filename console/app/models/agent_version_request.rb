@@ -11,6 +11,8 @@ class AgentVersionRequest
   TAG_FILE = "https://raw.githubusercontent.com/#{REPOSITORY}/refs/tags/agent-v%s/agent/release-keys/current.pub".freeze
 
   Check = Data.define(:ok, :text)
+  # Seconds per connect, handshake and read: the checks run inside a web request, side by side (review R106-4).
+  TIMEOUT = 4
 
   attribute :version, :string
 
@@ -22,18 +24,33 @@ class AgentVersionRequest
   # The checks a version passed or failed, once validated.
   def checks = @checks || []
 
+  # The plan run that last read the version on main (Runs::PlanJob), or nil before one has.
+  def self.on_main = Run.where(job_type: "plan", state: "succeeded").where.not(agent_version: nil).order(finished_at: :desc, id: :desc).first
+
   # Creates the change and starts its propose run. Returns the change, or nil when the form has errors or a check failed.
   def submit!(actor:)
     return nil unless valid?
 
-    @checks = [ fleet_cmdb_serves, tag_exists ]
+    settings = Integration.for("fleet_cmdb").settings # read here: the threads below make no database queries
+    @checks = [ Thread.new { fleet_cmdb_serves(settings) }, Thread.new { tag_exists } ].map(&:value)
     return nil unless @checks.all?(&:ok)
 
     ChangeRequest.propose!(project: ChangeRequest.agent_version_project, title: "Fleet agent #{version} for new VMs",
-                           files: [ { "agent_version" => version } ], kind: "agent_version", actor:)
+                           files: [ { "agent_version" => version } ], kind: "agent_version", actor:,
+                           audit: { "fleet_agent_version" => [ current_version, version ] })
   rescue ActiveRecord::RecordNotUnique # another proposal won the race for the file's one pending change
-    errors.add(:base, "Another fleet agent change is waiting: approve or reject it first.")
+    errors.add(:base, "Another fleet agent change was just proposed: see it below.")
     nil
+  end
+
+  # The version on main: the last merged change's when it is newer than the last plan's reading, else that reading.
+  def current_version
+    merged = ChangeRequest.current_agent_version
+    seen = self.class.on_main
+    return merged&.agent_version unless seen
+    return seen.agent_version unless merged
+
+    merged.merged_at > seen.finished_at ? merged.agent_version : seen.agent_version
   end
 
   private
@@ -41,21 +58,21 @@ class AgentVersionRequest
   def version_is_new
     return errors.add(:version, "must be a bare release such as 0.2.0: three whole numbers with dots, no leading v") unless Generated::AgentVersionFile::VERSION.match?(version)
 
-    current = ChangeRequest.current_agent_version&.agent_version
-    errors.add(:version, "is the version already set") if current == version
+    errors.add(:version, "is the version on main already") if current_version == version
   end
 
+  # One fleet agent change at a time: what to do about the pending one depends on where it is (review R106-2).
   def nothing_pending
     pending = ChangeRequest.pending.find_by(target_path: Generated::AgentVersionFile::PATH) or return
-    errors.add(:base, "Change ##{pending.id} to #{pending.agent_version} is waiting: one fleet agent change at a time, so approve or reject it first.")
+    next_step = { "waiting_for_approval" => "approve or reject it first", "failed" => "use Plan again on its page first" }.fetch(pending.state, "wait for it to finish")
+    errors.add(:base, "Change ##{pending.id} to #{pending.agent_version} is still open: one fleet agent change at a time, so #{next_step}.")
   end
 
   # The address and pin are fleet-cmdb's integration settings, which aren't secret; no credential is sent.
-  def fleet_cmdb_serves
-    settings = Integration.for("fleet_cmdb").settings
+  def fleet_cmdb_serves(settings)
     return Check.new(false, "fleet-cmdb's address isn't set: Settings, Integrations, fleet-cmdb") if settings["url"].blank?
 
-    response = Integrations::Http.new(pin: settings["certificate_sha256"]).get("#{settings['url']}/api/v1/releases/#{version}/manifest")
+    response = Integrations::Http.new(pin: settings["certificate_sha256"], timeout: TIMEOUT).get("#{settings['url']}/api/v1/releases/#{version}/manifest")
     return Check.new(true, "fleet-cmdb serves release #{version}") if response.ok?
     return Check.new(false, "fleet-cmdb doesn't serve #{version}: import the release in fleet-cmdb first, or new VMs would fail to enroll") if response.status == 404
 
@@ -65,7 +82,7 @@ class AgentVersionRequest
   end
 
   def tag_exists
-    response = Integrations::Http.new.get(format(TAG_FILE, version))
+    response = Integrations::Http.new(timeout: TIMEOUT).get(format(TAG_FILE, version))
     return Check.new(true, "GitHub has the tag agent-v#{version} that first boot reads") if response.ok?
     return Check.new(false, "No tag agent-v#{version} in #{REPOSITORY} on GitHub: publish the release there first") if response.status == 404
 

@@ -109,12 +109,14 @@ RSpec.describe Runs::PlanJob do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
       %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
-    described_class.perform_now(plan.id)
+    run = plan
+    described_class.perform_now(run.id)
     args = calls.find { _1["args"].first == "plan" }["args"]
     files = args.grep(/\A-var-file=/)
     # The fleet agent version the console sets comes after the shared values (ADR 0013).
     expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
     expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
+    expect(run.reload.agent_version).to eq("0.2.0") # what Settings, Fleet agent shows as on main (FR-1.5)
   end
 
   it "refuses committed values for credential-bound variables, before using any credential (R76-2)" do
@@ -123,6 +125,10 @@ RSpec.describe Runs::PlanJob do
     described_class.perform_now(run.id)
     expect(lines(run).last).to eq("Failed: vsphere_server in tf-config/shared.tfvars is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
     expect(calls.map { _1["tool"] }).to eq(%w[git git]) # terraform never ran
+    fake.join("git").write(fake.join("git").read.sub(%(> "$8/tf-config/shared.tfvars"), %(> "$8/tf-config/generated/fleet_agent.tfvars")).sub(%(&& echo 'vsphere_server), %(&& mkdir -p "$8/tf-config/generated" && echo 'vsphere_server)))
+    again = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+    described_class.perform_now(again.id)
+    expect(lines(again).last).to include("vsphere_server in tf-config/generated/fleet_agent.tfvars is set in git") # the version file is checked too (ADR 0013)
   end
 
   describe "the ESXi host's certificate (R76-1)" do

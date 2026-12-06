@@ -8,7 +8,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def checks = page.css("[aria-live=polite] > span").map { _1.text.squish }.drop(1)
+  def checks = page.css("#checks > span").map { _1.text.squish }.drop(1)[0..-2] # the last says whether another change is open
 
   def propose(version = "0.2.0", code: totp_code(totp_secret))
     post fleet_agent_path, params: { agent_version_request: { version: }, second_factor_code: code }
@@ -23,14 +23,23 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
   it "says the version in git applies until the console sets one, and proposes one as a change with a code" do
     get fleet_agent_path
     expect(page.css("nav[aria-label=Settings] a[aria-current=page]").map(&:text)).to eq([ "Fleet agent" ])
-    expect(page.text).to include("Not set through the console yet", "No fleet agent changes yet.")
+    expect(page.text).to include("Not read yet: the next plan of a project", "No fleet agent changes yet.")
+    seen = Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), commit_sha: "d" * 40, agent_version: "0.1.1",
+                       **Run.starter_columns(Audit::SYSTEM))
+    get fleet_agent_path
+    expect(page.at_css(".font-mono.text-3xl").text).to eq("0.1.1")
+    expect(page.text).to include("on main at ddddddd, read by a plan 5 Dec 18:00 UTC", "0.1.1 was set in git before the console")
+    propose("0.1.1")
+    expect(page.text).to include("Version is the version on main already") # caught before any check or change (review R106-1)
+    expect(seen.reload.agent_version).to eq("0.1.1")
     expect { propose }.to change(ChangeRequest, :count).by(1).and change(Run, :count).by(1)
     change = ChangeRequest.last
     expect(change).to have_attributes(kind: "agent_version", project: ChangeRequest.agent_version_project, files: [ { "agent_version" => "0.2.0" } ],
                                       target_path: "tf-config/generated/fleet_agent.tfvars", title: "Fleet agent 0.2.0 for new VMs", agent_version: "0.2.0")
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to start_with("Proposed fleet agent 0.2.0.")
-    expect(AuditEvent.find_by!(action: "change_request.proposed").changeset).to eq("files" => [ "tf-config/generated/fleet_agent.tfvars" ])
+    expect(AuditEvent.find_by!(action: "change_request.proposed").changeset)
+      .to eq("files" => [ "tf-config/generated/fleet_agent.tfvars" ], "fleet_agent_version" => [ "0.1.1", "0.2.0" ])
     get change_request_path(change)
     expect(page.text).to include("tf-config/generated/fleet_agent.tfvars")
   end
@@ -40,15 +49,28 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     expect(set.agent_version).to eq("0.1.5")
     propose("0.3.0")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("Change ##{set.id} to 0.1.5 is waiting: one fleet agent change at a time")
-    set.update!(state: "applied", merge_sha: "c" * 40, merged_at: Time.utc(2026, 12, 5, 17, 40))
+    expect(page.text).to include("Change ##{set.id} to 0.1.5 is still open: one fleet agent change at a time, so wait for it to finish")
+    expect(page.at_css("#checks").text).to include("Change ##{set.id} to 0.1.5 is still open")
+    set.update!(state: "waiting_for_approval")
+    propose("0.3.0")
+    expect(page.text).to include("so approve or reject it first")
+    set.update!(state: "failed", merge_sha: "c" * 40, merged_at: Time.utc(2026, 12, 5, 17, 40)) # merged, its apply stopped: still pending (review R106-2)
+    propose("0.3.0")
+    expect(page.text).to include("so use Plan again on its page first")
+    set.update!(state: "applied", merge_sha: "c" * 40, merged_at: Time.utc(2026, 12, 5, 17, 40), approved_by_label: "approver@example.com")
     get fleet_agent_path
     expect(page.at_css(".font-mono.text-3xl").text).to eq("0.1.5")
-    expect(page.text).to include("change ##{set.id}, merged 5 Dec 17:40 UTC by #{operator.email}")
+    expect(page.text).to include("change ##{set.id}, merged 5 Dec 17:40 UTC, approved by approver@example.com")
     expect(page.css("section[aria-labelledby=history_heading] tbody tr").map { |tr| tr.css("td").map { _1.text.squish } })
       .to eq([ [ "0.1.5", "##{set.id}", operator.email, "Applied" ] ])
     propose("0.1.5")
-    expect(page.text).to include("Version is the version already set")
+    expect(page.text).to include("Version is the version on main already")
+    Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), agent_version: "0.1.5", **Run.starter_columns(Audit::SYSTEM))
+    get fleet_agent_path # a plan read it after the merge: the change still names it
+    expect(page.text).to include("change ##{set.id}, merged")
+    Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 19), agent_version: "0.1.6", **Run.starter_columns(Audit::SYSTEM))
+    get fleet_agent_path # main changed by hand since: what the plan read wins
+    expect(page.at_css(".font-mono.text-3xl").text).to eq("0.1.6")
     set.update!(state: "failed")
     get fleet_agent_path
     expect(page.css("section[aria-labelledby=history_heading] tbody td").last.text).to eq("Merged 5 Dec 17:40 UTC")
@@ -61,6 +83,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     stub_request(:get, manifest).to_return(status: 404)
     stub_request(:get, tag).to_return(status: 404)
     expect { propose }.not_to change(ChangeRequest, :count)
+    expect(page.at_css("[role=alert]").text).to include("Nothing was opened.", "fleet-cmdb doesn't serve 0.2.0")
     expect(checks).to eq([ "fleet-cmdb doesn't serve 0.2.0: import the release in fleet-cmdb first, or new VMs would fail to enroll",
                            "No tag agent-v0.2.0 in hostilecity/fleet-cmdb on GitHub: publish the release there first" ])
     stub_request(:get, manifest).to_return(status: 502)
@@ -71,7 +94,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     stub_request(:get, manifest).to_timeout
     stub_request(:get, tag).to_raise(SocketError)
     propose
-    expect(checks).to eq([ "Couldn't reach fleet-cmdb (fleet.lan didn't answer within 10 seconds): nothing was opened, try again",
+    expect(checks).to eq([ "Couldn't reach fleet-cmdb (fleet.lan didn't answer within 4 seconds): nothing was opened, try again",
                            "Couldn't reach GitHub (couldn't reach raw.githubusercontent.com (SocketError)): nothing was opened, try again" ])
     Integration.for("fleet_cmdb").update!(settings: { "url" => nil })
     propose
@@ -81,8 +104,8 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
   it "checks fleet-cmdb with its pinned certificate, and needs a code" do
     pin = ([ "AB" ] * 32).join(":")
     Integration.for("fleet_cmdb").update!(settings: { "url" => "https://fleet.lan", "certificate_sha256" => pin })
-    expect(Integrations::Http).to receive(:new).with(pin:).and_call_original
-    allow(Integrations::Http).to receive(:new).with(no_args).and_call_original
+    expect(Integrations::Http).to receive(:new).with(pin:, timeout: 4).and_call_original
+    allow(Integrations::Http).to receive(:new).with(timeout: 4).and_call_original
     allow_any_instance_of(Integrations::Http).to receive(:check_pin) # proved against a real TLS server in http_spec.rb
     propose
     expect(response).to have_http_status(:redirect)
@@ -92,6 +115,11 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
   it "says another change is waiting when it wins the race for the file" do
     allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
     propose
-    expect(page.text).to include("Another fleet agent change is waiting")
+    expect(page.text).to include("Another fleet agent change was just proposed: see it below.")
+  end
+
+  it "refuses a malformed form with 400" do
+    post fleet_agent_path, params: { agent_version_request: "x", second_factor_code: totp_code(totp_secret) }
+    expect(response).to have_http_status(:bad_request)
   end
 end

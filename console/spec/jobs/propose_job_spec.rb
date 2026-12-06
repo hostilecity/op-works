@@ -208,9 +208,9 @@ RSpec.describe Runs::ProposeJob do
       expect(tool_calls("terraform", "plan").last["dir"]).to end_with("/repo/tf-config/projects/#{project}")
     end
 
-    it "refuses a plan that would change any instance, and a version main already sets" do
-      plan_json(fleet_plan_with("stg-fleet", "update"))
-      expect(propose("0.2.0").failure).to eq("the plan would change newbox, sandbox, and stg-fleet, which a fleet agent version change never does: nothing was changed")
+    it "shows a plan with other changes for review, since nothing is applied, and refuses a version main already sets" do
+      plan_json(fleet_plan_with("stg-fleet", "update")) # drift, or main's unapplied changes, don't block it (review R106-2)
+      expect(propose("0.2.0")).to have_attributes(state: "rejected", failure: nil)
       plan_json(quiet)
       expect(propose("0.1.1").failure).to eq("main already sets fleet agent 0.1.1: nothing to change")
       fake.join("files", path).delete

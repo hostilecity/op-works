@@ -1,5 +1,6 @@
 module Integrations
-  # The worker's HTTPS client for connection tests (FR-S.5):
+  # The HTTPS client for connection tests on the worker (FR-S.5), and for the web app's unauthenticated release checks
+  # (FR-1.5, with a shorter timeout; it never sends a credential there):
   # - certificates verified, or pinned by SHA-256 fingerprint for a self-signed host
   # - no redirects followed, so a credential is sent only to the address given
   # - no compression; the body is read as a stream, stopped at MAX_BODY and at an overall deadline (review R73-4)
@@ -26,8 +27,10 @@ module Integrations
     # pin: the server certificate's SHA-256 fingerprint ("AB:CD:…"); when given, that certificate alone is accepted.
     # beat: called before each request, so a run of slow requests still shows the worker alive.
     # pinnable: the integration has a fingerprint field, so an untrusted certificate's error says to pin it.
-    def initialize(pin: nil, pinnable: false, beat: -> { })
+    # timeout: seconds per connect, handshake and read; a web request passes less than the worker's default.
+    def initialize(pin: nil, pinnable: false, beat: -> { }, timeout: TIMEOUT)
       @pin = pin
+      @timeout = timeout
       @pinnable = pinnable
       @beat = beat
     end
@@ -67,7 +70,7 @@ module Integrations
     rescue OpenSSL::SSL::SSLError => e
       raise Unreachable, untrusted(uri, e)
     rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout
-      raise Unreachable, "#{uri.host} didn't answer within #{TIMEOUT} seconds"
+      raise Unreachable, "#{uri.host} didn't answer within #{@timeout} seconds"
     rescue Net::HTTPBadResponse, Net::ProtocolError, Zlib::Error
       raise Unreachable, "#{uri.host} gave an answer that isn't HTTP"
     rescue SocketError, SystemCallError, IOError, EOFError => e
@@ -79,7 +82,7 @@ module Integrations
       http.use_ssl = true
       # A pinned host's certificate is checked against the pin before anything is sent (check_pin), not against a CA.
       http.verify_mode = verify ? OpenSSL::SSL::VERIFY_PEER : OpenSSL::SSL::VERIFY_NONE
-      http.open_timeout = http.read_timeout = http.write_timeout = http.ssl_timeout = TIMEOUT
+      http.open_timeout = http.read_timeout = http.write_timeout = http.ssl_timeout = @timeout || TIMEOUT
       http
     end
 

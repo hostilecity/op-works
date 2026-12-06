@@ -11,7 +11,11 @@
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
   <span><%= status(*states.fetch(@change.state)) %></span>
-  <span class="hint">Project <span class="chip"><%= @change.project %></span></span>
+  <% if @change.kind == "agent_version" %>
+    <span class="hint">Fleet agent <span class="chip"><%= @change.agent_version %></span> for every project's new VMs; planned in <%= @change.project %>, and nothing is applied</span>
+  <% else %>
+    <span class="hint">Project <span class="chip"><%= @change.project %></span></span>
+  <% end %>
   <% if @change.failure %><span><%= @change.failure %></span><% end %>
 </section>
 <div class="flex flex-wrap gap-4">
@@ -72,7 +76,7 @@
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}Make a new request to try again." }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}#{@change.kind == 'agent_version' ? 'Propose it again in Settings, Fleet agent.' : 'Make a new request to try again.'}" }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.<% if @change.apply_run %> Apply: <%= link_to "##{@change.apply_run_id}", run_path(@change.apply_run), class: "text-primary" %>.<% end %></p>
   </section>

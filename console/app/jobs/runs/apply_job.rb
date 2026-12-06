@@ -22,6 +22,10 @@ module Runs
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
         merged_now = merge!(change, log) unless change.merged?
+        # The version file creates or changes no VM: merging it is the whole change, so nothing is planned or applied, and
+        # nothing else on main is carried along (FR-1.5, review R106-2).
+        next settle_agent_version(change, log) if change.kind == "agent_version"
+
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: HISTORY)
           run.update_columns(commit_sha: main)
@@ -45,10 +49,15 @@ module Runs
           log.console("Applied #{main[0, 7]}.")
         end
       end
-      refresh(change, log)
+      refresh(change, log) unless change.kind == "agent_version"
     end
 
     private
+
+    def settle_agent_version(change, log)
+      change.update!(state: "applied")
+      log.console("Merged: VMs requested and images built from now on use fleet agent #{change.agent_version}. Nothing to apply: no VM changes.")
+    end
 
     # Whether a requested VM boots with cloud-init's grow-root timer, which grows a bigger disk in the guest by itself:
     # whether main's template, which it was created from, has it (review R91-4). Later template changes don't reach it.

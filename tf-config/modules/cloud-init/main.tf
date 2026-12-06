@@ -60,7 +60,7 @@ output "guestinfo" {
   # A token without an agent version would create the VM without enrolling it, and no error would say so (P2-REQUEST).
   precondition {
     condition     = var.fleet_token == null || var.fleet_agent_version != null
-    error_message = "fleet_token is set but fleet_agent_version is null: set fleet_agent_version (shared.tfvars) so the VM enrolls."
+    error_message = "fleet_token is set but fleet_agent_version is null: set fleet_agent_version (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent) so the VM enrolls."
   }
 
   value = {

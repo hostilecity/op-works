@@ -118,11 +118,12 @@ class ChangeRequest < ApplicationRecord
 
   # Creates the change and starts its propose run, in one transaction. Raises ActiveRecord::RecordInvalid or
   # Runs::Refused with nothing created.
-  def self.propose!(project:, title:, files:, actor:, kind: "request")
+  # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
+  def self.propose!(project:, title:, files:, actor:, kind: "request", audit: {})
     transaction do
       change = create!(project:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
-      Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths })
+      Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
       Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
       change
     end
