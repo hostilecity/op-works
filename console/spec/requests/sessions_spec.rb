@@ -15,6 +15,11 @@ RSpec.describe "Operator sign-in", type: :request do
     form = page.at_css("form[action='/auth/google_oauth2'][method=post]")
     expect(form.text).to include("Sign in with Google")
     expect(page.css("input[type=password]")).to be_empty
+    # The mark beside the name, hidden from screen readers; the favicons it shares (owner, 2026-12-06).
+    expect(page.at_css("section > div svg[aria-hidden=true]")).to be_present
+    expect(page.css("link[rel~=icon], link[rel=apple-touch-icon]").map { _1["href"] }).to eq(%w[/icon.svg /icon.png /apple-touch-icon.png])
+    %w[icon.svg icon.png apple-touch-icon.png favicon.ico].each { expect(Rails.public_path.join(_1)).to be_file }
+    expect(Rails.public_path.join("icon.svg").read).to include("#1967d2") # not the Rails placeholder
   end
 
   it "signs in an allowlisted, verified Google account and shows it in the account menu" do
