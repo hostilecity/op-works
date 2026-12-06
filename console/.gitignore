@@ -34,3 +34,6 @@
 /config/*.key
 
 /spec/examples.txt
+
+# Gems CI installs into the checkout (Console CI, image job)
+/vendor/bundle

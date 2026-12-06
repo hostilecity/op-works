@@ -1,7 +1,8 @@
 # Deploy the console (P1-DEPLOY, ADR 0011, FR-1.1): Kamal, in the shape of Shadetree's pipeline (its ADR 0029).
 #
-# - A GitHub-hosted job builds the image once per commit and pushes it to the GitHub Container Registry.
-# - The self-hosted runner on the owner's LAN then runs `kamal deploy --skip-push` over SSH to the console VM. The web
+# - A job on the trusted runner (op-works-deploy) builds the image once per commit and pushes it to the GitHub
+#   Container Registry.
+# - That runner, on the owner's LAN, then runs `kamal deploy --skip-push` over SSH to the console VM. The web
 #   role moves to the new container once /up answers, so no dashboard request is dropped. The worker overlaps the old
 #   one, which finishes its current run.
 # - Kamal's hooks pause runs first (.kamal/hooks/pre-deploy, bin/deploy-pause): the console refuses (409) while an
@@ -16,9 +17,10 @@
 # The "console" environment must allow deployments from main only (Settings, Environments, Deployment branches): a
 # manual run from another branch would otherwise run that branch's copy of this file (review R74-13).
 #
-# This runs on the self-hosted runner, so it never runs for pull requests (issue #50): only after Console CI's runs for
-# pushes to main of this repository, and by hand, in the protected "console" environment. spec/config/workflows_spec.rb
-# fails if any workflow a pull request triggers uses a self-hosted runner. Secrets are given only to the steps that need
+# Every job runs on the trusted runner, labelled op-works-deploy, which pull-request code never reaches (issue #50,
+# owner 2026-12-06): pull requests run on op-works-ci. It runs only after Console CI's runs for pushes to main of this
+# repository, and by hand, in the protected "console" environment. spec/config/workflows_spec.rb fails if a workflow a
+# pull request triggers could use the trusted runner. Secrets are given only to the steps that need
 # them, and reach the VM only through Kamal, which writes them to a mode-0600 env file there.
 name: Deploy
 
@@ -51,12 +53,17 @@ jobs:
       github.event_name == 'workflow_dispatch' || (
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-deploy]
     timeout-minutes: 5
+    container:
+      image: debian:trixie # gh comes from Debian here; the runner has only Docker and Git
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
       skip: ${{ steps.pick.outputs.skip }}
     steps:
+      - name: Install gh
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates gh > /dev/null
+
       - name: Pick and check
         id: pick
         env:
@@ -102,11 +109,17 @@ jobs:
           echo "Deploying $sha" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   build:
     name: Build the image
     needs: gate
     if: needs.gate.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-deploy] # builds with the runner's Docker
     timeout-minutes: 45
     permissions:
       contents: read
@@ -114,6 +127,9 @@ jobs:
     env:
       SHA: ${{ needs.gate.outputs.sha }}
       REGISTRY_TOKEN: ${{ github.token }}
+      # This job's own Docker config and builder, removed after it: the runner is kept between jobs (R117-2).
+      DOCKER_CONFIG: ${{ runner.temp }}/docker
+      BUILDER: deploy-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,7 +145,7 @@ jobs:
             echo "$image:$SHA is already in the registry: reusing it (a rollback re-run builds nothing)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          docker buildx create --name deploy --driver docker-container --use > /dev/null
+          docker buildx create --name "$BUILDER" --driver docker-container --use > /dev/null
           # The service label is what Kamal checks an image for; the registry cache keeps later builds quick.
           docker buildx build --push --pull --provenance=false --tag "$image:$SHA" \
             --label service=console \
@@ -138,22 +154,27 @@ jobs:
             --cache-from "type=registry,ref=$image:build-cache" --cache-to "type=registry,ref=$image:build-cache,mode=max" .
           echo "Built and pushed $image:$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Remove this job's builder and registry login
+        if: always()
+        run: |
+          docker buildx rm -f "$BUILDER" > /dev/null 2>&1 || true
+          rm -rf "$DOCKER_CONFIG"
+          docker image prune -af --filter until=168h > /dev/null || true
+
   kamal-gems:
     name: Fetch Kamal
-    # The self-hosted runner can't reach rubygems.org, so the gem files are fetched here and handed over (as Shadetree).
+    # The deploy runner may not reach rubygems.org, so the gem files are fetched here and handed over (as Shadetree).
     needs: gate
     if: needs.gate.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-deploy]
     timeout-minutes: 10
+    container:
+      image: ruby:3.3 # the deploy runner's Ruby (Debian 13), so the gems chosen are ones it can install
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        with:
-          ruby-version: '3.3' # the runner's Ruby (Debian 13), so the gems chosen are ones it can install
 
       - name: Fetch Kamal and its gems, as console/Gemfile.lock pins and checksums them
         # Exactly the lockfile's versions, each checked against its SHA-256 (review R74-13).
@@ -165,11 +186,17 @@ jobs:
           path: kamal-gem-files
           retention-days: 1
 
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   deploy:
     name: Deploy to the console VM
     needs: [ gate, build, kamal-gems ]
     if: needs.gate.outputs.skip != 'true'
-    runs-on: self-hosted
+    runs-on: [self-hosted, op-works-deploy]
     permissions:
       contents: read
       packages: read # the VM pulls the image with this run's token

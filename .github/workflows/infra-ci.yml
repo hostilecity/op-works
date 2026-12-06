@@ -5,8 +5,10 @@
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
 #              "production" profile, with a syntax check.
-# GitHub-hosted runners only; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to
-# versions, so CI changes only when this file does; Dependabot proposes updates (.github/dependabot.yml).
+# On the homelab's runners (owner, 2026-12-06: the free plan's hosted minutes ran out): pull requests on op-works-ci,
+# pushes to main on op-works-deploy. Each toolchain is in a container, since the runners are Debian with only Docker and
+# Git; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
+# are tags (python:3.12), so their patch releases arrive on their own. Dependabot proposes updates (.github/dependabot.yml).
 #
 # Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
 # filtering never leaves a required check pending.
@@ -33,7 +35,9 @@ env:
 jobs:
   changes:
     name: Detect infra changes
-    runs-on: ubuntu-latest
+    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     permissions:
       contents: read
       pull-requests: read # paths-filter lists PR files through the API
@@ -55,8 +59,10 @@ jobs:
     name: Terraform fmt and validate
     needs: changes
     if: needs.changes.outputs.terraform == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 15
+    container:
+      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,12 +89,20 @@ jobs:
             terraform -chdir="$module" test
           done
 
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   packer:
     name: Packer validate
     needs: changes
     if: needs.changes.outputs.packer == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 10
+    container:
+      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,19 +126,24 @@ jobs:
           packer validate $common .
           packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
 
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   ansible:
     name: ansible-lint
     needs: changes
     if: needs.changes.outputs.ansible == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 10
+    container:
+      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
       - name: ansible-lint (production profile), inventory tests and syntax check, ansible/
         working-directory: ansible
         run: |
@@ -147,9 +166,18 @@ jobs:
 
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
+
+      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
+      # checkout can clean it (R117-4).
+      - name: Give the workspace back
+        if: always()
+        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
+
   wording:
     name: CIS-aligned wording
-    runs-on: ubuntu-latest
+    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +193,7 @@ jobs:
     name: Infra CI
     needs: [changes, terraform, packer, ansible, wording]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     steps:
       - name: Fail if any infra check failed
         if: >-
