@@ -34,6 +34,18 @@ class RepositoryTest(unittest.TestCase):
         self.assertNotIn("postgres_kamal_network", listing["_meta"]["hostvars"]["security-vm.hostilecity.net"])
 
 
+class AnsiblePythonTest(unittest.TestCase):
+    def test_reads_the_python_ansible_runs_on(self):
+        from unittest import mock
+        out = "ansible [core 2.19.4]\n  python version = 3.13.1 (main, Dec  3 2024) [Clang 16.0.0 (clang-1600.0.26.4)] (%s)\n" % sys.executable
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(inventory.ansible_python(), sys.executable)
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="python version = 3.13 (no path)\n")):
+            self.assertIsNone(inventory.ansible_python())
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertIsNone(inventory.ansible_python())
+
+
 class RefusalTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
