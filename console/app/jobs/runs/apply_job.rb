@@ -102,7 +102,7 @@ module Runs
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
     end
 
-    # A retire's host in fleet-cmdb, now that the VM is gone (ADR 0014): its own run, so fleet-cmdb being down or refusing
+    # A retire's host in fleet-cmdb, now that the VM is gone (ADR 0015): its own run, so fleet-cmdb being down or refusing
     # never touches the applied change. A failure to start it is only logged; the change's page offers it again.
     def retire_fleet_host(change, run, log)
       return unless change.kind == "retire"

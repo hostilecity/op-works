@@ -1,6 +1,6 @@
 # ADR 0008: Agent enrollment with a fleet-cmdb pre-registration token
 
-- Status: Proposed; amended by [ADR 0014](0014-console-uses-fleet-cmdb-operator-api.md) (the console pre-registers through fleet-cmdb's operator API, 2026-12-05)
+- Status: Proposed; amended by [ADR 0015](0015-console-uses-fleet-cmdb-operator-api.md) (the console pre-registers through fleet-cmdb's operator API, 2026-12-05)
 - Decision issue: DEC-08
 - Requirements: `FR-0.2`, `FR-1.3`, `FR-2.2`, `FR-3.2`, `AC-0.2`, `AC-1.4`
 
@@ -15,12 +15,12 @@ fleet-cmdb supports unattended installs by pre-registration: an operator creates
 - First boot runs fleet-cmdb's verified install steps with `--token-stdin`. The image pins the agent release and the release public key.
 - The console never shows agent install commands; for existing VMs it links to fleet-cmdb.
 - **Later, optional:** a fleet-cmdb operator API (proposed there as its ADR 0033) lets the console pre-register hosts itself and read their state and CIS results. It replaces the pasted token; nothing in the MVP waits for it (FLEET-API).
-- **Amended (2026-12-05, [ADR 0014](0014-console-uses-fleet-cmdb-operator-api.md)).** fleet-cmdb's operator API exists (its ADR 0033, accepted; fleet-cmdb#349 and #357). The console now pre-registers the host itself: the worker gets the one-time token from fleet-cmdb and seals it on the change, so nothing is pasted, and the token then takes the path above unchanged. Retiring a VM also retires its host in fleet-cmdb when the console pre-registered it. fleet-cmdb audits each write with the console's service credential as actor, and records the credential's last use; reads are not audited (its ADR 0033), so "every use" above is now "every write".
+- **Amended (2026-12-05, [ADR 0015](0015-console-uses-fleet-cmdb-operator-api.md)).** fleet-cmdb's operator API exists (its ADR 0033, accepted; fleet-cmdb#349 and #357). The console now pre-registers the host itself: the worker gets the one-time token from fleet-cmdb and seals it on the change, so nothing is pasted, and the token then takes the path above unchanged. Retiring a VM also retires its host in fleet-cmdb when the console pre-registered it. fleet-cmdb audits each write with the console's service credential as actor, and records the credential's last use; reads are not audited (its ADR 0033), so "every use" above is now "every write".
 
 Rejected: dashboard approval on first boot with no token (the installer waits a limited time for the approval, so provisioning would depend on someone watching); a shared enrollment token baked into the image (fleet-cmdb forbids shared credentials).
 
 ## Consequences
 
-- One manual step per VM with the agent: pre-register it in fleet-cmdb and paste the token, within 24 hours of the apply. (Until ADR 0014: the worker now pre-registers it.)
+- One manual step per VM with the agent: pre-register it in fleet-cmdb and paste the token, within 24 hours of the apply. (Until ADR 0015: the worker now pre-registers it.)
 - Nothing in fleet-cmdb is on the critical path. The console shows "provisioned with agent" and a link, not live state, until FLEET-API.
 - A token that expires before first boot leaves the instance "Enrollment failed" with a re-issue action.

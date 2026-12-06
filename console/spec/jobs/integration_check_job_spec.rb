@@ -9,7 +9,7 @@ RSpec.describe Runs::IntegrationCheckJob do
 
   before do
     Integration.transaction { integration.change!(settings: { url: "https://fleet.lan" }, secret: token, actor: operator) }
-    # The scope probes (ADR 0014): past the scope check for the scopes the console uses, refused for hosts:reenroll.
+    # The scope probes (ADR 0015): past the scope check for the scopes the console uses, refused for hosts:reenroll.
     stub_request(:post, %r{\Ahttps://fleet.lan/api/operator/v1/hosts(/\d+/retire)?\z}).to_return(status: 404, body: "{}")
     stub_request(:post, %r{/reenroll\z}).to_return(status: 403, body: "{}")
   end

@@ -183,7 +183,7 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to include("Couldn't start a plan to refresh the instances")
   end
 
-  it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0014)" do
+  it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0015)" do
     approve
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up in Settings, Integrations"))

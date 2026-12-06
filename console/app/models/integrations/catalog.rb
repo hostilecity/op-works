@@ -83,7 +83,7 @@ module Integrations
         ],
         secret: Secret.new(name: "api_token", label: "Service credential",
                            hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister and hosts:retire only. " \
-                                 "When it is replaced or expires, save the new one here (ADR 0014)"),
+                                 "When it is replaced or expires, save the new one here (ADR 0015)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, and not hosts:reenroll (NFR-1)" ]
       )
     ].freeze
@@ -141,7 +141,7 @@ module Integrations
     end
 
     # fleet-cmdb's operator API address: refused when its host is the public dashboard's (fleet_cmdb_dashboard_url), so the
-    # service credential never goes through the tunnel (ADR 0014, review R107-S4).
+    # service credential never goes through the tunnel (ADR 0015, review R107-S4).
     def private_url(value)
       clean, error = url(value)
       return [ nil, error ] if error

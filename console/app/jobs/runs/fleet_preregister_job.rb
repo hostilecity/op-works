@@ -1,5 +1,5 @@
 module Runs
-  # Pre-registers a requested VM's host in fleet-cmdb (ADR 0014, FR-2.2): the step before its pull request opens, for a
+  # Pre-registers a requested VM's host in fleet-cmdb (ADR 0015, FR-2.2): the step before its pull request opens, for a
   # request with the fleet agent. The one-time token fleet-cmdb returns is masked in the log, sealed to the worker on the
   # change (never stored in clear), and given to the propose and apply runs as the VM's sensitive Terraform variable, so
   # it reaches the VM's user data and nothing else (ADR 0008). Then the propose run starts.

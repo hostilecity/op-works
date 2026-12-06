@@ -1,7 +1,7 @@
 # Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html): the form's values, checked, and turned into a change
 # request with one generated file (ChangeRequest.propose!). Name, project, size from the catalog or custom, disk, and the
 # fleet agent, opt-in: the worker then pre-registers the host in fleet-cmdb through its operator API before the pull
-# request opens (ADR 0014), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
+# request opens (ADR 0015), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
 # backups arrive with Phases 4 and 5.
 class VmRequest
   include ActiveModel::Model
@@ -63,7 +63,7 @@ class VmRequest
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
   end
 
-  # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0014).
+  # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0015).
   def fleet_cmdb_set_up_for_agent
     return if !fleet_agent || Integration.for("fleet_cmdb").set_up?
 

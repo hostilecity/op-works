@@ -44,13 +44,21 @@ variable "fleet_token" {
   sensitive   = true
 }
 
+variable "test_disk_gb" {
+  description = "For the image test boot only (P3-GATES, ADR 0014): the disk size the root filesystem must grow to. Set, the VM verifies the agent release without enrolling and reports its gates through guestinfo."
+  type        = number
+  default     = null
+}
+
 locals {
   enroll = var.fleet_agent_version != null && var.fleet_token != null
+  test   = var.test_disk_gb != null
 
   enroll_script = var.fleet_agent_version == null ? "" : templatefile("${path.module}/templates/fleet-enroll.sh.tftpl", {
     version       = var.fleet_agent_version
     version_regex = replace(var.fleet_agent_version, ".", "\\.")
     server_url    = var.fleet_server_url
+    verify_only   = local.test
   })
 }
 
@@ -58,6 +66,11 @@ output "guestinfo" {
   sensitive = true
 
   # A token without an agent version would create the VM without enrolling it, and no error would say so (P2-REQUEST).
+  precondition {
+    condition     = !(local.test && var.fleet_token != null)
+    error_message = "A test boot (test_disk_gb) verifies the agent release and never enrolls: give it no fleet_token."
+  }
+
   precondition {
     condition     = var.fleet_token == null || var.fleet_agent_version != null
     error_message = "fleet_token is set but fleet_agent_version is null: set fleet_agent_version (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent) so the VM enrolls."
@@ -70,8 +83,12 @@ output "guestinfo" {
       fqdn                    = "${var.hostname}-vm.${var.domain}"
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
-      fleet_enroll_script_b64 = local.enroll ? base64encode(local.enroll_script) : ""
+      fleet_enroll_script_b64 = local.enroll || local.test ? base64encode(local.enroll_script) : ""
       fleet_enroll_token_b64  = local.enroll ? base64encode(var.fleet_token) : ""
+      test_script_b64 = local.test ? base64encode(templatefile("${path.module}/templates/test-boot.sh.tftpl", {
+        disk_gb       = coalesce(var.test_disk_gb, 0)
+        agent_version = var.fleet_agent_version == null ? "" : var.fleet_agent_version
+      })) : ""
     })
   }
 }

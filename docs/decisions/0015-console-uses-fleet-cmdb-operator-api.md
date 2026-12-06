@@ -1,4 +1,4 @@
-# ADR 0014: The console pre-registers and retires fleet-cmdb hosts through its operator API
+# ADR 0015: The console pre-registers and retires fleet-cmdb hosts through its operator API
 
 - Status: Proposed (owner decisions of 2026-12-05 folded in, after review on #107)
 - Decision issue: #15 (FLEET-API)

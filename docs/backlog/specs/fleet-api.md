@@ -21,10 +21,10 @@ Only fleet-cmdb's dashboard can issue enrollment tokens today, and its API has a
 
 ## Used by the console (owner, 2026-12-05)
 
-[ADR 0014](../../decisions/0014-console-uses-fleet-cmdb-operator-api.md). The worker's two new job types, `fleet_preregister` and `fleet_retire`, use the fleet-cmdb integration's service credential, sealed to the worker. Requesting a VM with the agent pre-registers its host, which replaces the pasted token (P2-REQUEST), and an applied retire retires the host the console pre-registered (P2-RESIZE-RETIRE). The credential holds `hosts:read`, `hosts:preregister` and `hosts:retire` only; P3-GATES adds `compliance:read` when it reads CIS results. The connection test checks that it holds those three and not `hosts:reenroll`.
+[ADR 0015](../../decisions/0015-console-uses-fleet-cmdb-operator-api.md). The worker's two new job types, `fleet_preregister` and `fleet_retire`, use the fleet-cmdb integration's service credential, sealed to the worker. Requesting a VM with the agent pre-registers its host, which replaces the pasted token (P2-REQUEST), and an applied retire retires the host the console pre-registered (P2-RESIZE-RETIRE). The credential holds `hosts:read`, `hosts:preregister` and `hosts:retire` only; P3-GATES adds `compliance:read` when it reads CIS results. The connection test checks that it holds those three and not `hosts:reenroll`.
 - **Acceptance (owner, 2026-12-05):** the criterion's rewording is accepted: #15 closes with pre-register, read and retire. Showing each instance's state and compliance summary is [#109](https://github.com/hostilecity/op-works/issues/109) ([FLEET-STATE](fleet-state.md)).
 
 ## Acceptance criteria
 
 - [x] The work is specified, decided (ADR) and merged in fleet-cmdb under that repository's rules, and this issue links it.
-- [x] The console's service credential can do only what the console uses: its scopes are fixed by fleet-cmdb when it issues the credential, and the console's connection test checks them (ADR 0014).
+- [x] The console's service credential can do only what the console uses: its scopes are fixed by fleet-cmdb when it issues the credential, and the console's connection test checks them (ADR 0015).

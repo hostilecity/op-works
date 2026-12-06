@@ -94,7 +94,7 @@ docs/
 
 ### FR-S.1 Runs
 
-- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, and `fleet_preregister` and `fleet_retire` from ADR 0014). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
+- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, and `fleet_preregister` and `fleet_retire` from ADR 0015). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
 - A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
 - Only one `apply` runs at a time against the Terraform root (Terraform's state lock is the backstop, not the mechanism).
@@ -121,7 +121,7 @@ docs/
 - Settings holds one integration per provider: vSphere, GitHub, Cloudflare, the state bucket, fleet-cmdb, and each backup target. Each shows its status, last successful check and credential age.
 - Credentials are encrypted at rest, decrypted only in the worker, and never returned to the browser after saving.
 - Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
-- fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister` and `hosts:retire`, and not `hosts:reenroll`, without writing anything. (ADR 0014)
+- fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister` and `hosts:retire`, and not `hosts:reenroll`, without writing anything. (ADR 0015)
 
 ### FR-S.7 Projects
 
@@ -196,7 +196,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.3 Agents
 
 - Each instance shows whether it was provisioned with the fleet agent and links to the host's page in fleet-cmdb. (DEC-08)
-- Live enrollment state, liveness and the compliance summary, read through fleet-cmdb's operator API, come later (FLEET-STATE); the MVP does not need them. The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0014).
+- Live enrollment state, liveness and the compliance summary, read through fleet-cmdb's operator API, come later (FLEET-STATE); the MVP does not need them. The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0015).
 - For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
 
 ### FR-1.4 Overview and activity
@@ -227,7 +227,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-2.2 Request a VM
 
 - The form takes name, environment, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**.
-- When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0014)
+- When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0015)
 - The name must be a valid hostname, unique, and not already in DNS.
 - Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
 - On approval the console merges the pull request and the worker applies it (FR-S.2).
@@ -237,7 +237,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
-- Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0014)
+- Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
 ### FR-2.4 Generated files
 
@@ -377,7 +377,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ## 13. Build order and definition of done
 
-Phases are gates, not dates: a phase's code starts only after the previous phase's acceptance issue is closed (see [`backlog/config.yml`](backlog/config.yml)). The fleet-cmdb operator API was built in fleet-cmdb (its ADR 0033, merged 2026-12-05) and gated no phase; the console uses it from ADR 0014.
+Phases are gates, not dates: a phase's code starts only after the previous phase's acceptance issue is closed (see [`backlog/config.yml`](backlog/config.yml)). The fleet-cmdb operator API was built in fleet-cmdb (its ADR 0033, merged 2026-12-05) and gated no phase; the console uses it from ADR 0015.
 
 An issue is done when its acceptance criteria pass, CI is green, the docs that describe it are updated in the same pull request, and its mockup (for a screen) was approved first.
 
@@ -392,7 +392,7 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-05 | Weekly image rebuilt from the Debian 13 ISO with Packer vsphere-iso; fixed disk layout; gated promotion | [0005](decisions/0005-weekly-image-from-iso.md) |
 | DEC-06 | Google OAuth allowlist behind Cloudflare Access; TOTP for approvals | [0006](decisions/0006-operator-authentication.md) |
 | DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
-| DEC-08 | The agent is opt-in per VM and needs a fleet-cmdb pre-registration token, which the console now gets through fleet-cmdb's operator API (ADR 0014) | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md), [0014](decisions/0014-console-uses-fleet-cmdb-operator-api.md) |
+| DEC-08 | The agent is opt-in per VM and needs a fleet-cmdb pre-registration token, which the console now gets through fleet-cmdb's operator API (ADR 0015) | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md), [0014](decisions/0015-console-uses-fleet-cmdb-operator-api.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |

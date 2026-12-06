@@ -1,11 +1,11 @@
 module Runs
-  # Retires an applied retire's host in fleet-cmdb (ADR 0014, FR-2.3), after the apply destroyed the VM, so a failure
+  # Retires an applied retire's host in fleet-cmdb (ADR 0015, FR-2.3), after the apply destroyed the VM, so a failure
   # here never touches the VM change: the change stays applied, and its page says what happened.
   #
   # It retires only the host the console pre-registered for this VM, by the id its request stored (fleet_host_id, copied
   # onto the retire when it opened). fleet-cmdb's ids never change, and a replaced credential keeps its hosts (its ADR
   # 0033), so the id names this VM's host and no other, even if the name has been requested again since (review
-  # R107-B1). Without a stored id (a VM enrolled by hand, or with a token pasted before ADR 0014), the hostname is looked
+  # R107-B1). Without a stored id (a VM enrolled by hand, or with a token pasted before ADR 0015), the hostname is looked
   # up only to tell the operator what fleet-cmdb has; nothing is retired by name.
   class FleetRetireJob < RunJob
     include FleetCmdbWork

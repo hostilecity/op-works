@@ -1,6 +1,6 @@
 module Integrations
   module Checks
-    # fleet-cmdb through its operator API (fleet-cmdb ADR 0033; ADR 0014 here): the credential holds the scopes the
+    # fleet-cmdb through its operator API (fleet-cmdb ADR 0033; ADR 0015 here): the credential holds the scopes the
     # console uses (hosts:read, hosts:preregister, hosts:retire) and not hosts:reenroll, which could hand over an enrolled
     # host's identity (NFR-1). The write scopes are proved without writing: fleet-cmdb checks the scope before the body
     # and before looking up a host, so a request with an empty body, or for a host id that doesn't exist, answers 403

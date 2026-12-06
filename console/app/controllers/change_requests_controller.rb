@@ -24,7 +24,7 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), notice:
   end
 
-  # A new fleet-cmdb token (ADR 0014): the worker pre-registers the host again, or asks for a new token for the host
+  # A new fleet-cmdb token (ADR 0015): the worker pre-registers the host again, or asks for a new token for the host
   # the console pre-registered, then plans the change again for approval.
   def request_token
     notice = if @change.request_token!(actor: Current.operator)
@@ -36,7 +36,7 @@ class ChangeRequestsController < ApplicationController
   end
 
   # Retires an applied retire's host in fleet-cmdb again, after that failed or fleet-cmdb wasn't set up, while no instance
-  # or change has the name again (ADR 0014, review R107-B1).
+  # or change has the name again (ADR 0015, review R107-B1).
   def retire_fleet_host
     notice = @change.retire_fleet_host!(actor: Current.operator, again: true) ? "Retiring the host in fleet-cmdb." : "Nothing was started: this page says where its fleet-cmdb host stands."
     redirect_to change_request_path(@change), notice:

@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Retiring an applied retire's host in fleet-cmdb (ADR 0014, FR-2.3), against its operator API, stubbed. The VM is gone
+# Retiring an applied retire's host in fleet-cmdb (ADR 0015, FR-2.3), against its operator API, stubbed. The VM is gone
 # already: whatever happens here leaves the change applied. Only the host the console pre-registered for this VM is
 # retired, by the id its request stored (review R107-B1).
 RSpec.describe Runs::FleetRetireJob do

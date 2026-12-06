@@ -15,13 +15,19 @@ module Runs
   #   after packing. A failed build removes its partial output, and Packer removes the build VM (-on-error=cleanup).
   #   A worker killed mid-build leaves both: the run's recovery fails its Image, and sweep! removes partial output when
   #   the worker starts (R93-4); the README says how to find a build VM left on the host.
+  # - **Gates** (P3-GATES, FR-3.2, ADR 0014). The OVA is then test-booted on a throwaway VM, test-<version>, created with
+  #   Terraform from tf-config/test-boot in this run's workspace, with local state, and destroyed whatever the result.
+  #   It must boot, finish cloud-init, grow its root filesystem to the test disk, and download and verify the pinned
+  #   agent release without enrolling; it reports through guestinfo, read over the vSphere API. Only an image that
+  #   passes every gate is built; one that fails is failed with the gate named, and Alerts::CheckJob raises an alert.
   class ImageBuildJob < RunJob
     include TerraformWork
 
     job_type "image_build"
     parameter :image, :choice, in: %w[debian13]
 
-    NEEDED = %w[github vsphere].freeze
+    # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
+    NEEDED = %w[github vsphere cloudflare].freeze
     PACKER_TIMEOUT = 3.hours
     IMAGES = -> { Rails.root.join("storage/images") }
     PACKER_PLUGINS = -> { Rails.root.join("storage/packer-plugins") }
@@ -39,11 +45,21 @@ module Runs
     # a mismatch counts only when no provisioning ran, so a guest's output can't pass for one (review R93-5).
     CHECKSUM_MISMATCH = "^==> [a-z0-9.-]+: .*checksums? (did not|didn't) match"
     PROVISIONED = "^==> [a-z0-9.-]+: (Provisioning with|Uploading)"
+    # The test boot (P3-GATES): its disk is bigger than the image's 10 GB, so the root filesystem must grow.
+    TEST_ROOT = "repo/tf-config/test-boot".freeze
+    TEST_DISK_GB = 20
+    TEST_TIMEOUT = 20.minutes
+    TEST_POLL = 15.seconds
+    # Read errors in a row the poll rides out (a busy host after the import), before it gives up on the VM (R108-4).
+    TEST_READ_FAILURES = 5
+    GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
+              "cleanup" => "Test VM removed" }.freeze
 
     def secrets_for(_run)
       open_integrations!
       @build_password = SecureRandom.alphanumeric(32)
-      { "github_token" => @credentials["github"], "github_header" => @git_auth, "vsphere_password" => @credentials["vsphere"], "build_password" => @build_password }
+      { "github_token" => @credentials["github"], "github_header" => @git_auth, "vsphere_password" => @credentials["vsphere"], "build_password" => @build_password,
+        "cloudflare_api_token" => @credentials["cloudflare"] }
     end
 
     def execute(run, log)
@@ -65,7 +81,12 @@ module Runs
           dir = images_dir(workspace)
           with_preseed(dir, http) { packer(log, workspace, dir, image, iso, _1) }
           record!(image, dir, workspace)
-          log.console("Built #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
+          log.console("Packed #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
+          test_boot!(image, workspace, log)
+          raise Runs::Ended unless @run.beat! # a run ended elsewhere meanwhile never makes a built image (R108-5)
+
+          image.update!(state: "built", built_at: Time.current)
+          log.console("Built #{image.version}: it passed every gate.")
         end
       end
     end
@@ -209,8 +230,7 @@ module Runs
 
       packages = output.join("packages.txt")
       list = packages.file? ? packages.read.lines.map(&:strip).grep(/\A[a-z0-9][a-z0-9+.:-]* \S+\z/).join("\n") : ""
-      image.update!(state: "built", ova_path: ova.to_s, ova_sha256: actual, packages: list, package_count: list.lines.size, built_at: Time.current,
-                    agent_version: agent_version(workspace))
+      image.update!(ova_path: ova.to_s, ova_sha256: actual, packages: list, package_count: list.lines.size, agent_version: agent_version(workspace))
     end
 
     # The release the build records: the console's version file (ADR 0013), else shared.tfvars as before it existed.
@@ -247,5 +267,110 @@ module Runs
       image.update!(state: "failed", failure: e.is_a?(Runs::Failure) ? e.message : "the build stopped (#{e.class.name.demodulize})")
       raise
     end
+
+    # The gates (P3-GATES, ADR 0014): a throwaway VM from the OVA, its report read through guestinfo, and the VM destroyed
+    # whatever happened. Records each gate on the image; a failed one fails the build, naming it.
+    def test_boot!(image, workspace, log)
+      root = workspace.join(TEST_ROOT)
+      raise Runs::Failure.new("error", "the repository has no tf-config/test-boot: the image can't be test-booted") unless root.join("main.tf").file?
+
+      refuse_bound_values!(workspace, root)
+      name = "test-#{image.version}"
+      vsphere = @integrations["vsphere"].settings
+      vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
+               "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
+      env = terraform_env(workspace).compact # local state: no state bucket credential
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      log.console("Test boot: creating #{name} from #{image.version}.")
+      gates = begin
+        if tool.run([ "terraform", "apply", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
+          watch(name, vsphere, log)
+        else
+          { "boots" => "Terraform couldn't create or start #{name}: see the log above" }
+        end
+      ensure
+        # Whatever happened, and even when the run was ended meanwhile: the VM must not be left (R108-5).
+        destroyed = destroy_test_vm(log, env, root, vars)
+        log.console(destroyed ? "Test boot: #{name} removed." : "Test boot: #{name} couldn't be removed: remove it in the ESXi host client.")
+      end
+      record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
+    end
+
+    # A command that keeps the heartbeat but is never stopped because the run ended, so the destroy runs to its end. Its
+    # own failure, or timeout, means the VM may be left.
+    def destroy_test_vm(log, env, root, vars)
+      tool = Runs::Command.new(log, on_tick: -> { @run.beat! || true }, timeout: self.class::TERRAFORM_TIMEOUT)
+      tool.run([ "terraform", "destroy", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
+    rescue StandardError => e
+      log.console("Test boot: terraform destroy stopped (#{e.class.name.demodulize}).")
+      false
+    end
+
+    # Polls the VM's guest tools and its report until the report is complete, or TEST_TIMEOUT passes. Each gate is "ok"
+    # or why not. A few read errors in a row are ridden out; a refused sign-in, or the run ending, stops at once.
+    def watch(name, vsphere, log)
+      reader = VsphereGuestinfo.new(settings: vsphere, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+      deadline = monotonic + self.class::TEST_TIMEOUT.to_i
+      booted = started = false
+      failures = 0
+      loop do
+        begin
+          reading = reader.read(name, prefix: "opworks.test")
+          failures = 0
+        rescue VsphereGuestinfo::Refused
+          raise
+        rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+          failures += 1
+          log.console("Test boot: couldn't read #{name} (#{e.message}).")
+          raise if failures >= self.class::TEST_READ_FAILURES
+        end
+        booted ||= reading&.tools_running
+        report = parse_report(reading&.values&.[]("guestinfo.opworks.test"))
+        started ||= report.present?
+        return { "boots" => "ok" }.merge(report.except("started")) if report.key?("cloud_init")
+        break if monotonic > deadline
+
+        pause(self.class::TEST_POLL)
+      end
+      timed_out(booted, started)
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      { "boots" => "couldn't read the VM over the vSphere API: #{e.message}" }
+    end
+
+    def timed_out(booted, started)
+      minutes = self.class::TEST_TIMEOUT.in_minutes.to_i
+      return { "boots" => "its guest tools didn't start within #{minutes} minutes" } unless booted
+      return { "boots" => "ok", "cloud_init" => "the checks started but didn't finish within #{minutes} minutes: cloud-init or the agent check hung" } if started
+
+      { "boots" => "ok", "cloud_init" => "no report within #{minutes} minutes: the checks never ran, or the host keeps guests from writing guestinfo" }
+    end
+
+    # The report so far: {} before the VM writes one, { "started" => "ok" } while its checks run, then every gate.
+    def parse_report(text)
+      return {} if text.blank?
+
+      report = JSON.parse(text)
+      raise JSON::ParserError unless report.is_a?(Hash)
+      return { "started" => "ok" } unless report.key?("cloud_init") || report.keys.intersect?(GATES.keys)
+
+      %w[cloud_init disk agent].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
+    rescue JSON::ParserError
+      { "cloud_init" => "the VM's report wasn't JSON" }
+    end
+
+    def record_gates!(image, gates)
+      results = GATES.keys.index_with { gates[_1] || "not reached" }
+      failed = results.find { |_, result| result != "ok" }&.first
+      image.update!(gates: results, failed_gate: failed)
+      return unless failed
+
+      left = results["cleanup"] == "ok" || failed == "cleanup" ? "" : " And #{results['cleanup']}."
+      raise Runs::Failure.new("check_failed", "failed the #{GATES.fetch(failed)} gate: #{results.fetch(failed)}.#{left}")
+    end
+
+    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def pause(seconds) = sleep(seconds)
   end
 end

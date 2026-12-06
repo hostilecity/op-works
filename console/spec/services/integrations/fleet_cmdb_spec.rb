@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# The worker's fleet-cmdb client (ADR 0014), against fleet-cmdb's operator API contract (its docs/api/operator), stubbed.
+# The worker's fleet-cmdb client (ADR 0015), against fleet-cmdb's operator API contract (its docs/api/operator), stubbed.
 RSpec.describe Integrations::FleetCmdb do
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }

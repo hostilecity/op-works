@@ -1,0 +1,37 @@
+#!/bin/sh
+# The image test boot's gates (P3-GATES, ADR 0014), checked on the throwaway VM once cloud-init has finished, and
+# reported as one line of JSON in guestinfo.opworks.test, which the worker reads over the vSphere API. Each gate is
+# "ok" or a short reason; nothing here needs a network path into the VM. A "started" report comes first, so the worker
+# can tell a VM whose report never comes from one whose cloud-init never finished.
+set -u
+
+report() {
+  vmware-rpctool "info-set guestinfo.opworks.test $1" >/dev/null || echo "test-boot: vmware-rpctool couldn't write guestinfo" >&2
+}
+# Text for JSON: no quotes, backslashes or control characters, at most 200 characters.
+clean() { printf '%s' "$1" | tr -d '"\\' | tr -c '[:print:]' ' ' | cut -c1-200; }
+
+report '{"started":"ok"}'
+
+# 0: done; 2: done with recoverable errors (warnings), which pass; 1: an error, with cloud-init's own words.
+cloud_init=ok
+cloud-init status --wait >/dev/null 2>&1
+case $? in
+  0 | 2) ;;
+  *) cloud_init="$(clean "cloud-init failed: $(cloud-init status --format json 2>/dev/null | python3 -c 'import json, sys; print("; ".join(json.load(sys.stdin).get("errors", [])) or "no error given")' 2>/dev/null)")" ;;
+esac
+
+# The root filesystem must have grown to the test disk, less what the partition table and the filesystem keep.
+want_kb=$(( (${disk_gb} - 2) * 1024 * 1024 ))
+have_kb="$(df --output=size -k / | tail -n 1 | tr -d ' ')"
+disk=ok
+[ "$${have_kb:-0}" -ge "$want_kb" ] || disk="$(clean "the root filesystem is $(( $${have_kb:-0} / 1024 / 1024 )) GB, not grown to the ${disk_gb} GB disk")"
+
+agent=ok
+if [ -z "${agent_version}" ]; then
+  agent="no fleet agent version is set (Settings, Fleet agent)"
+elif ! out="$(/root/fleet-enroll.sh 2>&1)"; then
+  agent="$(clean "$(printf '%s' "$out" | tail -n 1)")"
+fi
+
+report "{\"started\":\"ok\",\"cloud_init\":\"$cloud_init\",\"disk\":\"$disk\",\"agent\":\"$agent\"}"

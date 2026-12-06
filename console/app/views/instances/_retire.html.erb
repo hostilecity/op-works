@@ -8,7 +8,7 @@
   <% else %>
     <p>Opens a pull request that removes <span class="font-mono text-xs break-all"><%= instance.instance_file %></span>: the apply destroys the VM and its disk.</p>
     <p class="hint">
-      Once applied, the console retires its host in fleet-cmdb too, if the console pre-registered it (ADR 0014). A host enrolled
+      Once applied, the console retires its host in fleet-cmdb too, if the console pre-registered it (ADR 0015). A host enrolled
       by hand is yours to retire in fleet-cmdb<% if (url = fleet_cmdb_host_url(instance)) %> (<%= fleet_cmdb_link("find #{instance.name} in fleet-cmdb", url) %>)<% end %>;
       the change's page says which.
     </p>

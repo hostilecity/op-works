@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Pre-registering a requested VM's host in fleet-cmdb (ADR 0014, FR-2.2), against its operator API, stubbed.
+# Pre-registering a requested VM's host in fleet-cmdb (ADR 0015, FR-2.2), against its operator API, stubbed.
 RSpec.describe Runs::FleetPreregisterJob do
   let(:operator) { create(:operator) }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }

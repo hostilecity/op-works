@@ -1,5 +1,5 @@
 module Integrations
-  # The worker's client for fleet-cmdb's operator API (ADR 0014; fleet-cmdb's ADR 0033 and docs/api/operator): pre-register
+  # The worker's client for fleet-cmdb's operator API (ADR 0015; fleet-cmdb's ADR 0033 and docs/api/operator): pre-register
   # a requested VM's host, issue a new token for a pending host the console pre-registered, find hosts by hostname, and
   # retire one. Only on the worker, with the fleet-cmdb integration's service credential (ADR 0003). Bodies are never
   # logged: a token comes back once, to the caller, and an error becomes Refused with fleet-cmdb's code.

@@ -66,9 +66,9 @@ jobs:
           terraform_wrapper: false
       - name: terraform fmt -check
         run: terraform -chdir=tf-config fmt -check -recursive -diff
-      - name: terraform validate (every project root)
+      - name: terraform validate (every project root, and the image test boot's)
         run: |
-          for root in tf-config/projects/*/; do
+          for root in tf-config/projects/*/ tf-config/test-boot/; do
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
             terraform -chdir="$root" validate

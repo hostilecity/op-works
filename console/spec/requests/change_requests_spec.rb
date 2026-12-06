@@ -133,7 +133,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(change.reload.state).to eq("waiting_for_approval")
     end
 
-    it "asks fleet-cmdb for a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1, ADR 0014)" do
+    it "asks fleet-cmdb for a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1, ADR 0015)" do
       change.update_columns(merge_sha: "c" * 40, token_saved_at: 25.hours.ago, fleet_state: "registered", fleet_host_id: 412)
       get change_request_path(change)
       expect(page.text).to include("The fleet-cmdb token expired", "can't be rejected", "Pre-registered as host #412")
@@ -161,7 +161,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(page.text).not_to include("sealed to the worker")
     end
 
-    it "offers to pre-register again after it failed, unless another change for the VM has started since (ADR 0014)" do
+    it "offers to pre-register again after it failed, unless another change for the VM has started since (ADR 0015)" do
       change.update_columns(state: "failed", pr_number: nil, token_box: nil, token_saved_at: nil, fleet_state: "register_failed",
                             fleet_note: "fleet-cmdb couldn't be reached: couldn't reach fleet.example.lan (ECONNREFUSED)")
       get change_request_path(change)
@@ -189,7 +189,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     end
   end
 
-  describe "a retired VM's fleet-cmdb host (ADR 0014)" do
+  describe "a retired VM's fleet-cmdb host (ADR 0015)" do
     let(:retire) do
       ChangeRequest.create!(project: "fleet", title: "Retire sandbox (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
                             **ChangeRequest.requested_by(operator))

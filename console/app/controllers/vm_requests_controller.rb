@@ -1,6 +1,6 @@
 # Request a VM (P2-REQUEST, FR-2.2; mockup request.html). Check shows the capacity check and any problem without
 # requesting anything; Open pull request creates the change and its first run (VmRequest#submit!): with the fleet agent,
-# the worker pre-registers the host in fleet-cmdb first (ADR 0014).
+# the worker pre-registers the host in fleet-cmdb first (ADR 0015).
 class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 

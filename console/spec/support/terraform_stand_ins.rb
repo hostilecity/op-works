@@ -74,6 +74,7 @@ RSpec.shared_context "terraform stand-ins" do
         plan) echo "Plan: 2 to add, 0 to change, 0 to destroy. ${TF_VAR_fleet_token_stg_fleet:-}"; exit "$(cat "#{fake}/plan_exit")" ;;
         show) cat "#{fake}/plan.json" ;;
         apply) [ -f "#{fake}/apply_fails" ] && exit 1; echo "Apply complete! Resources: 2 added, 0 changed, 0 destroyed." ;;
+        destroy) [ -f "#{fake}/destroy_fails" ] && exit 1; echo "Destroy complete! Resources: 1 destroyed." ;;
       esac
     SH
     FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])

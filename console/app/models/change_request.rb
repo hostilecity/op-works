@@ -20,7 +20,7 @@ class ChangeRequest < ApplicationRecord
 
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
-  # The latest fleet-cmdb run for this change (ADR 0014): a request's pre-registration, a retire's host retirement.
+  # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
   KINDS = %w[request resize retire agent_version].freeze
@@ -28,7 +28,7 @@ class ChangeRequest < ApplicationRecord
   # changes no resource in any (modules/vm ignores guestinfo after creation), so one project's plan, which must show no
   # changes, stands for all.
   def self.agent_version_project = Rails.configuration.x.console.fetch(:projects).first
-  # Where the change's fleet-cmdb host stands (ADR 0014). A request with the agent: registering, registered or
+  # Where the change's fleet-cmdb host stands (ADR 0015). A request with the agent: registering, registered or
   # register_failed. An applied retire: retiring, then retired, absent (no such host), by_hand (not the console's to
   # retire) or retire_failed. nil: fleet-cmdb has no part in it.
   FLEET_STATES = %w[registering registered register_failed retiring retired absent by_hand unchecked retire_failed].freeze
@@ -83,7 +83,7 @@ class ChangeRequest < ApplicationRecord
 
   # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
   # just after the worker got it from fleet-cmdb, and also by the expiry fleet-cmdb gave, whichever comes first, since
-  # fleet-cmdb's lifetime is a setting (ADR 0014, review R107-6). Approval closes an hour earlier, so the apply that
+  # fleet-cmdb's lifetime is a setting (ADR 0015, review R107-6). Approval closes an hour earlier, so the apply that
   # follows (CI, merge, plan) still finds it valid (review R89-4).
   TOKEN_LIFETIME = 24.hours
   APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
@@ -123,7 +123,7 @@ class ChangeRequest < ApplicationRecord
 
   def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || approve_by < now)
 
-  # A new token from fleet-cmdb (ADR 0014): after the pre-registration failed, or for a merged change, whose file is on
+  # A new token from fleet-cmdb (ADR 0015): after the pre-registration failed, or for a merged change, whose file is on
   # main already, when its token expired or its apply failed. Rejecting a merged change would leave the file to create
   # the VM unenrolled in a later apply (review R89-1), so the worker asks fleet-cmdb again and main is planned again.
   def new_token?
@@ -172,7 +172,7 @@ class ChangeRequest < ApplicationRecord
     self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: state, fleet_note: note.to_s.first(1000), updated_at: Time.current).positive?.tap { reload }
   end
 
-  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0014): the host its request pre-registered,
+  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0015): the host its request pre-registered,
   # by id, and no other. The apply starts it. The change's page offers it again after it failed, or when fleet-cmdb
   # wasn't set up, but never while an instance or a pending change has the name again (review R107-B1): its new host
   # isn't this one, and fleet-cmdb's answers are about hosts as they are now.
@@ -206,7 +206,7 @@ class ChangeRequest < ApplicationRecord
   def forget_token! = update_columns(token_box: nil, token_saved_at: nil, token_expires_at: nil)
 
   # Creates the change and starts its first run, in one transaction: the propose run, or for a requested VM with the
-  # agent the fleet-cmdb pre-registration, which starts the propose run once it has the token (ADR 0014). Raises
+  # agent the fleet-cmdb pre-registration, which starts the propose run once it has the token (ADR 0015). Raises
   # ActiveRecord::RecordInvalid or Runs::Refused with nothing created.
   # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
   def self.propose!(project:, title:, files:, actor:, kind: "request", audit: {})

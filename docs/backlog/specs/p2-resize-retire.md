@@ -9,7 +9,7 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
 ## Scope
 
 - Changes that need power-off are shown in the plan and need a confirmation.
-- Retire requires typing the name, retires the host in fleet-cmdb (ADR 0014), and keeps backups until their policy expires them.
+- Retire requires typing the name, retires the host in fleet-cmdb (ADR 0015), and keeps backups until their policy expires them.
 
 ## Acceptance criteria
 
@@ -44,8 +44,8 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
   - Typing the name is checked again by the server (`ConfirmsName`).
   - It opens a change that deletes the generated file. The apply destroys the VM and its disk.
   - A protected instance is refused on the page, and again by the plan check (`refuse_protected!`). Also refused: a hand-written file, an instance no longer in git, and one with an open change.
-- **fleet-cmdb host (ADR 0014, 2026-12-05).** When the retire opens, it copies `fleet_host_id` from the request that created the VM, if the console pre-registered its host. Once the apply has destroyed the VM, it starts a `fleet_retire` run (`fleet_state` retiring), which retires that host by id with `POST /hosts/:id/retire`, passing the hostname, and no other host (review R107-B1: a lookup by name could reach the host of a VM requested again under the name).
-  - **Without a stored id** (a VM enrolled by hand, or with a token pasted before ADR 0014), the hostname is looked up (`GET /hosts?hostname=`, one page) only to say what fleet-cmdb has. Nothing is retired by name.
+- **fleet-cmdb host (ADR 0015, 2026-12-05).** When the retire opens, it copies `fleet_host_id` from the request that created the VM, if the console pre-registered its host. Once the apply has destroyed the VM, it starts a `fleet_retire` run (`fleet_state` retiring), which retires that host by id with `POST /hosts/:id/retire`, passing the hostname, and no other host (review R107-B1: a lookup by name could reach the host of a VM requested again under the name).
+  - **Without a stored id** (a VM enrolled by hand, or with a token pasted before ADR 0015), the hostname is looked up (`GET /hosts?hostname=`, one page) only to say what fleet-cmdb has. Nothing is retired by name.
   - **Outcomes,** on the change's fleet-cmdb card: retired (also when it was retired already); by hand (no stored id, or fleet-cmdb's `404` or `422 hostname_mismatch` for the stored host), with a link; absent, a warning that no host has the hostname and that one enrolled under another name is retired by hand; unchecked (the integration wasn't set up); or failed, with the reason.
   - **Failures never touch the VM change.** The change stays applied. "Retire in fleet-cmdb again" is offered after failed or unchecked only, and is refused (and hidden) while an instance or a pending change in any project has the name. It needs no second factor (owner, 2026-12-05), since it acts on the stored host alone. A worker stopping under the run marks it failed too.
   - The retire card on the instance page says the console retires the host it pre-registered, and links the host search for a host enrolled by hand.

@@ -119,7 +119,7 @@ module Runs
 
   # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
   # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
-  # to try that again (ADR 0014).
+  # to try that again (ADR 0015).
   def fail_change(run, message)
     from = { "propose" => "proposing", "apply" => "applying", "fleet_preregister" => :fleet, "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return

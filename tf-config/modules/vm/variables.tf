@@ -82,3 +82,10 @@ variable "fleet_agent" {
   default     = false
   nullable    = false
 }
+
+variable "dns_record" {
+  description = "Whether the VM gets its A record. False only for the image test boot's throwaway VM (P3-GATES)."
+  type        = bool
+  default     = true
+  nullable    = false
+}

@@ -1,5 +1,5 @@
 module Runs
-  # What the fleet-cmdb job types share (ADR 0014): a change request of one kind, the fleet-cmdb integration's service
+  # What the fleet-cmdb job types share (ADR 0015): a change request of one kind, the fleet-cmdb integration's service
   # credential opened here on the worker alone (ADR 0003) and masked in the log, and the change told when the run fails,
   # whichever way it fails, so its page says why and offers to try again. fleet-cmdb audits every write itself (its ADR
   # 0033); the console's audit log has the run.

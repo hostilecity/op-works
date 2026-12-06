@@ -1,4 +1,4 @@
-# The console talks to fleet-cmdb's operator API (ADR 0014, fleet-cmdb's ADR 0033): two job types, and what a change
+# The console talks to fleet-cmdb's operator API (ADR 0015, fleet-cmdb's ADR 0033): two job types, and what a change
 # records about its fleet-cmdb host. A request pre-registers its host before its pull request opens; a retire, once
 # applied, retires the host the console pre-registered. fleet_state is where that stands, fleet_note says why in words,
 # fleet_host_id is fleet-cmdb's id for the host (a retire copies its request's, and retires only that host), fleet_run

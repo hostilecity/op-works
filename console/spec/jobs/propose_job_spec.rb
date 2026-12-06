@@ -105,7 +105,7 @@ RSpec.describe Runs::ProposeJob do
     token = "fleet_prereg_#{'t' * 40}"
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0014)
+    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
     other.seal_token!(token)
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 43, html_url: "x" }.to_json)
     FileUtils.rm_f(fake.join("calls"))
@@ -121,7 +121,7 @@ RSpec.describe Runs::ProposeJob do
     change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0014)
+    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
     other.update_columns(token_box: "not a box".b, token_saved_at: Time.current)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(other.reload).to have_attributes(state: "failed")
@@ -132,7 +132,7 @@ RSpec.describe Runs::ProposeJob do
     change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
     tokenless = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: tokenless.id }, actor: operator) # as its pre-registration does (ADR 0014)
+    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: tokenless.id }, actor: operator) # as its pre-registration does (ADR 0015)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(tokenless.reload).to have_attributes(state: "failed", failure: "the fleet-cmdb token for fleet_token_stg_fleet isn't held any more: get a new one on the change's page")
 

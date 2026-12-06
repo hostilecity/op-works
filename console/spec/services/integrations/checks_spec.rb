@@ -202,7 +202,7 @@ RSpec.describe Integrations::Check do
 
     before { scopes }
 
-    it "reads hosts and holds the scopes the console uses and no other, writing nothing (ADR 0014)" do
+    it "reads hosts and holds the scopes the console uses and no other, writing nothing (ADR 0015)" do
       answer(200, hosts: [])
       expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ], [ true, "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts" ],
                               [ true, "Doesn't hold hosts:reenroll" ] ])

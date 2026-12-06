@@ -1,7 +1,7 @@
 # Retire an instance (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F): a change that deletes its generated file,
 # so applying main destroys the VM and its disk. Typing the name is checked by the controller (ConfirmsName). A
 # protected instance is never retired (FR-1.2; the plan check refuses it again), and only a file the console generated
-# is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0014).
+# is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0015).
 class RetireRequest
   include ActiveModel::Model
 
@@ -31,7 +31,7 @@ class RetireRequest
     RequestLock.hold(self) do
       change = ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
                                       actor:, kind: "retire")
-      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0014).
+      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015).
       change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
       change
     end

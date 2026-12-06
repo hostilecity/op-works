@@ -47,7 +47,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
 
-  it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0014)" do
+  it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0015)" do
     ask(fleet_agent: "1")
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#vm_request_fleet_agent_error").text).to include("needs fleet-cmdb set up in Settings, Integrations")
