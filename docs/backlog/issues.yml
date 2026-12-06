@@ -67,6 +67,19 @@
   - "The console's service credential can do exactly those four things and nothing else."
   blocked_by: []
 
+- key: AGENT-VERSION
+  title: "FR-1.5: set the fleet agent version from the console"
+  milestone: 7
+  labels:
+  - "area:fleet-cmdb"
+  - "area:console"
+  covers: [FR-1.5]
+  goal: "Settings shows the fleet agent version new VMs install and image builds record, and an operator changes it through a change that writes only tf-config/generated/fleet_agent.tfvars (ADR 0013)."
+  done:
+  - "The version on main, the change that set it and its history are shown; proposing one needs a second factor and checks fleet-cmdb serves the release and its tag exists."
+  - "Approving merges the version file and applies nothing."
+  blocked_by: []
+
 - key: P0-ACCEPT
   title: "Phase 0 acceptance: the spike works by hand"
   milestone: 0
