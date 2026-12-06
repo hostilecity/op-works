@@ -82,9 +82,34 @@ RSpec.describe Image do
       expect(described_class.retirable(now: 1.week.ago)).to contain_exactly(gone_vm, unused) # recent stays within the retention
       ChangeRequest.last.update!(state: "applied", updated_at: 2.days.ago)
       expect(described_class.retirable).to contain_exactly(gone_vm, unused, requested) # applied long ago: its plan has recorded the VM
+      ChangeRequest.last.update!(state: "failed", merge_sha: "d" * 40, merged_at: 2.days.ago, updated_at: 2.days.ago)
+      expect(described_class.retirable).to contain_exactly(gone_vm, unused) # merged, its apply failed: still pending (R114-1)
+      ChangeRequest.last.update!(state: "applied", updated_at: 2.days.ago)
+      expect(described_class.retirable).to contain_exactly(gone_vm, unused) # on main, in no state: a plan would still read it
+      path = ChangeRequest.last.target_path
+      retire = ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", files: [ { "delete" => path } ], state: "applied", merge_sha: "e" * 40,
+                                     merged_at: 1.day.ago, updated_at: 2.days.ago, **ChangeRequest.requested_by(operator))
+      expect(retire.target_path).to eq(path)
+      expect(described_class.retirable).to contain_exactly(gone_vm, unused, requested) # removed from main since
       expect([ default, newest, recent ]).to all(have_attributes(retired?: false))
       expect(gone_vm.instance_count).to eq(0)
       expect(used.instance_count).to eq(1)
+    end
+
+    it "retires under the lock only what is still retirable, and refuses a change naming a retired image (R114-6)" do
+      built("debian13-2026-w48", built_at: 1.day.ago)
+      old = built("debian13-2026-w30", built_at: 20.weeks.ago)
+      instance("fleet", old.ova_path)
+      expect(old.retire!).to be(false) # in use again since the list was read
+      Instance.update_all(removed_at: Time.current)
+      expect(old.retire!).to be(true)
+      expect(old.reload).to have_attributes(retired?: true, candidate?: false)
+      expect(AuditEvent.where(action: "image.retired").sole.changeset).to eq("ova_path" => [ old.ova_path, nil ])
+      expect(old.retire!).to be(false)
+      expect(old.promote!(actor: operator)).to be(false)
+      values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => old.ova_path }
+      expect { ChangeRequest.propose!(project: "fleet", title: "x", files: [ { "write" => values } ], actor: operator) }
+        .to raise_error(ActiveRecord::RecordInvalid, /name an image that was retired/)
     end
 
     it "keeps the image console.yml still names, and the retention it sets" do

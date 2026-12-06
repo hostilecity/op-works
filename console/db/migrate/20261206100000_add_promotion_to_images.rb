@@ -1,5 +1,5 @@
 # Promotion and retirement (P3-PROMOTE, FR-3.3): when an image became the default and who promoted it, and when its OVA
-# was deleted; and the OVA each instance was created from, as its state records it (or its instance file declares).
+# was deleted; and the OVA each instance was created from, as its state or plan records it.
 class AddPromotionToImages < ActiveRecord::Migration[8.1]
   def change
     change_table :images, bulk: true do |t|

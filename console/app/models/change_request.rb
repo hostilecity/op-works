@@ -42,6 +42,7 @@ class ChangeRequest < ApplicationRecord
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
+  validate :image_not_retired
 
   before_validation :set_target_path
 
@@ -215,6 +216,7 @@ class ChangeRequest < ApplicationRecord
   # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
   def self.propose!(project:, title:, files:, actor:, kind: "request", audit: {})
     transaction do
+      Image.lock_use!
       change = create!(project:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
@@ -346,6 +348,15 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+  end
+
+  # An image retirement deleted (P3-PROMOTE): its OVA is gone, so a plan of the file would fail. propose! holds the image
+  # lock while this runs, so a retirement can't start between the check and the change existing (R114-6).
+  def image_not_retired
+    return unless new_record? && files_shaped?
+
+    named = files.filter_map { _1.dig("write", "image_ovf") }
+    errors.add(:files, "name an image that was retired: request it again") if named.any? && Image.where(ova_path: named).where.not(retired_at: nil).exists?
   end
 
   def files_are_generated_files

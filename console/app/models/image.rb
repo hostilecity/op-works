@@ -56,13 +56,17 @@ class Image < ApplicationRecord
   # How long an unused build is kept (console.yml image_retention_weeks, default 8).
   def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
 
-  # OVA paths something still needs: an instance's recorded image (the vSphere provider checks the file on every plan),
-  # and the files of changes not applied yet or applied lately, which may have created a VM no plan has recorded yet.
+  # OVA paths something still needs. The vSphere provider checks the file of every VM in a project on each plan, so this
+  # reads every place one can be named (R114-1): the generated instance files on main (the last merged change for each
+  # file, unless it removed it), the changes not settled yet, whatever their age, and those applied or failed lately; each
+  # instance's OVA as state or the plan records it; and console.yml's default_image.
   def self.paths_in_use
+    on_main = ChangeRequest.merged_newest_first.reorder(:target_path, merged_at: :desc, id: :desc).select("DISTINCT ON (target_path) kind, files")
+                           .reject { _1.kind == "retire" }
+    unsettled = ChangeRequest.pending.or(ChangeRequest.where(state: %w[applied failed], updated_at: APPLIED_GRACE.ago..)).select(:files)
+    named = (on_main + unsettled).flat_map { Array(_1.files) }.filter_map { _1.is_a?(Hash) ? _1.dig("write", "image_ovf") : nil }
     instances = Instance.current.where.not(ovf_path: nil).distinct.pluck(:ovf_path)
-    changes = ChangeRequest.where(state: ChangeRequest::STATES - %w[rejected applied failed]).or(ChangeRequest.where(state: %w[applied failed], updated_at: APPLIED_GRACE.ago..))
-                           .pluck(:files).flatten.filter_map { _1.is_a?(Hash) ? _1.dig("write", "image_ovf") : nil }
-    (instances + changes + [ Rails.configuration.x.console[:default_image].to_h.symbolize_keys[:ovf_path] ]).compact.to_set
+    (named + instances + [ Rails.configuration.x.console[:default_image].to_h.symbolize_keys[:ovf_path] ]).compact.to_set
   end
 
   # Built, current images to retire now: not the default, not the newest built, no longer in use, and older than the
@@ -71,6 +75,24 @@ class Image < ApplicationRecord
     keep = [ default&.id, built.current.order(built_at: :desc, id: :desc).first&.id ].compact
     in_use = paths_in_use
     built.current.where.not(id: keep).where(built_at: ..(now - retention)).reject { in_use.include?(_1.ova_path) }
+  end
+
+  # Promotion, retirement and proposing a change that names an image take this lock, so retirement never deletes an
+  # image another of them chose meanwhile (R114-6). Inside a transaction.
+  def self.lock_use! = connection.execute(sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "images.use" ]))
+
+  # Marks it retired when it is still retirable, under the lock, audited as the system; the caller then deletes its OVA.
+  # Returns false when it is in use, the default or the newest again.
+  def retire!(now: Time.current)
+    self.class.transaction do
+      self.class.lock_use!
+      lock!
+      next false unless VERSION.match?(version) && self.class.retirable(now:).include?(self)
+
+      update!(retired_at: now)
+      Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::IMAGE_RETIRED, target: self, changes: { "ova_path" => [ ova_path, nil ] })
+      true
+    end
   end
 
   # How many current instances were created from this image.
@@ -87,6 +109,7 @@ class Image < ApplicationRecord
   # is an approval (FR-S.2). Returns false when it isn't a candidate any more.
   def promote!(actor:)
     self.class.transaction do
+      self.class.lock_use!
       lock!
       next false unless candidate?
 

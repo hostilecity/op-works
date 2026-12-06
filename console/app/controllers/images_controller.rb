@@ -2,8 +2,8 @@
 # log. Build now starts one, as the Sunday schedule does, unless one is already queued or running. Images serve every
 # project, so the project picker doesn't filter them.
 class ImagesController < ApplicationController
-  # Promoting is an approval (FR-S.2, FR-3.3).
-  require_second_factor "promote_image", only: :promote
+  # Promoting is an approval (FR-S.2, FR-3.3): a fresh code every time, even inside the step-up window (R114-4).
+  require_second_factor "promote_image", fresh: true, only: :promote
 
   def index
     @images = Image.newest_first.select(Image.column_names - %w[packages]).limit(50) # not each build's package list

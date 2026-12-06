@@ -94,7 +94,7 @@ module Runs
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
                    dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil,
-                   # The OVA it was created from, as state records it (P3-PROMOTE): an image no retirement may delete.
+                   # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence)
     end
 
@@ -130,7 +130,7 @@ module Runs
     def planned_vm(address)
       child = Array(@plan.dig("planned_values", "root_module", "child_modules")).find { _1["address"].to_s == address } or return nil
       vm = Array(child["resources"]).find { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_machine" } or return nil
-      vm["values"].to_h.slice("num_cpus", "memory", "disk", "guest_id")
+      vm["values"].to_h.slice("num_cpus", "memory", "disk", "guest_id", "ovf_deploy")
     end
 
     # module instance address => { resource type => values }, from the refreshed state the plan started from.

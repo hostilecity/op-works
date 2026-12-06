@@ -51,6 +51,7 @@ class VmRequest
     return nil unless valid?
 
     under_request_lock do
+      Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)

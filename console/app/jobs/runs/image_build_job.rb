@@ -87,9 +87,9 @@ module Runs
 
           image.update!(state: "built", built_at: Time.current)
           log.console("Built #{image.version}: it passed every gate.")
-          retire_unused(log)
         end
       end
+      retire_unused(log) # after the build is recorded: a retirement error never fails it (R114-5)
     end
 
     # When the worker starts: removes what builds a stopped worker left on the volume, an image folder no built Image
@@ -370,15 +370,21 @@ module Runs
       raise Runs::Failure.new("check_failed", "failed the #{GATES.fetch(failed)} gate: #{results.fetch(failed)}.#{left}")
     end
 
-    # Deletes the OVAs of builds no instance or pending change uses, older than the retention (P3-PROMOTE, FR-3.3). The
-    # default and the newest build are always kept. Audited per image.
+    # Deletes the OVAs of builds nothing uses, older than the retention (P3-PROMOTE, FR-3.3). The default and the newest
+    # build are always kept. Each is re-checked and marked retired under the lock before its folder goes (R114-6); an
+    # error is logged and leaves the build that just passed alone (R114-5).
     def retire_unused(log)
       Image.retirable.each do |old|
-        FileUtils.rm_rf(self.class::IMAGES.().join(old.version)) if old.version.match?(Image::VERSION)
-        old.update!(retired_at: Time.current)
-        Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::IMAGE_RETIRED, target: old, changes: { "ova_path" => [ old.ova_path, nil ] })
-        log.console("Retired #{old.version}: no instance uses it, and it is older than #{Image.retention.in_weeks.to_i} weeks.")
+        folder = self.class::IMAGES.().join(old.version)
+        next unless old.retire!
+
+        FileUtils.rm_r(folder, secure: true) if folder.exist?
+        log.console("Retired #{old.version}: nothing uses it, and it is older than #{Image.retention.in_weeks.to_i} weeks.")
+      rescue StandardError => e
+        log.console("Couldn't remove #{old.version}'s OVA (#{e.class.name.demodulize}: #{e.message}). Delete #{folder} by hand.")
       end
+    rescue StandardError => e
+      log.console("Skipped retiring old images: #{e.class.name.demodulize}: #{e.message}.")
     end
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

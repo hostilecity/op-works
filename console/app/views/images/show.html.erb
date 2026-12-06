@@ -54,7 +54,7 @@
     <% elsif @image.default? %>
       <p class="border-t border-line-soft pt-3"><%= status(:ok, "The default") %> <span class="hint">promoted <%= clock(@image.promoted_at) %> by <%= @image.promoted_by_label %>; new requests use it.</span></p>
     <% elsif @image.retired? %>
-      <p class="border-t border-line-soft pt-3 hint">Retired <%= clock(@image.retired_at) %>: no instance used it, and its OVA was deleted.</p>
+      <p class="border-t border-line-soft pt-3 hint">Retired <%= clock(@image.retired_at) %>: nothing used it, so its OVA was deleted from the worker's volume.</p>
     <% end %>
     <p><%= link_to "View log →", run_path(@image.build_run), class: "text-primary" %></p>
   </section>

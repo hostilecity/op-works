@@ -31,11 +31,14 @@ RSpec.describe Runs::TerraformPlan do
     expect(action.(changes.([ "forget" ], [ "no-op" ]))).to eq("no-op") # a re-import changes nothing in vSphere (R103-6)
   end
 
-  it "records the OVA a VM was created from, as state holds it (P3-PROMOTE)" do
+  it "records the OVA a VM was created from, as state holds it, or will be, as the plan does (P3-PROMOTE)" do
     json = JSON.parse(file_fixture("plan_fleet.json").read)
     vm = json.dig("prior_state", "values", "root_module", "child_modules").find { _1["address"] == "module.fleet" }["resources"].find { _1["type"] == "vsphere_virtual_machine" }
     vm["values"]["ovf_deploy"] = [ { "local_ovf_path" => "/rails/storage/images/debian13-2026-w48/debian13-2026-w48.ova" } ]
     expect(described_class.new(json).instances.find { _1.name == "fleet" }.ovf_path).to eq("/rails/storage/images/debian13-2026-w48/debian13-2026-w48.ova")
+    planned = json.dig("planned_values", "root_module", "child_modules").find { _1["address"] == "module.newbox" }["resources"].find { _1["type"] == "vsphere_virtual_machine" }
+    planned["values"]["ovf_deploy"] = [ { "local_ovf_path" => "/rails/storage/images/debian13-2026-w49/debian13-2026-w49.ova" } ]
+    expect(described_class.new(json).instances.find { _1.name == "newbox" }.ovf_path).to eq("/rails/storage/images/debian13-2026-w49/debian13-2026-w49.ova") # not created yet (R114-2)
   end
 
   it "reads an imported VM's call, from modules/vm/imported, as in git with its agent (#102, R103-5)" do

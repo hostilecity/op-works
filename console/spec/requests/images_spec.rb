@@ -103,6 +103,13 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "In use" ])
     end
 
+    it "asks for a code even inside the step-up window: a promotion is always fresh (R114-4)" do
+      promote(old)
+      post promote_image_path(candidate)
+      expect(response).to have_http_status(:forbidden)
+      expect(Image.default).to eq(old)
+    end
+
     it "refuses an image that isn't a candidate, and says a retired one is retired" do
       candidate.promote!(actor: operator)
       promote(candidate)
