@@ -51,12 +51,17 @@ jobs:
       github.event_name == 'workflow_dispatch' || (
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-ci]
     timeout-minutes: 5
+    container:
+      image: debian:trixie # gh comes from Debian here; the runner has only Docker and Git
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
       skip: ${{ steps.pick.outputs.skip }}
     steps:
+      - name: Install gh
+        run: apt-get update -qq && apt-get install -y -qq gh > /dev/null
+
       - name: Pick and check
         id: pick
         env:
@@ -106,7 +111,7 @@ jobs:
     name: Build the image
     needs: gate
     if: needs.gate.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-ci] # builds with the runner's Docker
     timeout-minutes: 45
     permissions:
       contents: read
@@ -129,7 +134,8 @@ jobs:
             echo "$image:$SHA is already in the registry: reusing it (a rollback re-run builds nothing)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          docker buildx create --name deploy --driver docker-container --use > /dev/null
+          # The runner keeps its builder between runs.
+          docker buildx use deploy 2> /dev/null || docker buildx create --name deploy --driver docker-container --use > /dev/null
           # The service label is what Kamal checks an image for; the registry cache keeps later builds quick.
           docker buildx build --push --pull --provenance=false --tag "$image:$SHA" \
             --label service=console \
@@ -138,22 +144,25 @@ jobs:
             --cache-from "type=registry,ref=$image:build-cache" --cache-to "type=registry,ref=$image:build-cache,mode=max" .
           echo "Built and pushed $image:$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The runner is kept between jobs: don't leave this run's registry login in its Docker config.
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io > /dev/null 2>&1 || true
+
   kamal-gems:
     name: Fetch Kamal
-    # The self-hosted runner can't reach rubygems.org, so the gem files are fetched here and handed over (as Shadetree).
+    # The deploy job's runner may not reach rubygems.org, so the gem files are fetched here and handed over (as Shadetree).
     needs: gate
     if: needs.gate.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, op-works-ci]
     timeout-minutes: 10
+    container:
+      image: ruby:3.3 # the deploy runner's Ruby (Debian 13), so the gems chosen are ones it can install
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        with:
-          ruby-version: '3.3' # the runner's Ruby (Debian 13), so the gems chosen are ones it can install
 
       - name: Fetch Kamal and its gems, as console/Gemfile.lock pins and checksums them
         # Exactly the lockfile's versions, each checked against its SHA-256 (review R74-13).
