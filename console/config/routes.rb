@@ -42,7 +42,10 @@ Rails.application.routes.draw do
     post :retire, on: :member
   end
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
-  resources :images, only: %i[index show create]
+  resources :images, only: %i[index show create] do
+    # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.
+    post :promote, on: :member
+  end
   get "services" => "pages#services"
   get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.

@@ -44,6 +44,18 @@
     <% if @image.failed? %>
       <div class="notice-alert" role="alert"><p><%= @image.failure %></p></div>
     <% end %>
+    <%# Promotion (P3-PROMOTE, FR-3.3): a candidate becomes the default with a second factor; an approval (FR-S.2). %>
+    <% if @image.candidate? %>
+      <%= form_with url: promote_image_path(@image), method: :post, class: "flex flex-col gap-3 border-t border-line-soft pt-3" do %>
+        <p>It passed every gate. Promote it, and new requests use it<%= "; #{@default.version} stays on the VMs made from it" if @default %>.</p>
+        <%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %>
+        <div><button type="submit" class="btn">Approve and promote</button></div>
+      <% end %>
+    <% elsif @image.default? %>
+      <p class="border-t border-line-soft pt-3"><%= status(:ok, "The default") %> <span class="hint">promoted <%= clock(@image.promoted_at) %> by <%= @image.promoted_by_label %>; new requests use it.</span></p>
+    <% elsif @image.retired? %>
+      <p class="border-t border-line-soft pt-3 hint">Retired <%= clock(@image.retired_at) %>: no instance used it, and its OVA was deleted.</p>
+    <% end %>
     <p><%= link_to "View log →", run_path(@image.build_run), class: "text-primary" %></p>
   </section>
   <section class="card flex min-w-0 flex-[2_1_520px] flex-col gap-3" aria-labelledby="recorded_heading">
@@ -60,6 +72,7 @@
         <tr><th scope="row">OVA</th><td class="font-mono text-xs break-all"><%= @image.ova_path || "—" %></td></tr>
         <tr><th scope="row">OVA SHA-256</th><td class="font-mono text-xs break-all"><%= @image.ova_sha256 || "—" %></td></tr>
         <tr><th scope="row">Fleet agent</th><td><%= @image.agent_version ? "fleet-agent #{@image.agent_version}" : (@image.built? ? "Not pinned: set it in Settings, Fleet agent" : "—") %></td></tr>
+        <tr><th scope="row">Used by</th><td><%= @image.built? ? pluralize(@image.instance_count, "instance") : "—" %></td></tr>
         <tr><th scope="row">Built</th><td><%= @image.built_at ? clock(@image.built_at) : "—" %> <span class="hint">by <%= @image.build_run.started_by_label %></span></td></tr>
       </tbody>
     </table>

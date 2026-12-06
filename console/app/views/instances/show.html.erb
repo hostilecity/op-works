@@ -80,7 +80,17 @@
           <tr><th scope="row">Address</th><td class="font-mono text-xs break-all"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(" · ").presence || "—" %></td></tr>
           <tr><th scope="row">OS</th><td><%= @instance.os || "—" %><% if @instance.guest_id %> <span class="hint">(declared to vSphere as <%= @instance.guest_id %>)</span><% end %></td></tr>
           <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>
-          <tr><th scope="row">Image and services</th><td class="hint">With their phases (P3, P4); backup too (P5)</td></tr>
+          <%# Which image it was created from and how old that is (FR-3.3, AC-3.3), from the OVA its state records. %>
+          <tr><th scope="row">Image</th><td>
+            <% if (image = @instance.image) %>
+              <%= link_to image.version, image_path(image), class: "font-mono text-primary" %> <span class="hint">built <%= time_ago_in_words(image.built_at) %> ago<%= ", the default" if image.default? %></span>
+            <% elsif @instance.ovf_path %>
+              <span class="font-mono text-xs break-all"><%= @instance.ovf_path %></span> <span class="hint">not a console build</span>
+            <% else %>
+              <span class="hint">None recorded: created before the console, or not created yet</span>
+            <% end %>
+          </td></tr>
+          <tr><th scope="row">Services</th><td class="hint">With their phases (P4); backup too (P5)</td></tr>
         </tbody>
       </table>
     </section>

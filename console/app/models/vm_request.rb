@@ -27,7 +27,13 @@ class VmRequest
   validate :image_is_set
   validate :fits_capacity
 
-  def self.image = Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
+  # The promoted image (FR-3.3), else console.yml's default_image from before the first promotion.
+  def self.image
+    promoted = Image.default
+    return { label: promoted.version, ovf_path: promoted.ova_path } if promoted
+
+    Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
+  end
 
   def self.image_set? = image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
 

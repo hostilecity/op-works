@@ -120,6 +120,22 @@ RSpec.describe Runs::ImageBuildJob do
     expect(workspaces.children.map { _1.basename.to_s }).not_to include(run.id.to_s) # the workspace is gone
   end
 
+  it "retires old builds no instance uses after a build, deleting their OVA, and keeps the default and those in use (FR-3.3)" do
+    old = %w[debian13-2026-w30 debian13-2026-w31 debian13-2026-w32].map do |version|
+      FileUtils.mkdir_p(images.join(version))
+      images.join(version, "#{version}.ova").write("an ova")
+      Image.create!(version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: images.join(version, "#{version}.ova").to_s)
+    end
+    old.first.promote!(actor: operator)
+    Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.second.ova_path)
+    travel_to(Time.utc(2026, 11, 22, 3)) { described_class.perform_now(run.id) }
+    expect(run.reload.state).to eq("succeeded")
+    expect(old.map { _1.reload.retired? }).to eq([ false, false, true ])
+    expect(images.children.map { _1.basename.to_s }).to contain_exactly("debian13-2026-w30", "debian13-2026-w31", "debian13-2026-w48")
+    expect(AuditEvent.where(action: "image.retired").sole).to have_attributes(actor_type: "system", target_id: old.third.id)
+    expect(lines(run).join("\n")).to include("Retired debian13-2026-w32: no instance uses it, and it is older than 8 weeks.")
+  end
+
   it "stops before installing when the ISO's checksum doesn't match, keeping no image (FR-3.1)" do
     FileUtils.touch(fake.join("checksum_mismatch"))
     described_class.perform_now(run.id)

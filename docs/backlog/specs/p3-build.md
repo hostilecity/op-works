@@ -57,4 +57,4 @@ Implementation details for the GitHub issue with this key. The issue states only
   - paths that shell steps use are absolute (`abspath(path.root)`), because `path.root` is `.` and the post-processor changes directory (R93-2);
   - the package list is taken before `generalize.sh`;
   - `sha256sum` is used where `shasum` is missing (the worker's image).
-- **Not here.** Hardening (P3-HARDEN), the scan and test boot (P3-GATES), and promotion and retiring old OVAs (P3-PROMOTE) come next. Until P3-PROMOTE, OVAs stay on the volume, and Request a VM still uses `default_image` from `console.yml`.
+- **Not here.** Hardening (P3-HARDEN), the scan and test boot (P3-GATES), and promotion and retiring old OVAs (P3-PROMOTE) come next. P3-PROMOTE then makes a build the default for requests and deletes old OVAs no instance uses.

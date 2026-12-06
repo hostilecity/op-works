@@ -1,13 +1,17 @@
 # An image the worker built (P3-BUILD, FR-3.1, ADR 0005): one row per build, with what it recorded. That covers the
 # Debian release and the ISO's SHA-256 (as Packer verified it), the commit of images/ it was built from, the OVA and
 # its SHA-256, the package list, and the fleet agent release VMs from it install, and what each gate of its test boot
-# found (P3-GATES). Written by Runs::ImageBuildJob. Only an image that passed every gate is built. Promotion arrives
-# with P3-PROMOTE.
+# found (P3-GATES). Written by Runs::ImageBuildJob. Only an image that passed every gate is built: a candidate, until
+# an operator promotes it to the default that new requests use (P3-PROMOTE, FR-3.3). Builds no instance uses and older
+# than the retention are retired: their OVA is deleted (Runs::ImageBuildJob, after each build).
 class Image < ApplicationRecord
   STATES = %w[building built failed].freeze
   VERSION = /\A[a-z0-9][a-z0-9.-]{1,63}\z/
   # Builds weekly; one missed (none built for longer than this) raises an alert (Alerts::CheckJob).
   OVERDUE_AFTER = 8.days
+  # Requests and resizes whose files an apply may still create from, for this long after it (FR-3.3): until the next
+  # plan records the VM's image on its instance, an image they name is in use.
+  APPLIED_GRACE = 1.day
 
   belongs_to :build_run, class_name: "Run"
 
@@ -19,6 +23,7 @@ class Image < ApplicationRecord
 
   scope :newest_first, -> { order(created_at: :desc, id: :desc) }
   scope :built, -> { where(state: "built") }
+  scope :current, -> { where(retired_at: nil) }
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
@@ -44,6 +49,53 @@ class Image < ApplicationRecord
 
   # When the last image was built, or nil.
   def self.last_built_at = built.maximum(:built_at)
+
+  # The image Request a VM creates VMs from: the last promoted (FR-3.3), or nil before any is.
+  def self.default = built.current.where.not(promoted_at: nil).order(promoted_at: :desc, id: :desc).first
+
+  # How long an unused build is kept (console.yml image_retention_weeks, default 8).
+  def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
+
+  # OVA paths something still needs: an instance's recorded image (the vSphere provider checks the file on every plan),
+  # and the files of changes not applied yet or applied lately, which may have created a VM no plan has recorded yet.
+  def self.paths_in_use
+    instances = Instance.current.where.not(ovf_path: nil).distinct.pluck(:ovf_path)
+    changes = ChangeRequest.where(state: ChangeRequest::STATES - %w[rejected applied failed]).or(ChangeRequest.where(state: %w[applied failed], updated_at: APPLIED_GRACE.ago..))
+                           .pluck(:files).flatten.filter_map { _1.is_a?(Hash) ? _1.dig("write", "image_ovf") : nil }
+    (instances + changes + [ Rails.configuration.x.console[:default_image].to_h.symbolize_keys[:ovf_path] ]).compact.to_set
+  end
+
+  # Built, current images to retire now: not the default, not the newest built, no longer in use, and older than the
+  # retention.
+  def self.retirable(now: Time.current)
+    keep = [ default&.id, built.current.order(built_at: :desc, id: :desc).first&.id ].compact
+    in_use = paths_in_use
+    built.current.where.not(id: keep).where(built_at: ..(now - retention)).reject { in_use.include?(_1.ova_path) }
+  end
+
+  # How many current instances were created from this image.
+  def instance_count = Instance.current.where(ovf_path: ova_path).count
+
+  def default? = self.class.default&.id == id
+
+  def retired? = retired_at.present?
+
+  # Built, not retired, not the default: what an operator may promote.
+  def candidate? = built? && !retired? && promoted_at.nil?
+
+  # Makes this image the default for new requests (FR-3.3), audited. The caller checked a fresh second factor: promoting
+  # is an approval (FR-S.2). Returns false when it isn't a candidate any more.
+  def promote!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless candidate?
+
+      before = self.class.default&.version
+      update!(promoted_at: Time.current, promoted_by_label: actor.email)
+      Audit.record(actor:, action: Audit::Actions::IMAGE_PROMOTED, target: self, changes: { "default" => [ before, version ] })
+      true
+    end
+  end
 
   def package_list = packages.to_s.lines(chomp: true)
 

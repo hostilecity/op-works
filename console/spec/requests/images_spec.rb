@@ -67,4 +67,59 @@ RSpec.describe "Images", :signed_in, type: :request do
     get images_path
     expect(page.text).to include("Building now")
   end
+
+  describe "promotion (P3-PROMOTE, FR-3.3)" do
+    let!(:totp_secret) { enrol_second_factor(operator).first }
+    let(:gates) { Runs::ImageBuildJob::GATES.keys.index_with { "ok" } }
+    let!(:old) { Image.create!(version: "debian13-2026-w46", state: "built", built_at: 3.weeks.ago, gates:, **facts, ova_path: "/rails/storage/images/debian13-2026-w46/debian13-2026-w46.ova") }
+    let!(:candidate) { Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates:, **facts) }
+
+    def promote(image, code: totp_code(totp_secret)) = post promote_image_path(image), params: { second_factor_code: code }
+
+    it "promotes a candidate with a fresh second factor, and new requests use it from then on (AC-3.3)" do
+      old.promote!(actor: operator)
+      Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
+      get images_path
+      rows = page.css("tbody tr").to_h { |tr| [ tr.at_css("td").text.strip, tr.css("td").map { _1.text.squish } ] }
+      expect(rows["debian13-2026-w46"][1..2]).to eq([ "Default", "1" ])
+      expect(rows["debian13-2026-w47"][1..2]).to eq([ "Candidate", "0" ])
+      expect(page.text).to include("New requests use the default: debian13-2026-w46", "retired after 8 weeks")
+
+      get image_path(candidate)
+      expect(page.at_css("#second_factor_code")).to be_present
+      expect(page.text).to include("debian13-2026-w46 stays on the VMs made from it")
+      promote(candidate, code: "000000")
+      expect(response).to have_http_status(:forbidden)
+      expect(Image.default).to eq(old)
+
+      promote(candidate, code: totp_code(totp_secret, offset: 1))
+      expect(flash[:notice]).to include("debian13-2026-w47 is the default")
+      expect(Image.default).to eq(candidate)
+      expect(VmRequest.image).to eq(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
+      get image_path(candidate)
+      expect(page.text.squish).to include("The default promoted", "by #{operator.email}")
+      expect(page.at_css("#second_factor_code")).to be_nil
+      get images_path
+      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "In use" ])
+    end
+
+    it "refuses an image that isn't a candidate, and says a retired one is retired" do
+      candidate.promote!(actor: operator)
+      promote(candidate)
+      expect(flash[:alert]).to include("can't be promoted")
+      old.update!(retired_at: 1.hour.ago)
+      get image_path(old)
+      expect(page.text).to include("Retired", "its OVA was deleted")
+      expect(page.at_css("#second_factor_code")).to be_nil
+      get images_path
+      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "Retired" ])
+    end
+
+    it "lists a promoted image no longer the default as built" do
+      candidate.promote!(actor: operator)
+      old.update_columns(promoted_at: 1.week.ago)
+      get images_path
+      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "Built" ])
+    end
+  end
 end

@@ -1,5 +1,15 @@
 module ImagesHelper
   # An image's state as a status chip (mockup images.html).
+  # As the list shows it (mockup images.html): Default, In use, Candidate or Retired once built (FR-3.3).
+  def image_status(image, default:, used:)
+    return image_state(image) unless image.built?
+    return status(:ok, "Default") if default&.id == image.id
+    return tag.span("Retired", class: "hint") if image.retired?
+    return status(:ok, "In use") if used.to_i.positive?
+
+    image.promoted_at ? tag.span("Built", class: "hint") : status(:warn, "Candidate")
+  end
+
   def image_state(image)
     case image.state
     when "built" then status(:ok, "Built")

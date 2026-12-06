@@ -87,6 +87,7 @@ module Runs
 
           image.update!(state: "built", built_at: Time.current)
           log.console("Built #{image.version}: it passed every gate.")
+          retire_unused(log)
         end
       end
     end
@@ -367,6 +368,17 @@ module Runs
 
       left = results["cleanup"] == "ok" || failed == "cleanup" ? "" : " And #{results['cleanup']}."
       raise Runs::Failure.new("check_failed", "failed the #{GATES.fetch(failed)} gate: #{results.fetch(failed)}.#{left}")
+    end
+
+    # Deletes the OVAs of builds no instance or pending change uses, older than the retention (P3-PROMOTE, FR-3.3). The
+    # default and the newest build are always kept. Audited per image.
+    def retire_unused(log)
+      Image.retirable.each do |old|
+        FileUtils.rm_rf(self.class::IMAGES.().join(old.version)) if old.version.match?(Image::VERSION)
+        old.update!(retired_at: Time.current)
+        Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::IMAGE_RETIRED, target: old, changes: { "ova_path" => [ old.ova_path, nil ] })
+        log.console("Retired #{old.version}: no instance uses it, and it is older than #{Image.retention.in_weeks.to_i} weeks.")
+      end
     end
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

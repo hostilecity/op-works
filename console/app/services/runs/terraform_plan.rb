@@ -6,7 +6,7 @@ module Runs
   # state and the plan's changes; the call itself is not an instance (review R76-3).
   class TerraformPlan
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
-                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent)
+                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent, :ovf_path)
 
     # modules/vm, or modules/vm/imported for VMs that existed before the console (#102).
     VM_MODULE = %r{(?:\A|/)modules/vm(?:/imported)?\z}
@@ -93,7 +93,9 @@ module Runs
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
-                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil)
+                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil,
+                   # The OVA it was created from, as state records it (P3-PROMOTE): an image no retirement may delete.
+                   ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence)
     end
 
     # As the call declares it (P1-AGENTS): its literal, or the module's default when it leaves it out (review R81-3), and

@@ -2,14 +2,30 @@
 # log. Build now starts one, as the Sunday schedule does, unless one is already queued or running. Images serve every
 # project, so the project picker doesn't filter them.
 class ImagesController < ApplicationController
+  # Promoting is an approval (FR-S.2, FR-3.3).
+  require_second_factor "promote_image", only: :promote
+
   def index
     @images = Image.newest_first.select(Image.column_names - %w[packages]).limit(50) # not each build's package list
+    @default = Image.default
+    @used = Instance.current.where.not(ovf_path: nil).group(:ovf_path).count
     @last_built_at = Image.last_built_at
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).last
   end
 
   def show
     @image = Image.find(params[:id])
+    @default = Image.default
+  end
+
+  # New requests use it from now on; VMs already made keep the image they were created from.
+  def promote
+    image = Image.find(params[:id])
+    if image.promote!(actor: Current.operator)
+      redirect_to image_path(image), notice: "#{image.version} is the default: new requests use it. VMs already made keep their image."
+    else
+      redirect_to image_path(image), alert: "#{image.version} can't be promoted: only a built image that isn't retired or promoted already."
+    end
   end
 
   def create
