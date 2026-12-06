@@ -84,7 +84,10 @@ Check that both runners show as Idle in Settings → Actions → Runners, with t
    ./config.sh remove --token <a removal token from the runner's page in Settings>
    ```
    Then remove that folder.
-4. On lb, `systemctl list-units --type=service --state=running` should show cloudflared, and Shadetree's runner if it is still there, and nothing else from Actions.
+4. Take Docker off lb, which ran CI until now (R120-4):
+   - Delete `tf-config/projects/platform/instance_lb.services.yml` through a pull request.
+   - On lb, run `sudo apt purge docker-ce docker-ce-cli containerd.io` and `sudo gpasswd -d engineer docker`, then remove `/etc/apt/sources.list.d/docker.sources` and `/var/lib/docker`.
+5. On lb, `systemctl list-units --type=service --state=running` should show cloudflared, and Shadetree's runner if it is still there, and nothing else from Actions.
 
 ## Afterwards
 

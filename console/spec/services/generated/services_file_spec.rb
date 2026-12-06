@@ -45,12 +45,13 @@ RSpec.describe Generated::ServicesFile do
   it "keeps the committed files valid, matching today's group_vars (AC-4.1, FR-4.3)" do
     files = repo.glob("tf-config/projects/*/instance_*.services.yml").to_h { [ _1.relative_path_from(repo).to_s, described_class.read(_1.read, catalog:) ] }
     expect(files.keys).to contain_exactly(*%w[homealert/instance_security fleet/instance_fleet shadetree/instance_shadetree shadetree/instance_stg-shadetree
-                                              platform/instance_console].map { "tf-config/projects/#{_1}.services.yml" })
+                                              platform/instance_console platform/instance_lb].map { "tf-config/projects/#{_1}.services.yml" })
     files.each do |path, services|
       expect(path).to match(described_class::PATH)
       expect(repo.join(path.sub(".services.yml", ".tf"))).to exist
-      expect(services.keys).to eq(%w[docker postgres])
     end
+    # lb runs Docker for the GitHub Actions runner until #50 moves it (owner, 2026-12-06).
+    expect(files.transform_values(&:keys)).to all(satisfy { |path, keys| keys == (path.end_with?("instance_lb.services.yml") ? %w[docker] : %w[docker postgres]) })
     expect(files["tf-config/projects/shadetree/instance_stg-shadetree.services.yml"]["postgres"]).to eq(
       "app_user" => "shadetree", "app_databases" => %w[shadetree_staging shadetree_staging_cache shadetree_staging_queue shadetree_staging_cable],
       "app_password" => { "secret" => "SHADETREE_STAGING_DB_PASSWORD" }, "kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/24"
