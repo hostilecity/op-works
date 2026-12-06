@@ -3,7 +3,7 @@
 # instance_*.tf files are generated; do not hand-edit them then.
 
 module "shadetree" {
-  source = "../../modules/vm"
+  source = "../../modules/vm/imported"
 
   name        = "shadetree"
   placement   = module.placement.placement
@@ -12,7 +12,6 @@ module "shadetree" {
   memory      = 4096 # two app containers (1 GB cap each) run during a Kamal deploy, beside Postgres
   disk_gb     = 40
   guest_id    = "debian11_64Guest"
-  ovf_path    = var.local_ovf_path
   zone_id     = var.cloudflare_zone_id
   fleet_agent = true
 }

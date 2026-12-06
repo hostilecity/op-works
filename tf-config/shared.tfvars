@@ -6,10 +6,6 @@
 # The hostilecity.net zone, where every project's VM records live.
 cloudflare_zone_id = "ed3652d139200623d4f5f5aaad0d46bf"
 
-# The OVF the imported VMs were deployed from, as recorded in their state. Never edit it: the vSphere provider treats a
-# different path as a new VM (ForceNew), so a plan would destroy and recreate them, disks included.
-local_ovf_path = "/Users/ryantulino/Downloads/build.ova"
-
 # Who may SSH in as admin_user on VMs created from now on (cloud-init). Existing VMs keep the keys they were made with.
 admin_ssh_public_keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICsm881UmEuQzfqYGMH66uBO7CpvxLk/85M0ltx2FEF6 op-works-admin",

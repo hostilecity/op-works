@@ -18,7 +18,8 @@ module Generated
     # guest_id: as vSphere knows the OS. dns_name: the record's name when it isn't <name>-vm. fleet_agent: FR-1.3.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
     # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
-    # token in its own sensitive variable when fleet_agent is set. Without it, the hand-built image's shape (imports).
+    # token in its own sensitive variable when fleet_agent is set. Without it, an imported VM's shape: modules/vm/imported,
+    # with no source (#102).
     def initialize(project:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
@@ -41,7 +42,7 @@ module Generated
         "memory" => whole(memory_mb, 256..4_194_304),
         "disk_gb" => whole(disk_gb, 1..65_536),
         "guest_id" => quoted(guest_id),
-        "ovf_path" => image_ovf ? quoted(image_ovf) : "var.local_ovf_path",
+        "ovf_path" => image_ovf && quoted(image_ovf),
         "zone_id" => "var.cloudflare_zone_id",
         "dns_name" => dns_name && quoted(dns_name),
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
@@ -72,7 +73,7 @@ module Generated
     def body
       [ (token_block if token_variable), (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
         module "#{name}" {
-          source = "../../modules/vm"
+          source = "../../modules/#{requested? ? 'vm' : 'vm/imported'}"
 
         #{aligned(@arguments)}
         }

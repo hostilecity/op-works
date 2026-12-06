@@ -26,11 +26,6 @@ variable "cloudflare_zone_id" {
   type        = string
 }
 
-variable "local_ovf_path" {
-  description = "OVF source of the VMs deployed before the Packer image."
-  type        = string
-}
-
 # For VMs created from the Packer image with cloud-init: the console VM, and the Phase 0 spike VMs.
 
 variable "admin_user" {

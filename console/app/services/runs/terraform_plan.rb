@@ -8,7 +8,8 @@ module Runs
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent)
 
-    VM_MODULE = %r{(?:\A|/)modules/vm\z}
+    # modules/vm, or modules/vm/imported for VMs that existed before the console (#102).
+    VM_MODULE = %r{(?:\A|/)modules/vm(?:/imported)?\z}
     ADDRESS = /\Amodule\.([^.\[]+)(?:\["([^"\]]+)"\]|\[(\d+)\])?\z/
 
     def initialize(json) = @plan = json
@@ -147,7 +148,9 @@ module Runs
 
     # The strongest action on any of the module instance's resources.
     def action(address)
-      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") }
+      # Forgetting a resource (a removed block) changes nothing in vSphere, nor does an import that plans no update
+      # (review R103-6).
+      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
       return "no-op" if actions.empty?
       return "replace" if actions.any? { _1.include?("create") && _1.include?("delete") }
       return "delete" if actions.any? { _1 == [ "delete" ] }
