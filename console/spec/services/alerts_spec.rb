@@ -40,6 +40,7 @@ RSpec.describe Alerts do
     [ Net::SMTPAuthenticationError.new("535 nope"), SocketError.new("getaddrinfo") ].each do |error|
       allow(AlertMailer).to receive(:alert).and_raise(error)
       expect(Rails.logger).to receive(:error).with(%([alert] couldn't send "S2": #{error.class}))
+      expect(Rails.error).to receive(:report).with(error, hash_including(handled: true, source: "alerts"))
       expect(described_class.raise!(key: "k2", subject: "S2", body: "B")).to be(false)
       expect(Alert.find_by!(key: "k2").last_sent_at).to be_nil
     end

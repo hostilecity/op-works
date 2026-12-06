@@ -17,7 +17,8 @@
   # Settings both roles read, set only when given so the app's defaults apply.
   # CREDENTIALS_PUBLIC_KEY seals integration credentials (P1-INTEGRATIONS); it is public, and opens nothing.
   plain = %w[APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL CREDENTIALS_PUBLIC_KEY]
-  shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD]
+  # SENTRY_DSN (optional, ADR 0016): both roles report their errors to Sentry when it is set.
+  shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD SENTRY_DSN]
   # Only web signs operators in and checks their codes (P1-ACCESS): the Google client and the second-factor key.
   # DEPLOY_TOKEN authenticates the deploy hooks' calls to /deploy/pause and /deploy/resume (P1-DEPLOY).
   web_secrets = %w[GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY DEPLOY_TOKEN]

@@ -33,6 +33,7 @@ module Integrations
       Outcome.new(results: @results, expires_at: @expires_at)
     rescue StandardError => e
       Rails.logger.error("[integrations] #{@integration.provider} test stopped: #{e.class}")
+      Rails.error.report(e, handled: true, source: "integrations", context: { provider: @integration.provider })
       record(false, "The test stopped on an unexpected error (#{e.class})")
       Outcome.new(results: @results, expires_at: @expires_at)
     end
