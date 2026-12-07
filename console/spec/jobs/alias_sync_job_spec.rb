@@ -6,7 +6,7 @@ RSpec.describe Runs::AliasSyncJob do
   let(:credential) { "#{'k' * 20}:#{'s' * 40}" }
   let(:url) { "https://opnsense.lan/api/firewall/alias/search_item?current=1&rowCount=-1" }
 
-  def opnsense = Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: credential, actor: operator) }
+  def opnsense = Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: %w[key secret].zip(credential.split(":")).to_h, actor: operator) }
 
   def sync = Runs.sync_aliases!(actor: operator).tap { described_class.perform_now(_1.id) }.reload
 

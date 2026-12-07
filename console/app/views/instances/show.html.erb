@@ -3,7 +3,8 @@
 <% content_for :title, @instance.name %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%= turbo_stream_from :instances %>
+<%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
+<%= turbo_stream_from :instances if request.get? %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>

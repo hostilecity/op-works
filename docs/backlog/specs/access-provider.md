@@ -14,7 +14,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 - **Part 1 (this pull request):**
   - the `network` project, with its backend, the provider pinned to 0.26.0, and credential-bound variables;
-  - the OPNsense integration, with an address, an optional certificate pin and `key:secret`, and a connection test that reads filter, alias and NAT, and is refused the system and firmware APIs;
+  - the OPNsense integration, with an address, an optional certificate pin, and the API key and secret in a box each (sealed together as `key:secret`), and a connection test that reads filter, alias and NAT, and is refused the system and firmware APIs;
   - the worker refusing committed `opnsense_*` values.
 - **Part 2 (#129):** the worker can plan `network`, with OPNsense's credentials instead of vSphere's and Cloudflare's. Propose and apply runs for it, and anything in the console that starts them, come with ACCESS-POLICIES' change requests (R129-3). This part adds:
   - a `terraform_project` run parameter (`Projects.terraform`);

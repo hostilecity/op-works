@@ -49,7 +49,7 @@
   <% end %>
 
   <% unless form.refusal %>
-    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3 border-t border-line-soft pt-3" do |f| %>
+    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
       <%= f.hidden_field :operation, value: "expose" %>
       <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :name, "Expose: name" %><%= f.text_field :name, required: true, maxlength: 31, class: "field-input w-36", placeholder: "postgres" %></div>
       <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, required: true, class: "field-input w-36 font-mono", placeholder: "5432 or 8000-8010" %></div>
@@ -61,7 +61,7 @@
     <% end %>
 
     <% if form.exposures.any? %>
-      <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-col gap-3 border-t border-line-soft pt-3" do |f| %>
+      <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
         <%= f.hidden_field :operation, value: "grant" %>
         <div class="flex flex-wrap items-end gap-3">
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :exposure, "Grant access to" %><%= f.select :exposure, form.exposures.keys, {}, class: "field-input" %></div>
@@ -102,7 +102,7 @@
     <%= button_to "Sync now", sync_aliases_path, method: :post, params: { instance_id: instance.id }, class: "text-action", form: { class: "inline" } %>
   </div>
   <% if !form.refusal && form.aliases.any? %>
-    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3" do |f| %>
+    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3", data: { turbo: false } do |f| %>
       <%= f.hidden_field :operation, value: "egress" %>
       <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :alias, "Allow egress to" %><%= f.select :alias, form.aliases.map { [ "#{_1.name}: #{_1.alias_type}#{", #{_1.description}" if _1.description}", _1.name ] }, {}, class: "field-input max-w-[320px]" %></div>
       <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: "443", required: true, class: "field-input w-28 font-mono" %></div>

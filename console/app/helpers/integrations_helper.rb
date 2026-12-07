@@ -31,7 +31,7 @@ module IntegrationsHelper
     when "github" then settings["repository"]
     when "cloudflare" then Array(settings["zones"]).join(", ").presence
     when "state_bucket" then settings["bucket"] && "gs://#{settings['bucket']}/#{settings['prefix']}"
-    when "fleet_cmdb" then settings["url"]
+    when "fleet_cmdb", "opnsense" then settings["url"]
     end || "—"
   end
 

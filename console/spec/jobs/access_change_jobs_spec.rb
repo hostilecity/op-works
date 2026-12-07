@@ -13,7 +13,7 @@ RSpec.describe "Access change jobs" do
   end
 
   before do
-    Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: "#{'k' * 20}:#{'s' * 40}", actor: operator) }
+    Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/network"))
     plan_json(opnsense_plan)
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")

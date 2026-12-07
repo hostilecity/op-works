@@ -20,7 +20,7 @@
     <% end %>
     <span class="hint">Used by Request a VM (cloud-init installs it on first boot) and Images, Build now (recorded in the build).</span>
   </div>
-  <%= form_with model: @request, url: fleet_agent_path, method: :post, scope: :agent_version_request, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3" do |f| %>
+  <%= form_with model: @request, url: fleet_agent_path, method: :post, scope: :agent_version_request, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
     <% failed = @request.checks.reject(&:ok) %>
     <% if @request.errors[:base].any? || failed.any? %>
       <div class="notice-alert w-full" role="alert">Nothing was opened. <%= (@request.errors[:base] + failed.map(&:text)).to_sentence %></div>

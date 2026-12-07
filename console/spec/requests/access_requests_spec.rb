@@ -78,7 +78,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
       expect(response).to redirect_to(instance_path(fleet))
       expect(flash[:alert]).to eq("Set up OPNsense in Settings, Integrations first.")
 
-      Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: "#{'k' * 20}:#{'s' * 40}", actor: operator) }
+      Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
       expect { post sync_aliases_path }.to change { Run.where(job_type: "alias_sync").count }.by(1)
       expect(response).to redirect_to(instances_path)
       expect(flash[:notice]).to eq("Reading OPNsense's aliases.")

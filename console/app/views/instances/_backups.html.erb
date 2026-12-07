@@ -18,7 +18,7 @@
   <% if (reason = policy.refusal) %>
     <p class="hint"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "text-primary" %><% end %></p>
   <% else %>
-    <%= form_with url: change_backups_instance_path(instance), method: :post, scope: :backup_policy, class: "flex flex-col gap-3" do |f| %>
+    <%= form_with url: change_backups_instance_path(instance), method: :post, scope: :backup_policy, class: "flex flex-col gap-3", data: { turbo: false } do |f| %>
       <% if policy.errors.any? %>
         <div class="notice-alert" role="alert">Nothing was opened. <%= policy.errors.full_messages.to_sentence %></div>
       <% end %>
