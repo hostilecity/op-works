@@ -107,6 +107,11 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(card.at_css("#services_request_selected_docker")["checked"]).to eq("checked")
       expect(card.at_css("#services_request_inputs_postgres_app_password")).to be_present
       expect(card.text).to include("Unticking it stops the console managing it")
+      method = card.at_css("select#services_request_inputs_backup_agent_method")
+      expect(method.css("option").map { _1["value"] }).to eq([ "", "pg_dump", "pgbackrest" ]) # nothing chosen yet
+      expect(card.at_css("input#services_request_inputs_backup_agent_keep_full")["type"]).to eq("number")
+      expect(card.at_css("input#services_request_inputs_backup_agent_at")["placeholder"]).to eq("HH:MM")
+      expect(card.at_css("#services_request_inputs_backup_agent_at_hint").text).to start_with("UTC, as HH:MM.")
 
       post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1", postgres: "1" },
                                                                                 inputs: { postgres: { app_user: "cmdb", app_databases: "cmdb_production", app_password: "CMDB_DB" } } } }

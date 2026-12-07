@@ -61,13 +61,42 @@ module Runs
       missing = names - secrets.keys
       raise Runs::Failure.new("refused", "#{missing.join(', ')} #{missing.one? ? 'isn\'t' : 'aren\'t'} set in Settings, Service secrets") if missing.any?
 
-      names.to_h do |name|
+      found = names.to_h do |name|
         value = secrets.fetch(name).value
         log.add_secret("service_secret_#{name}", value)
         [ name, value ]
       end
+      found.merge(backup_env(log))
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
       raise Runs::Failure.new("error", "a service secret can't be opened by this worker: set it again in Settings, Service secrets")
+    end
+
+    # For a host with backup_agent (ADR 0018): the Backup bucket's name, the age recipient, and only the key its method
+    # needs: the create-only writer for pg_dump, or pgBackRest's key and the instance's repository passphrase. All masked
+    # first; none is ever in git or a services file.
+    def backup_env(log)
+      method = @hostvars["backup_agent_method"]
+      return {} unless method
+
+      integration = Integration.for("backup_bucket")
+      raise Runs::Failure.new("refused", "backup_agent needs the Backup bucket: set it up in Settings, Integrations") unless integration.set_up?
+
+      credential = begin
+        integration.credential
+      rescue CredentialBox::Unreadable, CredentialBox::NoKey
+        raise Runs::Failure.new("error", "the Backup bucket's keys can't be opened by this worker: save them again in Settings, Integrations")
+      end
+      Integrations::BackupBucket.secrets(credential, "backup_bucket").each { |name, value| log.add_secret(name, value) }
+      bundle = Integrations::BackupBucket.parse(credential)
+      env = { "OP_WORKS_BACKUP_BUCKET" => integration.settings.fetch("bucket"),
+              "OP_WORKS_AGE_RECIPIENT" => Integrations::BackupBucket.recipient(bundle["age_identity"]) }
+      return env.merge("OP_WORKS_BACKUP_WRITER_KEY" => bundle["writer"].to_json) unless method == "pgbackrest"
+
+      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], @hostvars.fetch("instance_name"))
+      log.add_secret("pgbackrest_passphrase", passphrase)
+      env.merge("OP_WORKS_BACKUP_PGBACKREST_KEY" => bundle["pgbackrest"].to_json, "OP_WORKS_PGBACKREST_PASSPHRASE" => passphrase)
+    rescue Integrations::BackupBucket::Unreadable => e
+      raise Runs::Failure.new("error", "the Backup bucket can't be used: #{e.message}. Test it in Settings, Integrations")
     end
 
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a

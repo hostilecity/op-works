@@ -18,7 +18,7 @@ RSpec.describe ServiceCatalog do
   end
 
   it "reads the repository's entries: Docker and PostgreSQL from Ansible, the fleet agent from cloud-init" do
-    expect(catalog.entries.keys).to eq(%w[docker fleet_agent github_runner postgres])
+    expect(catalog.entries.keys).to eq(%w[backup_agent docker fleet_agent github_runner postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
@@ -62,6 +62,20 @@ RSpec.describe ServiceCatalog do
     expect { catalog.check_inputs("fleet_agent", {}) }.to raise_error(described_class::Invalid, "fleet_agent isn't a service Ansible installs")
   end
 
+  it "checks the backup agent's choice, time and count inputs (P5-AGENT)" do
+    good = { "method" => "pgbackrest", "databases" => %w[shadetree], "interval" => "weekly", "at" => "02:30", "keep_full" => 4 }
+    expect(catalog.check_inputs("backup_agent", good)).to eq(good)
+    {
+      good.merge("method" => "restic") => "backup_agent.method isn't a valid choice",
+      good.merge("method" => 1) => "backup_agent.method isn't a valid choice",
+      good.merge("at" => "24:00") => "backup_agent.at isn't a valid time",
+      good.merge("at" => "2:30") => "backup_agent.at isn't a valid time",
+      good.merge("keep_full" => 0) => "backup_agent.keep_full isn't a valid count",
+      good.merge("keep_full" => "4") => "backup_agent.keep_full isn't a valid count",
+      good.merge("keep_full" => 3651) => "backup_agent.keep_full isn't a valid count"
+    }.each { |inputs, message| expect { catalog.check_inputs("backup_agent", inputs) }.to raise_error(described_class::Invalid, message) }
+  end
+
   it "refuses a malformed entry" do
     input = { "label" => "L", "type" => "identifier" }
     {
@@ -75,8 +89,11 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, repository, subnet24, secret",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, repository, subnet24, secret, choice, time, count",
       entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
+      entry("x", "inputs" => { "a" => input.merge("type" => "choice") }) => "x.a: a choice lists its choices",
+      entry("x", "inputs" => { "a" => input.merge("type" => "choice", "choices" => [ "Bad Choice" ]) }) => "x.a: a choice lists its choices",
+      entry("x", "inputs" => { "a" => input.merge("choices" => [ "a" ]) }) => "x.a: only a choice has choices",
       entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
       entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
       entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog"

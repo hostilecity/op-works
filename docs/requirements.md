@@ -319,15 +319,15 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.2 Agents and keys
 
-- pg_dump runs from a systemd timer on the VM, in a throwaway container of the server's major version, and encrypts each dump on the VM with `age` to the console's public key before it leaves.
-- pgBackRest runs inside the postgres container: `archive_command` pushes WAL, and a systemd timer runs the full and differential backups. Its repository is encrypted (`repo1-cipher-type`), with a passphrase per instance.
-- The VM's bucket key can only add objects for pg_dump; pgBackRest's key can add, read and delete within the instance's own prefix, as pgBackRest expires its own backups. Restores use the worker's key.
-- The `age` private key and each pgBackRest passphrase are sealed in the console and also kept offline by the owner: without them, nothing can be restored if the console is lost.
+- pg_dump runs from a systemd timer on the VM, inside the instance's postgres container (so at the server's own version), and encrypts each dump on the VM with `age` to the console's public key before it leaves.
+- pgBackRest runs inside the postgres container: `archive_command` pushes WAL, and a systemd timer runs the full and differential backups. Its repository is encrypted (`repo1-cipher-type`), with a passphrase per instance derived from the console's `age` identity (HMAC-SHA256 of `pgbackrest:<instance>`).
+- The VM's bucket key can only add objects under `pgdump/` for pg_dump; pgBackRest's key can add, read and delete under `pgbackrest/`, as pgBackRest expires its own backups. One pgBackRest key serves every pgBackRest instance (a key per instance would be a bucket change per instance); the bucket's soft delete covers its misuse. The worker gets each VM only the key its method needs. Restores use the worker's key.
+- The `age` private key is sealed in the console and also kept offline by the owner; each pgBackRest passphrase is derived from it, so that one copy is enough. Without it, nothing can be restored if the console is lost.
 
 ### FR-5.3 Target
 
-- One Google Cloud Storage bucket the owner creates by hand (OQ-2), configured as the "Backup bucket" integration: the bucket name, a create-only key for pg_dump, a key for pgBackRest, and a read key for the worker's restores and restore tests, all sealed to the worker. The integration's check proves the create-only key can't read or delete.
-- Layout: `pgdump/<instance>/<database>/<period>/<time>.dump.age`, where period is `daily`, `weekly` or `monthly`, and `pgbackrest/<instance>/`. Bucket lifecycle rules delete pg_dump objects by period (for example `daily/` after 30 days, `monthly/` after 365); pgBackRest expires its own.
+- One Google Cloud Storage bucket the owner creates by hand (OQ-2), configured as the "Backup bucket" integration: the bucket name, and one sealed bundle of a create-only key for pg_dump, a key for pgBackRest, a read key for the worker's restores and restore tests, and the `age` identity. The integration's check proves the create-only key can't read or delete, the read key can't delete, and pgBackRest's key can't reach `pgdump/`.
+- Layout: `pgdump/<period>/<instance>/<database>/<time>.dump.age`, where period is `daily`, `weekly` or `monthly`, and `pgbackrest/<instance>/`. Bucket lifecycle rules delete pg_dump objects by period, matched by prefix (for example `pgdump/daily/` after 30 days, `pgdump/monthly/` after 365); pgBackRest expires its own.
 - The bucket has soft delete for at least 30 days, the Standard storage class (colder classes charge for early deletion), uniform bucket-level access and public access prevention.
 
 ### FR-5.4 Runs, restores and restore tests

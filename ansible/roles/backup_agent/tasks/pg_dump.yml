@@ -1,0 +1,85 @@
+---
+# pg_dump on a schedule, each dump encrypted with age on the VM before it leaves, uploaded with a key that can only
+# create objects (FR-5.2). The bucket's lifecycle rules expire them by period folder.
+- name: Write the bucket key
+  ansible.builtin.copy:
+    content: "{{ lookup('env', 'OP_WORKS_BACKUP_WRITER_KEY') }}"
+    dest: /etc/op-works-backup/writer.json
+    mode: '0600'
+  no_log: true
+
+- name: Stop pgBackRest's timers, if the method changed
+  ansible.builtin.systemd_service:
+    name: "op-works-backup-{{ item }}.timer"
+    state: stopped
+    enabled: false
+  loop: [full, diff]
+  register: backup_agent_old_timers
+  failed_when: backup_agent_old_timers is failed and 'Could not find' not in (backup_agent_old_timers.msg | default(''))
+
+- name: Remove pgBackRest's units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/op-works-backup-{{ item }}"
+    state: absent
+  loop: [full.timer, diff.timer, full.service, diff.service]
+  notify: Reload systemd
+
+# Leaving pgBackRest: postgres goes back to its own image and stops archiving WAL, before its compose file and
+# configuration go, so a run that fails between leaves nothing archiving to a missing configuration. pgBackRest's
+# backups stay in the bucket.
+- name: Look for pgBackRest's compose file
+  ansible.builtin.stat:
+    path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
+  register: backup_agent_pgbackrest_compose
+
+- name: Redeploy postgres without pgBackRest (a restart of a few seconds)
+  community.docker.docker_compose_v2:
+    project_name: postgres
+    project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
+    files: [postgres.yml]
+    state: present
+  when: backup_agent_pgbackrest_compose.stat.exists
+
+- name: Remove pgBackRest's compose file
+  ansible.builtin.file:
+    path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
+    state: absent
+
+- name: Remove pgBackRest's key and configuration
+  ansible.builtin.file:
+    path: /etc/op-works-backup/pgbackrest
+    state: absent
+
+- name: Write the backup script
+  ansible.builtin.template:
+    src: op-works-backup-pg-dump.sh.j2
+    dest: /usr/local/sbin/op-works-backup
+    mode: '0700'
+
+- name: Write the service and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    mode: '0644'
+  loop:
+    - { src: op-works-backup.service.j2, dest: op-works-backup.service }
+    - { src: op-works-backup.timer.j2, dest: op-works-backup.timer }
+  notify: Reload systemd
+  register: backup_agent_units
+
+- name: Load the units
+  ansible.builtin.meta: flush_handlers
+
+# In --check the units aren't written, so a first install reports the start instead of failing on a missing unit.
+- name: Run the timer
+  ansible.builtin.systemd_service:
+    name: op-works-backup.timer
+    enabled: true
+    state: started
+  when: not (ansible_check_mode and backup_agent_units is changed)
+
+- name: Report the timer would start
+  ansible.builtin.debug:
+    msg: The op-works-backup timer would be installed and started.
+  changed_when: true
+  when: ansible_check_mode and backup_agent_units is changed
