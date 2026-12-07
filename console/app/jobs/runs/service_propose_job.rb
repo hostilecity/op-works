@@ -12,7 +12,7 @@ module Runs
     parameter :project, :project
     parameter :change_request, :change_request, state: %w[proposing]
     validate_parameters { |values| { "change_request" => "is for another project" } unless ChangeRequest.find(values["change_request"]).project == values["project"] }
-    limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 1.hour
+    limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 4.hours # longer than its commands' timeouts together
 
     # One Ansible run per instance at a time, whichever job runs it.
     def self.ansible_key(run_id)
@@ -66,14 +66,9 @@ module Runs
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       host = ansible_host(log, workspace, change.project, change.instance_name)
       recap = playbook(log, workspace, host, secret_env(log), check: true)
-      summary = if recap&.finished?
-        recap.changed.zero? ? "Ansible's check: nothing would change." : "Ansible's check: #{recap.changed} tasks would change."
-      else
-        "Ansible's check didn't finish (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): a role that isn't installed yet " \
-          "often can't be checked past its first tasks. Read the log before approving."
-      end
+      summary = check_summary(recap)
       run.update_columns(summary:)
-      ServicesPlan.for(content, summary)
+      ServicesPlan.for(content, ansible_tree(log, workspace), summary)
     end
   end
 end

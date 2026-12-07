@@ -100,6 +100,7 @@ RSpec.describe "Services", :signed_in, type: :request do
 
     it "offers the catalog's services with their inputs, and opens a change" do
       catalog_record
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
       record("fleet", services: { "docker" => {} })
       get instance_path(fleet)
       card = page.at_css("section[aria-labelledby=change_services_heading]")
@@ -117,7 +118,22 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.text).to include("Change ##{change.id} for fleet's services is still open.")
     end
 
-    it "shows why nothing was opened, and refuses before a catalog is recorded" do
+    it "shows a services change's check and approval in Ansible's words, without a power-off box (R152-6)" do
+      catalog_record
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+      change = ChangeRequest.propose!(project: "fleet", title: "Services on fleet", kind: "services", actor: operator,
+                                      files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {} } } } ])
+      run = Run.create!(job_type: "service_propose", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded",
+                        summary: "Ansible's check: 2 tasks would change.", **Run.starter_columns(operator))
+      change.update!(state: "waiting_for_approval", plan_run: run, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40, pr_number: 7)
+      get change_request_path(change)
+      expect(response).to have_http_status(:ok)
+      expect(page.text).to include("Ansible's check: 2 tasks would change.", "Ansible's check, which changes nothing, of commit bbbbbbb",
+                                   "only if main's services file and Ansible roles are the ones checked here", "instance_fleet.services.yml")
+      expect(page.at_css("input[name=power_off]")).to be_nil
+    end
+
+    it "shows why nothing was opened, refuses before a catalog is recorded, and takes malformed fields as nothing (R152-4)" do
       get instance_path(fleet)
       expect(page.text).to include("Services can be changed once a plan has recorded the catalog from main")
       catalog_record
@@ -127,6 +143,10 @@ RSpec.describe "Services", :signed_in, type: :request do
       post change_services_instance_path(fleet)
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.text).to include("Nothing was opened.")
+      post change_services_instance_path(fleet), params: { services_request: { selected: "docker", inputs: { docker: "x" } } }
+      expect(response).to have_http_status(:unprocessable_content)
+      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1" }, inputs: { docker: "x" } } }
+      expect(response).to redirect_to(change_request_path(ChangeRequest.last))
     end
   end
 

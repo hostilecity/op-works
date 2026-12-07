@@ -94,6 +94,16 @@ module Runs
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C"
     end
 
+    # What a check's recap says, for a change's plan summary.
+    def check_summary(recap)
+      if recap&.finished?
+        recap.changed.zero? ? "Ansible's check: nothing would change." : "Ansible's check: #{recap.changed} tasks would change."
+      else
+        "Ansible's check didn't finish (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): a role that isn't installed yet " \
+          "often can't be checked past its first tasks. Read the log before approving."
+      end
+    end
+
     def recap(host)
       lines = @run.log_lines.where(stream: "out").order(position: :desc).limit(50).pluck(:text)
       found = lines.lazy.filter_map { RECAP.match(_1.strip) }.find { _1[:host] == host }
@@ -101,6 +111,16 @@ module Runs
     end
 
     def ansible(log) = command(log, timeout: self.class::ANSIBLE_TIMEOUT)
+
+    # The clone's ansible/ tree, by its git object id: what a services change's approval binds to beside its file.
+    def ansible_tree(log, workspace)
+      out = workspace.join("ansible-tree")
+      git(log).run([ "git", "rev-parse", "--verify", "HEAD:ansible" ], env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s)
+      tree = out.read.strip
+      raise Runs::Failure.new("error", "git gave no tree for ansible/") unless tree.match?(TerraformWork::SHA)
+
+      tree
+    end
 
     def ansible_env(workspace)
       ssh = workspace.join("ssh")

@@ -7,7 +7,10 @@ RSpec.describe ServicesRequest do
   let(:instance) { Instance.create!(project: "shadetree", name: "stg-shadetree", address: "module.stg-shadetree", in_git: true, in_state: true) }
   let(:postgres) { { "app_user" => "shadetree", "app_databases" => "shadetree_staging, shadetree_staging_cache", "app_password" => "STG_DB_PASSWORD" } }
 
-  before { StoredCatalog.record!(catalog:, commit_sha: "a" * 40) }
+  before do
+    StoredCatalog.record!(catalog:, commit_sha: "a" * 40)
+    ServiceSecret.put!(name: "STG_DB_PASSWORD", value: "staging-database-password", actor: operator)
+  end
 
   def form(selected: { "docker" => "1", "postgres" => "1" }, inputs: { "postgres" => postgres }) = described_class.new(instance:, selected:, inputs:)
 
@@ -21,7 +24,10 @@ RSpec.describe ServicesRequest do
     change = request.submit!(actor: operator)
     expect(change).to have_attributes(kind: "services", project: "shadetree", target_path: "tf-config/projects/shadetree/instance_stg-shadetree.services.yml",
                                       instance_name: "stg-shadetree", title: "Services on stg-shadetree (shadetree): docker, postgres")
-    expect(change.file_operations.sole.last).to be_a(Generated::ServicesFile)
+    rendered = change.file_operations.sole.last
+    expect(rendered).to be_a(Generated::ServicesFile::Rendered)
+    expect(rendered.content).to eq(Generated::ServicesFile.new(project: "shadetree", name: "stg-shadetree", services: request.services, catalog:).content)
+    expect(rendered.declarations).to eq([])
     expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "project" => "shadetree", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("services" => [ [], %w[docker postgres] ])
   end
@@ -37,6 +43,26 @@ RSpec.describe ServicesRequest do
     second = form
     expect(second.submit!(actor: operator)).to be_nil
     expect(second.errors.full_messages).to eq([ "Change ##{change.id} for stg-shadetree's services is still open." ])
+  end
+
+  it "keeps the rendered bytes when the catalog changes while the change is open (R152-2)" do
+    change = form.submit!(actor: operator)
+    StoredCatalog.update_all(entries: { "docker" => catalog.data["docker"].to_yaml })
+    expect(change.reload.update(pr_number: 7)).to be(true)
+    expect(change.paths).to eq([ "tf-config/projects/shadetree/instance_stg-shadetree.services.yml" ])
+  end
+
+  it "refuses secret names that aren't set, or that the worker's own settings use, and a pending change of the VM (R152-5, R152-7)" do
+    expect(form(inputs: { "postgres" => postgres.merge("app_password" => "UNSET_SECRET") }).tap(&:validate).errors.full_messages)
+      .to eq([ "UNSET_SECRET isn't set in Settings, Service secrets: set it first" ])
+    expect(form(inputs: { "postgres" => postgres.merge("app_password" => "PATH") }).tap(&:validate).errors.full_messages)
+      .to eq([ "PATH can't be a service secret's name: Ansible, ssh, git or Python reads it" ])
+    expect(form(inputs: { "postgres" => "not a mapping" }).services["postgres"]).to eq({})
+    instance.update!(address: "module.stg-shadetree")
+    resize = ChangeRequest.create!(project: "shadetree", title: "Resize", kind: "resize", state: "waiting_for_approval",
+                                   files: [ { "write" => { "name" => "stg-shadetree", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } ],
+                                   **ChangeRequest.requested_by(operator))
+    expect(form.refusal).to eq("Change ##{resize.id} for stg-shadetree is still open: change its services once it is applied or ended.")
   end
 
   it "removes every service with an empty selection" do

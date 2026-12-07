@@ -10,6 +10,7 @@ class ServicesRequest
 
   validate :changeable
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :secrets_named_well, if: -> { errors.none? }
   validate :something_changes, if: -> { errors.none? }
 
   # selected: { role => "1" } for the services to have. inputs: { role => { input => text } } as typed, a list's items
@@ -31,7 +32,11 @@ class ServicesRequest
     end
   end
 
-  def recorded = InstanceService.for(instance)
+  def recorded
+    return @recorded if defined?(@recorded)
+
+    @recorded = InstanceService.for(instance)
+  end
 
   # What main has now: the services file the worker last recorded.
   def current = recorded&.state == "generated" ? recorded.services : {}
@@ -55,6 +60,8 @@ class ServicesRequest
     return "#{instance.name} isn't in git and created: change its services once main is applied." unless instance.in_git && instance.in_state
     return "#{recorded.path} isn't the console's, or was edited by hand: convert it in a pull request first." if recorded&.state == "edited"
     return "Change ##{pending_change.id} for #{instance.name}'s services is still open." if pending_change
+    # Ansible beside a resize's power cycle or a retire would act on a VM that is going away or off (review R152-5).
+    return "Change ##{vm_change.id} for #{instance.name} is still open: change its services once it is applied or ended." if vm_change
 
     nil
   end
@@ -63,6 +70,12 @@ class ServicesRequest
     return @pending_change if defined?(@pending_change)
 
     @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.project, instance.name))
+  end
+
+  def vm_change
+    return @vm_change if defined?(@vm_change)
+
+    @vm_change = ChangeRequest.pending_for(instance)
   end
 
   def submit!(actor:)
@@ -80,13 +93,14 @@ class ServicesRequest
   private
 
   def reset_checks
-    remove_instance_variable(:@pending_change) if defined?(@pending_change)
+    %i[@pending_change @vm_change].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   def parse
     chosen = @selected.to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)
     chosen.index_with do |service|
-      typed = @inputs.to_h.fetch(service, {}).to_h
+      typed = @inputs.to_h.fetch(service, {})
+      typed = {} unless typed.is_a?(Hash)
       spec = catalog&.entries&.dig(service)&.inputs || {}
       typed.each_with_object({}) do |(input, text), values|
         text = text.to_s.strip
@@ -110,6 +124,16 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(project: instance.project, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # A secret input names a service secret that is set, and not one the worker's own settings use (review R152-7).
+  def secrets_named_well
+    names = services.values.flat_map { |inputs| inputs.values.filter_map { _1["secret"] if _1.is_a?(Hash) } }.uniq
+    reserved = names.grep(Runs::AnsibleWork::RESERVED_ENV)
+    return errors.add(:base, "#{reserved.join(', ')} can't be a service secret's name: Ansible, ssh, git or Python reads it") if reserved.any?
+
+    missing = names - ServiceSecret.where(name: names).pluck(:name)
+    errors.add(:base, "#{missing.join(', ')} #{missing.one? ? "isn't" : "aren't"} set in Settings, Service secrets: set #{missing.one? ? 'it' : 'them'} first") if missing.any?
   end
 
   def something_changes

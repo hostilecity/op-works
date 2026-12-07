@@ -3,6 +3,13 @@ module Generated
   # instance_<name>.services.yml, beside its Terraform file, with the same generated header (FR-2.4). ansible/inventory.py
   # reads it; a secret input names an environment variable, never holds the value (ADR 0008).
   class ServicesFile
+    # A services file as it was rendered when its change was made (review R152-2): its change keeps the bytes, so a
+    # catalog recorded since can't make the open change invalid or change what is written.
+    Rendered = Data.define(:project, :name, :content) do
+      def path = ServicesFile.path_for(project, name)
+
+      def declarations = []
+    end
     PATH = %r{\Atf-config/projects/(?<project>[a-z0-9][a-z0-9-]{0,62})/instance_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.services\.yml\z}
 
     attr_reader :project, :name, :services

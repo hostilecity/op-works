@@ -22,7 +22,9 @@ class InstancesController < ApplicationController
   # before approval and applied by Ansible after the merge.
   def change_services
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
-    @services_request = ServicesRequest.new(instance: @instance, selected: form[:selected]&.to_unsafe_h || {}, inputs: form[:inputs]&.to_unsafe_h || {})
+    selected = form[:selected].is_a?(ActionController::Parameters) ? form[:selected].permit!.to_h : {}
+    inputs = form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {}
+    @services_request = ServicesRequest.new(instance: @instance, selected:, inputs:)
     change = @services_request.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 

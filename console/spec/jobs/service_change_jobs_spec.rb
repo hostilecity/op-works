@@ -11,6 +11,9 @@ RSpec.describe "Services change jobs" do
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
   let(:hostvars) { { "stg-shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" } } }
 
+  # The stand-in's git answers HEAD:ansible with HEAD's id.
+  def fingerprint(content, tree: File.read(fake.join("head")).strip) = Runs::ServicesPlan.for(content, tree, nil).fingerprint
+
   def recap(changed: 0, unreachable: 0, failed: 0) = answer("recap", "stg-shadetree-vm.hostilecity.net : ok=9 changed=#{changed} unreachable=#{unreachable} failed=#{failed} skipped=0")
 
   def propose = ChangeRequest.propose!(project: "shadetree", title: "Services on stg-shadetree", kind: "services", actor: operator,
@@ -43,7 +46,7 @@ RSpec.describe "Services change jobs" do
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "b" * 40, summary: "Ansible's check: nothing would change.")
       expect(change.reload).to have_attributes(state: "waiting_for_approval", pr_number: 42, head_sha: "b" * 40, base_sha: main_sha,
-                                               plan_hash: Digest::SHA256.hexdigest(file.content), needs_power_off: false)
+                                               plan_hash: fingerprint(file.content), needs_power_off: false)
       expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/projects/shadetree/instance_stg-shadetree.services.yml" ])
       playbook = tool_calls("ansible-playbook").sole
       expect(playbook["args"]).to include("--limit", "stg-shadetree-vm.hostilecity.net", "--check")
@@ -68,7 +71,7 @@ RSpec.describe "Services change jobs" do
       again = Run.where(job_type: "service_propose").last
       described_class.perform_now(again.id)
       expect(again.reload.summary).to start_with("Ansible's check didn't finish (no recap)")
-      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: nil, plan_hash: Digest::SHA256.hexdigest(file.content)) # main, as the stand-in says
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: nil, plan_hash: fingerprint(file.content)) # main, as the stand-in says
 
       recap(changed: 4)
       FileUtils.rm_rf(fake.join("files/tf-config")) # reverted on main since
@@ -76,7 +79,7 @@ RSpec.describe "Services change jobs" do
       change.plan_again!(actor: operator)
       described_class.perform_now(Run.where(job_type: "service_propose").last.id)
       expect(Run.where(job_type: "service_propose").last.summary).to eq("Ansible's check: 4 tasks would change.")
-      expect(change.reload.plan_hash).to eq(Digest::SHA256.hexdigest(""))
+      expect(change.reload.plan_hash).to eq(fingerprint(""))
     end
 
     it "runs one Ansible run per instance at a time, whichever job runs it" do
@@ -112,7 +115,7 @@ RSpec.describe "Services change jobs" do
     before { answer("head", "c" * 40) } # main after the merge
 
     def waiting_change
-      ChangeRequest.create!(project: "shadetree", title: "Services on stg-shadetree", kind: "services", state: "waiting_for_approval", plan_hash: Digest::SHA256.hexdigest(file.content),
+      ChangeRequest.create!(project: "shadetree", title: "Services on stg-shadetree", kind: "services", state: "waiting_for_approval", plan_hash: fingerprint(file.content),
                             head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1",
                             files: [ { "services" => { "name" => "stg-shadetree", "services" => services } } ], **ChangeRequest.requested_by(operator))
     end
@@ -146,8 +149,20 @@ RSpec.describe "Services change jobs" do
       run = change.reload.apply_run
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "failed", failure_reason: "needs_approval")
-      expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: Digest::SHA256.hexdigest("# something else\n"), head_sha: "c" * 40)
-      expect(tool_calls("ansible-playbook")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint("# something else\n"), head_sha: "c" * 40)
+      expect(tool_calls("ansible-playbook").sole["args"]).to include("--check") # checked again, never applied
+      expect(run.summary).to eq("Main changed since the approved check. Ansible's check: nothing would change.")
+    end
+
+    it "checks again, applying nothing, when main's Ansible roles changed after the approved check (R152-1)" do
+      change = waiting_change
+      main_has(file.content)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      answer("head", "d" * 40) # main moved: its ansible/ tree is another
+      run = change.reload.apply_run
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint(file.content, tree: "d" * 40))
+      expect(tool_calls("ansible-playbook").map { _1["args"].include?("--check") }).to eq([ true ])
     end
 
     it "fails the merged change when Ansible doesn't finish, so Plan again can check main again" do

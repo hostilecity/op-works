@@ -50,6 +50,7 @@ class ChangeRequest < ApplicationRecord
   validate :files_match_kind
   validate :image_not_retired
 
+  before_validation :render_services_files, on: :create
   before_validation :set_target_path
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
@@ -83,7 +84,11 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       elsif file.key?("services")
         values = file.fetch("services")
-        [ :write, Generated::ServicesFile.new(project:, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
+        if values["content"].is_a?(String)
+          [ :write, Generated::ServicesFile::Rendered.new(project:, name: values.fetch("name"), content: values["content"]) ]
+        else
+          [ :write, Generated::ServicesFile.new(project:, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
+        end
       else
         [ :delete, file.fetch("delete") ]
       end
@@ -343,6 +348,22 @@ class ChangeRequest < ApplicationRecord
 
   def token_context = "change_request:#{id}:fleet_token"
 
+  # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
+  # content given is replaced, so the bytes are always the catalog's rendering of the services.
+  def render_services_files
+    return unless kind == "services" && files_shaped?
+
+    self.files = files.map do |file|
+      next file unless file["services"].is_a?(Hash)
+
+      values = file["services"].except("content")
+      rendered = Generated::ServicesFile.new(project:, name: values["name"], services: values["services"].to_h, catalog: services_catalog)
+      { "services" => values.merge("content" => rendered.content) }
+    end
+  rescue ServiceCatalog::Invalid, ArgumentError, NoMethodError, TypeError => e
+    @services_error = e
+  end
+
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
     self.target_path = files_shaped? ? paths.first : nil
@@ -374,6 +395,9 @@ class ChangeRequest < ApplicationRecord
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?
+    if @services_error
+      return errors.add(:files, @services_error.is_a?(ServiceCatalog::Invalid) ? "don't fit the service catalog: #{@services_error.message}" : "aren't generated files (#{@services_error.class.name.demodulize})")
+    end
 
     file_operations.each do |operation, target|
       next unless operation == :delete
@@ -382,8 +406,6 @@ class ChangeRequest < ApplicationRecord
       errors.add(:files, "can delete only #{project}'s instance files") unless match && match[:project] == project
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size
-  rescue ServiceCatalog::Invalid => e
-    errors.add(:files, "don't fit the service catalog: #{e.message}")
   rescue ArgumentError, KeyError, NoMethodError, TypeError => e
     errors.add(:files, "aren't generated files (#{e.class.name.demodulize})")
   end

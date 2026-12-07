@@ -13,7 +13,8 @@ class StoredCatalog < ApplicationRecord
   def self.catalog = latest&.catalog
 
   def catalog
-    ServiceCatalog.from_data(entries.transform_values { YAML.safe_load(_1.to_s) })
+    # A row recorded before entries were YAML text holds mappings: read as they are until the next plan rewrites it.
+    ServiceCatalog.from_data(entries.transform_values { _1.is_a?(Hash) ? _1 : YAML.safe_load(_1.to_s) })
   rescue Psych::Exception => e
     raise ServiceCatalog::Invalid, "the recorded catalog isn't YAML: #{e.message}"
   end
