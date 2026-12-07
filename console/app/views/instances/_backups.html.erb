@@ -1,0 +1,55 @@
+<%# The instance's database backup policy (P5-POLICIES, FR-5.1, ADR 0018; mockup instance-backups.html): the
+    backup_agent service's inputs, changed as a services change. %>
+<% policy = @backup_policy || BackupPolicy.new(instance:) %>
+<section class="card flex flex-col gap-3" aria-labelledby="backups_heading">
+  <h2 id="backups_heading" class="text-base font-medium">Backups</h2>
+  <p>
+    <% if policy.applied? %>
+      <% applied = policy.applied || {} %>
+      <%= status(:ok, applied["method"] == "pgbackrest" ? "pgBackRest: full on Sundays, differential other days, at #{applied['at']} UTC" : BackupPolicy.describe(applied)) %>
+      <span class="hint"> · <%= Array(applied["databases"]).join(", ") %></span>
+    <% else %>
+      <%= status(:warn, "No backup policy on main") %>
+    <% end %>
+  </p>
+  <% unless policy.bucket.set_up? %>
+    <p class="hint">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "text-primary" %> before applying a policy.</p>
+  <% end %>
+  <% if (reason = policy.refusal) %>
+    <p class="hint"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "text-primary" %><% end %></p>
+  <% else %>
+    <%= form_with url: change_backups_instance_path(instance), method: :post, scope: :backup_policy, class: "flex flex-col gap-3" do |f| %>
+      <% if policy.errors.any? %>
+        <div class="notice-alert" role="alert">Nothing was opened. <%= policy.errors.full_messages.to_sentence %></div>
+      <% end %>
+      <fieldset class="flex flex-col gap-2">
+        <legend class="text-sm">Method</legend>
+        <% { "pg_dump" => [ "pg_dump: a full logical dump on a schedule", "For small databases. Loses up to one interval of data; restores into any Postgres version." ],
+             "pgbackrest" => [ "pgBackRest: physical backups and continuous WAL", "For large databases. Loses at most about a minute of data. Switching restarts postgres once, on an image with pgBackRest in it." ],
+             "none" => [ "None", "Stops managing backups; the timers stay until removed by hand, and the backups stay in the bucket." ] }.each do |value, (label, hint)| %>
+          <label class="flex items-start gap-2">
+            <%= f.radio_button :backup_method, value, checked: policy.backup_method == value, class: "mt-1" %>
+            <span><strong><%= label %></strong><br><span class="hint"><%= hint %></span></span>
+          </label>
+        <% end %>
+      </fieldset>
+      <div class="grid gap-3 sm:grid-cols-3 text-xs text-muted">
+        <label class="flex flex-col gap-1">Every (pg_dump)
+          <%= f.select :interval, BackupPolicy::INTERVALS.map { [ _1.sub(/ly\z/, "").sub("dai", "day"), _1 ] }, { selected: policy.interval }, class: "field-input" %>
+        </label>
+        <label class="flex flex-col gap-1">At (UTC)
+          <%= f.text_field :at, value: policy.at, placeholder: "HH:MM", class: "field-input font-mono", autocomplete: "off" %>
+        </label>
+        <label class="flex flex-col gap-1">Full backups kept (pgBackRest)
+          <%= f.number_field :keep_full, value: policy.keep_full, min: 1, max: 3650, placeholder: "4", class: "field-input font-mono" %>
+        </label>
+      </div>
+      <label class="flex flex-col gap-1 text-xs text-muted">Databases
+        <%= f.text_field :databases, value: policy.databases, class: "field-input font-mono max-w-[480px]", autocomplete: "off", spellcheck: false, "aria-describedby": "backup_policy_databases_hint" %>
+        <span id="backup_policy_databases_hint">Separated by commas. The app's own; Solid Queue, Cache and Cable's are left out unless you add them.</span>
+      </label>
+      <div><button type="submit" class="btn">Apply policy</button></div>
+      <p class="hint">Opens a pull request that changes the backup_agent service in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.project, instance.name) %></span>, checked by Ansible and applied once you approve it. How long pg_dump backups are kept is the bucket's lifecycle rules on <span class="font-mono">pgdump/daily/</span>, <span class="font-mono">weekly/</span> and <span class="font-mono">monthly/</span> (docs/runbooks/console-setup.md).</p>
+    <% end %>
+  <% end %>
+</section>

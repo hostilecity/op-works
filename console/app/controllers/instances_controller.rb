@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services change_services change_access]
+  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -29,6 +29,16 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  end
+
+  # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
+  def change_backups
+    form = params[:backup_policy].is_a?(ActionController::Parameters) ? params[:backup_policy] : ActionController::Parameters.new
+    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :keep_full).to_h)
+    change = @backup_policy.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. The worker is opening the pull request and checking it with Ansible."
   end
 
   # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may

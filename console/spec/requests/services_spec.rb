@@ -95,6 +95,54 @@ RSpec.describe "Services", :signed_in, type: :request do
     end
   end
 
+  describe "Backups (P5-POLICIES)" do
+    let(:postgres) { { "app_user" => "cmdb", "app_databases" => %w[cmdb_production cmdb_production_queue], "app_password" => { "secret" => "CMDB_DB" } } }
+
+    before do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+    end
+
+    def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
+
+    it "shows the policy main has, says when the bucket isn't set up, and opens a services change" do
+      record("fleet", services: { "docker" => {}, "postgres" => postgres })
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=backups_heading]")
+      expect(card.text).to include("No backup policy on main", "Backups need the Backup bucket")
+      expect(card.at_css("#backup_policy_backup_method_none")["checked"]).to eq("checked")
+      expect(card.at_css("#backup_policy_databases")["value"]).to eq("cmdb_production")
+
+      bucket!
+      post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production", interval: "weekly", at: "01:45" } }
+      change = ChangeRequest.last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change.title).to eq("Backups on fleet (fleet): pg_dump weekly at 01:45 UTC")
+
+      get instance_path(fleet)
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Change ##{change.id} for fleet's services is still open.")
+    end
+
+    it "shows a policy that is applied, and why nothing was opened" do
+      record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
+      get instance_path(fleet)
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("pgBackRest: full on Sundays, differential other days, at 03:00 UTC", "cmdb_production")
+
+      bucket!
+      post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production, cmdb_other", interval: "daily", at: "9am" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      card = page.at_css("section[aria-labelledby=backups_heading]")
+      expect(card.at_css("[role=alert]").text).to include("At isn't valid")
+      expect([ card.at_css("#backup_policy_backup_method_pg_dump")["checked"], card.at_css("#backup_policy_databases")["value"] ]).to eq([ "checked", "cmdb_production, cmdb_other" ]) # as typed
+      post change_backups_instance_path(fleet), params: { backup_policy: "x" }
+      expect(response).to have_http_status(:unprocessable_content)
+
+      record("sandbox", services: { "docker" => {} })
+      get instance_path(sandbox)
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Backups need the PostgreSQL service on sandbox")
+    end
+  end
+
   describe "Change services" do
     let(:catalog_record) { StoredCatalog.record!(catalog:, commit_sha: "c" * 40) }
 
