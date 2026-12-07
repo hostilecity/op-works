@@ -20,6 +20,15 @@
     - role: postgres
       tags: postgres
 
+- name: Database backups
+  hosts: backup_agent
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: backup_agent
+      tags: backup_agent
+
 - name: GitHub Actions runner
   hosts: github_runner
   remote_user: engineer

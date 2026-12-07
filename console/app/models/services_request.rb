@@ -15,11 +15,11 @@ class ServicesRequest
 
   # selected: { role => "1" } for the services to have. inputs: { role => { input => text } } as typed, a list's items
   # separated by commas or spaces.
-  def initialize(instance:, selected: nil, inputs: nil)
+  def initialize(instance:, selected: nil, inputs: nil, services: nil)
     @instance = instance
     @selected = selected
     @inputs = inputs
-    @services = selected.nil? ? current : parse
+    @services = services || (selected.nil? ? current : parse)
   end
 
   def catalog
@@ -78,12 +78,13 @@ class ServicesRequest
     @vm_change = ChangeRequest.pending_for(instance)
   end
 
-  def submit!(actor:)
+  # title: the pull request's, when another form (BackupPolicy) says better what changes.
+  def submit!(actor:, title: nil)
     return nil unless valid?
 
     RequestLock.hold(self) do
       names = services.keys
-      title = names.empty? ? "Remove #{instance.name}'s services (#{instance.project})" : "Services on #{instance.name} (#{instance.project}): #{names.join(', ')}"
+      title ||= names.empty? ? "Remove #{instance.name}'s services (#{instance.project})" : "Services on #{instance.name} (#{instance.project}): #{names.join(', ')}"
       ChangeRequest.propose!(project: instance.project, title: title.first(120), kind: "services",
                              files: [ { "services" => { "name" => instance.name, "services" => services } } ], actor:,
                              audit: { "services" => [ current.keys, names ] })
@@ -109,6 +110,7 @@ class ServicesRequest
         values[input.to_s] = case spec.dig(input.to_s, "type")
         when "identifiers", "labels" then text.split(/[\s,]+/).reject(&:empty?)
         when "secret" then { "secret" => text }
+        when "count" then text.match?(/\A\d{1,4}\z/) ? text.to_i : text
         else text
         end
       end

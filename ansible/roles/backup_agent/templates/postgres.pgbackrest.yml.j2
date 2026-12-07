@@ -1,0 +1,20 @@
+# Written by the console's backup_agent role (ADR 0018): postgres with pgBackRest, archiving WAL to the Backup bucket.
+# The postgres role deploys it with postgres.yml while it exists.
+services:
+  postgres:
+    image: op-works/postgres-pgbackrest:17
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=main archive-push %p
+      - -c
+      - archive_timeout=60
+    volumes:
+      - type: bind
+        source: /etc/op-works-backup/pgbackrest
+        target: /etc/pgbackrest
+        read_only: true

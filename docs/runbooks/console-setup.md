@@ -45,3 +45,50 @@ The console writes OPNsense rules through Terraform's network project (ADR 0016)
 4. **Use it.** An instance's page now has an **Access** card. "Expose ports" names a port or range. "Grant access" allows an instance, a whole network, or the internet (a port forward on a WAN port). Each opens a pull request of the network project, which you approve on its page. Retiring an instance opens the removal of its access file beside the retire.
 5. **Check.** After the first applied grant, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <instance> grant ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
 6. **Egress to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on any instance's Access card, or wait for the daily read. It then appears under "Allow egress to". The console never creates, edits or deletes your aliases. If you delete one that a grant uses, the grant is flagged, and the network project's plan fails until you restore the alias or stop the grant.
+
+## Database backups (Phase 5, P5-AGENT)
+
+The `backup_agent` service backs up an instance's databases to a Cloud Storage bucket you own (ADR 0018): by `pg_dump` on a schedule, or by pgBackRest with WAL archived continuously. The console never holds a key that can change the bucket's settings, so you make the bucket, its folders, accounts and lifecycle rules once, by hand. Replace `BUCKET` and `PROJECT` below.
+
+1. **Make the age identity, and keep it offline.** On a trusted machine, run `age-keygen -o op-works-backups.age`. Put the `AGE-SECRET-KEY-1...` line in your password manager. Without it no backup can be read, and every pgBackRest passphrase is derived from it.
+2. **Make the bucket**, Standard class, soft delete for 30 days, and no public access:
+   ```
+   gcloud storage buckets create gs://BUCKET --project=PROJECT --location=us-central1 --default-storage-class=STANDARD \
+     --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+   gcloud storage managed-folders create gs://BUCKET/pgdump/
+   gcloud storage managed-folders create gs://BUCKET/pgbackrest/
+   ```
+3. **Make three service accounts**, each with one grant:
+   ```
+   for a in writer pgbackrest reader; do gcloud iam service-accounts create opw-backup-$a --project=PROJECT; done
+   sa() { echo "serviceAccount:opw-backup-$1@PROJECT.iam.gserviceaccount.com"; }
+   gcloud storage managed-folders add-iam-policy-binding gs://BUCKET/pgdump/ --member="$(sa writer)" --role=roles/storage.objectCreator
+   gcloud storage managed-folders add-iam-policy-binding gs://BUCKET/pgbackrest/ --member="$(sa pgbackrest)" --role=roles/storage.objectUser
+   gcloud storage buckets add-iam-policy-binding gs://BUCKET --member="$(sa reader)" --role=roles/storage.objectViewer
+   ```
+   The writer can only add objects under `pgdump/`, so a VM can't read, replace or delete a dump. pgBackRest's account reads, writes and deletes under `pgbackrest/`, which its expiry needs; soft delete covers a misuse.
+4. **Set the lifecycle rules** for pg_dump's folders (pgBackRest expires its own). Save as `lifecycle.json`, adjusting the ages to the retention you want:
+   ```
+   {"rule": [
+     {"action": {"type": "Delete"}, "condition": {"age": 14, "matchesPrefix": ["pgdump/daily/"]}},
+     {"action": {"type": "Delete"}, "condition": {"age": 90, "matchesPrefix": ["pgdump/weekly/"]}},
+     {"action": {"type": "Delete"}, "condition": {"age": 400, "matchesPrefix": ["pgdump/monthly/"]}}
+   ]}
+   ```
+   Then `gcloud storage buckets update gs://BUCKET --lifecycle-file=lifecycle.json`. The connection test leaves a small file under `pgdump/daily/_check/` each time, which the daily rule removes.
+5. **Make the keys and the bundle.** If your organization blocks key creation (`iam.disableServiceAccountKeyCreation`), allow it for this project first.
+   ```
+   for a in writer pgbackrest reader; do gcloud iam service-accounts keys create $a.json --iam-account=opw-backup-$a@PROJECT.iam.gserviceaccount.com; done
+   jq -n --slurpfile w writer.json --slurpfile p pgbackrest.json --slurpfile r reader.json --arg a "$(grep AGE-SECRET-KEY op-works-backups.age)" \
+     '{writer: $w[0], pgbackrest: $p[0], reader: $r[0], age_identity: $a}' > bundle.json
+   ```
+6. **Settings → Integrations → Backup bucket.** Bucket: `BUCKET`. Keys and age identity: the contents of `bundle.json`. Save, then **Test**. Every line should pass: the writer uploads and is refused reading and deleting, the reader reads and is refused deleting, pgBackRest's key lists `pgbackrest/` and is refused `pgdump/`. The test also shows the age recipient. Then delete `bundle.json` and the three key files.
+7. **Turn backups on for an instance.** On its page, **Change services**, tick **Database backups**, and choose:
+   - **Method:** `pg_dump` for small databases; `pgbackrest` for large ones or point-in-time restores. pgBackRest restarts postgres once, on a postgres image with pgBackRest in it.
+   - **Databases:** the app's own, not `*_queue`, `*_cache` or `*_cable`.
+   - **How often** (pg_dump only) and **At (UTC)**. pgBackRest runs a full backup on Sundays and a differential on other days, at that time.
+   - **Full backups kept** (pgBackRest only, 4 if blank).
+
+   Approve the pull request as usual. Check the VM with `systemctl list-timers 'op-works-backup*'`; after the first run, `/var/lib/op-works-backup/succeeded` has a line per backup, and objects appear in the bucket.
+
+**Restoring by hand, without the console.** A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.

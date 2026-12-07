@@ -124,6 +124,79 @@ RSpec.describe Integrations::Check do
     end
   end
 
+  describe Integrations::Checks::BackupBucket do
+    let(:provider) { "backup_bucket" }
+    let(:settings) { { "bucket" => "op-works-backups" } }
+    let(:credential) { BackupBundle.credential }
+    let(:log) { RunLog.new(run, secrets: described_class.secrets(credential, "bundle")) }
+    let(:api) { "https://storage.googleapis.com/storage/v1/b/op-works-backups/o" }
+    let(:object) { "pgdump/daily/_check/20261207T120000Z.txt" }
+    let(:object_url) { "#{api}/#{ERB::Util.url_encode(object)}" }
+
+    def token(role) = "ya29.#{role}-token-EXAMPLE"
+
+    def bearer(role) = { "Authorization" => "Bearer #{token(role)}" }
+
+    def list(role, prefix, status) = stub_request(:get, "#{api}?#{URI.encode_www_form(prefix:, maxResults: 1, fields: 'items(name)')}").with(headers: bearer(role)).to_return(json({ error: { message: "nope" } }, status:))
+
+    def object_call(method, role, status, media: false) = stub_request(method, "#{object_url}#{'?alt=media' if media}").with(headers: bearer(role)).to_return(json({ error: { message: "denied" } }, status:))
+
+    before do
+      travel_to Time.utc(2026, 12, 7, 12)
+      stub_request(:post, "https://oauth2.googleapis.com/token").to_return do |request|
+        input = URI.decode_www_form(request.body).to_h.fetch("assertion").split(".")[1]
+        role = JSON.parse(Base64.urlsafe_decode64(input))["iss"].split("@").first
+        json({ access_token: token(role) })
+      end
+      stub_request(:post, "https://storage.googleapis.com/upload/storage/v1/b/op-works-backups/o?#{URI.encode_www_form(uploadType: 'media', name: object)}")
+        .with(headers: bearer("writer"), body: "op-works check\n").to_return(json({ name: object }))
+      object_call(:get, "writer", 403, media: true)
+      object_call(:delete, "writer", 403)
+      list("reader", "pgdump/", 200)
+      object_call(:get, "reader", 200, media: true)
+      object_call(:delete, "reader", 403)
+      list("pgbackrest", "pgbackrest/", 200)
+      list("pgbackrest", "pgdump/", 403)
+    end
+
+    after { travel_back }
+
+    it "proves each key does what it is for and no more, and shows the age recipient" do
+      expect(results.map(&:first)).to all(be(true))
+      texts = results.map(&:last)
+      expect(texts.first).to match(/\AThe age identity's recipient, which the VMs encrypt pg_dump backups to: age1[0-9a-z]{58}\z/)
+      expect(texts.drop(1)).to eq([ "The writer key signs in as writer@example.iam.gserviceaccount.com", "The reader key signs in as reader@example.iam.gserviceaccount.com",
+                                    "The pgbackrest key signs in as pgbackrest@example.iam.gserviceaccount.com", "The writer uploads under pgdump/ (#{object})",
+                                    "The writer is refused: can't read a backup", "The writer is refused: can't delete a backup", "The reader lists pgdump/",
+                                    "The reader reads the writer's upload", "The reader is refused: can't delete a backup", "pgBackRest's key lists pgbackrest/",
+                                    "pgBackRest's key is refused: can't list pgdump/" ])
+    end
+
+    it "fails keys with more access than they need, or that can't do their job" do
+      object_call(:get, "writer", 200, media: true)
+      object_call(:delete, "reader", 204)
+      list("pgbackrest", "pgdump/", 500)
+      list("reader", "pgdump/", 403)
+      object_call(:get, "reader", 404, media: true)
+      list("pgbackrest", "pgbackrest/", 403)
+      failures = results.reject(&:first).map(&:last)
+      expect(failures).to eq([ "The writer can read a backup: take that permission away (NFR-1)", "The reader can't list pgdump/: HTTP 403: nope",
+                               "The reader can't read #{object}: HTTP 404: denied", "The reader can delete a backup: take that permission away (NFR-1)",
+                               "pgBackRest's key can't list pgbackrest/: HTTP 403: nope", "pgBackRest's key trying to list pgdump/ gave HTTP 500: nope, not a refusal" ])
+    end
+
+    it "stops when the writer can't upload, a key's token address isn't Google's, the bundle or the identity can't be read" do
+      stub_request(:post, %r{/upload/}).to_return(json({ error: { message: "writer lacks storage.objects.create" } }, status: 403))
+      expect(results.last).to eq([ false, "The writer can't upload under pgdump/: HTTP 403: writer lacks storage.objects.create" ])
+      elsewhere = described_class.for(integration, credential: BackupBundle.credential(reader: BackupBundle.key("reader").merge("token_uri" => "https://attacker.example/token")), log:)
+      expect(elsewhere.call.results.last["text"]).to eq("The reader key's token address isn't Google's: refusing to sign a request for it")
+      broken = described_class.for(integration, credential: "{}", log:)
+      expect(broken.call.results.sole["text"]).to eq("The bundle must be JSON with writer, pgbackrest, reader, age_identity")
+      allow(Integrations::BackupBucket).to receive(:recipient).and_raise(Integrations::BackupBucket::Unreadable, "age-keygen isn't installed on this worker")
+      expect(results.sole).to eq([ false, "The age identity can't be used: age-keygen isn't installed on this worker" ])
+    end
+  end
+
   describe Integrations::Checks::StateBucket do
     let(:provider) { "state_bucket" }
     let(:settings) { { "bucket" => "tf-state-example", "prefix" => "projects/" } }

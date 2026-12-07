@@ -82,6 +82,10 @@ jobs:
       - name: Check the image's Ruby is .ruby-version's
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
+      # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018).
+      - name: Install age
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+
       - name: Install the gems
         run: bundle install --jobs 4
 
@@ -201,7 +205,7 @@ jobs:
           test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
           # The worker's tools run as the container's user in its read-only file system, at the versions the Dockerfile
           # pins (P1-RUNS). HOME is a writable place, as Runs::Command sets it to the run's workspace.
-          for tool in "terraform version" "packer version" "ansible-playbook --version" "restic version"; do
+          for tool in "terraform version" "packer version" "ansible-playbook --version" "age --version" "age-keygen --version"; do
             docker exec -e HOME=/tmp "$worker" $tool
           done
 

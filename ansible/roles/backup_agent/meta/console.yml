@@ -1,0 +1,41 @@
+# The console's catalog entry for this role (ADR 0018, FR-5.1, FR-5.2). Each input is the role variable
+# backup_agent_<input>. The bucket, its keys and the age recipient aren't inputs: the worker sets them from the Backup
+# bucket integration (OP_WORKS_BACKUP_* in the run's environment), so they're never in git or a services file.
+name: backup_agent
+title: Database backups
+version: 1
+description: Backs up the instance's PostgreSQL databases to the Backup bucket, by pg_dump on a schedule or by pgBackRest with continuous WAL.
+installed_by: ansible
+depends_on: [docker, postgres]
+inputs:
+  method:
+    label: Method
+    type: choice
+    choices: [pg_dump, pgbackrest]
+    required: true
+    description: pg_dump for small databases; pgBackRest for large ones, or to restore to a point in time.
+  databases:
+    label: Databases
+    type: identifiers
+    required: true
+    description: The app's own databases. Leave out Solid Queue, Cache and Cable's.
+  interval:
+    label: How often (pg_dump)
+    type: choice
+    choices: [daily, weekly, monthly]
+    required: false
+    description: Needed for pg_dump. For pgBackRest, a full backup runs on Sundays and a differential on the other days.
+  at:
+    label: At (UTC)
+    type: time
+    required: true
+  keep_full:
+    label: Full backups kept (pgBackRest)
+    type: count
+    required: false
+    description: pgBackRest expires older ones itself. pg_dump's are expired by the bucket's lifecycle rules.
+ports: []
+check: The timer, the script and its configuration are present; for pgBackRest, the image, its configuration and the stanza, checked with --check.
+uninstall: >-
+  Disable the op-works-backup timers (systemctl disable --now 'op-works-backup*.timer'). For pgBackRest, remove the
+  postgres.pgbackrest.yml compose file and redeploy postgres; the backups stay in the bucket.

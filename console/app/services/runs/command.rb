@@ -1,5 +1,5 @@
 module Runs
-  # Runs one tool for a run (Terraform, Packer, Ansible, restic, git) and streams its output into the run's log (FR-S.1).
+  # Runs one tool for a run (Terraform, Packer, Ansible, git) and streams its output into the run's log (FR-S.1).
   #
   # - The command is an argv array from code, never a string, so nothing reaches a shell; git options that would run
   #   another program are refused (review R71-15).
@@ -13,7 +13,7 @@ module Runs
   #   STOP_MARGIN (up to 10 minutes) before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
   #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
-    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy restic git].freeze
+    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy git].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
     # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
     GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./

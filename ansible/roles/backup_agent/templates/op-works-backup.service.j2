@@ -1,0 +1,11 @@
+# Written by the console's backup_agent role (ADR 0018).
+[Unit]
+Description=op-works database backup (pg_dump to the Backup bucket)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/op-works-backup
+Nice=10
+IOSchedulingClass=idle

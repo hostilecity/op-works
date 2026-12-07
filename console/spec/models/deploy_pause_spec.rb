@@ -32,7 +32,7 @@ RSpec.describe DeployPause do
     described_class::READ_ONLY_JOB_TYPES.each { run(_1, "running") }
     expect(described_class.pause!(revision: nil).paused).to be(true)
     expect(described_class::READ_ONLY_JOB_TYPES - Runs.job_types).to eq([]) # no stale names
-    expect(Runs.job_types - described_class::READ_ONLY_JOB_TYPES).to include("apply", "service_apply", "backup_apply", "image_build", "restore_test")
+    expect(Runs.job_types - described_class::READ_ONLY_JOB_TYPES).to include("apply", "service_apply", "image_build", "restore_test")
   end
 
   it "ignores a flag older than the worker's stop timeout and half an hour, and the worker clears it (R74-8)" do

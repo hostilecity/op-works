@@ -99,6 +99,20 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("op-works-ci", "Op_CI")), "valid labels")
         self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
 
+    def test_backup_inputs(self):
+        good = ("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  kamal_network: k\n"
+                "  kamal_subnet: 10.0.0.0/24\nbackup_agent:\n  method: pgbackrest\n  databases: [a]\n  interval: weekly\n  at: '02:30'\n"
+                "  keep_full: 4\n")
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual([found[f"backup_agent_{k}"] for k in ("method", "interval", "at", "keep_full")], ["pgbackrest", "weekly", "02:30", 4])
+        self.assertIn("backup_agent", roles)
+        self.refused(generated(good.replace("pgbackrest", "restic")), "valid choice")
+        self.refused(generated(good.replace("'02:30'", "'24:00'")), "valid time")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: 0")), "valid count")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: 'four'")), "valid count")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: true")), "valid count")
+
     def test_main_refuses_cleanly(self):
         original = inventory.PROJECTS
         project = self.dir / "fleet"
