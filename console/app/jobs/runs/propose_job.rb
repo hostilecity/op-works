@@ -86,7 +86,7 @@ module Runs
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
       return if EXPECTED.fetch(change.kind).include?(result)
@@ -98,7 +98,8 @@ module Runs
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
         "retire" => "#{path} isn't on main: #{name} was already retired",
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
-        "services" => "main already has these services for #{change.instance_name}: nothing to change"
+        "services" => "main already has these services for #{change.instance_name}: nothing to change",
+        "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change"
       }.fetch(change.kind))
     end
 

@@ -42,6 +42,7 @@ Rails.application.routes.draw do
     post :retire, on: :member
     post :check_services, on: :member
     post :change_services, on: :member
+    post :change_access, on: :member
   end
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
   resources :images, only: %i[index show create] do
@@ -49,6 +50,8 @@ Rails.application.routes.draw do
     post :promote, on: :member
   end
   get "services" => "services#index"
+  # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
+  post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
   get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"

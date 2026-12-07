@@ -46,7 +46,7 @@ module Runs
       "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
       "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
       "integration_check" => Runs::IntegrationCheckJob,
-      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob
+      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob
     }
   end
 
@@ -79,6 +79,14 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.refresh_plans" ]))
       busy = Run.where(job_type: "plan", state: %w[queued running], project: projects).distinct.pluck(:project)
       (projects - busy).map { start!(job_type: "plan", parameters: { project: _1 }, actor:) }
+    end
+  end
+
+  # Starts a read of OPNsense's aliases (ACCESS-EGRESS), unless one is queued or running. Returns the run, or nil.
+  def sync_aliases!(actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.sync_aliases" ]))
+      Run.where(job_type: "alias_sync", state: %w[queued running]).exists? ? nil : start!(job_type: "alias_sync", parameters: {}, actor:)
     end
   end
 

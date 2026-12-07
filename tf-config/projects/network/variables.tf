@@ -16,6 +16,21 @@ variable "opnsense_api_secret" {
   sensitive = true
 }
 
+# Which OPNsense interface each network's subnet is on (lan, opt1, ...), and WAN's: in networks.auto.tfvars, which the
+# owner keeps (docs/runbooks/console-setup.md). The access files use them for every rule.
+
+variable "network_interfaces" {
+  description = "OPNsense's interface for each network: public, protected and private."
+  type        = map(string)
+  default     = {}
+}
+
+variable "wan_interface" {
+  description = "OPNsense's WAN interface, where internet grants come in."
+  type        = string
+  default     = "wan"
+}
+
 # shared.tfvars sets these for every project; this one doesn't use them, and declares them so Terraform doesn't warn.
 
 variable "cloudflare_zone_id" {
