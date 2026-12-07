@@ -92,8 +92,14 @@ jobs:
         run: bin/ci
 
       # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
+      # On the homelab runner this hung until the job's timeout: each gem now gets a minute (the script names it), and
+      # two probes say whether DNS or HTTPS to rubygems.org is the trouble. Diagnostics never fail the step.
       - name: Fetch Kamal's gems as the deploy does
-        run: bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
+        timeout-minutes: 8
+        run: |
+          getent ahosts rubygems.org | head -4 || true
+          timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
+          bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
 
       # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
       # checkout can clean it (R117-4).
