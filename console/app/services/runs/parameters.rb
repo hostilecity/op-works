@@ -70,7 +70,8 @@ module Runs
     # A moment in the past, UTC, as YYYY-MM-DD HH:MM:SS: a point-in-time restore's target (P5-RUNS).
     def check_utc_time(value)
       time = value.is_a?(String) && value.match?(UTC_TIME) && Time.find_zone("UTC").strptime(value, "%Y-%m-%d %H:%M:%S")
-      return [ nil, "must be a UTC time as YYYY-MM-DD HH:MM:SS" ] unless time
+      # strptime rolls 30 February over to March: only a time that prints back as given is one (review R160-5).
+      return [ nil, "must be a UTC time as YYYY-MM-DD HH:MM:SS" ] unless time && time.strftime("%Y-%m-%d %H:%M:%S") == value && time.year >= 2000
       return [ nil, "must be in the past" ] unless time < Time.current
 
       [ value, nil ]

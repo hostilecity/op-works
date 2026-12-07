@@ -49,9 +49,15 @@ class InstancesController < ApplicationController
   # Restore (P5-RUNS, FR-5.4): a database into a new one beside it, never over one that exists.
   def restore
     form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
-    parameters = { project: @instance.project, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip,
+    parameters = { project: @instance.project, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
                    time: form["time"].to_s.strip.presence }.compact
     return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+
+    policy = InstanceService.for(@instance)&.services&.dig("backup_agent")
+    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    unless Array(policy["databases"]).include?(parameters[:database])
+      return redirect_to(@instance, alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+    end
 
     run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
     redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."

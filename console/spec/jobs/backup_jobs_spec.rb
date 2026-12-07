@@ -212,7 +212,7 @@ RSpec.describe "Backup jobs" do
     it "fails, and records it, without a dump to test, when a download is refused, or the play fails or reports badly" do
       host(pg_dump)
       play("OP_WORKS_RESTORE_TEST", counts)
-      expect(lines(test_restore).last).to eq("Failed: no dump to test for shadetree_production")
+      expect(lines(test_restore).last).to eq("Failed: no dump in the bucket for shadetree_production")
       name = "pgdump/daily/shadetree/shadetree_production/20261207T020001Z.dump.age"
       objects("daily", [ { name:, size: "10", updated: "2026-12-07T02:00:05Z" } ])
       stub_request(:get, "#{api}/#{ERB::Util.url_encode(name)}?alt=media").to_return(status: 403, body: "{}")
@@ -226,7 +226,7 @@ RSpec.describe "Backup jobs" do
         play("OP_WORKS_RESTORE_TEST", bad)
         expect(lines(test_restore).last).to eq("Failed: The play's report isn't the shape restore_test.yml prints.")
       end
-      expect(BackupCheck.where(kind: "restore_test", state: "failed").pluck(:summary).first).to eq("No dump to test for shadetree_production")
+      expect(BackupCheck.where(kind: "restore_test", state: "failed").pluck(:summary).first).to eq("No dump in the bucket for shadetree_production")
       allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(ArgumentError)
       test_restore
       expect(BackupCheck.last.summary).to eq("The restore test stopped on an error.")
@@ -242,8 +242,10 @@ RSpec.describe "Backup jobs" do
       run.reload
     end
 
-    it "restores pgBackRest to a chosen time into a new database, telling the play what and where" do
+    it "restores pgBackRest to a chosen time into a new database, telling the play what and where, and refuses a time past the archive" do
       host(pgbackrest.merge("postgres_app_user" => "shadetree"))
+      BackupCheck.create!(project: "shadetree", name: "shadetree", kind: "status", state: "ok", checked_at: now, details: { "last_archived_at" => "2026-12-07T06:00:00Z" })
+      expect(lines(restore(time: "2026-12-07 06:05:00")).last).to eq("Failed: 2026-12-07 06:05:00 UTC is after the newest archived WAL (2026-12-07 06:00:00 UTC, at the last backup check): choose an earlier time, or check backups first")
       fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=9 changed=4 unreachable=0 failed=0\n")
       run = restore(time: "2026-12-07 05:50:00")
       expect(run).to have_attributes(state: "succeeded", summary: "Restored shadetree_production into shadetree_restored on shadetree as at 2026-12-07 05:50:00 UTC. Check it, then point the app at it or copy what you need.")
@@ -263,7 +265,12 @@ RSpec.describe "Backup jobs" do
       expect(calls.last["dumps"]).to eq("shadetree_production.dump" => "PGDMP")
       expect(lines(restore(time: "2026-12-07 05:50:00")).last).to eq("Failed: a point-in-time restore needs pgBackRest; shadetree backs up with pg_dump")
       fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=3 changed=1 unreachable=0 failed=1\n")
-      expect(lines(restore).last).to eq("Failed: The restore didn't finish: 0 unreachable, 1 failed; the new database was dropped.")
+      expect(lines(restore).last).to eq("Failed: The restore didn't finish: 0 unreachable, 1 failed. If shadetree_restored was made on shadetree, drop it by hand (docs/runbooks/console-setup.md).")
+      play("OP_WORKS_RESTORE_DROPPED", "OP_WORKS_RESTORE_DROPPED", recap: "ok=3 changed=1 unreachable=0 failed=1")
+      expect(lines(restore).last).to eq("Failed: The restore didn't finish: 0 unreachable, 1 failed; the new database shadetree_restored was dropped.")
+      play("OP_WORKS_RESTORE_EXISTS", "OP_WORKS_RESTORE_EXISTS", recap: "ok=1 changed=0 unreachable=0 failed=1")
+      expect(lines(restore(into: "shadetree_copy")).last).to eq("Failed: A database named shadetree_copy exists on shadetree: choose another name. Nothing was made or changed.")
+      expect(lines(restore(database: "other_db")).last).to eq("Failed: other_db isn't one of shadetree's backed-up databases (shadetree_production)")
     end
 
     it "refuses a restore over the database itself, a bad name, or a time that isn't a past UTC time, before anything runs" do
@@ -272,6 +279,8 @@ RSpec.describe "Backup jobs" do
         { into: "Bad-Name" } => { "into" => "must be lowercase letters, digits and _, starting with a letter or _" },
         { into: "x", time: "yesterday" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
         { into: "x", time: "2026-13-45 99:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "2026-02-30 00:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "0000-01-01 00:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
         { into: "x", time: "2027-01-01 00:00:00" } => { "time" => "must be in the past" } }.each do |more, errors|
         expect { Runs.start!(job_type: "restore", parameters: base.merge(more), actor: operator) }.to raise_error(Runs::Refused) { expect(_1.errors).to eq(errors) }
       end

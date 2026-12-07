@@ -37,7 +37,7 @@ module Runs
       reader = bucket_reader(log)
       dumps = latest_dumps(reader, instance, databases)
       missing = dumps.select { |_, dump| dump.nil? }.keys
-      raise Runs::Failure.new("refused", "no dump to test for #{missing.join(', ')}") if missing.any?
+      raise Runs::Failure.new("refused", "no dump in the bucket for #{missing.join(', ')}") if missing.any?
 
       identity = workspace.join("age-identity")
       File.write(identity, "#{@bundle.fetch('age_identity')}\n", perm: 0o600)

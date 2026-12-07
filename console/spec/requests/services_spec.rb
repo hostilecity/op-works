@@ -157,7 +157,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       get instance_path(fleet)
       form = page.at_css("section[aria-labelledby=backups_heading] form[action$='/restore']")
       expect(form.css("#restore_database option").map(&:text)).to eq(%w[cmdb_production])
-      expect([ form.at_css("#restore_into")["value"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "cmdb_production_restored", "YYYY-MM-DD HH:MM:SS" ])
+      expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "<database>_restored", "YYYY-MM-DD HH:MM:SS" ])
 
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy" } }
       expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
@@ -170,7 +170,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_production" } }
       expect(flash[:alert]).to eq("Nothing was restored: into must differ from the database restored.")
       post restore_instance_path(fleet), params: { restore: "x" }
-      expect(flash[:alert]).to start_with("Nothing was restored: database ")
+      expect(flash[:alert]).to eq("Nothing was restored: no database isn't one the policy backs up.")
+      post restore_instance_path(fleet), params: { restore: { database: "postgres" } }
+      expect(flash[:alert]).to eq("Nothing was restored: postgres isn't one the policy backs up.")
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production" } }
+      expect(Run.last.parameters).not_to have_key("into")
+      post restore_instance_path(sandbox), params: { restore: { database: "cmdb_production" } }
+      expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
     end
 
     it "shows a policy that is applied, and why nothing was opened" do

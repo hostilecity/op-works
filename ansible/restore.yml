@@ -23,11 +23,60 @@
           - restore_database is match('^[a-z_][a-z0-9_]{0,62}$')
           - restore_into is match('^[a-z_][a-z0-9_]{0,62}$')
           - restore_into != restore_database
+          - backup_agent_method in ['pg_dump', 'pgbackrest']
           - restore_time == '' or (backup_agent_method == 'pgbackrest' and restore_time is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'))
           - postgres_app_user is match('^[a-z_][a-z0-9_]{0,62}$')
         quiet: true
 
-    - name: Make the new database, owned by the app's user (refused if it exists)
+    - name: Look for a database of that name
+      ansible.builtin.command:
+        argv: [docker, exec, --user, postgres, postgres, psql, --no-align, --tuples-only, --command,
+               "SELECT count(*) FROM pg_database WHERE datname = '{{ restore_into }}'"]
+      register: restore_exists
+      changed_when: false
+
+    # The worker reads this line to say why, and that nothing was made or dropped (review R160-1).
+    - name: Refuse a name that exists
+      when: restore_exists.stdout != '0'
+      block:
+        - name: Report the name exists
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_EXISTS
+        - name: Stop
+          ansible.builtin.fail:
+            msg: A database named {{ restore_into }} exists. Nothing was made or changed.
+
+    # Room for the scratch copy of the cluster (pgBackRest) or the dump, and for the new database where production keeps
+    # its data, with 10% and 5 GB to spare on each filesystem: twice over when they're the same one (review R160-10).
+    - name: Read the sizes and the room
+      ansible.builtin.shell:
+        cmd: >-
+          set -euo pipefail;
+          docker exec --user postgres postgres psql --no-align --tuples-only
+          --command "SELECT sum(pg_database_size(datname)), (SELECT pg_database_size('{{ restore_database }}')) FROM pg_database";
+          df -B1 --output=target,avail /var/lib/op-works-backup /opt/postgres/data | tail -n 2
+        executable: /bin/bash
+      register: restore_room
+      changed_when: false
+
+    - name: Check there is room
+      vars:
+        restore_cluster: "{{ restore_room.stdout_lines[0].split('|')[0] | int }}"
+        restore_one: "{{ restore_room.stdout_lines[0].split('|')[1] | int }}"
+        restore_scratch: "{{ restore_room.stdout_lines[1].split() }}"
+        restore_data: "{{ restore_room.stdout_lines[2].split() }}"
+        restore_copy: "{{ ((restore_cluster if backup_agent_method == 'pgbackrest' else restore_one) | float) * 1.1 + 5368709120 }}"
+        restore_new: "{{ (restore_one | float) * 1.1 + 5368709120 }}"
+      ansible.builtin.assert:
+        that: >-
+          ((restore_scratch[1] | int) >= (restore_copy | float) + (restore_new | float)) if restore_scratch[0] == restore_data[0] else
+          ((restore_scratch[1] | int) >= (restore_copy | float) and (restore_data[1] | int) >= (restore_new | float))
+        fail_msg: >-
+          Not enough free disk to restore {{ restore_database }}: {{ restore_scratch[1] | int | human_readable }} free on
+          {{ restore_scratch[0] }} and {{ restore_data[1] | int | human_readable }} on {{ restore_data[0] }}. Grow the disk or free space.
+        quiet: true
+
+    - name: Make the new database, owned by the app's user
       ansible.builtin.command:
         argv: [docker, exec, --user, postgres, postgres, createdb, --owner, "{{ postgres_app_user }}", "{{ restore_into }}"]
       changed_when: true
@@ -44,28 +93,6 @@
           ansible.builtin.file:
             path: "{{ restore_dir }}"
             state: absent
-
-        - name: Read the cluster's size and the room beside it
-          ansible.builtin.shell:
-            cmd: >-
-              set -euo pipefail;
-              docker exec --user postgres postgres psql --no-align --tuples-only
-              --command "SELECT sum(pg_database_size(datname)) FROM pg_database";
-              df -B1 --output=avail /var/lib/op-works-backup | tail -n 1
-            executable: /bin/bash
-          register: restore_room
-          changed_when: false
-
-        # A copy as big as the cluster beside it (pgBackRest restores the cluster), the new database (as big again) and
-        # 5 GB to spare, so the restore never fills the disk under production.
-        - name: Check there is room
-          ansible.builtin.assert:
-            that:
-              - (restore_room.stdout_lines[1] | int) >= ((restore_room.stdout_lines[0] | int) * 2.1 + 5 * 1024 ** 3) | int
-            fail_msg: >-
-              Not enough free disk to restore: {{ restore_room.stdout_lines[1] | int | human_readable }} free, and a restore beside
-              {{ restore_room.stdout_lines[0] | int | human_readable }} of databases needs twice that plus 10% and 5 GB.
-            quiet: true
 
         - name: Make the scratch folder
           ansible.builtin.file:
@@ -93,16 +120,62 @@
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
+        # Exit 3 when the server stopped, such as for a target past the newest archived WAL: the wait ends there instead of
+        # running out its retries (review R160-3).
         - name: Wait for the restored server to finish recovery
-          ansible.builtin.command:
-            argv: [docker, exec, --user, postgres, "{{ restore_container }}", psql, --host=127.0.0.1, --no-align, --tuples-only, --command,
-                   "SELECT pg_is_in_recovery()"]
+          ansible.builtin.shell:
+            cmd: >-
+              [ "$(docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' {{ restore_container }})" = true ] || exit 3;
+              docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only
+              --command "SELECT pg_is_in_recovery()"
+            executable: /bin/bash
           register: restore_recovery
-          until: restore_recovery.rc == 0 and restore_recovery.stdout == 'f'
+          until: restore_recovery.rc == 3 or (restore_recovery.rc == 0 and restore_recovery.stdout == 'f')
           retries: 360
           delay: 5
           changed_when: false
+          failed_when: false
           when: backup_agent_method == 'pgbackrest'
+
+        - name: Read why the restored server stopped
+          ansible.builtin.command:
+            argv: [docker, logs, --tail, '15', "{{ restore_container }}"]
+          register: restore_logs
+          changed_when: false
+          when: backup_agent_method == 'pgbackrest' and not (restore_recovery.rc == 0 and restore_recovery.stdout == 'f')
+
+        - name: Stop when the restored server didn't recover
+          ansible.builtin.fail:
+            msg: >-
+              The restored server stopped during recovery{{ ' (a target past the newest archived WAL stops it)' if restore_time else '' }}:
+              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))[-3:] | join(' / ') }}
+          when: backup_agent_method == 'pgbackrest' and not (restore_recovery.rc == 0 and restore_recovery.stdout == 'f')
+
+        - name: Copy the decrypted dump from the worker
+          ansible.builtin.copy:
+            src: "{{ lookup('env', 'OP_WORKS_RESTORE_DUMPS') }}/{{ restore_database }}.dump"
+            dest: "{{ restore_dir }}/restore.dump"
+            mode: '0600'
+          when: backup_agent_method == 'pg_dump'
+
+        # pg_restore runs as the app's user (--role), which can't create extensions only a superuser may; the superuser
+        # makes the ones the source has first, and the dump's CREATE EXTENSION IF NOT EXISTS then passes (review R160-4).
+        - name: Make the source's extensions in the new database
+          ansible.builtin.shell:
+            cmd: >-
+              set -euo pipefail;
+              if [ {{ backup_agent_method }} = pgbackrest ]; then
+                docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only
+                --dbname={{ restore_database }} --command "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'";
+              else
+                docker exec --interactive --user postgres postgres pg_restore --list < {{ restore_dir }}/restore.dump
+                | awk '$4 == "EXTENSION" { print $6 }';
+              fi | while read -r extension; do
+                [[ "$extension" =~ ^[a-z0-9_]+$ ]] || continue;
+                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\"";
+              done
+            executable: /bin/bash
+          changed_when: true
 
         - name: Copy the database from the restored server into the new one
           ansible.builtin.shell:
@@ -114,13 +187,6 @@
             executable: /bin/bash
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
-
-        - name: Copy the decrypted dump from the worker
-          ansible.builtin.copy:
-            src: "{{ lookup('env', 'OP_WORKS_RESTORE_DUMPS') }}/{{ restore_database }}.dump"
-            dest: "{{ restore_dir }}/restore.dump"
-            mode: '0600'
-          when: backup_agent_method == 'pg_dump'
 
         - name: Restore the dump into the new one
           ansible.builtin.shell:
@@ -136,6 +202,10 @@
           ansible.builtin.command:
             argv: [docker, exec, --user, postgres, postgres, dropdb, --if-exists, "{{ restore_into }}"]
           changed_when: true
+
+        - name: Report it was dropped
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_DROPPED
 
         - name: Fail the run
           ansible.builtin.fail:

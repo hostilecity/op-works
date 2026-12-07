@@ -30,7 +30,7 @@
               <%= f.select :database, Array(applied_inputs["databases"]), {}, class: "field-input font-mono" %>
             </label>
             <label class="flex flex-col gap-1">Into a new database
-              <%= f.text_field :into, value: "#{Array(applied_inputs['databases']).first}_restored", class: "field-input font-mono", autocomplete: "off", spellcheck: false %>
+              <%= f.text_field :into, placeholder: "<database>_restored", class: "field-input font-mono", autocomplete: "off", spellcheck: false %>
             </label>
             <% if applied_inputs["method"] == "pgbackrest" %>
               <label class="flex flex-col gap-1">To a time (UTC, optional)
@@ -38,7 +38,7 @@
               </label>
             <% end %>
           </div>
-          <p class="hint">Restores the newest backup<%= ", or the moment you give," if applied_inputs["method"] == "pgbackrest" %> into a new database beside the original, owned by the app's user. A name that exists is refused. To replace the original, check the copy, then follow the runbook.</p>
+          <p class="hint">Restores the newest backup<%= ", or the moment you give," if applied_inputs["method"] == "pgbackrest" %> into a new database beside the original (<span class="font-mono">&lt;database&gt;_restored</span> when left blank), owned by the app's user. A name that exists is refused. The copy adds to the next pgBackRest backup's size until you drop it. To replace the original, check the copy, then follow the runbook.</p>
           <div><button type="submit" class="btn btn-outline">Restore</button></div>
         <% end %>
       </details>
