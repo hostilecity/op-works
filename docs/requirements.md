@@ -334,6 +334,35 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - [ ] **AC-5.2** Using a VM's offsite key to delete a snapshot is refused by the provider
 - [ ] **AC-5.3** Stopping a VM's backup timer raises an overdue alert within one day
 
+## 10a. Network access policies
+
+The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 0016](decisions/0016-access-policies-in-opnsense.md).
+
+### FR-6.1 OPNsense through Terraform
+
+- A `network` Terraform project, with its own state, manages OPNsense firewall rules and aliases through an OPNsense provider. The OPNsense API key is an integration sealed to the worker.
+- The console manages only the rules and aliases it creates (an `op-works:` prefix, in OPNsense's automation filter), never hand-made ones.
+
+### FR-6.2 Exposures
+
+- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing writes `tf-config/projects/network/access_<name>.tf` through a change request. Exposing alone allows nothing.
+
+### FR-6.3 Access grants
+
+- Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
+- A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
+- An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
+
+### FR-6.4 Addresses
+
+- A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A network is its OPNsense interface net.
+
+### Access policy acceptance criteria
+
+- [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
+- [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
+- [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
+
 ## 11. Non-functional requirements
 
 ### NFR-1 Security
@@ -374,6 +403,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
+| OQ-8 | Which OPNsense provider: `browningluke/opnsense` (filter rules and aliases, pre-1.0), or its EthDevOps fork, which adds destination NAT for internet port forwards? And which OPNsense version runs here? | Access policies |
 
 ## 13. Build order and definition of done
 
@@ -396,3 +426,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |
+| DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |

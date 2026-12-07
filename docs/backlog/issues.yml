@@ -517,3 +517,55 @@
     - "Deploys run on the new VM, and lb runs only cloudflared."
     - "The runner VM cannot reach vSphere, the Terraform state bucket or the tunnel's credentials, and still reaches the app VMs over SSH, GHCR and the package registries Kamal deploys need."
   blocked_by: []
+
+- key: ACCESS-MOCKUPS
+  title: "Mockups: exposures and access grants on the instance page, and the network on it"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3]
+  goal: "Screens for exposing ports, requesting access from an instance, a network or the internet, revoking, and the instance's network are approved before any view is built."
+  done:
+  - "The instance page mockup shows its network, what it exposes, who may reach each exposure, and an Expose and a Request access form, at desktop and phone widths."
+  - "The change page mockup shows an access change's plan: the OPNsense rules and aliases it adds or removes."
+  blocked_by: []
+
+- key: ACCESS-PROVIDER
+  title: "FR-6.1: the network project and the OPNsense integration"
+  milestone: 8
+  labels:
+  - "area:terraform"
+  - "area:worker"
+  - "area:network"
+  covers: [FR-6.1, FR-6.4, AC-6.2]
+  goal: "A `network` Terraform project manages only the console's own OPNsense rules and aliases through a pinned provider, with the API key sealed to the worker."
+  done:
+  - "The OPNsense integration tests its key against the firewall filter, alias and NAT endpoints and is sealed to the worker; the network project plans and applies on the worker like any project."
+  - "A hand-made rule in OPNsense is unchanged after an apply, and the provider and its version are pinned with the choice recorded in ADR 0016 (OQ-8)."
+  blocked_by: []
+
+- key: ACCESS-POLICIES
+  title: "FR-6.2, FR-6.3: expose ports, grant and revoke access through change requests"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, AC-6.1, AC-6.3]
+  goal: "An instance exposes named ports, and another instance, a network or the internet is granted access to them through a change request that writes `access_<name>.tf`, with approval and apply from main."
+  done:
+  - "Granting a VM on private access to a port on a VM on protected lets it connect, and revoking it blocks it again (AC-6.1)."
+  - "An internet grant is a port forward from the WAN address; retiring a VM removes its exposures and grants in the same change (AC-6.3)."
+  blocked_by: [ACCESS-MOCKUPS, ACCESS-PROVIDER]
+
+- key: NETWORK-SHOW
+  title: "Show an instance's network on its page and the resize form"
+  milestone: 8
+  labels:
+  - "area:console"
+  covers: [FR-2.2]
+  goal: "The instance page and the resize form name the network a VM was requested on (review R124-4)."
+  done:
+  - "A generated instance shows its network (public for a request from before the choice); a hand-written one shows what its file declares or nothing."
+  - "The resize form shows the network read-only, and a resize keeps it."
+  blocked_by: [ACCESS-MOCKUPS]
