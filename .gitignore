@@ -5,6 +5,10 @@
 !tf-config/projects/*/.terraform.lock.hcl
 !tf-config/test-boot/.terraform.lock.hcl
 tf-config/terraform.tfvars
+# Local state and variables of hand-run roots, such as the volumes spike (they hold rendered user data and keys).
+*.tfstate
+*.tfstate.*
+tf-config/test-volumes/*.auto.tfvars
 ansible/.secrets
 # Packer templates are committed; variable files (which may hold credentials) are not.
 !images/*.pkr.hcl

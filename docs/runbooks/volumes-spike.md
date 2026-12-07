@@ -16,7 +16,7 @@ export TF_VAR_vsphere_server=rack.hostilecity.local TF_VAR_vsphere_user=<user> T
 terraform init
 ```
 
-Don't commit `spike.auto.tfvars` or the state (`*.tfstate` is gitignored).
+Don't commit `spike.auto.tfvars` or the state: both are gitignored, and the state holds the rendered user data with your keys.
 
 ## Steps
 
@@ -25,14 +25,15 @@ Keep each plan's output; paste them into the VOLUMES-SPIKE issue.
 1. **Create.** Run `terraform apply`, then SSH to the address it prints and run the following:
    ```
    lsblk -o NAME,SIZE,SERIAL      # the 5 GB disk, with a serial (disk.EnableUUID)
-   ls -l /dev/disk/by-id/          # a stable wwn-/scsi- name for it
-   sudo mkfs.ext4 -L opw-data /dev/sdb && sudo mkdir -p /srv/data && sudo mount LABEL=opw-data /srv/data
+   ls -l /dev/disk/by-id/          # a stable wwn-/scsi- name for it: use that name below, not a guessed /dev/sdX
+   DISK=/dev/disk/by-id/<the 5 GB disk's name>
+   sudo mkfs.ext4 -L opw-data "$DISK" && sudo mkdir -p /srv/data && sudo mount LABEL=opw-data /srv/data
    echo kept | sudo tee /srv/data/proof
    ```
 2. **Replace the VM.** Run `terraform apply -var generation=2`. The plan should replace `vsphere_virtual_machine.spike` only, and leave `vsphere_virtual_disk.data` alone. After the apply, SSH in (the host key changed: `ssh-keygen -R <address>`), then `sudo mount LABEL=opw-data /srv/data && cat /srv/data/proof` should print `kept`.
-3. **Grow.** Run `terraform apply -var generation=2 -var volume_gb=8`. On the VM, `lsblk` should show 8 GB without a reboot (`echo 1 | sudo tee /sys/class/block/sdb/device/rescan` if not), and `sudo resize2fs /dev/sdb` should grow the filesystem online.
+3. **Grow.** Run `terraform apply -var generation=2 -var volume_gb=8`. This may fail with a file-lock error: ESXi locks a disk a running VM has attached, and the provider grows the disk file itself. If it fails, that is an answer too: record the error, then try growing it through the VM instead (in the host client, Edit settings on the VM, Hard disk 2, 8 GB) and record whether that worked. If either way works, on the VM `lsblk` should show 8 GB without a reboot (`echo 1 | sudo tee /sys/class/block/<sdX>/device/rescan` if not), and `sudo resize2fs "$DISK"` should grow the filesystem online. VOLUME-DISKS uses whichever way worked.
 4. **Destroy the VM alone.** Run `terraform destroy -target=vsphere_virtual_machine.spike -var generation=2 -var volume_gb=8`. In the ESXi host client, Storage → datastore1 → Browse → `volumes/spike/` should still hold `data.vmdk`.
-5. **Clean up.** Remove `prevent_destroy` from `main.tf` (locally, don't commit it), run `terraform destroy`, and check that `volumes/spike/` is gone.
+5. **Clean up.** Remove `prevent_destroy` from `main.tf` (locally, don't commit it), run `terraform destroy`, and check that `data.vmdk` is gone. Delete the empty `volumes/spike/` folder in the host client if it stays.
 
 ## Record
 
@@ -41,5 +42,6 @@ In the issue, answer each of these:
 - Did the OVF deploy accept the second `disk` block, or did the first apply need the disk attached in a second apply?
 - Which `datacenter` value did `vsphere_virtual_disk` take: `dc-01`, or `ha-datacenter` (the name a bare ESXi host uses)?
 - After step 2, was the disk still at unit 1, and was the same `/dev/disk/by-id` name stable?
+- Which way of growing the disk worked in step 3?
 
 If a step fails, paste the error. VOLUME-DISKS then starts from the fallback written in ADR 0017, for example a `govc` step the worker runs.

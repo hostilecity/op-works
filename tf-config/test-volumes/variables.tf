@@ -20,7 +20,7 @@ variable "allow_unverified_ssl" {
 }
 
 variable "datacenter" {
-  description = "The datacenter name vsphere_virtual_disk takes: dc-01 here, as modules/placement has it (ha-datacenter on a bare ESXi host)."
+  description = "The datacenter name vsphere_virtual_disk takes, as modules/placement has it. On a bare ESXi host the provider likely ignores it for the host's default; step 1 records whether it mattered."
   type        = string
   default     = "dc-01"
 }

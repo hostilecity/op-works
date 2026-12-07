@@ -96,6 +96,9 @@ resource "vsphere_virtual_machine" "spike" {
 
   lifecycle {
     replace_triggered_by = [terraform_data.generation]
+    # As modules/vm: cloud-init clears the user data after first boot, and writing it back would restart the VM, which
+    # would spoil step 3's "grows without a reboot" (review R159-2).
+    ignore_changes = [extra_config]
   }
 }
 
