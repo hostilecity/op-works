@@ -1,10 +1,9 @@
 # Console CI (P1-APP, NFR-4).
 # Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
-# (ADR 0011). On the homelab's runners (owner, 2026-12-06: the free plan's hosted minutes ran out): pull requests on
-# the one labelled op-works-ci, pushes to main on the trusted one labelled op-works-deploy, whose result the Deploy
-# workflow trusts. Toolchains run in containers, since the runners are Debian with only Docker and Git. No job here is
-# given a secret; see spec/config/workflows_spec.rb and issue #50.
+# (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
+# homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
+# runner. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
 #
 # Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
@@ -31,7 +30,7 @@ jobs:
     name: Detect console changes
     # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
+    runs-on: ubuntu-24.04
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
     steps:
@@ -52,7 +51,7 @@ jobs:
     name: bin/ci
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
@@ -115,7 +114,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.console == 'true'
     # On the runner itself: it builds and runs images. Ruby runs in its official image (ruby() below).
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
@@ -230,7 +229,7 @@ jobs:
     name: Console CI
     needs: [changes, test, image]
     if: always()
-    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Fail if the console check failed
         if: >-
