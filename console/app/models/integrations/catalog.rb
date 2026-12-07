@@ -86,6 +86,18 @@ module Integrations
                            hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister and hosts:retire only. " \
                                  "When it is replaced or expires, save the new one here (ADR 0015)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, and not hosts:reenroll (NFR-1)" ]
+      ),
+      Provider.new(
+        key: "opnsense", label: "OPNsense", checker_name: "Integrations::Checks::Opnsense",
+        fields: [
+          Field.new(name: "url", label: "Address", kind: :url, destination: true, hint: "The firewall's web address, https://, as the worker reaches it on the LAN"),
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For OPNsense's own self-signed certificate: only this certificate is accepted. A test of an untrusted address shows its fingerprint.")
+        ],
+        secret: Secret.new(name: "api_key", label: "API key and secret", kind: :key_secret,
+                           hint: "key:secret, from System, Access, Users, API keys, for a user that holds only the firewall privileges: " \
+                                 "Firewall: Rules, Aliases and NAT (ADR 0016, NFR-1)"),
+        checks: [ "Reads firewall rules, aliases and port forwards through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
       )
     ].freeze
 
@@ -125,6 +137,7 @@ module Integrations
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
+      when :url then url(value)
       when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)
       when :zones then zones(value)
@@ -189,6 +202,9 @@ module Integrations
       return [ nil, "is too long" ] if value.bytesize > 16_384
 
       case secret.kind
+      when :key_secret
+        value = value.strip
+        value.match?(/\A[A-Za-z0-9+\/=]{16,128}:[A-Za-z0-9+\/=]{16,256}\z/) ? [ value, nil ] : [ nil, "must be the API key and its secret as key:secret" ]
       when :json
         parsed = JSON.parse(value)
         ok = parsed.is_a?(Hash) && parsed["type"] == "service_account" && parsed["private_key"].present? && parsed["client_email"].present?

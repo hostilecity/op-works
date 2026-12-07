@@ -15,7 +15,8 @@ module Runs
     TERRAFORM_TIMEOUT = 30.minutes
     NEEDED = %w[github vsphere cloudflare state_bucket].freeze
     # Variables only the worker may set. A committed value for any of them would steer a credential elsewhere.
-    BOUND_VARIABLES = %w[vsphere_server vsphere_user vsphere_password vsphere_allow_unverified_ssl cloudflare_api_token].freeze
+    BOUND_VARIABLES = %w[vsphere_server vsphere_user vsphere_password vsphere_allow_unverified_ssl cloudflare_api_token
+                         opnsense_url opnsense_api_key opnsense_api_secret].freeze
     WORKSPACES = -> { Rails.root.join("storage/runs") }
     PLUGIN_CACHE = -> { Rails.root.join("storage/terraform-plugins") }
     SHA = /\A[0-9a-f]{40}\z/

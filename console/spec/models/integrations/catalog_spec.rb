@@ -37,6 +37,16 @@ RSpec.describe Integrations::Catalog do
     expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end
 
+  it "takes OPNsense's https address and a key:secret pair (ADR 0016)" do
+    expect(clean("opnsense", { "url" => "https://OPNsense.lan/" })).to eq([ { "url" => "https://opnsense.lan", "certificate_sha256" => nil }, {} ])
+    expect(clean("opnsense", { "url" => "http://opnsense.lan" }).last).to eq("url" => "must be an https:// address with no user, query or fragment")
+    key_secret = ->(value) { described_class.check_secret(described_class.fetch("opnsense").secret, value) }
+    expect(key_secret.("#{'a' * 20}:#{'b/+=' * 10}")).to eq([ "#{'a' * 20}:#{'b/+=' * 10}", nil ])
+    [ "a" * 40, "short:#{'b' * 40}", "#{'a' * 20}:#{'b' * 20} x", "#{'a' * 20}:" ].each do |value|
+      expect(key_secret.(value)).to eq([ nil, "must be the API key and its secret as key:secret" ]), value
+    end
+  end
+
   it "checks a credential for its kind, keeping a blank one" do
     secret = ->(key, value) { described_class.check_secret(described_class.fetch(key).secret, value) }
     expect(secret.("github", "")).to eq([ nil, nil ])
@@ -54,7 +64,7 @@ RSpec.describe Integrations::Catalog do
   end
 
   it "binds each provider to its own context and checker" do
-    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb])
+    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")
