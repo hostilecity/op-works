@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire]
+  before_action :load_instance, only: %i[show resize retire check_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -17,6 +17,14 @@ class InstancesController < ApplicationController
 
   # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
   def show; end
+
+  # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
+  def check_services
+    return redirect_to(@instance, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+
+    run = Runs.check_services!(project: @instance.project, name: @instance.name, actor: Current.operator)
+    redirect_to @instance, notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+  end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
   # without opening anything.

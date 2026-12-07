@@ -34,7 +34,7 @@
         <div class="flex flex-col gap-1">
           <label for="integration_secret"><%= secret.label %></label>
           <% placeholder = @integration.credential? ? "Saved #{time_ago_in_words(@integration.credential_set_at)} ago. Leave blank to keep it." : "Not saved yet" %>
-          <% if secret.kind == :json %>
+          <% if secret.kind.in?(%i[json ssh_private_key]) %>
             <%= text_area_tag "integration[secret]", nil, id: "integration_secret", rows: 5, class: "field-input max-w-[480px] font-mono text-xs", placeholder:,
                   spellcheck: false, autocomplete: "off", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
           <% else %>

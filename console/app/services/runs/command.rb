@@ -13,7 +13,7 @@ module Runs
   #   STOP_MARGIN (up to 10 minutes) before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
   #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
-    TOOLS = %w[terraform packer ansible-playbook ansible-galaxy restic git].freeze
+    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy restic git].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
     # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
     GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./

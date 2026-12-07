@@ -1,0 +1,44 @@
+<%# The instance's services as main has them, and what the latest Ansible check found (P4-INSTALL, FR-4.2, AC-4.2). %>
+<% row = InstanceService.for(instance) %>
+<% check = ServiceCheck.latest_for(instance) %>
+<section class="card flex flex-col gap-3" aria-labelledby="services_heading">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 id="services_heading" class="text-base font-medium">Services</h2>
+    <% if row&.any? %>
+      <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "btn btn-outline", form: { class: "inline" } %>
+    <% end %>
+  </div>
+  <% if row.nil? %>
+    <p class="hint">Not recorded yet: the next plan of <%= instance.project %> records what main says.</p>
+  <% elsif row.state == "edited" %>
+    <p><%= status(:warn, "Its services file isn't the console's, or was edited since") %></p>
+    <p class="hint font-mono text-xs break-all"><%= row.path %>: <%= row.problem %></p>
+  <% elsif !row.any? %>
+    <p class="hint">No services on main.</p>
+  <% else %>
+    <p>
+      <%= service_check_status(check) %>
+      <% if check %><span class="hint"> · <%= link_to "checked #{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "text-primary" %></span><% end %>
+    </p>
+    <div class="overflow-x-auto">
+      <table class="data-table">
+        <thead><tr><th scope="col">Service</th><th scope="col">Inputs</th></tr></thead>
+        <tbody>
+          <% row.services.each do |service, inputs| %>
+            <tr>
+              <td><%= service %></td>
+              <td>
+                <% if inputs.empty? %><span class="hint">None</span><% end %>
+                <% inputs.each do |key, value| %><div><span class="hint"><%= key %>:</span> <%= service_input_value(value) %></div><% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <% unless Integration.for("vm_access").set_up? %>
+      <p class="hint">Checks need VM access: set it up in <%= link_to "Settings, Integrations", edit_integration_path("vm_access"), class: "text-primary" %>.</p>
+    <% end %>
+  <% end %>
+  <p class="hint">A check runs Ansible in check mode from main against this VM and changes nothing. Every instance with services is checked daily.</p>
+</section>

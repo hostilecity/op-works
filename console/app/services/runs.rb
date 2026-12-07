@@ -82,6 +82,16 @@ module Runs
     end
   end
 
+  # Starts an Ansible check of an instance's services (P4-INSTALL), unless one is queued or running for it. Returns the
+  # run, or nil when one was already on its way.
+  def check_services!(project:, name:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{project}:#{name}" ]))
+      busy = Run.where(job_type: "service_check", state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type: "service_check", parameters: { project:, instance: name }, actor:)
+    end
+  end
+
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.

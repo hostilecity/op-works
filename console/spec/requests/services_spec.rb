@@ -1,0 +1,136 @@
+require "rails_helper"
+
+# Services (P4-INSTALL, FR-4.2, AC-4.2, AC-4.3; mockup services.html): the catalog, what is installed where and drift,
+# an instance's services with Check now, and Settings → Service secrets.
+RSpec.describe "Services", :signed_in, type: :request do
+  include ActiveJob::TestHelper
+
+  let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
+  let!(:fleet) { Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true) }
+  let!(:sandbox) { Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true) }
+
+  def page = Nokogiri::HTML(response.body)
+
+  def record(name, state: "generated", services: {}, problem: nil)
+    InstanceService.create!(project: "fleet", name:, state:, services:, problem:, commit_sha: "a" * 40, synced_at: Time.current)
+  end
+
+  def checked(name, state, changed = nil)
+    run = Run.create!(job_type: "service_check", parameters: { "project" => "fleet", "instance" => name }, project: "fleet", state: "succeeded", **Run.starter_columns(operator))
+    ServiceCheck.create!(project: "fleet", name:, run:, state:, changed_tasks: changed, checked_at: Time.current)
+  end
+
+  def vm_access!
+    Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+  end
+
+  describe "the Services page" do
+    it "says nothing is recorded before the first plan" do
+      get services_path
+      expect(page.text).to include("Nothing recorded yet", "records them from main")
+    end
+
+    it "lists the catalog as main had it, where each service is installed, and each instance's latest check" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      record("fleet", services: { "docker" => {}, "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production" ], "app_password" => { "secret" => "CMDB_DB" } } })
+      record("sandbox", services: { "docker" => {} })
+      record("ghost", services: { "docker" => {} }) # not a current instance
+      checked("fleet", "drifted", 2)
+      checked("sandbox", "in_sync", 0)
+      get services_path
+      expect(page.text).to include("as main had it at ccccccc", "PostgreSQL", "1 instance, 1 drifted", "2 instances, 1 drifted", "Drifted: 2 tasks would change", "In sync")
+      expect(page.text).not_to include("ghost")
+      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
+      expect(page.text).to include("Installed by cloud-init on first boot") if catalog.entries.values.any? { !_1.ansible? }
+
+      get services_path(project: "homealert")
+      expect(page.text).to include("Project: homealert")
+    end
+
+    it "says so when the recorded catalog no longer checks" do
+      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => { "name" => "docker" } }, synced_at: Time.current)
+      get services_path
+      expect(page.text).to include("The catalog on main doesn't check, so it isn't shown: docker:")
+    end
+  end
+
+  describe "an instance's services" do
+    it "shows what main has, the latest check, and secret inputs by name only" do
+      record("fleet", services: { "docker" => {}, "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production", "cmdb_cache" ], "app_password" => { "secret" => "CMDB_DB" } } })
+      check = checked("fleet", "failed")
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=services_heading]").text
+      expect(card).to include("Check failed", "checked less than a minute ago", "postgres", "cmdb_production, cmdb_cache", "secret CMDB_DB", "Checks need VM access")
+      expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
+    end
+
+    it "says when nothing is recorded, when the file isn't the console's, and when there are no services or checks" do
+      get instance_path(fleet)
+      expect(page.text).to include("Not recorded yet: the next plan of fleet records what main says.")
+      record("fleet", state: "edited", problem: "not a file the console generated, or edited since")
+      get instance_path(fleet)
+      expect(page.text).to include("Its services file isn't the console's", "instance_fleet.services.yml: not a file the console generated")
+      record("sandbox", state: "none")
+      get instance_path(sandbox)
+      expect(page.text).to include("No services on main.")
+      InstanceService.find_by(name: "sandbox").update!(state: "generated", services: { "docker" => {} })
+      vm_access!
+      get instance_path(sandbox)
+      expect(page.text).to include("Not checked yet", "None")
+      expect(page.text).not_to include("Checks need VM access")
+    end
+
+    it "starts a check with Check now, once, and only with VM access set up" do
+      record("fleet", services: { "docker" => {} })
+      post check_services_instance_path(fleet)
+      expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+      vm_access!
+      expect { post check_services_instance_path(fleet) }.to change(Run, :count).by(1)
+      expect(flash[:notice]).to eq("Checking fleet's services.")
+      expect(Run.last.parameters).to eq("project" => "fleet", "instance" => "fleet")
+      expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
+      expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
+    end
+  end
+
+  describe "Settings → Service secrets" do
+    let!(:totp_secret) { enrol_second_factor(operator).first }
+
+    def save(name, value, code: totp_code(totp_secret)) = post service_secrets_path, params: { service_secret: { name:, value: }, second_factor_code: code }
+
+    it "lists the names services need, who set each, and never a value" do
+      record("fleet", services: { "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production" ], "app_password" => { "secret" => "CMDB_DB" } } })
+      ServiceSecret.put!(name: "UNUSED_SECRET", value: "a value that stays hidden", actor: operator)
+      get service_secrets_path
+      expect(response.headers["Cache-Control"]).to include("no-store")
+      expect(page.text).to include("CMDB_DB", "fleet", "Not set: runs of fleet are refused", "UNUSED_SECRET", "No instance's services", "by #{operator.email}")
+      expect(response.body).not_to include("a value that stays hidden")
+    end
+
+    it "saves with a second factor, sealed at once, and refuses a bad name or value without saving" do
+      save("CMDB_DB", "the database password", code: "000000")
+      expect(response).to have_http_status(:forbidden)
+      expect(ServiceSecret.count).to eq(0)
+
+      save("CMDB_DB", "the database password")
+      expect(response).to redirect_to(service_secrets_path)
+      expect(flash[:notice]).to eq("Saved CMDB_DB. It reaches Ansible on the worker only.")
+      expect(ServiceSecret.sole.value).to eq("the database password")
+
+      save("lower", "a value")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.text).to include("Name must be an environment variable name")
+      expect(page.at_css("#service_secret_name")["value"]).to eq("lower")
+      save("OTHER", "")
+      expect(page.text).to include("Value must be one line of text")
+      expect(ServiceSecret.count).to eq(1)
+    end
+
+    it "removes one with a second factor" do
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+      delete service_secret_path("CMDB_DB"), params: { second_factor_code: totp_code(totp_secret) }
+      expect(response).to redirect_to(service_secrets_path)
+      expect(ServiceSecret.count).to eq(0)
+    end
+  end
+end

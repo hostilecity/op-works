@@ -34,6 +34,8 @@ module Integrations
     BUCKET = /\A[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\z/
     PREFIX = %r{\A(?:[A-Za-z0-9._-]+/)+\z}
     USERNAME = /\A[A-Za-z0-9._@\\-]{1,64}\z/
+    UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+    SSH_PRIVATE_KEY = /\A-----BEGIN OPENSSH PRIVATE KEY-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END OPENSSH PRIVATE KEY-----\z/
 
     PROVIDERS = [
       Provider.new(
@@ -98,6 +100,14 @@ module Integrations
                            hint: "key:secret, from System, Access, Users, API keys, for a user that holds only the privileges " \
                                  "#{Integrations::Checks::Opnsense::PRIVILEGES} (ADR 0016, NFR-1)"),
         checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
+      ),
+      Provider.new(
+        key: "vm_access", label: "VM access (SSH)", checker_name: "Integrations::Checks::VmAccess",
+        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every VM (admin_user in tf-config/shared.tfvars)") ],
+        secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
+                           hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
+                                 "Its public key goes in admin_ssh_public_keys and in authorized_keys on the VMs that were created before it."),
+        checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the VMs" ]
       )
     ].freeze
 
@@ -134,6 +144,7 @@ module Integrations
       case field.kind
       when :host then match(value.downcase, HOST, "must be a host name, optionally with :port")
       when :username then match(value, USERNAME, "must be a user name: letters, digits and . _ @ \\ -")
+      when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
@@ -205,6 +216,9 @@ module Integrations
       when :key_secret
         value = value.strip
         value.match?(/\A[A-Za-z0-9+\/=]{16,128}:[A-Za-z0-9+\/=]{16,256}\z/) ? [ value, nil ] : [ nil, "must be the API key and its secret as key:secret" ]
+      when :ssh_private_key
+        value = value.strip.gsub("\r\n", "\n")
+        value.match?(SSH_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ]
       when :json
         parsed = JSON.parse(value)
         ok = parsed.is_a?(Hash) && parsed["type"] == "service_account" && parsed["private_key"].present? && parsed["client_email"].present?

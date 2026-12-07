@@ -63,8 +63,19 @@ RSpec.describe Integrations::Catalog do
     end
   end
 
+  it "takes VM access's Linux user and an OpenSSH private key (P4-INSTALL)" do
+    provider = described_class.fetch("vm_access")
+    expect(described_class.clean(provider, { "user" => "engineer" })).to eq([ { "user" => "engineer" }, {} ])
+    expect(described_class.clean(provider, { "user" => "Root Admin" }).last).to eq("user" => "must be a Linux user name: lowercase letters, digits, _ and -")
+    key = "-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\r\n-----END OPENSSH PRIVATE KEY-----\r\n"
+    expect(described_class.check_secret(provider.secret, key)).to eq([ "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----\n", nil ])
+    [ "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "ssh-ed25519 AAAA", "-----BEGIN OPENSSH PRIVATE KEY-----\n$(rm -rf)\n-----END OPENSSH PRIVATE KEY-----" ].each do |bad|
+      expect(described_class.check_secret(provider.secret, bad)).to eq([ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ])
+    end
+  end
+
   it "binds each provider to its own context and checker" do
-    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense])
+    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense vm_access])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")
