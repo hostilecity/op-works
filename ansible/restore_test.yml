@@ -1,8 +1,10 @@
 ---
 # A restore test, on the backup host itself (P5-RUNS, FR-5.4): the console's restore_test run, limited to one host.
 # pgBackRest restores its latest backup into a scratch data folder; pg_dump restores the dumps the worker fetched and
-# decrypted (OP_WORKS_RESTORE_DUMPS, a folder on the worker) into a scratch postgres. The scratch container has no
-# network and never archives WAL, and both it and its data are removed at the end, whatever happened. Prints one line:
+# decrypted (OP_WORKS_RESTORE_DUMPS, a folder on the worker) into a scratch postgres. The scratch server never archives
+# WAL (pgBackRest's needs the network to fetch WAL from the bucket, read-only; pg_dump's has none), publishes no port,
+# runs with little memory, and starts only when the disk has room for a copy beside production. It and its data are
+# removed at the end, whatever happened; a worker that stops mid-play leaves them for the next test to remove. Prints:
 # OP_WORKS_RESTORE_TEST {"<database>": [tables, {"<table>": rows}]}.
 - name: Restore test
   hosts: backup_agent
@@ -35,9 +37,30 @@
             path: "{{ restore_dir }}"
             state: absent
 
+        - name: Read the cluster's size and the room beside it
+          ansible.builtin.shell:
+            cmd: >-
+              set -euo pipefail;
+              docker exec --user postgres postgres psql --no-align --tuples-only
+              --command "SELECT sum(pg_database_size(datname)) FROM pg_database";
+              df -B1 --output=avail /var/lib/op-works-backup | tail -n 1
+            executable: /bin/bash
+          register: restore_room
+          changed_when: false
+
+        # Room for a copy as big as production's cluster, and 5 GB left over, so the test never fills the disk under it.
+        - name: Check there is room for the copy
+          ansible.builtin.assert:
+            that:
+              - (restore_room.stdout_lines[1] | int) >= ((restore_room.stdout_lines[0] | int) * 1.1 + 5 * 1024 ** 3) | int
+            fail_msg: >-
+              Not enough free disk for a restore test: {{ restore_room.stdout_lines[1] | int | human_readable }} free, and a copy of
+              {{ restore_room.stdout_lines[0] | int | human_readable }} needs that plus 10% and 5 GB. Grow the disk or free space.
+            quiet: true
+
         - name: Make the scratch folder
           ansible.builtin.file:
-            path: "{{ restore_dir }}/data"
+            path: "{{ restore_dir }}/data/pgdata"
             state: directory
             owner: '999'
             group: '999'
@@ -45,19 +68,20 @@
 
         - name: Restore pgBackRest's latest backup into the scratch folder, archiving off
           ansible.builtin.command:
-            argv: [docker, run, --rm, --network, none, --user, postgres,
-                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro, --volume, "{{ restore_dir }}/data:/restore",
-                   op-works/postgres-pgbackrest:17, pgbackrest, --stanza=main, --pg1-path=/restore/pgdata, --type=immediate,
-                   --target-action=promote, --archive-mode=off, restore]
+            argv: [docker, run, --rm, --user, postgres,
+                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro, --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data",
+                   op-works/postgres-pgbackrest:17, pgbackrest, --stanza=main, --type=immediate, --target-action=promote,
+                   --archive-mode=off, restore]
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
-        - name: Start the restored server, with no network and no archiving
+        # Its restore_command (pgbackrest archive-get) reads WAL from the bucket, so it has the network, but no port.
+        - name: Start the restored server, with no archiving and little memory
           ansible.builtin.command:
-            argv: [docker, run, --detach, --name, "{{ restore_container }}", --network, none,
+            argv: [docker, run, --detach, --name, "{{ restore_container }}", --memory, 1g,
                    --env, PGDATA=/var/lib/postgresql/data/pgdata, --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data",
-                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro,
-                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off]
+                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro, op-works/postgres-pgbackrest:17,
+                   postgres, -c, archive_mode=off, -c, shared_buffers=128MB, -c, max_connections=20]
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
@@ -73,24 +97,27 @@
 
         - name: Start a scratch server for the dumps, with no network
           ansible.builtin.command:
-            argv: [docker, run, --detach, --name, "{{ restore_container }}", --network, none, --env, POSTGRES_HOST_AUTH_METHOD=trust,
-                   --volume, "{{ restore_dir }}/dumps:/dumps:ro", postgres:17]
+            argv: [docker, run, --detach, --name, "{{ restore_container }}", --network, none, --memory, 1g, --env, POSTGRES_HOST_AUTH_METHOD=trust,
+                   --volume, "{{ restore_dir }}/dumps:/dumps:ro", postgres:17, postgres, -c, shared_buffers=128MB, -c, max_connections=20]
           changed_when: true
           when: backup_agent_method == 'pg_dump'
 
         - name: Wait for the scratch server
           ansible.builtin.command:
-            argv: [docker, exec, --user, postgres, "{{ restore_container }}", pg_isready, --quiet]
+            argv: [docker, exec, --user, postgres, "{{ restore_container }}", psql, --host=127.0.0.1, --no-align, --tuples-only,
+                   --command, "SELECT pg_is_in_recovery()"]
           register: restore_ready
-          until: restore_ready.rc == 0
-          retries: 90
-          delay: 2
+          # Over TCP, which the image's first-start server doesn't listen on, and out of recovery (WAL replayed).
+          until: restore_ready.rc == 0 and restore_ready.stdout == 'f'
+          retries: 360
+          delay: 5
           changed_when: false
 
         - name: Restore each dump into its own database
           ansible.builtin.shell:
             cmd: >-
               set -euo pipefail;
+              docker exec --user postgres {{ restore_container }} dropdb --if-exists {{ item }} &&
               docker exec --user postgres {{ restore_container }} createdb {{ item }} &&
               docker exec --user postgres {{ restore_container }} pg_restore --no-owner --no-privileges --exit-on-error
               --dbname={{ item }} /dumps/{{ item }}.dump

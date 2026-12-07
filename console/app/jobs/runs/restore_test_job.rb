@@ -11,7 +11,8 @@ module Runs
     NEEDED = %w[github vm_access].freeze
     parameter :project, :project
     parameter :instance, :name
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 6.hours
+    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 12.hours
+    # Downloads, age and the play together stay under the lock's duration (review R158-9).
     ANSIBLE_TIMEOUT = 5.hours
 
     MARKER = "OP_WORKS_RESTORE_TEST ".freeze
@@ -27,12 +28,16 @@ module Runs
         raise Runs::Failure.new("check_failed", "The restore test didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
         counts = reported(run)
+        missing = Array(@hostvars["backup_agent_restore_tables"]) - counts.values.flat_map { _1[1].keys }
         summary = "Restored #{counts.size} #{counts.size == 1 ? 'database' : 'databases'} (#{inputs['method']}): " +
-                  counts.map { |db, (tables, rows)| "#{db}, #{tables} tables#{rows.map { |table, n| ", #{table} #{n} rows" }.join}" }.join("; ") + "."
+                  counts.map { |db, (tables, rows)| "#{db}, #{tables} tables#{rows.map { |table, n| ", #{table} #{n} rows" }.join}" }.join("; ") + "." +
+                  (missing.any? ? " Not found in any database: #{missing.join(', ')}." : "")
         record!(run, "ok", inputs["method"], summary:, details: counts)
         run.update_columns(summary:)
         log.console(summary)
       end
+    rescue Runs::Ended
+      raise # cancelled or recovered: not a failed restore test (review R158-8)
     rescue StandardError => e
       record!(run, "failed", nil, summary: e.is_a?(Runs::Failure) ? e.message.upcase_first : "The restore test stopped on an error.")
       raise

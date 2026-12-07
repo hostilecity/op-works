@@ -37,7 +37,8 @@
       ansible.builtin.command:
         argv: [docker, exec, postgres, psql, --username=postgres, --no-align, --tuples-only, '--field-separator=,', --command,
                "SELECT current_setting('archive_mode'), coalesce(extract(epoch FROM last_archived_time)::bigint, 0),
-                coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count, extract(epoch FROM now())::bigint FROM pg_stat_archiver"]
+                coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count, extract(epoch FROM now())::bigint,
+                coalesce(last_archived_wal, ''), pg_walfile_name(pg_current_wal_lsn()) FROM pg_stat_archiver"]
       register: backups_archiver
       changed_when: false
       failed_when: false
@@ -59,5 +60,9 @@
               backups_last | map(attribute='type'), backups_last | map(attribute='info') | map(attribute='repository') | map(attribute='delta'),
               backups_last | map(attribute='error', default=false)) | list,
             'oldest_start': (backups_stanza.backup | default([{}]) | first).timestamp.start | default(None),
-            'archiver': (backups_archiver.stdout | default('')).split(',') if (backups_archiver.rc | default(1)) == 0 else []
+            'archiver': (backups_archiver.stdout | default('')).split(',') if (backups_archiver.rc | default(1)) == 0 else [],
+            'errors': {
+              'info': (backups_info.stderr | default('') | truncate(300)) if (backups_info.rc | default(0)) != 0 else None,
+              'archiver': (backups_archiver.stderr | default('') | truncate(300)) if (backups_archiver.rc | default(0)) != 0 else None
+            }
           } | to_json }}

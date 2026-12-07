@@ -37,6 +37,8 @@ module Runs
         run.update_columns(summary:)
         log.console(summary)
       end
+    rescue Runs::Ended
+      raise # cancelled or recovered: not a finding about the backups (review R158-8)
     rescue StandardError
       record!(run, "failed", nil, summary: "The backup check couldn't finish.")
       raise
@@ -76,22 +78,44 @@ module Runs
       { problems:, details:, last: dumps.values.compact.map(&:updated_at).min }
     end
 
+    # pgBackRest's stanza codes: 0 ok, 2 no valid backup yet (a fresh policy waits), anything else a problem.
+    NO_BACKUP_YET = 2
+    # WAL may sit unarchived this long with segments waiting before it is a problem; an idle server makes none.
+    ARCHIVE_LAG = 1.hour
+
     def pgbackrest_state(report)
       problems = []
-      status = report["stanza_status"]
-      problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the VM." if status && status != 0
+      errors = report["errors"].is_a?(Hash) ? report["errors"] : {}
+      problems << "pgBackRest couldn't read its repository: #{errors['info']}" if errors["info"].present?
+      problems << "WAL archiving's state couldn't be read: #{errors['archiver']}" if errors["archiver"].present?
       backups = Array(report["backups"]).select { _1.is_a?(Array) && _1.size == 4 }
+      status = report["stanza_status"]
+      if status && status != 0 && !(status == NO_BACKUP_YET && backups.empty?)
+        problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the VM."
+      end
       newest = backups.max_by { _1[0].to_i }
       last = newest && Time.zone.at(newest[0].to_i)
       problems << "The newest pgBackRest backup, from #{last.utc.to_fs(:db)} UTC, ended in an error." if newest && newest[3]
       problems << "The newest pgBackRest backup is from #{last.utc.to_fs(:db)} UTC: overdue." if last && last < Time.current - ALLOWED_AGE["pgbackrest"]
-      mode, archived, failed = Array(report["archiver"])
+      mode, archived, failed, _count, now, archived_wal, current_wal = Array(report["archiver"])
       problems << "WAL archiving is #{mode.inspect}, not on: no point-in-time restore past the last backup." if mode && mode != "on"
       problems << "WAL archiving has failed since #{Time.zone.at(failed.to_i).utc.to_fs(:db)} UTC." if failed.to_i.positive? && failed.to_i > archived.to_i
+      if behind?(archived_wal, current_wal) && now.to_i - archived.to_i > ARCHIVE_LAG
+        problems << "WAL archiving is behind: the last segment archived was #{archived_wal}, #{((now.to_i - archived.to_i) / 3600.0).round(1)} hours ago, and #{current_wal} is current."
+      end
       details = { "backups" => backups.last(5).map { |stop, type, bytes, error| { "at" => Time.zone.at(stop.to_i).utc.iso8601, "type" => type, "bytes" => bytes, "error" => error } },
                   "restore_from" => report["oldest_start"] && Time.zone.at(report["oldest_start"].to_i).utc.iso8601,
                   "last_archived_at" => (Time.zone.at(archived.to_i).utc.iso8601 if archived.to_i.positive?), "archive_max" => report["archive_max"] }
       { problems:, details:, last: }
+    end
+
+    # Whether segments are waiting: the current WAL file is more than one past the last archived (the current one is
+    # still being written). Names are timeline, log and segment in hex; a log holds 256 segments of 16 MB.
+    def behind?(archived, current)
+      return false unless archived.to_s.match?(/\A\h{24}\z/) && current.to_s.match?(/\A\h{24}\z/)
+
+      position = ->(name) { (name[8, 8].to_i(16) * 256) + name[16, 8].to_i(16) }
+      position.(current) - position.(archived) > 1
     end
 
     def summarize(state, method, last, problems)

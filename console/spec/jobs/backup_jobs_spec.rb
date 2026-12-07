@@ -120,6 +120,31 @@ RSpec.describe "Backup jobs" do
       ])
     end
 
+    it "waits on a fresh stanza, and names an unreadable repository or archiver, and archiving that fell behind (R158-6, 7, 11)" do
+      host(pgbackrest)
+      play("OP_WORKS_BACKUPS", { "units" => units, "stanza_status" => 2, "backups" => [], "archiver" => [ "on", "0", "0", "0", now.to_i.to_s, "", "000000010000000000000001" ] })
+      check
+      expect(BackupCheck.last).to have_attributes(state: "waiting", problems: [])
+
+      play("OP_WORKS_BACKUPS", { "units" => units, "backups" => [], "archiver" => [], "errors" => { "info" => "ERROR: [039]: HTTP request failed", "archiver" => "psql: connection refused" } })
+      check
+      expect(BackupCheck.last.problems).to eq([ "pgBackRest couldn't read its repository: ERROR: [039]: HTTP request failed", "WAL archiving's state couldn't be read: psql: connection refused" ])
+
+      behind = [ "on", (now.to_i - 7_200).to_s, "0", "0", now.to_i.to_s, "0000000100000000000000FE", "000000010000000100000002" ]
+      play("OP_WORKS_BACKUPS", { "units" => units, "backups" => [ [ now.to_i - 3_600, "diff", 1, false ] ], "archiver" => behind })
+      check
+      expect(BackupCheck.last.problems).to eq([ "WAL archiving is behind: the last segment archived was 0000000100000000000000FE, 2.0 hours ago, and 000000010000000100000002 is current." ])
+      play("OP_WORKS_BACKUPS", { "units" => units, "backups" => [ [ now.to_i - 3_600, "diff", 1, false ] ], "archiver" => behind.first(5) + [ "0000000100000000000000FF", "000000010000000100000000" ] })
+      check
+      expect(BackupCheck.last.state).to eq("ok") # one segment on, still being written
+    end
+
+    it "records nothing for a run that was cancelled (R158-8)" do
+      host(pg_dump)
+      allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(Runs::Ended)
+      expect { check }.not_to change(BackupCheck, :count)
+    end
+
     it "records a failed check when the host has no policy, the play fails or reports nothing usable, or the bucket can't be read" do
       host({})
       play("OP_WORKS_BACKUPS", { "units" => units })
@@ -160,11 +185,11 @@ RSpec.describe "Backup jobs" do
 
     let(:counts) { { "shadetree_production" => [ 12, { "jobs" => 412_880, "customers" => 18_204 } ] } }
 
-    it "restores pgBackRest's newest backup on the VM and records the counts" do
-      host(pgbackrest)
+    it "restores pgBackRest's newest backup on the VM and records the counts, naming a chosen table it didn't find" do
+      host(pgbackrest.merge("backup_agent_restore_tables" => %w[jobs customers invoices]))
       play("OP_WORKS_RESTORE_TEST", counts)
       run = test_restore
-      expect(run).to have_attributes(state: "succeeded", summary: "Restored 1 database (pgbackrest): shadetree_production, 12 tables, jobs 412880 rows, customers 18204 rows.")
+      expect(run).to have_attributes(state: "succeeded", summary: "Restored 1 database (pgbackrest): shadetree_production, 12 tables, jobs 412880 rows, customers 18204 rows. Not found in any database: invoices.")
       expect(BackupCheck.sole).to have_attributes(kind: "restore_test", state: "ok", details: counts)
       expect(calls.last["args"]).to include("restore_test.yml")
       expect(calls.last["dumps"]).to be_nil
@@ -205,6 +230,8 @@ RSpec.describe "Backup jobs" do
       allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(ArgumentError)
       test_restore
       expect(BackupCheck.last.summary).to eq("The restore test stopped on an error.")
+      allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(Runs::Ended)
+      expect { test_restore }.not_to change(BackupCheck, :count) # a cancelled test isn't a failed one
     end
   end
 end
