@@ -1,0 +1,40 @@
+---
+# Database and disk sizes, read-only (P5-SIZES, FR-5.5): the console's size_check run, limited to one host. Prints one
+# line the worker reads back: OP_WORKS_SIZES {"databases": [[name, bytes]], "filesystems": [[mount, size, used]]}.
+- name: Sizes
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Read the filesystems' usage
+      ansible.builtin.command:
+        argv: [df, -B1, '--output=target,size,used', -x, tmpfs, -x, devtmpfs, -x, overlay, -x, squashfs, -x, efivarfs]
+      register: sizes_df
+      changed_when: false
+      check_mode: false
+
+    - name: Look for the postgres container
+      ansible.builtin.command:
+        argv: [docker, ps, --quiet, --filter, name=^postgres$]
+      register: sizes_postgres
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the databases' sizes
+      ansible.builtin.command:
+        argv: [docker, exec, postgres, psql, --username=postgres, --no-align, --tuples-only, '--field-separator=,', --command,
+               "SELECT datname, pg_database_size(datname) FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname"]
+      register: sizes_databases
+      changed_when: false
+      check_mode: false
+      when: sizes_postgres.rc == 0 and sizes_postgres.stdout | length > 0
+
+    - name: Report the sizes
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_SIZES {{ {
+            'databases': (sizes_databases.stdout_lines | default([]) | map('split', ',') | map('list') | list),
+            'filesystems': (sizes_df.stdout_lines[1:] | map('split') | list)
+          } | to_json }}

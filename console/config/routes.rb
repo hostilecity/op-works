@@ -43,6 +43,7 @@ Rails.application.routes.draw do
     post :check_services, on: :member
     post :change_services, on: :member
     post :change_backups, on: :member
+    get :sizes, on: :member
     post :change_access, on: :member
   end
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.

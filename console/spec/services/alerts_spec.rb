@@ -73,6 +73,20 @@ RSpec.describe Alerts do
                                                   "[Homelab Cloud] GitHub: its credential is due for rotation")
     end
 
+    it "alerts on a filesystem expected to fill within 30 days, and resolves it when it stops (P5-SIZES, AC-5.4)" do
+      Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+      sample = ->(bytes, days_ago) { SizeSample.create!(project: "shadetree", name: "shadetree", kind: "filesystem", subject: "/srv/pgdata", bytes:, capacity: 100_000, taken_at: days_ago.days.ago) }
+      sample.(60_000, 60)
+      sample.(90_000, 0)
+      described_class.perform_now
+      expect(subjects).to eq([ "[Homelab Cloud] shadetree: /srv/pgdata fills by about #{20.days.from_now.utc.to_date.iso8601}" ])
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space")
+      sample.(50_000, 0)
+      SizeSample.where(bytes: 90_000).delete_all
+      described_class.perform_now
+      expect(subjects.last).to start_with("[Homelab Cloud] Resolved: shadetree: /srv/pgdata fills by about")
+    end
+
     it "says when a failed test left no result" do
       run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "error",
                         finished_at: Time.current, **Run.starter_columns(operator))

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -311,7 +311,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_040000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -374,6 +374,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_040000) do
     t.check_constraint "name::text ~ '^[A-Z][A-Z0-9_]{0,62}$'::text", name: "service_secrets_name_shape"
   end
 
+  create_table "size_samples", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "subject", limit: 255, null: false
+    t.bigint "bytes", null: false
+    t.bigint "capacity"
+    t.datetime "taken_at", null: false
+    t.bigint "run_id"
+    t.index ["project", "name", "kind", "subject", "taken_at"], name: "index_size_samples_on_subject_and_time"
+    t.index ["run_id"], name: "index_size_samples_on_run_id"
+    t.check_constraint "bytes >= 0 AND (capacity IS NULL OR capacity >= 0)", name: "size_samples_sizes_positive"
+    t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
+  end
+
   add_foreign_key "change_requests", "runs", column: "apply_run_id"
   add_foreign_key "change_requests", "runs", column: "fleet_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"
@@ -385,6 +400,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_040000) do
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"
+  add_foreign_key "size_samples", "runs", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.audit_events_append_only()

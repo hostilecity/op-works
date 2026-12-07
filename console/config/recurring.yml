@@ -27,3 +27,7 @@ production:
   sync_aliases:
     class: AliasSyncScheduleJob
     schedule: "20 5 * * * Etc/UTC"
+  # Database and disk sizes, read daily (P5-SIZES, FR-5.5): growth shows on each instance's Backups card.
+  check_sizes:
+    class: SizeChecksJob
+    schedule: "55 5 * * * Etc/UTC"

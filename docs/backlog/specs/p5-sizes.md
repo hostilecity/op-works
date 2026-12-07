@@ -4,6 +4,6 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 ## Scope
 
-- A daily `size_check` run: over SSH, `pg_database_size` for each database through the postgres container, and `df` for each volume (or the root filesystem, for an instance without volumes). Stored as `SizeSample` (instance, subject, bytes, taken at).
-- The Backups tab: the main database's size over 90 days as a line chart with its volume's size as a limit, the 90-day growth, and the estimated date the volume fills at that rate; a table of every database; CSV download of the samples.
-- An alert when a volume is expected to fill within 30 days.
+- A daily `size_check` run (`SizeChecksJob`, 05:55 UTC, every created instance): `ansible/sizes.yml` over SSH, read-only, limited to the host. It reads `pg_database_size` for each database through the postgres container (when there is one) and `df` for each real filesystem (volumes and root; tmpfs, overlay and the like left out). The play prints one `OP_WORKS_SIZES` line the worker reads back. Stored as `SizeSample` (instance, kind, subject, bytes, the filesystem's size, taken at).
+- The instance's Sizes card: the largest app database's size over 90 days as a line chart, every database and filesystem with its size and 90-day change, when each filesystem fills at that rate (after a week of samples), and a CSV download of the samples.
+- An email alert (Alerts::CheckJob) when a filesystem is expected to fill within 30 days, resolved when it no longer is.

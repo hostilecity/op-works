@@ -1,0 +1,37 @@
+<%# Database and disk sizes over 90 days (P5-SIZES, FR-5.5, AC-5.4; mockup instance-backups.html): from the daily
+    size_check run. %>
+<% series = SizeSample.series_for(instance.project, instance.name) %>
+<section class="card flex flex-col gap-3" aria-labelledby="sizes_heading">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 id="sizes_heading" class="text-base font-medium">Sizes</h2>
+    <% if series.any? %><%= link_to "Download CSV", sizes_instance_path(instance, format: :csv), class: "text-action" %><% end %>
+  </div>
+  <% if series.empty? %>
+    <p class="hint">Not measured yet: sizes are read daily over SSH once VM access is set up.</p>
+  <% else %>
+    <% filling = series.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN } %>
+    <% filling.each do |fs| %>
+      <p><%= status(:fail, "#{fs.subject} is expected to fill by #{fs.full_at.to_date.to_fs(:long)} at the last 90 days' rate") %></p>
+    <% end %>
+    <% main = series.select { _1.kind == "database" }.reject { _1.subject.in?(%w[postgres]) }.max_by { _1.latest.bytes } %>
+    <% if main && main.samples.size > 1 %>
+      <%= size_chart(main) %>
+    <% end %>
+    <div class="overflow-x-auto">
+      <table class="data-table">
+        <thead><tr><th scope="col">Database or filesystem</th><th scope="col" class="text-right">Size</th><th scope="col" class="text-right">90-day change</th><th scope="col">Full</th></tr></thead>
+        <tbody>
+          <% series.each do |row| %>
+            <tr>
+              <td class="font-mono text-xs"><%= row.subject %><% if row.kind == "filesystem" %> <span class="hint font-sans">filesystem</span><% end %></td>
+              <td class="text-right"><%= number_to_human_size(row.latest.bytes) %><% if row.latest.capacity %> <span class="hint">of <%= number_to_human_size(row.latest.capacity) %></span><% end %></td>
+              <td class="text-right"><%= row.change.negative? ? "−" : "+" %><%= number_to_human_size(row.change.abs) %></td>
+              <td><%= if row.kind != "filesystem" then "" elsif row.full_at then "about #{time_ago_in_words(row.full_at)} from now" elsif row.rate.nil? then "Needs a week of samples" else "Not growing" end %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">Databases are pg_database_size; a filesystem's usage includes WAL and space Postgres hasn't returned. Measured <%= time_ago_in_words(series.map { _1.latest.taken_at }.max) %> ago.</p>
+  <% end %>
+</section>

@@ -102,8 +102,8 @@ module Runs
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
     # Returns the host's recap from the log, or nil when the log has none (cut, or Ansible stopped before it).
-    def playbook(log, workspace, host, env, check:)
-      argv = [ "ansible-playbook", "playbook.yml", "--limit", host, "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
+    def playbook(log, workspace, host, env, check:, file: "playbook.yml")
+      argv = [ "ansible-playbook", file, "--limit", host, "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
       recap(host)
     end

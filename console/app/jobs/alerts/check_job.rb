@@ -9,6 +9,7 @@ module Alerts
     def perform(now: Time.current)
       Integration.where.not(credential_box: nil).includes(:last_check_run).find_each { check_integration(_1, now) }
       check_images(now)
+      check_sizes(now)
     end
 
     private
@@ -39,6 +40,21 @@ module Alerts
       toggle("images.overdue", since.present? && since < now - Image::OVERDUE_AFTER, now:,
              subject: "Images: none built since #{since&.utc&.to_date&.iso8601}",
              body: "The weekly build is due every Sunday at 03:00 UTC. #{last ? "The last build, #{last.version}, #{last.failed? ? "failed: #{last.failure}" : last.state}." : 'No build has run yet.'}\n\nSee Images.")
+    end
+
+    # A filesystem expected to fill within 30 days at its 90-day rate (P5-SIZES, AC-5.4). One alert per filesystem; one
+    # that stops filling, or whose instance is gone, is resolved.
+    def check_sizes(now)
+      raised = SizeSample.filling(now:).map do |project, name, fs|
+        key = "sizes.#{project}.#{name}.#{fs.subject}".first(255)
+        Alerts.raise!(key:, now:, subject: "#{name}: #{fs.subject} fills by about #{fs.full_at.utc.to_date.iso8601}",
+                      body: "#{fs.subject} on #{name} (#{project}) holds #{fs.latest.bytes} of #{fs.latest.capacity} bytes and grew #{fs.change} bytes " \
+                            "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See #{name}'s Sizes card.")
+        key
+      end
+      Alert.open.where("key LIKE 'sizes.%'").where.not(key: raised).find_each do |alert|
+        Alerts.resolve!(key: alert.key, body: "#{alert.subject.split(':').first} is no longer expected to fill within 30 days.", now:)
+      end
     end
 
     def toggle(key, raised, subject:, body:, now:)
