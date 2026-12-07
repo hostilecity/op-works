@@ -68,6 +68,14 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("memory_mb" => 3072, "disk_gb" => 40)
   end
 
+  it "listens for live refreshes on the page, not on a refused form's answer, whose address takes only POST (R154-1)" do
+    get instance_path(instance)
+    expect(page.at_css("turbo-cable-stream-source")).to be_present
+    resize(disk_gb: "30")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("turbo-cable-stream-source")).to be_nil
+  end
+
   it "refuses a shrinking disk, a protected shrink, a bad number and a size over capacity" do
     resize(disk_gb: "30")
     expect(response).to have_http_status(:unprocessable_content)

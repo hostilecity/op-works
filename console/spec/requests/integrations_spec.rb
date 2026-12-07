@@ -198,6 +198,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("API key and secret must be typed together: the API secret is blank")
     expect(response.body).not_to include("k" * 80)
+    expect(page.css("input[aria-invalid]").map { _1["id"] }).to eq([ "integration_secret_secret" ])
     save("opnsense", settings: { url: "https://opnsense.lan" }, secret: { key: "k" * 80, secret: "s" * 80 })
     expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
     expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
