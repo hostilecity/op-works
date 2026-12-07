@@ -357,11 +357,18 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A network is its OPNsense interface net.
 
+### FR-6.5 Egress to OPNsense aliases
+
+- An instance can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
+- Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
+- An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
+
 ### Access policy acceptance criteria
 
 - [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
 - [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
 - [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
+- [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
 
 ## 11. Non-functional requirements
 
