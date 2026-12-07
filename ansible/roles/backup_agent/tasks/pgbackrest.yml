@@ -2,6 +2,8 @@
 # pgBackRest inside the postgres container: WAL archived continuously, a full backup on Sundays and a differential on
 # the other days, the repository encrypted with a passphrase per instance, expiring its own backups (FR-5.2).
 # Its own build folder: the image is built from nothing but this Dockerfile, never beside the keys.
+# postgres:17 and Debian's pgbackrest, unpinned: rebuilt when this Dockerfile changes, as postgres:17 is pulled when the
+# postgres role first runs.
 - name: Make the image's build folder
   ansible.builtin.file:
     path: /etc/op-works-backup/image
@@ -23,6 +25,7 @@
     tag: "17"
     path: /etc/op-works-backup/image
     rebuild: "{{ 'always' if backup_agent_dockerfile.changed else 'never' }}"
+  register: backup_agent_image
 
 - name: Make pgBackRest's folder
   ansible.builtin.file:
@@ -54,12 +57,33 @@
     mode: '0644'
   register: backup_agent_compose
 
+# In --check neither the compose file nor the image exists yet on a first install, so the redeploy is reported instead.
 - name: Redeploy postgres with pgBackRest (a restart of a few seconds)
   community.docker.docker_compose_v2:
     project_name: postgres
     project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
     files: [postgres.yml, postgres.pgbackrest.yml]
     state: present
+  when: not (ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed))
+
+- name: Report postgres would be redeployed with pgBackRest
+  ansible.builtin.debug:
+    msg: postgres would be redeployed on op-works/postgres-pgbackrest:17, archiving WAL.
+  changed_when: true
+  when: ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed)
+
+# The redeploy returns once the container starts; pgBackRest needs a server that takes connections.
+- name: Wait for postgres to take connections
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: [pg_isready, --quiet]
+  register: backup_agent_ready
+  until: backup_agent_ready.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+  when: not ansible_check_mode
 
 - name: Look for the stanza
   community.docker.docker_container_exec:
@@ -80,6 +104,15 @@
   when:
     - not ansible_check_mode
     - backup_agent_info.rc != 0 or '"status":{"code":1' in backup_agent_info.stdout
+
+# A broken archive_command or repository fails the run here, not silently at the first backup.
+- name: Check WAL reaches the repository
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: [pgbackrest, --stanza=main, check]
+  changed_when: false
+  when: not ansible_check_mode
 
 - name: Report the stanza would be created
   ansible.builtin.debug:
@@ -118,6 +151,7 @@
   loop_control:
     label: "{{ item.dest }}"
   notify: Reload systemd
+  register: backup_agent_units
 
 - name: Load the units
   ansible.builtin.meta: flush_handlers
@@ -128,3 +162,10 @@
     enabled: true
     state: started
   loop: [full, diff]
+  when: not (ansible_check_mode and backup_agent_units is changed)
+
+- name: Report the timers would start
+  ansible.builtin.debug:
+    msg: The op-works-backup full and diff timers would be installed and started.
+  changed_when: true
+  when: ansible_check_mode and backup_agent_units is changed

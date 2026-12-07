@@ -30,6 +30,8 @@ RSpec.describe Integrations::BackupBucket do
     expect(passphrase).not_to eq(described_class.passphrase(BackupBundle.identity, "stg-shadetree"))
     openssl, = Open3.capture2("openssl", "dgst", "-sha256", "-hmac", BackupBundle.identity, stdin_data: "pgbackrest:shadetree")
     expect(openssl.split.last).to eq(passphrase) # the runbook's command
+    # A fixed vector: a change to the derivation would orphan every pgBackRest repository.
+    expect(described_class.passphrase("AGE-SECRET-KEY-1#{'Q' * 58}", "shadetree")).to eq("938140c8e96edd095239a65ddd667423e69c4fb6922c53e569f781156a548246")
   end
 
   it "masks each key's private lines and id, and the age identity, or the whole credential when it can't be read" do

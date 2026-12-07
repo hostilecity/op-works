@@ -16,9 +16,10 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y libjemalloc2 && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
-# The worker's tools at pinned versions (P1-RUNS, ADR 0003): Terraform and Packer from HashiCorp's signed apt repository,
-# age from Debian (ADR 0018), Ansible in its own virtualenv. Both roles share the image; only the worker runs them. A version
-# change is a reviewed edit here (and in config/ansible-requirements.txt).
+# The worker's tools (P1-RUNS, ADR 0003): Terraform and Packer at pinned versions from HashiCorp's signed apt repository,
+# Ansible in its own virtualenv by hash, and age (ADR 0018) at trixie's version, unpinned like the base packages. Both
+# roles share the image; only the worker runs them. A version change is a reviewed edit here (and in
+# config/ansible-requirements.txt).
 #   - The HashiCorp keyring must hold exactly one key, whose primary fingerprint is the one HashiCorp published after the
 #     10 September 2026 rotation; any other or extra key stops the build (review R71-7).
 #   - That repository is trusted for terraform and packer only (apt preferences), never for another package name.

@@ -63,8 +63,8 @@ IDENTIFIER = re.compile(r"\A[a-z_][a-z0-9_]{0,62}\Z")
 ENV_NAME = re.compile(r"\A[A-Z][A-Z0-9_]{0,62}\Z")
 LABEL = re.compile(r"\A[a-z][a-z0-9-]{0,62}\Z")
 REPOSITORY = re.compile(r"\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\Z")
-# RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
+# RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).
 PRIVATE = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
 

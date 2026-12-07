@@ -23,8 +23,8 @@ inputs:
     label: How often (pg_dump)
     type: choice
     choices: [daily, weekly, monthly]
-    required: true
-    description: For pgBackRest, a full backup runs on Sundays and a differential on the other days.
+    required: false
+    description: Needed for pg_dump. For pgBackRest, a full backup runs on Sundays and a differential on the other days.
   at:
     label: At (UTC)
     type: time

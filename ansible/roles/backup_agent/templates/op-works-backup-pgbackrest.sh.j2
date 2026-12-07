@@ -3,5 +3,8 @@
 # postgres container, which expires older ones by repo1-retention-full.
 set -euo pipefail
 case "${1:-}" in full|diff) ;; *) echo "usage: op-works-backup full|diff" >&2; exit 2 ;; esac
+# One backup at a time: after a VM was off, both timers' missed runs start at boot, and the second waits for the first.
+exec 9> /run/op-works-backup.lock
+flock 9
 docker exec --user postgres postgres pgbackrest --stanza=main --type="$1" backup
 echo "pgbackrest $1: $(date -u +%FT%TZ)" >> /var/lib/op-works-backup/succeeded
