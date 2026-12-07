@@ -1,0 +1,44 @@
+#!/bin/bash
+# Written by the console's backup_agent role (ADR 0018, FR-5.2): each database dumped with pg_dump, encrypted with age
+# to the console's recipient before it leaves the VM, and uploaded with a key that can only create objects, to
+# pgdump/<period>/<instance>/<database>/<time>.dump.age, the period first so the bucket's lifecycle rules can match it
+# by prefix. On the first of the month a copy goes to pgdump/monthly/ as well, which those rules keep longest.
+set -euo pipefail
+umask 077
+. /etc/op-works-backup/backup.env
+KEY=/etc/op-works-backup/writer.json
+RECIPIENT=$(cat /etc/op-works-backup/age-recipient)
+WORK=/var/lib/op-works-backup
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# An OAuth token for the service account, signed with its key; the key never leaves the VM.
+token() {
+  local email now header claims sig
+  email=$(jq -r .client_email "$KEY")
+  now=$(date +%s)
+  header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+  claims=$(jq -nc --arg e "$email" --argjson n "$now" \
+    '{iss:$e,scope:"https://www.googleapis.com/auth/devstorage.read_write",aud:"https://oauth2.googleapis.com/token",iat:$n,exp:($n+3000)}' | b64url)
+  sig=$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign <(jq -r .private_key "$KEY") | b64url)
+  curl -fsS --max-time 60 -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d "assertion=$header.$claims.$sig" \
+    https://oauth2.googleapis.com/token | jq -r .access_token
+}
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+periods=("$INTERVAL")
+if [ "$(date -u +%d)" = 01 ] && [ "$INTERVAL" != monthly ]; then periods+=(monthly); fi
+for db in $DATABASES; do
+  file=$(mktemp "$WORK/$db.XXXXXX")
+  trap 'rm -f "$file"' EXIT
+  docker exec postgres pg_dump --format=custom --username=postgres "$db" | age --recipient "$RECIPIENT" > "$file"
+  tok=$(token) # per database: a large dump can outlast a token
+  for period in "${periods[@]}"; do
+    name=$(jq -rn --arg n "pgdump/$period/$INSTANCE/$db/$stamp.dump.age" '$n|@uri')
+    curl -fsS --max-time 7200 -X POST -H "Authorization: Bearer $tok" -H "Content-Type: application/octet-stream" \
+      --data-binary "@$file" "https://storage.googleapis.com/upload/storage/v1/b/$BUCKET/o?uploadType=media&name=$name" > /dev/null
+  done
+  rm -f "$file"
+  trap - EXIT
+  echo "$db: $(date -u +%FT%TZ)" >> "$WORK/succeeded"
+done

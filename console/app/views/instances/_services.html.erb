@@ -65,10 +65,19 @@
             <% id = "services_request_inputs_#{entry.name}_#{input}" %>
             <div class="ml-6 flex flex-col gap-1 text-xs text-muted">
               <label for="<%= id %>"><%= spec["label"] %><%= " (required)" if spec["required"] %></label>
-              <%= text_field_tag "services_request[inputs][#{entry.name}][#{input}]", form.shown(entry.name, input), id:, spellcheck: false, autocomplete: "off",
-                    class: "field-input max-w-[480px] font-mono", "aria-describedby": "#{id}_hint" %>
+              <% field = "services_request[inputs][#{entry.name}][#{input}]" %>
+              <% if spec["type"] == "choice" %>
+                <%= select_tag field, options_for_select(spec["choices"], form.shown(entry.name, input)), include_blank: !spec["required"] || form.shown(entry.name, input).blank?,
+                      id:, class: "field-input max-w-[480px] font-mono", "aria-describedby": "#{id}_hint" %>
+              <% elsif spec["type"] == "count" %>
+                <%= number_field_tag field, form.shown(entry.name, input), id:, min: 1, max: 3650, step: 1, class: "field-input max-w-[160px] font-mono", "aria-describedby": "#{id}_hint" %>
+              <% else %>
+                <%= text_field_tag field, form.shown(entry.name, input), id:, spellcheck: false, autocomplete: "off", placeholder: ("HH:MM" if spec["type"] == "time"),
+                      class: "field-input max-w-[480px] font-mono", "aria-describedby": "#{id}_hint" %>
+              <% end %>
               <span id="<%= id %>_hint"><%= { "identifiers" => "Names separated by commas.", "labels" => "Labels separated by commas.", "secret" => "The name of a service secret (Settings, Service secrets), never the value.",
-                                              "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name." }.fetch(spec["type"], spec["description"].to_s) %></span>
+                                              "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name.", "time" => "UTC, as HH:MM. #{spec['description']}".strip,
+                                              "count" => "A whole number. #{spec['description']}".strip }.fetch(spec["type"], spec["description"].to_s) %></span>
             </div>
           <% end %>
           <% if form.current.key?(entry.name) %><p class="ml-6 hint">Unticking it stops the console managing it; Ansible doesn't uninstall it. <%= entry.uninstall %></p><% end %>

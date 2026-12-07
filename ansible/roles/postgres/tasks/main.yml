@@ -98,12 +98,18 @@
         dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
         mode: '0644'
 
+    # The backup_agent role's pgBackRest file runs postgres with pgBackRest while it exists (ADR 0018), so a postgres
+    # run keeps it.
+    - name: Look for the pgBackRest compose file
+      ansible.builtin.stat:
+        path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
+      register: postgres_pgbackrest_file
+
     - name: Stack deploy
       community.docker.docker_compose_v2:
         project_name: postgres
         project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
-        files:
-          - postgres.yml
+        files: "{{ ['postgres.yml'] + (['postgres.pgbackrest.yml'] if postgres_pgbackrest_file.stat.exists else []) }}"
         state: present
 
     # After the deploy, so it describes the running container. In check mode on a host without it yet, the reads below

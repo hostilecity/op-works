@@ -27,7 +27,7 @@ RSpec.describe Runs::IntegrationCheckJob do
   it "is a catalog job with one closed parameter" do
     expect(Runs.job_types).to include("integration_check")
     expect { Runs.start!(job_type: "integration_check", parameters: { integration: "aws" }, actor: operator) }
-      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("integration" => "must be one of vsphere, github, cloudflare, state_bucket, fleet_cmdb, opnsense, vm_access") }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("integration" => "must be one of vsphere, github, cloudflare, state_bucket, fleet_cmdb, opnsense, vm_access, backup_bucket") }
   end
 
   it "opens the credential, tests, records the result on the integration, and tells the open page" do

@@ -1,0 +1,11 @@
+# Written by the console's backup_agent role (ADR 0018): full on Sundays, differential on the other days, at {{ backup_agent_at }} UTC.
+[Unit]
+Description=op-works database backup, pgBackRest {{ item.type }}
+
+[Timer]
+OnCalendar={{ 'Sun' if item.type == 'full' else 'Mon..Sat' }} *-*-* {{ backup_agent_at }}:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

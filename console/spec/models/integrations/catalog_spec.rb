@@ -74,8 +74,17 @@ RSpec.describe Integrations::Catalog do
     end
   end
 
+  it "takes the Backup bucket's name, bound into its box, and a bundle of three keys and an age identity (P5-AGENT)" do
+    provider = described_class.fetch("backup_bucket")
+    expect(described_class.clean(provider, { "bucket" => "op-works-backups" })).to eq([ { "bucket" => "op-works-backups" }, {} ])
+    expect(provider.context("bucket" => "op-works-backups")).to eq("integration:backup_bucket|bucket=op-works-backups")
+    credential = BackupBundle.credential
+    expect(described_class.check_secret(provider.secret, " #{credential}\n")).to eq([ credential, nil ])
+    expect(described_class.check_secret(provider.secret, BackupBundle.credential(age_identity: "x"))).to eq([ nil, "age_identity must be an age secret key (AGE-SECRET-KEY-1...)" ])
+  end
+
   it "binds each provider to its own context and checker" do
-    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense vm_access])
+    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense vm_access backup_bucket])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")

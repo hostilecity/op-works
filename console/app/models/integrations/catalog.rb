@@ -1,7 +1,7 @@
 module Integrations
   # The providers Settings can hold, one integration each (FR-S.5): the connection details an operator types (checked
   # here, never free text that reaches a shell), the one credential each needs, and the checker that tests it on the
-  # worker (Runs::IntegrationCheckJob). Backup targets join in Phase 5.
+  # worker (Runs::IntegrationCheckJob).
   module Catalog
     # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
     # into the sealed box and a change needs the credential typed again (review R73-1). bound_when_blank: false leaves a
@@ -108,6 +108,16 @@ module Integrations
                            hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
                                  "Its public key goes in admin_ssh_public_keys and in authorized_keys on the VMs that were created before it."),
         checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the VMs" ]
+      ),
+      Provider.new(
+        key: "backup_bucket", label: "Backup bucket", checker_name: "Integrations::Checks::BackupBucket",
+        fields: [ Field.new(name: "bucket", label: "Bucket", kind: :bucket, destination: true, hint: "The Cloud Storage bucket for database backups, kept apart from the state bucket") ],
+        secret: Secret.new(name: "bundle", label: "Keys and age identity", kind: :backup_bundle,
+                           hint: "JSON: {\"writer\": <key file>, \"pgbackrest\": <key file>, \"reader\": <key file>, \"age_identity\": \"AGE-SECRET-KEY-1...\"}. " \
+                                 "docs/runbooks/console-setup.md, Backup bucket, has each account's roles. Keep an offline copy of the age identity: " \
+                                 "without it no backup can be read."),
+        checks: [ "The writer uploads under pgdump/ and is refused reading or deleting", "The reader reads and is refused deleting",
+                  "pgBackRest's key lists pgbackrest/ and is refused pgdump/", "Shows the age recipient the VMs encrypt to" ]
       )
     ].freeze
 
@@ -219,6 +229,9 @@ module Integrations
       when :ssh_private_key
         value = value.strip.gsub("\r\n", "\n")
         value.match?(SSH_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ]
+      when :backup_bundle
+        Integrations::BackupBucket.parse(value)
+        [ value.strip, nil ]
       when :json
         parsed = JSON.parse(value)
         ok = parsed.is_a?(Hash) && parsed["type"] == "service_account" && parsed["private_key"].present? && parsed["client_email"].present?
@@ -229,6 +242,8 @@ module Integrations
       end
     rescue JSON::ParserError
       [ nil, "must be a service account key file (JSON with type service_account)" ]
+    rescue Integrations::BackupBucket::Unreadable => e
+      [ nil, e.message ]
     end
   end
 end

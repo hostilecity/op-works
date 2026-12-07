@@ -1,0 +1,63 @@
+---
+# pg_dump on a schedule, each dump encrypted with age on the VM before it leaves, uploaded with a key that can only
+# create objects (FR-5.2). The bucket's lifecycle rules expire them by period folder.
+- name: Write the bucket key
+  ansible.builtin.copy:
+    content: "{{ lookup('env', 'OP_WORKS_BACKUP_WRITER_KEY') }}"
+    dest: /etc/op-works-backup/writer.json
+    mode: '0600'
+  no_log: true
+
+- name: Stop pgBackRest's timers, if the method changed
+  ansible.builtin.systemd_service:
+    name: "op-works-backup-{{ item }}.timer"
+    state: stopped
+    enabled: false
+  loop: [full, diff]
+  register: backup_agent_old_timers
+  failed_when: backup_agent_old_timers is failed and 'Could not find' not in (backup_agent_old_timers.msg | default(''))
+
+- name: Remove pgBackRest's units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/op-works-backup-{{ item }}"
+    state: absent
+  loop: [full.timer, diff.timer, full.service, diff.service]
+  notify: Reload systemd
+
+# Leaving pgBackRest: postgres goes back to its own image and stops archiving WAL. pgBackRest's backups stay in the
+# bucket; its key and configuration go.
+- name: Remove pgBackRest's compose file
+  ansible.builtin.file:
+    path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
+    state: absent
+  notify: Redeploy postgres without pgBackRest
+
+- name: Remove pgBackRest's key and configuration
+  ansible.builtin.file:
+    path: /etc/op-works-backup/pgbackrest
+    state: absent
+
+- name: Write the backup script
+  ansible.builtin.template:
+    src: op-works-backup-pg-dump.sh.j2
+    dest: /usr/local/sbin/op-works-backup
+    mode: '0700'
+
+- name: Write the service and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    mode: '0644'
+  loop:
+    - { src: op-works-backup.service.j2, dest: op-works-backup.service }
+    - { src: op-works-backup.timer.j2, dest: op-works-backup.timer }
+  notify: Reload systemd
+
+- name: Load the units
+  ansible.builtin.meta: flush_handlers
+
+- name: Run the timer
+  ansible.builtin.systemd_service:
+    name: op-works-backup.timer
+    enabled: true
+    state: started

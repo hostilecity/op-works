@@ -32,6 +32,17 @@ RSpec.describe ServicesRequest do
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("services" => [ [], %w[docker postgres] ])
   end
 
+  it "parses the backup agent's choice, time and count inputs, keeping a count that isn't a number for the catalog to refuse (P5-AGENT)" do
+    backup = { "method" => "pgbackrest", "databases" => "shadetree_staging", "interval" => "weekly", "at" => "02:30", "keep_full" => "6" }
+    request = form(selected: { "docker" => "1", "postgres" => "1", "backup_agent" => "1" }, inputs: { "postgres" => postgres, "backup_agent" => backup })
+    expect(request.services["backup_agent"]).to eq("method" => "pgbackrest", "databases" => [ "shadetree_staging" ], "interval" => "weekly", "at" => "02:30", "keep_full" => 6)
+    expect(request).to be_valid
+    bad = form(selected: { "docker" => "1", "postgres" => "1", "backup_agent" => "1" }, inputs: { "postgres" => postgres, "backup_agent" => backup.merge("keep_full" => "six") })
+    expect(bad.services.dig("backup_agent", "keep_full")).to eq("six")
+    expect(bad).not_to be_valid
+    expect(bad.errors.full_messages).to include("Backup_agent.keep_full isn't a valid count")
+  end
+
   it "starts from what main has, and refuses no change, a missing input, a missing dependency and a second open change" do
     recorded(services: { "docker" => {} })
     expect(described_class.new(instance:).services).to eq("docker" => {})

@@ -1,0 +1,7 @@
+#!/bin/bash
+# Written by the console's backup_agent role (ADR 0018): a pgBackRest backup of the given type (full or diff) inside the
+# postgres container, which expires older ones by repo1-retention-full.
+set -euo pipefail
+case "${1:-}" in full|diff) ;; *) echo "usage: op-works-backup full|diff" >&2; exit 2 ;; esac
+docker exec --user postgres postgres pgbackrest --stanza=main --type="$1" backup
+echo "pgbackrest $1: $(date -u +%FT%TZ)" >> /var/lib/op-works-backup/succeeded

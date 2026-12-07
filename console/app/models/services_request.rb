@@ -109,6 +109,7 @@ class ServicesRequest
         values[input.to_s] = case spec.dig(input.to_s, "type")
         when "identifiers", "labels" then text.split(/[\s,]+/).reject(&:empty?)
         when "secret" then { "secret" => text }
+        when "count" then text.match?(/\A\d{1,4}\z/) ? text.to_i : text
         else text
         end
       end

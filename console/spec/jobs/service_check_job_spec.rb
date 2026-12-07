@@ -80,6 +80,64 @@ RSpec.describe Runs::ServiceCheckJob do
     expect(workspaces.join("runs").children).to be_empty # the key went with the workspace
   end
 
+  describe "a host with backup_agent (P5-AGENT, ADR 0018)" do
+    def backup(method)
+      vars = hostvars.deep_dup
+      vars["stg-shadetree-vm.hostilecity.net"].merge!("backup_agent_method" => method, "backup_agent_databases" => [ "shadetree_staging" ])
+      fake.join("inventory.json").write({ "_meta" => { "hostvars" => vars } }.to_json)
+    end
+
+    def run_check
+      run = check
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    before { save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential) }
+
+    it "gives a pg_dump host the bucket, the age recipient and the create-only key, and nothing else" do
+      backup("pg_dump")
+      run = run_check
+      env = calls.last["env"]
+      expect(env).to include("OP_WORKS_BACKUP_BUCKET" => "op-works-backups", "OP_WORKS_BACKUP_WRITER_KEY" => BackupBundle.key("writer").to_json,
+                             "OP_WORKS_AGE_RECIPIENT" => Integrations::BackupBucket.recipient(BackupBundle.identity))
+      expect(env.keys).not_to include("OP_WORKS_BACKUP_PGBACKREST_KEY", "OP_WORKS_PGBACKREST_PASSPHRASE")
+      expect(run.state).to eq("succeeded")
+    end
+
+    it "gives a pgBackRest host its key and the instance's passphrase instead of the writer's" do
+      backup("pgbackrest")
+      run_check
+      env = calls.last["env"]
+      expect(env).to include("OP_WORKS_BACKUP_PGBACKREST_KEY" => BackupBundle.key("pgbackrest").to_json,
+                             "OP_WORKS_PGBACKREST_PASSPHRASE" => Integrations::BackupBucket.passphrase(BackupBundle.identity, "stg-shadetree"))
+      expect(env.keys).not_to include("OP_WORKS_BACKUP_WRITER_KEY")
+    end
+
+    it "masks what the bucket's keys and passphrase look like in the log" do
+      backup("pgbackrest")
+      passphrase = Integrations::BackupBucket.passphrase(BackupBundle.identity, "stg-shadetree")
+      fake.join("recap").write("leak #{passphrase} #{BackupBundle.rsa('pgbackrest').to_pem.lines[3].strip}\nstg-shadetree-vm.hostilecity.net : ok=1 changed=0 unreachable=0 failed=0")
+      run = run_check
+      expect(lines(run).join("\n")).to include("leak [pgbackrest_passphrase] [backup_bucket_pgbackrest]")
+    end
+
+    it "refuses before Ansible runs when the Backup bucket isn't set up, can't be opened or can't be used" do
+      backup("pg_dump")
+      Integration.for("backup_bucket").destroy!
+      expect(lines(run_check).last).to eq("Failed: backup_agent needs the Backup bucket: set it up in Settings, Integrations")
+
+      save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential)
+      Integration.for("backup_bucket").update_columns(credential_box: "garbage")
+      expect(lines(run_check).last).to eq("Failed: the Backup bucket's keys can't be opened by this worker: save them again in Settings, Integrations")
+
+      save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential)
+      allow(Integrations::BackupBucket).to receive(:recipient).and_raise(Integrations::BackupBucket::Unreadable, "age-keygen isn't installed on this worker")
+      expect(lines(run_check).last).to eq("Failed: the Backup bucket can't be used: age-keygen isn't installed on this worker. Test it in Settings, Integrations")
+      expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+    end
+  end
+
   it "records drift and changes nothing" do
     recap(changed: 3)
     run = check

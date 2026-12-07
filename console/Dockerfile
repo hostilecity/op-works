@@ -17,7 +17,7 @@ RUN apt-get update -qq && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
 # The worker's tools at pinned versions (P1-RUNS, ADR 0003): Terraform and Packer from HashiCorp's signed apt repository,
-# restic from Debian, Ansible in its own virtualenv. Both roles share the image; only the worker runs them. A version
+# age from Debian (ADR 0018), Ansible in its own virtualenv. Both roles share the image; only the worker runs them. A version
 # change is a reviewed edit here (and in config/ansible-requirements.txt).
 #   - The HashiCorp keyring must hold exactly one key, whose primary fingerprint is the one HashiCorp published after the
 #     10 September 2026 rotation; any other or extra key stops the build (review R71-7).
@@ -25,7 +25,6 @@ RUN apt-get update -qq && \
 #   - Ansible and every Python package it needs are installed by hash.
 ARG TERRAFORM_VERSION=1.17.3
 ARG PACKER_VERSION=1.16.3
-ARG RESTIC_VERSION=0.18.0
 ARG HASHICORP_FINGERPRINT=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
 COPY config/ansible-requirements.txt /tmp/ansible-requirements.txt
 RUN set -eux; \
@@ -40,15 +39,15 @@ RUN set -eux; \
     echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com trixie main" > /etc/apt/sources.list.d/hashicorp.list; \
     printf 'Package: *\nPin: origin apt.releases.hashicorp.com\nPin-Priority: -1\n\nPackage: terraform packer\nPin: origin apt.releases.hashicorp.com\nPin-Priority: 500\n' > /etc/apt/preferences.d/hashicorp; \
     apt-get update -qq; \
-    apt-get install --no-install-recommends -y "terraform=${TERRAFORM_VERSION}-*" "packer=${PACKER_VERSION}-*" "restic=${RESTIC_VERSION}-*"; \
-    test "$(dpkg-query -W -f='${Version}' restic | cut -d- -f1)" = "$RESTIC_VERSION"; \
+    apt-get install --no-install-recommends -y "terraform=${TERRAFORM_VERSION}-*" "packer=${PACKER_VERSION}-*"; \
+    apt-get install --no-install-recommends -y age; \
     python3 -m venv /opt/ansible; \
     /opt/ansible/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/ansible-requirements.txt; \
     ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-inventory /opt/ansible/bin/ansible-galaxy /usr/local/bin/; \
     apt-get purge -y gnupg curl; apt-get autoremove -y; \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives /tmp/hashicorp.asc /tmp/ansible-requirements.txt; \
     terraform version | grep -q "Terraform v${TERRAFORM_VERSION}"; packer version | grep -q "v${PACKER_VERSION}"; \
-    restic version | grep -q "restic ${RESTIC_VERSION}"; HOME=/tmp ansible --version | grep -q "core 2.22.1"
+    age --version; age-keygen --version; HOME=/tmp ansible --version | grep -q "core 2.22.1"
 
 # The bootsnap cache lives outside tmp/, which the deployment mounts as an in-memory tmpfs: precompiled here, read-only
 # at runtime, so containers don't recompile at boot or spend the tmpfs and memory limit on it.
