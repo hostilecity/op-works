@@ -43,7 +43,7 @@ module Runs
   def job_classes
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
-      "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
+      "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
       "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob

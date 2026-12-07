@@ -31,6 +31,9 @@ module Generated
 
     def path = self.class.path_for(project, name)
 
+    # It declares no Terraform names, so Writer has nothing to check for clashes.
+    def declarations = []
+
     def content = Header.wrap(body)
 
     # Services in catalog order, inputs in their entry's order, so the same services always render the same bytes.

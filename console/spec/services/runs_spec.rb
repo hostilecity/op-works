@@ -11,7 +11,7 @@ RSpec.describe Runs do
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
   it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_apply backup_apply restore_test integration_check fleet_preregister fleet_retire])
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply backup_apply restore_test integration_check fleet_preregister fleet_retire])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
@@ -29,8 +29,8 @@ RSpec.describe Runs do
   end
 
   it "refuses a job type whose work arrives in a later issue, saying which, with nothing queued" do
-    expect { described_class.start!(job_type: "service_apply", parameters: { instance: "fleet", role: "docker" }, actor: operator) }
-      .to raise_error(Runs::Refused, "job_type service_apply is not available until #{Runs::ServiceApplyJob.arrives_in}")
+    expect { described_class.start!(job_type: "backup_apply", parameters: { instance: "fleet" }, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type backup_apply is not available until #{Runs::BackupApplyJob.arrives_in}")
     expect(Run.count).to eq(0)
     expect(enqueued_jobs).to be_empty
   end

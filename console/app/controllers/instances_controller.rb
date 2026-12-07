@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services]
+  before_action :load_instance, only: %i[show resize retire check_services change_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -17,6 +17,17 @@ class InstancesController < ApplicationController
 
   # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
   def show; end
+
+  # Change services (P4-INSTALL, FR-4.2): opens a change that writes the instance's services file, checked by Ansible
+  # before approval and applied by Ansible after the merge.
+  def change_services
+    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
+    @services_request = ServicesRequest.new(instance: @instance, selected: form[:selected]&.to_unsafe_h || {}, inputs: form[:inputs]&.to_unsafe_h || {})
+    change = @services_request.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  end
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services

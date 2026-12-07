@@ -41,6 +41,7 @@ Rails.application.routes.draw do
     post :resize, on: :member
     post :retire, on: :member
     post :check_services, on: :member
+    post :change_services, on: :member
   end
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
   resources :images, only: %i[index show create] do

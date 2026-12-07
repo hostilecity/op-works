@@ -48,7 +48,7 @@ RSpec.describe "Services", :signed_in, type: :request do
     end
 
     it "says so when the recorded catalog no longer checks" do
-      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => { "name" => "docker" } }, synced_at: Time.current)
+      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => "name: docker\n" }, synced_at: Time.current)
       get services_path
       expect(page.text).to include("The catalog on main doesn't check, so it isn't shown: docker:")
     end
@@ -92,6 +92,41 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(Run.last.parameters).to eq("project" => "fleet", "instance" => "fleet")
       expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
       expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
+    end
+  end
+
+  describe "Change services" do
+    let(:catalog_record) { StoredCatalog.record!(catalog:, commit_sha: "c" * 40) }
+
+    it "offers the catalog's services with their inputs, and opens a change" do
+      catalog_record
+      record("fleet", services: { "docker" => {} })
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=change_services_heading]")
+      expect(card.at_css("#services_request_selected_docker")["checked"]).to eq("checked")
+      expect(card.at_css("#services_request_inputs_postgres_app_password")).to be_present
+      expect(card.text).to include("Unticking it stops the console managing it")
+
+      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1", postgres: "1" },
+                                                                                inputs: { postgres: { app_user: "cmdb", app_databases: "cmdb_production", app_password: "CMDB_DB" } } } }
+      change = ChangeRequest.last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "services", target_path: "tf-config/projects/fleet/instance_fleet.services.yml")
+
+      get instance_path(fleet)
+      expect(page.text).to include("Change ##{change.id} for fleet's services is still open.")
+    end
+
+    it "shows why nothing was opened, and refuses before a catalog is recorded" do
+      get instance_path(fleet)
+      expect(page.text).to include("Services can be changed once a plan has recorded the catalog from main")
+      catalog_record
+      post change_services_instance_path(fleet), params: { services_request: { selected: { postgres: "1" } } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.text).to include("Nothing was opened.", "Postgres.app_user is required")
+      post change_services_instance_path(fleet)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.text).to include("Nothing was opened.")
     end
   end
 
