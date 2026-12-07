@@ -3,7 +3,7 @@
 - Status: Proposed (owner decisions of 2026-12-06)
 - Decision issue: DEC-17 (VOLUMES-SPIKE)
 - Requirements: `FR-7.1`, `FR-7.2`, `FR-7.3`, `FR-7.4`, `FR-S.2`
-- Amends: [ADR 0004](0004-generated-terraform-and-vm-module.md) (the vm module takes volumes, and instance files declare them); ADR 0007 is amended for the Google Cloud Storage target
+- Amends: [ADR 0004](0004-generated-terraform-and-vm-module.md) (the vm module takes volumes, and instance files declare them)
 
 ## Context
 
@@ -15,7 +15,7 @@ Every VM keeps everything on one root disk made from the image it was deployed f
 - **Owned by one instance.** A volume belongs to the instance named in its path and is attached only to that instance's VM. Retiring the instance detaches and keeps its volumes; a new instance requested with the same name can take them back. There's no pool of free volumes to move between VMs (owner, 2026-12-06).
 - **Mounted by label at `/srv/<name>`.** cloud-init formats a volume ext4 with the label `opw-<name>` only when it has no filesystem, and mounts it by that label with `nofail`. Catalog roles that keep data (postgres first) take a volume input and put their data on it (owner, 2026-12-06).
 - **Rebuild is a change request.** The instance file carries a rebuild marker that a `terraform_data` resource watches, and the VM has `replace_triggered_by` on it. A rebuild changes the marker and the image, so the pull request's plan shows the VM replaced and every volume kept, and the apply is from merged main (ADR 0001).
-- **Back up first.** If the instance has a backup policy, the rebuild first runs it and waits for it to succeed; a failure stops the rebuild. Skipping the backup takes a fresh second factor and is in the audit log (owner, 2026-12-06).
+- **Back up first.** If the instance has a database backup policy (ADR 0018), the rebuild first takes a backup and waits for it to succeed; a failure stops the rebuild. Skipping the backup takes a fresh second factor and is in the audit log (owner, 2026-12-06). Volumes themselves aren't backed up as files: what matters on them is the database.
 - **Never shrunk or deleted implicitly.** Volumes only grow. Deleting one is its own change request: the operator types its name and gives a second factor, and the generated file drops `prevent_destroy` for that apply only.
 
 Rejected:
@@ -26,5 +26,5 @@ Rejected:
 ## Consequences
 
 - An image update can be a rebuild instead of a patch: the VM is exactly the current image plus its volumes and services.
-- Backup policies should name volumes; a volume outside every policy is flagged.
+- A volume holds data that only its database backup covers; anything else on a volume is kept across rebuilds but not backed up.
 - Instances from before the console keep their data on the root disk until a runbook moves it onto a volume.

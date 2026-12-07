@@ -50,7 +50,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
-| Backups | restic on each VM; local mount and B2 or S3 | Snapshots, pruning, restore tests (DEC-07) |
+| Backups | pg_dump or pgBackRest per instance, to a Google Cloud Storage bucket | Database backups, restores, restore tests, sizes (DEC-18) |
 
 Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, Tailwind, RSpec.
 
@@ -309,35 +309,45 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.1 Policies
 
-- A backup policy names what to back up (databases by `pg_dump` in a throwaway container, Docker volumes, paths), schedule, retention and targets. Policies attach to instances. (DEC-07)
-- The default "Standard" policy: nightly, 30 days plus the oldest of each month for a year, local and offsite targets, a restore test after each run. (OQ-3)
+- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its Backups tab (DEC-18):
+  - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, kept by a chosen retention, for small databases. Restores into any Postgres version.
+  - **pgBackRest**: a full physical backup on a schedule, differentials between, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
+  - **None.**
+- Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
+- Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.
+- Applying a policy applies the backup-agent service with Ansible (FR-4.2); it is not a Terraform change. pgBackRest switches the postgres service to an image with pgBackRest in it.
 
-### FR-5.2 Agent and keys
+### FR-5.2 Agents and keys
 
-- Each VM runs restic from a systemd timer, installed by the backup-agent service (FR-4.1). Snapshots are encrypted on the VM.
-- Each VM's offsite key can write and list but cannot delete. Pruning uses a separate key held only by the worker, in a scheduled maintenance run.
+- pg_dump runs from a systemd timer on the VM, in a throwaway container of the server's major version, and encrypts each dump on the VM with `age` to the console's public key before it leaves.
+- pgBackRest runs inside the postgres container: `archive_command` pushes WAL, and a systemd timer runs the full and differential backups. Its repository is encrypted (`repo1-cipher-type`), with a passphrase per instance.
+- The VM's bucket key can only add objects for pg_dump; pgBackRest's key can add, read and delete within the instance's own prefix, as pgBackRest expires its own backups. Restores use the worker's key.
+- The `age` private key and each pgBackRest passphrase are sealed in the console and also kept offline by the owner: without them, nothing can be restored if the console is lost.
 
-### FR-5.3 Targets
+### FR-5.3 Target
 
-- Targets are a local mount and one Google Cloud Storage bucket, which the owner creates by hand (OQ-2, owner 2026-12-06). restic uses its native `gs:` backend, one repository per instance under its own prefix.
-- The bucket is an integration (Settings, Integrations, "Backup bucket"): the bucket name and two service-account keys, sealed to the worker. The backup key has Storage Object Creator and Storage Object Viewer only, so it can add and read objects but not overwrite or delete them; it reaches each VM through the backup-agent role. The prune key has Storage Object Admin and never leaves the worker. The integration's check proves the backup key can't delete.
-- One bucket holds everything: one restic repository per instance, under `<instance>/`, with its own password. Each run's snapshots are tagged by what they hold: `pg_dump:<database>` for a database's dump, `volume:<name>` for a volume's files, `path:<path>` for anything else. A VM can read another's repository objects with the shared backup key, but not decrypt them without that repository's password.
-- The bucket keeps deleted objects (soft delete) for at least the retention's longest gap between snapshots, so even a misused prune key can be undone. It uses the Standard storage class, as Nearline and colder charge for objects pruned early, and has uniform bucket-level access and public access prevention.
-- Each repository's password is sealed in the console and also kept offline by the owner: without it, a backup can't be restored if the console is lost.
-- Adding a target runs the connection test in FR-S.5, including proving that the VM key cannot delete.
-- Object Lock is not used in this phase; a spike on pruning around a lock window comes first.
+- One Google Cloud Storage bucket the owner creates by hand (OQ-2), configured as the "Backup bucket" integration: the bucket name, a create-only key for pg_dump, a key for pgBackRest, and a read key for the worker's restores and restore tests, all sealed to the worker. The integration's check proves the create-only key can't read or delete.
+- Layout: `pgdump/<instance>/<database>/<period>/<time>.dump.age`, where period is `daily`, `weekly` or `monthly`, and `pgbackrest/<instance>/`. Bucket lifecycle rules delete pg_dump objects by period (for example `daily/` after 30 days, `monthly/` after 365); pgBackRest expires its own.
+- The bucket has soft delete for at least 30 days, the Standard storage class (colder classes charge for early deletion), uniform bucket-level access and public access prevention.
 
-### FR-5.4 Runs and restore tests
+### FR-5.4 Runs, restores and restore tests
 
-- Each backup run reports to the console: time, size, snapshot id, result.
-- A restore test restores the latest snapshot into scratch space and runs a check (for a database, row counts of chosen tables).
-- An overdue or failed backup or restore test raises an alert and shows on the overview and the instance's page.
+- Each backup reports to the console: time, size, result; for pgBackRest also the last archived WAL and the window it can restore to.
+- A restore test restores the latest backup into a scratch Postgres and checks row counts of chosen tables, on the policy's schedule (by default weekly).
+- A restore goes into a new database beside the original by default. Replacing the original asks for a fresh second factor, stops the app's services and backs up the current database first. pgBackRest restores to a chosen point in time.
+- An overdue or failed backup, WAL archiving that falls behind, or a failed restore test raises an alert and shows on the overview and the instance's page.
+
+### FR-5.5 Database and volume sizes
+
+- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's Backups tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
+- A volume expected to be full within 30 days at its 90-day rate raises an alert.
 
 ### Phase 5 acceptance criteria
 
-- [ ] **AC-5.1** A VM with the Standard policy has a snapshot in both targets the next morning, and a passing restore test
-- [ ] **AC-5.2** Using a VM's offsite key to delete a snapshot is refused by the provider
-- [ ] **AC-5.3** Stopping a VM's backup timer raises an overdue alert within one day
+- [ ] **AC-5.1** shadetree on pgBackRest restores into a new database to a point in time ten minutes ago, and a VM on pg_dump has its dump in the bucket after its scheduled time, with a passing restore test.
+- [ ] **AC-5.2** A VM's pg_dump key is refused by Google Cloud Storage when it tries to read or delete a dump.
+- [ ] **AC-5.3** Stopping a VM's backup timer, or pgBackRest's WAL archiving, raises an alert within one day.
+- [ ] **AC-5.4** The Backups tab shows a database's daily size for the last 90 days and when its volume will be full.
 
 ## 10a. Network access policies
 
@@ -380,27 +390,21 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-7.2 Rebuild
 
 - An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
-- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a backup policy, the rebuild runs it first and stops if it fails; skipping it takes a fresh second factor and is audited.
+- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
 
 ### FR-7.3 Roles on volumes
 
-- Catalog roles that keep data take a volume input and keep their data on it: postgres first. A volume outside every backup policy is flagged on the instance page.
+- Catalog roles that keep data take a volume input and keep their data on it: postgres first.
 
 ### FR-7.4 Retire
 
 - Retiring an instance detaches and keeps its volumes, listed as detached. A new instance requested with the same name can take them back; otherwise each is deleted on its own.
-
-### FR-7.5 Restore a volume
-
-- A volume can be restored from any of its snapshots, from either target. The restore goes into a new volume of the same size, never over the one in use; the operator then swaps it in, and the old one is kept until deleted on its own. Swapping is a change request, like any volume change.
-- A database is restored from its `pg_dump`, not from the files of its data directory, which are not consistent while it runs (FR-5.1). Backup policies leave a role's data directory out and take its dump instead.
 
 ### Persistent volume acceptance criteria
 
 - [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
 - [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
 - [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
-- [ ] **AC-7.4** A volume restored from last night's offsite snapshot into a new volume and swapped in serves the same files, and the replaced volume is still on the datastore.
 
 ## 11. Non-functional requirements
 
@@ -436,7 +440,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | ID | Question | Blocks |
 |---|---|---|
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
-| OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand (FR-5.3). | Phase 5 |
+| OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand, for database backups only (FR-5.3, DEC-18). | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
 | OQ-4 | ~~Where does the console VM live?~~ Answered 2026-11-25: a new `console` VM in the platform project, built from the Packer image. Still open: how it is recovered if it is the VM that fails (NFR-2). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
@@ -468,3 +472,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |
 | DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |
 | DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |
+| DEC-18 | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes restic (DEC-07) | [0018](decisions/0018-database-backups.md) |
