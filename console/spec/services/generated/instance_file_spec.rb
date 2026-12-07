@@ -40,6 +40,24 @@ RSpec.describe Generated::InstanceFile do
     end
   end
 
+  it "joins the network console.yml offers, as modules/placement names it, else public or protected (#50)" do
+    expect(sandbox(network: "private").body).to include("  network_id  = module.placement.network_ids.private\n")
+    expect(sandbox.body).to include("module.placement.network_ids.public")
+    expect(described_class.networks.keys).to eq(%w[public protected private])
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:networks).and_return(nil)
+    expect(described_class.networks).to eq(described_class::DEFAULT_NETWORKS)
+    expect(sandbox(network: "private").body).to include("network_ids.private") # rendered still: a change already made (R124-2)
+    allow(Rails.configuration.x.console).to receive(:[]).with(:networks).and_return({ dmz: "DMZ", public: "Public" })
+    expect { described_class.networks }.to raise_error(ArgumentError, "console.yml networks: dmz isn't a network modules/placement has")
+  end
+
+  it "knows exactly the networks modules/placement looks up (R124-1)" do
+    placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
+    output = placement[/output "network_ids" \{.*?\n\}/m]
+    expect(output.scan(/^\s+(\w+)\s+=\s+data\.vsphere_network/).flatten).to eq(described_class::PLACEMENT_NETWORKS)
+  end
+
   it "tells an intact file from one edited by hand, one without the header, and none" do
     content = sandbox.content
     expect(Generated::Header.state(nil)).to eq(:absent)

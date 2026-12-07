@@ -47,6 +47,22 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
 
+  it "places the VM on the network chosen, public by default, and refuses one console.yml doesn't offer (#50)" do
+    get new_vm_request_path
+    options = page.css("select#vm_request_network option")
+    expect(options.pluck("value")).to eq(%w[public protected private])
+    expect(options.find { _1["selected"] }&.attr("value") || options.first["value"]).to eq("public")
+    expect(page.at_css("#vm_request_network")["aria-describedby"]).to eq("vm_request_network_hint")
+    ask(network: "lan")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#vm_request_network_error").text).to include("isn't a network")
+    expect(ChangeRequest.count).to eq(0)
+    ask(network: "private", name: "ci")
+    change = ChangeRequest.sole
+    expect(change.files.first.dig("write", "network")).to eq("private")
+    expect(change.file_operations.sole.last.content).to include("network_id  = module.placement.network_ids.private")
+  end
+
   it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0015)" do
     ask(fleet_agent: "1")
     expect(response).to have_http_status(:unprocessable_content)

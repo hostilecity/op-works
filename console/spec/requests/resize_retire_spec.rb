@@ -50,6 +50,17 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(Run.order(:id).last).to have_attributes(job_type: "propose")
   end
 
+  it "keeps the network: the one it was requested on, or public for a request from before the choice (R124-3)" do
+    resize
+    expect(ChangeRequest.order(:id).last.file_operations.sole.last.content).to include("network_ids.public") # no network key
+    ChangeRequest.order(:id).last.update!(state: "rejected")
+    requested.update!(files: [ { "write" => values.merge("network" => "private") } ])
+    resize
+    change = ChangeRequest.order(:id).last
+    expect(change.files.sole["write"]).to include("network" => "private")
+    expect(change.file_operations.sole.last.content).to include("network_ids.private")
+  end
+
   it "keeps the disk when none is typed, even for a catalog size with a smaller one" do
     resize(size: small.id.to_s, disk_gb: "")
     expect(page.text).to include("That is the size it has")
