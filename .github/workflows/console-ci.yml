@@ -94,7 +94,10 @@ jobs:
       # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
       # On the homelab runner this hung until the job's timeout: each gem now gets a minute (the script names it), and
       # two probes say whether DNS or HTTPS to rubygems.org is the trouble. Diagnostics never fail the step.
+      # Only main's runs, which gate the deploy, fetch them: the pull-request runner has no route to rubygems.org until
+      # OPNsense allows Fastly's published ranges (#50).
       - name: Fetch Kamal's gems as the deploy does
+        if: github.event_name != 'pull_request'
         timeout-minutes: 8
         run: |
           getent ahosts rubygems.org | head -4 || true
