@@ -357,11 +357,25 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A network is its OPNsense interface net.
 
+### FR-6.5 Egress to OPNsense aliases
+
+- An instance can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
+- Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
+- An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
+
+### FR-6.6 Default deny on protected and private (planned)
+
+- The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
+- A baseline, also in the network project, keeps what every VM needs: DNS and NTP to OPNsense, the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
+- Traffic between two VMs on the same network doesn't cross OPNsense, so it stays open until each VM gets a host firewall or its own segment (OQ-9).
+- Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
+
 ### Access policy acceptance criteria
 
 - [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
 - [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
 - [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
+- [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
 
 ## 11. Non-functional requirements
 
@@ -404,6 +418,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
+| OQ-9 | Open: whether same-network traffic on protected and private should be enforced too (FR-6.6), by an nftables policy each VM's image applies from its grants, or by moving VMs onto their own segments. | ACCESS-DEFAULT-DENY |
 
 ## 13. Build order and definition of done
 
