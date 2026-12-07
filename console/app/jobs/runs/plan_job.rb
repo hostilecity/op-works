@@ -22,7 +22,11 @@ module Runs
         refuse_bound_values!(workspace, root)
         plan = terraform_plan(log, workspace, root)
         # The network project has OPNsense's rules and no VMs (ADR 0016).
-        Runs::InstanceSync.new(run:, project: run.project, plan:, now: Time.current).call unless Projects.network?(run.project)
+        unless Projects.network?(run.project)
+          Runs::InstanceSync.new(run:, project: run.project, plan:, now: Time.current).call
+          # What main says about the project's services, for the web app, which has no checkout (P4-INSTALL).
+          Runs::ServicesSync.new(repo: workspace.join("repo"), project: run.project, names: plan.instances.map(&:name), commit_sha: commit, log:).call
+        end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
       end

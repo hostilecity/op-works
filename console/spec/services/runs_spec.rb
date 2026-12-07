@@ -49,8 +49,8 @@ RSpec.describe Runs do
       refused("plan", {}) { expect(_1).to eq("project" => "is required") }
       refused("plan", { project: "nonexistent" }) { expect(_1).to eq("project" => "is not a project") }
       refused("plan", { project: [ "fleet" ] }) { expect(_1).to eq("project" => "is not a project") }
-      refused("service_check", { instance: "web; rm -rf /", role: "Postgres" }) do
-        expect(_1.keys).to eq(%w[instance role])
+      refused("service_check", { project: "fleet", instance: "web; rm -rf /" }) do
+        expect(_1.keys).to eq(%w[instance])
         expect(_1.values).to all(include("lowercase letters"))
       end
       refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13") }

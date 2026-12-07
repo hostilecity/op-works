@@ -19,3 +19,7 @@ production:
   build_image:
     class: ScheduledImageBuildJob
     schedule: "0 3 * * 0 Etc/UTC"
+  # Drift in services is found within a day (P4-INSTALL, AC-4.2): an Ansible check of each instance with services.
+  check_services:
+    class: ServiceChecksJob
+    schedule: "40 4 * * * Etc/UTC"

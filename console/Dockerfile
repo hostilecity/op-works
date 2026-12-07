@@ -44,7 +44,7 @@ RUN set -eux; \
     test "$(dpkg-query -W -f='${Version}' restic | cut -d- -f1)" = "$RESTIC_VERSION"; \
     python3 -m venv /opt/ansible; \
     /opt/ansible/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/ansible-requirements.txt; \
-    ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-galaxy /usr/local/bin/; \
+    ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-inventory /opt/ansible/bin/ansible-galaxy /usr/local/bin/; \
     apt-get purge -y gnupg curl; apt-get autoremove -y; \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives /tmp/hashicorp.asc /tmp/ansible-requirements.txt; \
     terraform version | grep -q "Terraform v${TERRAFORM_VERSION}"; packer version | grep -q "v${PACKER_VERSION}"; \

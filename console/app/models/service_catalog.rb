@@ -22,13 +22,19 @@ class ServiceCatalog
     def ansible? = installed_by == "ansible"
   end
 
-  attr_reader :entries
+  attr_reader :entries, :data
 
-  def initialize(root)
-    @entries = Pathname(root).join(ROLES).glob("*/meta/console.yml").sort.to_h do |path|
-      role = path.dirname.dirname.basename.to_s
-      [ role, entry(role, YAML.safe_load_file(path)) ]
+  # The catalog in a checkout of the repository (root), or as the worker last recorded it from main (StoredCatalog#data):
+  # { role => its meta/console.yml as a mapping }, checked the same way.
+  def self.from_data(data) = new(nil, data:)
+
+  def initialize(root, data: nil)
+    @data = data || Pathname(root).join(ROLES).glob("*/meta/console.yml").sort.to_h do |path|
+      [ path.dirname.dirname.basename.to_s, YAML.safe_load_file(path) ]
     end
+    raise Invalid, "the catalog must map roles to their entries" unless @data.is_a?(Hash)
+
+    @entries = @data.sort.to_h { |role, entry_data| [ role, entry(role, entry_data) ] }
     @entries.each_value do |entry|
       unknown = entry.depends_on - @entries.keys
       raise Invalid, "#{entry.name} depends on #{unknown.join(', ')}, not in the catalog" if unknown.any?

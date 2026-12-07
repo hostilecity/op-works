@@ -65,6 +65,7 @@
         <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
       <% end %>
     </section>
+    <%= render "services", instance: @instance %>
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
@@ -90,7 +91,6 @@
               <span class="hint">None recorded: created before the console, or not created yet</span>
             <% end %>
           </td></tr>
-          <tr><th scope="row">Services</th><td class="hint">With their phases (P4); backup too (P5)</td></tr>
         </tbody>
       </table>
     </section>

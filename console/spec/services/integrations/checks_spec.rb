@@ -502,4 +502,47 @@ RSpec.describe Integrations::Check do
                                                                     "api_key_basic" => Base64.strict_encode64(credential))
     end
   end
+
+  describe Integrations::Checks::VmAccess do
+    let(:provider) { "vm_access" }
+    let(:settings) { { "user" => "engineer" } }
+    let(:dir) { Pathname(Dir.mktmpdir) }
+    let(:credential) { "not read by these examples" }
+
+    after { FileUtils.rm_rf(dir) }
+
+    def key(type, bits: nil, passphrase: "")
+      path = dir.join("#{type}#{bits}")
+      system("ssh-keygen", "-q", "-t", type, *([ "-b", bits.to_s ] if bits), "-N", passphrase, "-C", "test", "-f", path.to_s, exception: true)
+      path.read
+    end
+
+    it "passes an unencrypted Ed25519 key and shows its public key for the VMs, never the private one" do
+      private_key = key("ed25519")
+      public_key = Integrations::Checks::VmAccess.public_key(private_key)
+      outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
+      expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
+                                                                       [ true, "Its public key, for admin_ssh_public_keys and each VM's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+      expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
+    end
+
+    it "refuses an encrypted key, a weak RSA key and a type it doesn't accept, and passes strong RSA" do
+      [ [ key("ed25519", passphrase: "a passphrase here"), "ssh-keygen can't read the key without a passphrase: save an unencrypted OpenSSH private key" ],
+        [ key("rsa", bits: 2048), "A 2048-bit RSA key is too weak: use Ed25519, or RSA of 3072 bits or more" ],
+        [ key("rsa", bits: 3072), "An unencrypted RSA key, for the user engineer" ] ].each do |private_key, text|
+        expect(described_class.for(integration, credential: private_key, log:).call.results.first["text"]).to eq(text)
+      end
+      allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return("ssh-dss AAAAB3 old")
+      expect(results).to eq([ [ false, "ssh-dss keys aren't accepted: use Ed25519" ] ])
+    end
+
+    describe "its key's lines in the log" do
+      it "masks each line of the key body" do
+        credential = key("ed25519")
+        masked = Integrations::Checks::VmAccess.secrets(credential, "private_key").fetch("private_key")
+        expect(masked).not_to include("-----BEGIN")
+        expect(masked.lines.map(&:strip)).to eq(credential.lines.map(&:strip).reject { _1.start_with?("-----") }.select { _1.length >= RunLog::Masker::MIN_LENGTH })
+      end
+    end
+  end
 end
