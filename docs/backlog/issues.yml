@@ -571,6 +571,34 @@
   - "An internet grant is a port forward from the WAN address; retiring a VM removes its exposures and grants in the same change (AC-6.3)."
   blocked_by: [ACCESS-MOCKUPS, ACCESS-PROVIDER]
 
+- key: ACCESS-EGRESS
+  title: "FR-6.5: allow an instance egress to an existing OPNsense alias"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.5, AC-6.4]
+  goal: "An instance's Access tab allows outbound traffic to an alias made in OPNsense, chosen from a read-only list the worker syncs, through a change request like any grant."
+  done:
+  - "The worker syncs OPNsense's aliases (name, type, description; not `opw_` ones) on a schedule and on Sync now; the web app never calls OPNsense."
+  - "Allowing a VM egress to an alias writes a pass rule to it in `access_<name>.tf`, and the VM reaches the alias's addresses on the granted ports only (AC-6.4)."
+  - "A grant whose alias is gone from OPNsense is flagged; the console never creates, edits or deletes an alias."
+  blocked_by: [ACCESS-POLICIES]
+
+- key: ACCESS-DEFAULT-DENY
+  title: "FR-6.6: default deny on protected and private, with a baseline"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.6]
+  goal: "Protected and private allow nothing in or out but access grants, egress grants and a baseline every VM needs, switched over per network through a change request."
+  done:
+  - "A baseline (DNS, NTP, package mirrors, the fleet agent, the worker's route to OPNsense and GitHub) is in the network project, and the console can still apply after the switch."
+  - "Switching a network over is a change request whose plan lists every flow still allowed; a flow without a grant is blocked afterwards."
+  - "OQ-9 is answered: same-network traffic is enforced or knowingly left open."
+  blocked_by: [ACCESS-POLICIES, ACCESS-EGRESS]
+
 - key: NETWORK-SHOW
   title: "Show an instance's network on its page and the resize form"
   milestone: 8

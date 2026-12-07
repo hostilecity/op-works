@@ -23,6 +23,7 @@ Rejected:
 - **The worker calling OPNsense's API directly** after approval: rules would live only in OPNsense and the audit log, not in git, which departs from ADR 0001 (owner, 2026-12-06).
 - **Rules in each VM's own project:** one OPNsense, many states, and a rule between two projects would belong to neither.
 - **Importing today's hand-made rules:** the owner keeps them by hand (2026-12-06).
+- **Egress to OPNsense's aliases (owner, 2026-12-06).** An instance can also be allowed outbound to an alias the owner made in OPNsense, such as a URL table of Fastly's published ranges. The console lists those aliases read-only, as the worker last synced them, and refers to them by name. Making, changing and deleting them stays in OPNsense (FR-6.5).
 
 ## Consequences
 
