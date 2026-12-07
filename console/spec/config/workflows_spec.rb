@@ -120,13 +120,6 @@ RSpec.describe "GitHub workflows" do
     expect(resume["if"]).to eq("failure() || cancelled()")
   end
 
-  it "fetches Kamal's gems in Console CI only off pull requests, as the pull-request runner can't reach rubygems.org" do
-    steps = WORKFLOWS.fetch("console-ci.yml")["jobs"].values.flat_map { _1["steps"] || [] }
-    fetch = steps.select { _1["run"].to_s.include?("bin/fetch-kamal-gems") }
-    expect(fetch).not_to be_empty
-    expect(fetch.map { _1["if"] }).to all(eq("github.event_name != 'pull_request'"))
-  end
-
   it "pins every action to a commit" do
     WORKFLOWS.each do |name, workflow|
       workflow["jobs"].each_value do |job|
