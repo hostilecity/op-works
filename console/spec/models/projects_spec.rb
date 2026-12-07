@@ -1,0 +1,14 @@
+require "rails_helper"
+
+# The Terraform roots the console runs (ADR 0010, ADR 0016).
+RSpec.describe Projects do
+  it "is the VM projects and network, which is never a VM project (R129-4)" do
+    expect(described_class.terraform).to eq([ *Rails.configuration.x.console.fetch(:projects), "network" ])
+    expect(described_class.network?("network")).to be(true)
+    expect { described_class.check! }.not_to raise_error
+    allow(Rails.configuration.x.console).to receive(:fetch).and_call_original
+    allow(Rails.configuration.x.console).to receive(:fetch).with(:projects).and_return(%w[fleet network])
+    expect(described_class.terraform).to eq(%w[fleet network])
+    expect { described_class.check! }.to raise_error(ArgumentError, /network is the network project/)
+  end
+end

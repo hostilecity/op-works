@@ -139,15 +139,17 @@ RSpec.describe Runs::PlanJob do
     let(:opnsense_key) { "k" * 20 }
     let(:opnsense_secret) { "s" * 40 }
 
-    def certificate_for(name)
+    # A certificate whose CN is cn and whose subjectAltName lists alt ("DNS:x, IP:y"), or has none.
+    def certificate_for(cn, alt: nil)
       rsa = OpenSSL::PKey::RSA.new(2048)
       OpenSSL::X509::Certificate.new.tap do |cert|
         cert.version = 2
         cert.serial = 1
-        cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=#{name}")
+        cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=#{cn}")
         cert.public_key = rsa.public_key
         cert.not_before = 1.hour.ago
         cert.not_after = 1.day.from_now
+        cert.add_extension(OpenSSL::X509::ExtensionFactory.new(cert, cert).create_extension("subjectAltName", alt)) if alt
         cert.sign(rsa, OpenSSL::Digest.new("SHA256"))
       end
     end
@@ -178,20 +180,20 @@ RSpec.describe Runs::PlanJob do
       expect { plan("dmz") }.to raise_error(Runs::Refused)
     end
 
-    it "trusts only a pinned certificate issued for the address's host (R128-7)" do
-      good = certificate_for("opnsense.lan")
-      allow(Integrations::Http).to receive(:peer_certificate).with("opnsense.lan", 443).and_return(good)
-      opnsense(pin: Integrations::Http.fingerprint(good))
-      run = plan("network")
-      described_class.perform_now(run.id)
+    it "trusts only a pinned certificate whose subjectAltName names the address's host, as Terraform checks it (R128-7, R129-1)" do
+      served = ->(cert) { allow(Integrations::Http).to receive(:peer_certificate).with("opnsense.lan", 443).and_return(cert) }
+      try = lambda do |cert|
+        served.(cert)
+        opnsense(pin: Integrations::Http.fingerprint(cert))
+        plan("network").tap { described_class.perform_now(_1.id) }
+      end
+      expect(try.(certificate_for("x", alt: "DNS:OPNsense.localdomain, DNS:opnsense.lan")).reload.state).to eq("succeeded")
       expect(calls.find { _1["args"].first == "plan" }["env"]["SSL_CERT_FILE"]).to end_with("/opnsense.pem")
-
-      local = certificate_for("OPNsense.localdomain")
-      allow(Integrations::Http).to receive(:peer_certificate).with("opnsense.lan", 443).and_return(local)
-      opnsense(pin: Integrations::Http.fingerprint(local))
-      named = plan("network")
-      described_class.perform_now(named.id)
-      expect(lines(named).last).to start_with("Failed: OPNsense's certificate isn't issued for opnsense.lan (/CN=OPNsense.localdomain)")
+      expect(try.(certificate_for("x", alt: "DNS:*.lan")).reload.state).to eq("succeeded") # a wildcard for one label
+      expect(lines(try.(certificate_for("opnsense.lan"))).last) # a CN alone, which Go ignores
+        .to eq("Failed: OPNsense's certificate doesn't name opnsense.lan in its subjectAltName (it has none): use a name it lists in the integration's " \
+               "address, or give OPNsense a certificate for opnsense.lan")
+      expect(lines(try.(certificate_for("x", alt: "DNS:OPNsense.localdomain, DNS:*.opnsense.lan"))).last).to include("(DNS:OPNsense.localdomain, DNS:*.opnsense.lan)")
 
       opnsense(pin: "AB" * 32)
       pinned = plan("network")
@@ -202,6 +204,27 @@ RSpec.describe Runs::PlanJob do
       gone = plan("network")
       described_class.perform_now(gone.id)
       expect(lines(gone).last).to eq("Failed: opnsense.lan didn't answer")
+    end
+
+    it "matches an IP address only against the certificate's IP entries" do
+      cert = certificate_for("192.0.2.1", alt: "IP:192.0.2.1")
+      allow(Integrations::Http).to receive(:peer_certificate).with("192.0.2.1", 443).and_return(cert)
+      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(cert) }, "#{opnsense_key}:#{opnsense_secret}")
+      expect(plan("network").tap { described_class.perform_now(_1.id) }.reload.state).to eq("succeeded")
+      other = certificate_for("x", alt: "DNS:192.0.2.1, IP:192.0.2.9")
+      allow(Integrations::Http).to receive(:peer_certificate).with("192.0.2.1", 443).and_return(other)
+      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(other) }, "#{opnsense_key}:#{opnsense_secret}")
+      expect(lines(plan("network").tap { described_class.perform_now(_1.id) }).last).to include("doesn't name 192.0.2.1")
+    end
+
+    it "gives a VM project's plan none of OPNsense's credential, even when it is set up (R129-6)" do
+      opnsense
+      run = plan
+      described_class.perform_now(run.id)
+      terraform_plan = calls.find { _1["args"].first == "plan" }
+      expect(terraform_plan["env"].keys.grep(/opnsense/i)).to be_empty
+      expect(terraform_plan["args"].grep(/opnsense/)).to be_empty
+      expect(terraform_plan["args"]).to include("-var=vsphere_server=esxi.lan")
     end
   end
 

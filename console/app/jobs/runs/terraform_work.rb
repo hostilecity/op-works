@@ -209,22 +209,25 @@ module Runs
       raise Runs::Failure.new("error", e.message)
     end
 
-    # OPNsense's certificate, checked before Terraform sends it the key (ADR 0016), as vSphere's is. Terraform's TLS also
-    # checks the name, so a pinned certificate must be issued for the address's host: OPNsense's own self-signed one
-    # often names OPNsense.localdomain, and the run says so before sending anything (review R128-7).
+    # OPNsense's certificate, checked against the pin here, before Terraform sends it the key (ADR 0016), as vSphere's is.
+    # SSL_CERT_FILE adds the pinned certificate to what Terraform trusts; it doesn't remove the system's CAs, so this
+    # check is what enforces the pin (review R129-2). Terraform's TLS also checks the name, against the certificate's
+    # subjectAltName only, never its CN: a pinned certificate must name the address's host there. OPNsense's own
+    # self-signed one often names OPNsense.localdomain, and the run says so before sending anything (R128-7, R129-1).
     def trust_opnsense(workspace, opnsense)
       pin = opnsense["certificate_sha256"]
       return {} unless pin
 
       uri = URI.parse(opnsense.fetch("url"))
-      certificate = Integrations::Http.peer_certificate(uri.host, uri.port)
+      certificate = Integrations::Http.peer_certificate(uri.hostname, uri.port)
       presented = Integrations::Http.fingerprint(certificate)
       unless ActiveSupport::SecurityUtils.secure_compare(presented, pin)
-        raise Runs::Failure.new("error", "#{uri.host}'s certificate (SHA-256 #{presented}) isn't the pinned one: nothing was sent")
+        raise Runs::Failure.new("error", "#{uri.hostname}'s certificate (SHA-256 #{presented}) isn't the pinned one: nothing was sent")
       end
-      unless OpenSSL::SSL.verify_certificate_identity(certificate, uri.host)
-        raise Runs::Failure.new("error", "OPNsense's certificate isn't issued for #{uri.host} (#{certificate.subject}): use the name it names in the " \
-                                         "integration's address, or give OPNsense a certificate for #{uri.host}")
+      names = subject_alt_names(certificate)
+      unless names_host?(names, uri.hostname)
+        raise Runs::Failure.new("error", "OPNsense's certificate doesn't name #{uri.hostname} in its subjectAltName (#{names.join(', ').presence || 'it has none'}): " \
+                                         "use a name it lists in the integration's address, or give OPNsense a certificate for #{uri.hostname}")
       end
 
       trusted = workspace.join("opnsense.pem")
@@ -232,6 +235,30 @@ module Runs
       { "SSL_CERT_FILE" => trusted.to_s }
     rescue Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", e.message)
+    end
+
+    # "DNS:name" and "IP Address:addr" entries of the certificate's subjectAltName.
+    def subject_alt_names(certificate)
+      extension = certificate.extensions.find { _1.oid == "subjectAltName" }
+      extension ? extension.value.split(/,\s*/) : []
+    end
+
+    # As Go matches a host: an IP host against IP entries, a name against DNS entries, a wildcard for one leftmost label.
+    def names_host?(names, host)
+      entries = ->(prefix) { names.filter_map { _1.delete_prefix(prefix) if _1.start_with?(prefix) } }
+      address = ip(host)
+      return entries.("IP Address:").any? { ip(_1) == address } if address
+
+      host = host.downcase.chomp(".")
+      entries.("DNS:").map { _1.downcase.chomp(".") }.any? do |name|
+        name == host || (name.start_with?("*.") && host.count(".") == name.count(".") && host.end_with?(name.delete_prefix("*")))
+      end
+    end
+
+    def ip(value)
+      IPAddr.new(value)
+    rescue IPAddr::Error
+      nil
     end
 
     # One terraform init at a time writes the shared plugin cache, which Terraform doesn't make safe for concurrent use

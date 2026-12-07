@@ -5,6 +5,7 @@ class AllowOpnsenseIntegration < ActiveRecord::Migration[8.1]
 
   def up = replace(AFTER)
 
+  # The old check can't hold an opnsense row, so going back removes it, and its sealed credential with it.
   def down
     execute("DELETE FROM integrations WHERE provider = 'opnsense'")
     replace(BEFORE)

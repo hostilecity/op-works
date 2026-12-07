@@ -7,7 +7,13 @@ module Projects
 
   def vm = Rails.configuration.x.console.fetch(:projects)
 
-  def terraform = [ *vm, NETWORK ]
+  def terraform = [ *vm, NETWORK ].uniq.freeze
+
+  # At boot (config/initializers/projects.rb): network is never a VM project, or a VM run could get OPNsense's
+  # credential (review R129-4).
+  def check!
+    raise ArgumentError, "config/console.yml projects: #{NETWORK} is the network project (ADR 0016), not a VM project" if vm.include?(NETWORK)
+  end
 
   def network?(project) = project == NETWORK
 end
