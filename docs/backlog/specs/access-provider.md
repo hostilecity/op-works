@@ -16,7 +16,10 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
   - the `network` project, with its backend, the provider pinned to 0.26.0, and credential-bound variables;
   - the OPNsense integration, with an address, an optional certificate pin and `key:secret`, and a connection test that reads filter, alias and NAT, and is refused the system and firmware APIs;
   - the worker refusing committed `opnsense_*` values.
-- **Part 2:** the worker plans and applies `network`, with OPNsense's credentials instead of vSphere's and Cloudflare's.
+- **Part 2:** the worker plans and applies `network`, with OPNsense's credentials instead of vSphere's and Cloudflare's. From review R128:
+  - Only VM projects get the vSphere `-var` flags, since an undeclared `-var` is an error (R128-8).
+  - Mask the key and the secret apart, with `Checks::Opnsense.secrets` (R128-6).
+  - Trust OPNsense through `SSL_CERT_FILE` with the pinned certificate, as for vSphere. Go also checks the name, so check the pinned certificate's names against the address's host first, and say so when they differ (R128-7).
 
 ## Acceptance criteria
 

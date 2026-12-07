@@ -7,8 +7,8 @@ terraform {
   }
 
   required_providers {
-    # Filter rules and aliases (browningluke/opnsense, pre-1.0, so pinned exactly and upgraded by hand). Port forwards for
-    # internet grants need destination NAT, which this provider lacks: decided with ACCESS-POLICIES (OQ-8).
+    # Filter rules, aliases and port forwards (browningluke/opnsense, pre-1.0, so pinned exactly and upgraded by hand, its
+    # hashes in .terraform.lock.hcl). Port forwards use OPNsense's d_nat API, which needs OPNsense 26.1 or later (OQ-8).
     opnsense = {
       source  = "browningluke/opnsense"
       version = "= 0.26.0"

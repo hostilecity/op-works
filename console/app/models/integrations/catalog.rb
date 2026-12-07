@@ -95,9 +95,9 @@ module Integrations
                     hint: "For OPNsense's own self-signed certificate: only this certificate is accepted. A test of an untrusted address shows its fingerprint.")
         ],
         secret: Secret.new(name: "api_key", label: "API key and secret", kind: :key_secret,
-                           hint: "key:secret, from System, Access, Users, API keys, for a user that holds only the firewall privileges: " \
-                                 "Firewall: Rules, Aliases and NAT (ADR 0016, NFR-1)"),
-        checks: [ "Reads firewall rules, aliases and port forwards through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
+                           hint: "key:secret, from System, Access, Users, API keys, for a user that holds only the privileges " \
+                                 "#{Integrations::Checks::Opnsense::PRIVILEGES} (ADR 0016, NFR-1)"),
+        checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
       )
     ].freeze
 

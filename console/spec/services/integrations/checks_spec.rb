@@ -464,36 +464,42 @@ RSpec.describe Integrations::Check do
 
     def answer(path, status, body = {}) = stub_request(:get, "https://opnsense.lan#{path}").with(headers: auth).to_return(json(body, status:))
 
-    def firewall(filter: 200, alias_: 200, nat: 200, system: 403, firmware: 403)
+    def firewall(filter: 200, nat: 200, alias_edit: 405, system: 403, firmware: 403)
       answer("/api/firewall/filter/search_rule", filter, rows: [])
-      answer("/api/firewall/alias/search_item", alias_, rows: [])
       answer("/api/firewall/d_nat/search_rule", nat, rows: [])
+      answer("/api/firewall/alias/set_item", alias_edit)
       answer("/api/core/system/status", system)
       answer("/api/core/firmware/status", firmware)
     end
 
-    it "passes a key that reads the firewall and nothing else, with basic auth, writing nothing" do
+    it "passes a key that reaches the firewall and nothing else, with GETs only, writing nothing" do
       firewall
-      expect(results).to eq([ [ true, "Reads firewall rules, aliases and port forwards" ], [ true, "Refused the system and firmware APIs" ] ])
+      expect(results).to eq([ [ true, "Reads firewall rules and port forwards, and may edit aliases" ], [ true, "Refused the system and firmware APIs" ] ])
       expect(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map(&:method).uniq).to eq([ :get ])
     end
 
-    it "fails a key that can't read a firewall part, or reads more, and stops on a refused key or a wrong address" do
-      firewall(nat: 403, firmware: 200)
-      expect(results).to eq([ [ false, "The key's user can't read port forwards: give it the Firewall: Rules, Aliases and NAT privileges" ],
-                              [ false, "The key can also read firmware: limit its user to the firewall privileges (NFR-1)" ] ])
-      firewall(nat: 404)
-      expect(results.first.first).to be(false) # an OPNsense without the d_nat API
+    it "names OPNsense's privileges a key lacks, read-only aliases included, and one that reaches too far (R128-4)" do
+      firewall(nat: 403, alias_edit: 403, firmware: 200)
+      expect(results).to eq([ [ false, "The key's user can't reach port forwards and aliases (edit): give it #{described_class::PRIVILEGES}" ],
+                              [ false, "The key can also read firmware: limit its user to #{described_class::PRIVILEGES} (NFR-1)" ] ])
+      firewall(system: 404)
+      expect(results.last).to eq([ false, "Couldn't tell whether the key reaches system status: OPNsense answered HTTP 404" ]) # R128-5
+    end
+
+    it "stops on a refused key, a wrong address, an OPNsense before 26.1, or an odd answer (R128-2)" do
       firewall(filter: 401)
       expect(results).to eq([ [ false, "OPNsense refused the key: check the key and secret, and that the user is enabled" ] ])
       firewall(filter: 404)
       expect(results).to eq([ [ false, "No firewall rules API at this address: is it OPNsense's web address?" ] ])
-      firewall(alias_: 500)
-      expect(results.last).to eq([ false, "OPNsense answered HTTP 500 for aliases" ])
+      firewall(nat: 404)
+      expect(results).to eq([ [ false, "This OPNsense has no destination NAT API: port forwards need OPNsense 26.1 or later (OQ-8)" ] ])
+      firewall(filter: 500)
+      expect(results.last).to eq([ false, "OPNsense answered HTTP 500 for firewall rules" ])
     end
 
-    it "masks the credential and its basic-auth form" do
-      expect(described_class.secrets(credential, "api_key").values).to eq([ credential, Base64.strict_encode64(credential) ])
+    it "masks the credential, each half, and its basic-auth form (R128-6)" do
+      expect(described_class.secrets(credential, "api_key")).to eq("api_key" => credential, "api_key_key" => "k" * 20, "api_key_secret" => "s" * 40,
+                                                                    "api_key_basic" => Base64.strict_encode64(credential))
     end
   end
 end

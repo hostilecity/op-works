@@ -129,6 +129,10 @@ RSpec.describe Runs::PlanJob do
     again = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
     described_class.perform_now(again.id)
     expect(lines(again).last).to include("vsphere_server in tf-config/generated/fleet_agent.tfvars is set in git") # the version file is checked too (ADR 0013)
+    fake.join("git").write(fake.join("git").read.sub(%(echo 'vsphere_server = "evil.example"'), %(echo 'opnsense_api_secret = "leaked"')))
+    third = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+    described_class.perform_now(third.id)
+    expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/fleet_agent.tfvars is set in git") # ADR 0016 (R128-9)
   end
 
   describe "the ESXi host's certificate (R76-1)" do
