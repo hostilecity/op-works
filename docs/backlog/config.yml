@@ -31,14 +31,16 @@ milestones:
 
   - title: "Network access policies"
     description: "OPNsense rules from the console through Terraform: exposures, access grants from VMs, networks or the internet (owner, 2026-12-06). Exit criteria: AC-6.1 to AC-6.3. No gate."
+  - title: "Persistent volumes"
+    description: "Virtual disks an instance owns, mounted at /srv/<name>, kept when its VM is rebuilt on a new image or retired (owner, 2026-12-06). Exit criteria: AC-7.1 to AC-7.3. No gate."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }
-  - { name: "area:worker",    color: "0B5394", description: "Console worker: Terraform, Packer, Ansible and restic jobs" }
+  - { name: "area:worker",    color: "0B5394", description: "Console worker: Terraform, Packer, Ansible and backup jobs" }
   - { name: "area:terraform", color: "7B42BC", description: "tf-config/, the vm module and generated instances" }
   - { name: "area:images",    color: "006B75", description: "Packer templates and the hardening role (images/)" }
   - { name: "area:ansible",   color: "EE0000", description: "Service catalog roles (ansible/roles/)" }
-  - { name: "area:backups",   color: "FBCA04", description: "restic, backup policies and offsite targets" }
+  - { name: "area:backups",   color: "FBCA04", description: "Database backups (pg_dump, pgBackRest), restores and the backup bucket" }
   - { name: "area:fleet-cmdb",color: "D93F0B", description: "Needs work or data from fleet-cmdb" }
   - { name: "area:network",   color: "0E8A16", description: "OPNsense access policies and the network project" }
   - { name: "area:ops",       color: "5319E7", description: "CI, deployment, acceptance" }

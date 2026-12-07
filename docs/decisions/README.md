@@ -20,3 +20,5 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0014](0014-image-test-boot.md) | The image test boot is a throwaway VM the worker makes with Terraform, outside git (proposed) | #36 |
 | [0015](0015-console-uses-fleet-cmdb-operator-api.md) | The console pre-registers and retires fleet-cmdb hosts through its operator API; the credential stays in the worker (proposed; amends 0008) | #15 |
 | [0016](0016-access-policies-in-opnsense.md) | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own (proposed) | ACCESS-PROVIDER |
+| [0017](0017-persistent-volumes.md) | Persistent volumes are virtual disks an instance owns, kept across rebuilds (proposed) | VOLUMES-SPIKE |
+| [0018](0018-database-backups.md) | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes 0007 (proposed) | P5-AGENT |

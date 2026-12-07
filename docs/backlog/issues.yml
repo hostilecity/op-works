@@ -433,43 +433,56 @@
   blocked_by: [P4-INSTALL]
 
 - key: P5-AGENT
-  title: "FR-5.2: backup agent, keys and targets"
+  title: "FR-5.2, FR-5.3: backup agents and the backup bucket integration"
   milestone: 5
   labels:
   - "area:backups"
   - "area:ansible"
   - security
   covers: [FR-5.2, FR-5.3, AC-5.2]
-  goal: "A backup-agent service installs restic and a timer on a VM with a write-only offsite key, and the worker holds the only prune key."
+  goal: "The backup-agent role installs pg_dump with `age` encryption or pgBackRest on a VM, writing to the Backup bucket integration, whose check proves the pg_dump key can't read or delete."
   done:
-  - "Using a VM's offsite key to delete a snapshot is refused by the provider (AC-5.2)."
-  - "Adding a target runs a test that writes, reads and fails to delete a small object."
+  - "A VM's pg_dump key is refused when it reads or deletes a dump (AC-5.2); the integration's check proves it."
+  - "pgBackRest archives WAL from shadetree's postgres container and takes a full backup into `pgbackrest/shadetree/`, encrypted."
   blocked_by: []
 
 - key: P5-POLICIES
-  title: "FR-5.1: backup policies"
+  title: "FR-5.1: a database backup policy per instance"
   milestone: 5
   labels:
   - "area:backups"
   - "area:console"
   covers: [FR-5.1]
-  goal: "Backup policies name what to back up, schedule, retention and targets, attach to instances, and the Standard policy copies Shadetree's current retention."
+  goal: "An instance's Backups tab sets its policy, pg_dump on a schedule or pgBackRest, and applying it runs the backup-agent service."
   done:
-  - "Attaching a policy to an instance installs the backup agent and its timer through a pull request."
-  - "The Standard policy keeps 30 days plus the oldest of each month for a year."
+  - "Choosing pg_dump weekly for fleet and pgBackRest for shadetree and applying them installs each agent and timer."
+  - "Queue, cache and cable databases are left out unless chosen."
   blocked_by: [P5-AGENT]
 
 - key: P5-RUNS
-  title: "FR-5.4: backup runs, restore tests and alerts"
+  title: "FR-5.4: backup runs, restores, restore tests and alerts"
   milestone: 5
   labels:
   - "area:backups"
   - "area:worker"
-  covers: [FR-5.4, AC-5.3]
-  goal: "Every backup run and restore test reports to the console, and an overdue or failed one raises an alert."
+  covers: [FR-5.4, AC-5.1, AC-5.3]
+  goal: "Every backup and restore test reports to the console, a database restores into a new database or to a point in time, and an overdue or failed one raises an alert."
   done:
-  - "Stopping a VM's backup timer raises an overdue alert within one day (AC-5.3)."
-  - "A restore test restores the latest snapshot to scratch space and checks row counts of chosen tables."
+  - "shadetree restores to a point ten minutes ago into a new database; a pg_dump instance restores its latest dump (AC-5.1)."
+  - "Stopping a backup timer or WAL archiving raises an alert within one day (AC-5.3)."
+  blocked_by: [P5-POLICIES]
+
+- key: P5-SIZES
+  title: "FR-5.5: database and volume sizes over time"
+  milestone: 5
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-5.5, AC-5.4]
+  goal: "The worker samples each database's size and each volume's usage daily, and the Backups tab charts growth and estimates when the volume will be full."
+  done:
+  - "The Backups tab charts a database's daily size for 90 days against its volume's size, with the growth and an estimate of when it's full (AC-5.4)."
+  - "A volume expected to fill within 30 days raises an alert; samples download as CSV."
   blocked_by: [P5-POLICIES]
 
 - key: P5-ACCEPT
@@ -477,12 +490,12 @@
   milestone: 5
   labels:
   - "area:ops"
-  covers: [AC-5.1, AC-5.2, AC-5.3, NFR-2]
-  goal: "Phase 5 is accepted: every VM with a policy has local and offsite snapshots and passing restore tests."
+  covers: [AC-5.1, AC-5.2, AC-5.3, AC-5.4, NFR-2]
+  goal: "Phase 5 is accepted: every VM with a database backup policy has backups in the bucket and passing restore tests, and its sizes are charted."
   done:
-  - "AC-5.1 to AC-5.3 each have recorded evidence in the delivery note."
+  - "AC-5.1 to AC-5.4 each have recorded evidence in the delivery note."
   - "The console's own database restores from its offsite copy onto a scratch VM."
-  blocked_by: [P5-RUNS]
+  blocked_by: [P5-RUNS, P5-SIZES]
 
 # Scope update 2026-11-22 (ADR 0010): projects as Terraform roots, app config out.
 - key: P0-STATE-SPLIT
@@ -597,3 +610,65 @@
   - "A generated instance shows its network (public for a request from before the choice); a hand-written one shows what its file declares or nothing."
   - "The resize form shows the network read-only, and a resize keeps it."
   blocked_by: [ACCESS-MOCKUPS]
+
+- key: VOLUMES-SPIKE
+  title: "OQ-10, DEC-17: prove a standalone virtual disk survives replacing its VM on ESXi"
+  milestone: 9
+  labels:
+  - "area:terraform"
+  covers: [FR-7.1]
+  goal: "A test VM on the homelab gets a `vsphere_virtual_disk` attached, is replaced from a newer image, and the disk comes back with its data, all through Terraform on standalone ESXi."
+  done:
+  - "A throwaway project creates the disk, attaches it next to the OVF deploy, replaces the VM, and the file on the datastore is unchanged; the plan outputs are attached."
+  - "Growing the disk works online, and the findings are in ADR 0017, which becomes Accepted or is revised."
+  blocked_by: []
+
+- key: VOLUMES-MOCKUPS
+  title: "Mockups: an instance's Storage tab, rebuild and detached volumes"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-7.1, FR-7.2, FR-7.4]
+  goal: "Screens for an instance's volumes, adding and growing one, rebuilding on the current image, and detached volumes are approved before any view is built."
+  done:
+  - "The Storage tab mockup shows volumes, add, grow and rebuild at desktop and phone widths."
+  - "The rebuild says what is kept and replaced, the backup it runs first, and the second-factor skip."
+  blocked_by: []
+
+- key: VOLUME-DISKS
+  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Storage tab"
+  milestone: 9
+  labels:
+  - "area:terraform"
+  - "area:console"
+  covers: [FR-7.1, FR-7.4, AC-7.3]
+  goal: "An instance's volumes are added, grown and deleted through change requests, mounted at `/srv/<name>` by label, and kept detached when the instance is retired."
+  done:
+  - "Adding a volume writes it to the instance file, and after the apply it is mounted at `/srv/<name>`; growing it grows the filesystem online."
+  - "Retiring keeps the volume's file; a new instance with the same name mounts it (AC-7.3). Deleting takes the typed name and a second factor."
+  blocked_by: [VOLUMES-SPIKE, VOLUMES-MOCKUPS]
+
+- key: VOLUME-ROLES
+  title: "FR-7.3: catalog roles keep their data on a volume, postgres first"
+  milestone: 9
+  labels:
+  - "area:ansible"
+  covers: [FR-7.3]
+  goal: "The postgres role takes a volume input and keeps its data directory there, and the backup agents read from it."
+  done:
+  - "postgres installed with a volume keeps its data under `/srv/<name>` and starts on an empty or an existing data directory."
+  - "pg_dump and pgBackRest back up a database whose data directory is on a volume, and a rebuild keeps it."
+  blocked_by: [VOLUME-DISKS]
+
+- key: VOLUME-REBUILD
+  title: "FR-7.2: rebuild an instance on the current image, volumes kept"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:terraform"
+  covers: [FR-7.2, AC-7.1, AC-7.2]
+  goal: "Rebuilding runs the instance's backup policy, then a change request replaces only its VM from the current image; first boot mounts its volumes and its services are applied again."
+  done:
+  - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
+  - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
+  blocked_by: [VOLUME-ROLES, P5-RUNS]
