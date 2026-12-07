@@ -4,17 +4,17 @@ The steps the console's features need from you, in the order they become useful.
 
 ## Start here: the order to do it in
 
-Each step links to its section below or to its own runbook. Steps 1 to 3 are one-time GitHub and deploy settings; the rest turn on features in the order they depend on each other.
+Each step links to its section below or to its own runbook.
 
-1. **Deploy settings.** In the repository's Actions variables, set `IMAGE_BUILD_HTTP` to the console VM's **private IP** and a port of 1024 or above, such as `192.168.1.10:8800`: a hostname is refused, because the build VM fetches the preseed from it before DNS is up. Deploy starts the preseed accessory itself.
-2. **Lock down Actions (#150).** Follow `docs/backlog/specs/ops-actions-lockdown.md` (summarised at the top of `docs/runbooks/runner-vms.md`): fork pull requests wait for approval, the runner group allows only `deploy.yml` on `main` (with "Allow public repositories" on), and a ruleset on `main` and `.github/workflows/**`. CI runs on GitHub's runners; only Deploy uses the self-hosted runner, and GitHub's settings are what keep pull-request code off it.
-3. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps. Until then lb keeps the `op-works-deploy` label.
-4. **Services (Phase 4).** [Services](#services-phase-4): the worker's SSH key, its public key on the VMs, and service secrets. Then press Check now on an instance.
-5. **Network access (ACCESS-POLICIES).** [Network access policies](#network-access-policies-access-policies): the OPNsense integration and `network_interfaces`.
-6. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore.
-7. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
-8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue.
-9. **Default deny on protected and private (#140)** isn't built yet: it waits on OQ-9 (same-network traffic) and on your OPNsense version, since a block rule in the automation filter applies before your interface rules. Your current rules keep working until then.
+1. **Deploy settings.** In the `console` environment's variables (console/README.md), set `IMAGE_BUILD_HTTP` to the console VM's **private IP** and a port of 1024 or above, such as `192.168.1.10:8800`: Deploy refuses anything else, and starts the preseed accessory itself.
+2. **Lock down Actions (#150).** Follow `docs/backlog/specs/ops-actions-lockdown.md` (summarised at the top of `docs/runbooks/runner-vms.md`): fork pull requests wait for approval, the runner group allows only `deploy.yml` on `main` (with "Allow public repositories" on), and a ruleset on `main`; a ruleset on `.github/workflows/**` too, if your plan offers it.
+3. **Services (Phase 4).** [Services](#services-phase-4): the worker's SSH key, its public key on the VMs, and service secrets. Then press Check now on an instance.
+4. **Network access (ACCESS-POLICIES).** [Network access policies](#network-access-policies-access-policies): the OPNsense integration and `network_interfaces`.
+5. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore.
+6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
+7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the VM through the console, so it comes after the phases above are accepted. Until then lb keeps the `op-works-deploy` label.
+8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue and the volume mockups (#143) are approved.
+9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and needs an answer to OQ-9 (same-network traffic). Your current rules keep working until then.
 
 ## Services (Phase 4)
 

@@ -2,7 +2,7 @@
 
 ## Homelab Cloud console (planned)
 
-A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, database backups to a Cloud Storage bucket, network access policies in OPNsense, and fleet agents enrolled on first boot. Phases 1 to 5 and the access policies are built and await acceptance on the console VM; persistent volumes wait on a spike on the ESXi host. What the owner sets up, in order, is in [`docs/runbooks/console-setup.md`](docs/runbooks/console-setup.md). Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
+A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, database backups to a Cloud Storage bucket, network access policies in OPNsense, and fleet agents enrolled on first boot. Phase 2 is accepted; Phases 1 and 3 to 5 and the access policies are built and await acceptance on the console VM; persistent volumes wait on a spike on the ESXi host and their mockups' approval. What the owner sets up, in order, is in [`docs/runbooks/console-setup.md`](docs/runbooks/console-setup.md). Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
 
 ## Running Terraform
 
