@@ -46,7 +46,7 @@
     <% end %>
     <%# Promotion (P3-PROMOTE, FR-3.3): a candidate becomes the default with a second factor; an approval (FR-S.2). %>
     <% if @image.candidate? %>
-      <%= form_with url: promote_image_path(@image), method: :post, class: "flex flex-col gap-3 border-t border-line-soft pt-3" do %>
+      <%= form_with url: promote_image_path(@image), method: :post, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false } do %>
         <p>It passed every gate. Promote it, and new requests use it<%= "; #{@default.version} stays on the VMs made from it" if @default %>.</p>
         <%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %>
         <div><button type="submit" class="btn">Approve and promote</button></div>

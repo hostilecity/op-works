@@ -154,7 +154,7 @@ RSpec.describe Runs::PlanJob do
       end
     end
 
-    def opnsense(pin: nil) = save("opnsense", { url: "https://opnsense.lan", certificate_sha256: pin }, "#{opnsense_key}:#{opnsense_secret}")
+    def opnsense(pin: nil) = save("opnsense", { url: "https://opnsense.lan", certificate_sha256: pin }, { "key" => opnsense_key, "secret" => opnsense_secret })
 
     it "plans with OPNsense's key and secret apart, its address after the var files, no vSphere at all, and records no instances" do
       opnsense
@@ -209,11 +209,11 @@ RSpec.describe Runs::PlanJob do
     it "matches an IP address only against the certificate's IP entries" do
       cert = certificate_for("192.0.2.1", alt: "IP:192.0.2.1")
       allow(Integrations::Http).to receive(:peer_certificate).with("192.0.2.1", 443).and_return(cert)
-      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(cert) }, "#{opnsense_key}:#{opnsense_secret}")
+      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(cert) }, { "key" => opnsense_key, "secret" => opnsense_secret })
       expect(plan("network").tap { described_class.perform_now(_1.id) }.reload.state).to eq("succeeded")
       other = certificate_for("x", alt: "DNS:192.0.2.1, IP:192.0.2.9")
       allow(Integrations::Http).to receive(:peer_certificate).with("192.0.2.1", 443).and_return(other)
-      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(other) }, "#{opnsense_key}:#{opnsense_secret}")
+      save("opnsense", { url: "https://192.0.2.1", certificate_sha256: Integrations::Http.fingerprint(other) }, { "key" => opnsense_key, "secret" => opnsense_secret })
       expect(lines(plan("network").tap { described_class.perform_now(_1.id) }).last).to include("doesn't name 192.0.2.1")
     end
 

@@ -60,7 +60,7 @@
       <% else %>
         <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
       <% end %>
-      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
+      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>
         <% if @change.needs_power_off %>
           <p><%= status(:warn, "Needs the VM off") %></p>

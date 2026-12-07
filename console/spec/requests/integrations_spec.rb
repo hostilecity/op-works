@@ -190,6 +190,21 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.text).to include("Failed: interrupted")
   end
 
+  it "takes OPNsense's key and secret in their own boxes, outside Turbo, and lists its address" do
+    get edit_integration_path("opnsense")
+    expect(page.css("input[type=password]").map { _1["name"] }).to eq([ "integration[secret][key]", "integration[secret][secret]" ])
+    expect(page.at_css("form[action='#{integration_path('opnsense')}']")["data-turbo"]).to eq("false") # a deploy must not lose the answer
+    save("opnsense", settings: { url: "https://opnsense.lan" }, secret: { key: "k" * 80, secret: "" })
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("API key and secret must be typed together: the API secret is blank")
+    expect(response.body).not_to include("k" * 80)
+    save("opnsense", settings: { url: "https://opnsense.lan" }, secret: { key: "k" * 80, secret: "s" * 80 })
+    expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
+    expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
+    get integrations_path
+    expect(page.css("tbody tr")[5].css("td")[1].text).to eq("https://opnsense.lan")
+  end
+
   it "has no route for an unknown provider" do
     get "/settings/integrations/aws/edit"
     expect(response).to have_http_status(:not_found)

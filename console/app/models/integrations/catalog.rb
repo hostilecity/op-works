@@ -35,6 +35,8 @@ module Integrations
     PREFIX = %r{\A(?:[A-Za-z0-9._-]+/)+\z}
     USERNAME = /\A[A-Za-z0-9._@\\-]{1,64}\z/
     UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+    # A :key_secret credential's two boxes, each with what it must look like: typed apart, sealed together as key:secret.
+    KEY_SECRET = { "key" => [ "API key", /\A[A-Za-z0-9+\/=]{16,128}\z/ ], "secret" => [ "API secret", /\A[A-Za-z0-9+\/=]{16,256}\z/ ] }.freeze
     SSH_PRIVATE_KEY = /\A-----BEGIN OPENSSH PRIVATE KEY-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END OPENSSH PRIVATE KEY-----\z/
 
     PROVIDERS = [
@@ -97,7 +99,7 @@ module Integrations
                     hint: "For OPNsense's own self-signed certificate: only this certificate is accepted. A test of an untrusted address shows its fingerprint.")
         ],
         secret: Secret.new(name: "api_key", label: "API key and secret", kind: :key_secret,
-                           hint: "key:secret, from System, Access, Users, API keys, for a user that holds only the privileges " \
+                           hint: "From System, Access, Users, API keys, for a user that holds only the privileges " \
                                  "#{Integrations::Checks::Opnsense::PRIVILEGES} (ADR 0016, NFR-1)"),
         checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
       ),
@@ -207,15 +209,13 @@ module Integrations
 
     # A credential as typed: refused unless it's sensible for its kind. Returns [value, error].
     def check_secret(secret, value)
+      return key_secret(value) if secret.kind == :key_secret
       return [ nil, nil ] if value.nil? || value == "" # blank keeps the saved one
       return [ nil, "must be text" ] unless value.is_a?(String)
       return [ nil, nil ] if value.strip.empty?
       return [ nil, "is too long" ] if value.bytesize > 16_384
 
       case secret.kind
-      when :key_secret
-        value = value.strip
-        value.match?(/\A[A-Za-z0-9+\/=]{16,128}:[A-Za-z0-9+\/=]{16,256}\z/) ? [ value, nil ] : [ nil, "must be the API key and its secret as key:secret" ]
       when :ssh_private_key
         value = value.strip.gsub("\r\n", "\n")
         value.match?(SSH_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ]
@@ -229,6 +229,22 @@ module Integrations
       end
     rescue JSON::ParserError
       [ nil, "must be a service account key file (JSON with type service_account)" ]
+    end
+
+    # { "key" =>, "secret" => } as typed, to "key:secret". OPNsense's downloaded file has key=... and secret=... lines, so a
+    # part pasted with its name is taken too. Both blank keeps the saved pair.
+    def key_secret(value)
+      return [ nil, nil ] if value.blank?
+      return [ nil, "must be text" ] unless value.respond_to?(:key?) && KEY_SECRET.keys.all? { value[_1].nil? || value[_1].is_a?(String) }
+
+      parts = KEY_SECRET.keys.index_with { value[_1].to_s.strip.delete_prefix("#{_1}=") }
+      return [ nil, nil ] if parts.values.all?(&:empty?)
+
+      blank = parts.key("")
+      return [ nil, "must be typed together: the #{KEY_SECRET[blank].first} is blank" ] if blank
+
+      bad = KEY_SECRET.filter_map { |part, (label, pattern)| label unless parts[part].match?(pattern) }
+      bad.empty? ? [ parts.values.join(":"), nil ] : [ nil, "must be as OPNsense made them: check the #{bad.join(' and the ')}" ]
     end
   end
 end

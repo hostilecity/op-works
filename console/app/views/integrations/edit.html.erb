@@ -12,7 +12,7 @@
         <div class="notice-alert" role="alert">Nothing was saved. <%= pluralize(errors.size, "field") %> to fix below.</div>
       <% end %>
       <p class="hint">The credential is write-only: this page can replace it, but nobody can read it back here. It is sealed to a key only the worker holds.</p>
-      <%= form_with url: integration_path(@integration), method: :patch, scope: :integration, class: "flex flex-col gap-3" do |form| %>
+      <%= form_with url: integration_path(@integration), method: :patch, scope: :integration, class: "flex flex-col gap-3", data: { turbo: false } do |form| %>
         <% catalog.fields.each do |field| %>
           <% id = "integration_settings_#{field.name}" %>
           <% if field.kind == :boolean %>
@@ -31,13 +31,21 @@
           <% end %>
         <% end %>
         <% secret = catalog.secret %>
+        <% placeholder = @integration.credential? ? "Saved #{time_ago_in_words(@integration.credential_set_at)} ago. Leave blank to keep it." : "Not saved yet" %>
         <div class="flex flex-col gap-1">
-          <label for="integration_secret"><%= secret.label %></label>
-          <% placeholder = @integration.credential? ? "Saved #{time_ago_in_words(@integration.credential_set_at)} ago. Leave blank to keep it." : "Not saved yet" %>
+          <% if secret.kind == :key_secret %>
+            <% Integrations::Catalog::KEY_SECRET.each do |part, (label, _)| %>
+              <label for="integration_secret_<%= part %>"><%= label %></label>
+              <%= password_field_tag "integration[secret][#{part}]", nil, id: "integration_secret_#{part}", class: "field-input mb-2 max-w-[480px]", placeholder:,
+                    autocomplete: "new-password", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+            <% end %>
+          <% else %>
+            <label for="integration_secret"><%= secret.label %></label>
+          <% end %>
           <% if secret.kind.in?(%i[json ssh_private_key]) %>
             <%= text_area_tag "integration[secret]", nil, id: "integration_secret", rows: 5, class: "field-input max-w-[480px] font-mono text-xs", placeholder:,
                   spellcheck: false, autocomplete: "off", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
-          <% else %>
+          <% elsif secret.kind != :key_secret %>
             <%= password_field_tag "integration[secret]", nil, id: "integration_secret", class: "field-input max-w-[480px]", placeholder:,
                   autocomplete: "new-password", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
           <% end %>

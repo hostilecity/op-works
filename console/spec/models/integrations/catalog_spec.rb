@@ -37,14 +37,21 @@ RSpec.describe Integrations::Catalog do
     expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end
 
-  it "takes OPNsense's https address and a key:secret pair (ADR 0016)" do
+  it "takes OPNsense's https address, and its key and secret apart, sealed as key:secret (ADR 0016)" do
     expect(clean("opnsense", { "url" => "https://OPNsense.lan/" })).to eq([ { "url" => "https://opnsense.lan", "certificate_sha256" => nil }, {} ])
     expect(clean("opnsense", { "url" => "http://opnsense.lan" }).last).to eq("url" => "must be an https:// address with no user, query or fragment")
-    key_secret = ->(value) { described_class.check_secret(described_class.fetch("opnsense").secret, value) }
-    expect(key_secret.("#{'a' * 20}:#{'b/+=' * 10}")).to eq([ "#{'a' * 20}:#{'b/+=' * 10}", nil ])
-    [ "a" * 40, "short:#{'b' * 40}", "#{'a' * 20}:#{'b' * 20} x", "#{'a' * 20}:" ].each do |value|
-      expect(key_secret.(value)).to eq([ nil, "must be the API key and its secret as key:secret" ]), value
-    end
+    pair = ->(key, secret) { described_class.check_secret(described_class.fetch("opnsense").secret, { "key" => key, "secret" => secret }) }
+    key, secret = "a" * 80, "b/+=" * 20
+    expect(pair.(key, secret)).to eq([ "#{key}:#{secret}", nil ])
+    expect(pair.(" key=#{key}\n", "secret=#{secret}")).to eq([ "#{key}:#{secret}", nil ]) # as in OPNsense's downloaded file
+    expect(pair.("", " ")).to eq([ nil, nil ])
+    expect(pair.(key, "")).to eq([ nil, "must be typed together: the API secret is blank" ])
+    expect(pair.(nil, secret)).to eq([ nil, "must be typed together: the API key is blank" ])
+    expect(pair.("short", secret)).to eq([ nil, "must be as OPNsense made them: check the API key" ])
+    expect(pair.("#{key}:#{secret}", "#{secret} x")).to eq([ nil, "must be as OPNsense made them: check the API key and the API secret" ])
+    expect(pair.([ key ], secret)).to eq([ nil, "must be text" ])
+    expect(described_class.check_secret(described_class.fetch("opnsense").secret, "#{key}:#{secret}")).to eq([ nil, "must be text" ])
+    expect(described_class.check_secret(described_class.fetch("opnsense").secret, nil)).to eq([ nil, nil ])
   end
 
   it "checks a credential for its kind, keeping a blank one" do
