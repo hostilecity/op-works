@@ -120,6 +120,17 @@ RSpec.describe "GitHub workflows" do
     expect(resume["if"]).to eq("failure() || cancelled()")
   end
 
+  # Console CI's container jobs run as root and share RUNNER_TEMP with Deploy's host jobs (a root-owned kamal-gems
+  # directory there broke Install Kamal on the runner, 2026-12-07).
+  it "keeps root-run CI output out of RUNNER_TEMP, and installs Kamal into a directory of the deploy's own" do
+    ci = WORKFLOWS.fetch("console-ci.yml")["jobs"].values.flat_map { _1["steps"] || [] }.map { _1["run"].to_s }
+    fetches = ci.flat_map(&:lines).grep(/^\s*bin\/fetch-kamal-gems/)
+    expect(fetches).to be_present
+    expect(fetches.grep(/RUNNER_TEMP/)).to be_empty
+    install = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Install Kamal" }
+    expect(install["run"]).to include('mktemp -d "$RUNNER_TEMP/')
+  end
+
   it "pins every action to a commit" do
     WORKFLOWS.each do |name, workflow|
       workflow["jobs"].each_value do |job|

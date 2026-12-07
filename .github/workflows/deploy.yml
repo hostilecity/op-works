@@ -321,7 +321,8 @@ jobs:
           if ! command -v ruby > /dev/null || ! ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.1") ? 0 : 1)'; then
             echo "::error::the runner needs Ruby 3.1 or newer, with gcc, make and the Ruby headers, to install Kamal"; exit 1
           fi
-          gems="$RUNNER_TEMP/kamal-gems"
+          # A directory of this run's own: Console CI's container jobs share RUNNER_TEMP and leave root-owned files in it.
+          gems="$(mktemp -d "$RUNNER_TEMP/kamal-install.XXXXXX")"
           gem install --local --ignore-dependencies --no-document --install-dir "$gems" "$RUNNER_TEMP"/kamal-gem-files/*.gem
           echo "GEM_HOME=$gems" >> "$GITHUB_ENV"
           echo "$gems/bin" >> "$GITHUB_PATH"
