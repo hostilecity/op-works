@@ -116,8 +116,8 @@ servers:
 
 <% unless image_build_http.empty? %>
 # The image build's preseed server (P3-BUILD, review R93-1): busybox httpd, serving only the console_preseed volume,
-# read-only, as nobody, published on IMAGE_BUILD_HTTP alone. A deploy doesn't restart it; start it once with
-# `kamal accessory boot preseed` (console/README.md, Deploy). The worker writes one preseed per build there, under a
+# read-only, as nobody, published on IMAGE_BUILD_HTTP alone. The Deploy workflow starts it when it isn't up on that
+# address (console/README.md, Deploy). The worker writes one preseed per build there, under a
 # random name, and removes it when the build ends; it holds no password, only a crypt hash (R93-3).
 accessories:
   preseed:
