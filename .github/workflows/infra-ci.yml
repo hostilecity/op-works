@@ -5,8 +5,8 @@
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
 #              "production" profile, with a syntax check.
-# On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a container, pinned
-# the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
+# On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
+# container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
 # are tags (python:3.12), so their patch releases arrive on their own. Dependabot proposes updates (.github/dependabot.yml).
 #
 # Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
@@ -34,8 +34,6 @@ env:
 jobs:
   changes:
     name: Detect infra changes
-    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -88,12 +86,6 @@ jobs:
             terraform -chdir="$module" test
           done
 
-      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
-      # checkout can clean it (R117-4).
-      - name: Give the workspace back
-        if: always()
-        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
-
   packer:
     name: Packer validate
     needs: changes
@@ -131,12 +123,6 @@ jobs:
           packer validate $common .
           packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
 
-      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
-      # checkout can clean it (R117-4).
-      - name: Give the workspace back
-        if: always()
-        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
-
   ansible:
     name: ansible-lint
     needs: changes
@@ -172,16 +158,8 @@ jobs:
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
 
-      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
-      # checkout can clean it (R117-4).
-      - name: Give the workspace back
-        if: always()
-        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
-
   wording:
     name: CIS-aligned wording
-    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

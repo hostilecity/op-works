@@ -28,8 +28,6 @@ concurrency:
 jobs:
   changes:
     name: Detect console changes
-    # Only this repository's own pull requests run here: a fork's never reaches the runner (R117-1).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
@@ -91,23 +89,16 @@ jobs:
         run: bin/ci
 
       # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
-      # On the homelab runner this hung until the job's timeout: each gem now gets a minute (the script names it), and
-      # two probes say whether DNS or HTTPS to rubygems.org is the trouble. Diagnostics never fail the step.
+      # Each gem gets a minute (the script names it), and two probes say whether DNS or HTTPS to rubygems.org is the
+      # trouble. Diagnostics never fail the step.
       - name: Fetch Kamal's gems as the deploy does
         timeout-minutes: 8
         run: |
           getent ahosts rubygems.org | head -4 || true
           timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
-          # In the workspace, not RUNNER_TEMP: this job runs as root, and RUNNER_TEMP is shared with the Deploy workflow's
-          # host jobs, which then couldn't write there. The workspace is given back below.
+          # In the workspace, not RUNNER_TEMP: this job runs as root in a container (R134-1).
           bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
           rm -rf tmp/kamal-gems
-
-      # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
-      # checkout can clean it (R117-4).
-      - name: Give the workspace back
-        if: always()
-        run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" /__w/_tool 2> /dev/null || true
 
   image:
     name: Image and Kamal config
@@ -120,7 +111,7 @@ jobs:
       run:
         working-directory: console
     env:
-      # This run's own names, so nothing else on the runner's Docker is touched, and two runs never collide (R117-8).
+      # This run's own names for its containers, network and image (R117-8).
       CI_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,17 +204,6 @@ jobs:
           for tool in "terraform version" "packer version" "ansible-playbook --version" "restic version"; do
             docker exec -e HOME=/tmp "$worker" $tool
           done
-
-      # The runner is kept between jobs, unlike a hosted one: leave nothing of this run behind, and keep the disk in check
-      # (R117-9).
-      - name: Clean up
-        if: always()
-        run: |
-          docker ps -aq --filter label=op-works-ci="$CI_NAME" | xargs -r docker rm -f > /dev/null
-          docker network rm "$CI_NAME" > /dev/null 2>&1 || true
-          docker image rm -f "console:$CI_NAME" > /dev/null 2>&1 || true
-          docker builder prune -f --filter until=72h > /dev/null || true
-          docker image prune -af --filter until=168h > /dev/null || true
 
   result:
     name: Console CI
