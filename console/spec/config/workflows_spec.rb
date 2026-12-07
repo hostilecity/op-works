@@ -1,10 +1,11 @@
 require "rails_helper"
 
-# GitHub Actions (issue #50, P1-DEPLOY). The free plan's hosted minutes ran out, so CI runs on the homelab's runners
-# (owner, 2026-12-06). Pull-request code reaches only the runner labelled op-works-ci: no job a pull request starts is
-# given a secret, a deployment environment or more than read permissions, none uses pull_request_target, and a fork's
-# pull request never reaches a runner. The trusted runner, op-works-deploy, runs pushes to main and the Deploy workflow,
-# whose deploy job alone has the console environment. #50 moves both runners off lb, beside the tunnel's credentials.
+# GitHub Actions (issue #50, P1-DEPLOY). CI runs on GitHub's hosted runners, free once the repository is public (owner,
+# 2026-12-06): no job a pull request starts is given a secret, a deployment environment or more than read permissions,
+# and none uses pull_request_target, so a fork's pull request runs there safely. Only the Deploy workflow runs on the
+# homelab's trusted runner, op-works-deploy; its deploy job alone has the console environment. These examples check the
+# committed workflows. A pull request can edit its own copy, so what keeps one off the trusted runner is GitHub's: a
+# runner group allowing only deploy.yml on main, and approval for fork pull requests (docs/runbooks/runner-vms.md).
 RSpec.describe "GitHub workflows" do
   WORKFLOWS = Rails.root.join("../.github/workflows").glob("*.yml").to_h { [ _1.basename.to_s, YAML.safe_load_file(_1, aliases: true) ] }.freeze
 
@@ -22,12 +23,7 @@ RSpec.describe "GitHub workflows" do
 
   def self_hosted?(job) = !hosted?(job)
 
-  # Pull requests on op-works-ci, anything else (pushes to main) on the trusted runner.
-  CI_RUNS_ON = %(${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}).freeze
   DEPLOY_RUNNER = %w[self-hosted op-works-deploy].freeze
-  FORK_GUARD = "github.event.pull_request.head.repo.full_name == github.repository".freeze
-
-  def ci_runner?(job) = job["runs-on"] == CI_RUNS_ON
 
   def deploy_runner?(job) = job["runs-on"] == DEPLOY_RUNNER
 
@@ -47,7 +43,7 @@ RSpec.describe "GitHub workflows" do
     expect(WORKFLOWS.keys).to include("console-ci.yml", "deploy.yml")
   end
 
-  it "runs a pull request's jobs only on the CI runner, with no secret, no environment, read permissions and no fork" do
+  it "runs a pull request's jobs on GitHub's hosted runners, with no secret, no environment and read permissions" do
     WORKFLOWS.each do |name, workflow|
       next unless pull_request_triggered?(workflow)
 
@@ -60,12 +56,15 @@ RSpec.describe "GitHub workflows" do
       workflow["jobs"].each do |job_name, job|
         expect(job["uses"]).to be_nil, "#{name}: #{job_name} calls a reusable workflow, which could pick any runner"
         expect(job["environment"]).to be_nil, "#{name}: #{job_name} uses a deployment environment and its secrets"
-        expect(hosted?(job) || ci_runner?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}, not the CI runner's expression"
+        expect(hosted?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}: a pull request's code runs on GitHub's runners only"
         Array(job["permissions"]).each { |scope, level| expect(%w[read none]).to include(level), "#{name}: #{job_name}: #{scope}: #{level}" }
-        next unless job["steps"].to_a.any? { _1["uses"].to_s.start_with?("actions/checkout") }
-
-        expect(gates(workflow["jobs"], job_name)).to include(FORK_GUARD), "#{name}: #{job_name} checks out a fork's code"
       end
+    end
+  end
+
+  it "runs only the Deploy workflow on the homelab's runner, and CI on GitHub's" do
+    WORKFLOWS.except("deploy.yml").each do |name, workflow|
+      workflow["jobs"].each { |job_name, job| expect(hosted?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}" }
     end
   end
 
