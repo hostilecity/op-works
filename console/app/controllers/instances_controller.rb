@@ -21,6 +21,7 @@ class InstancesController < ApplicationController
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
     return redirect_to(@instance, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(@instance, alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
 
     run = Runs.check_services!(project: @instance.project, name: @instance.name, actor: Current.operator)
     redirect_to @instance, notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."

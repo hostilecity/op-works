@@ -30,7 +30,7 @@ module Runs
         run.update_columns(summary:)
         log.console(summary)
       end
-    rescue Runs::Failure
+    rescue StandardError # a failure, or an error RunJob ends the run on: either way the latest check says failed
       record!(run, "failed", commit_sha: run.commit_sha)
       raise
     end

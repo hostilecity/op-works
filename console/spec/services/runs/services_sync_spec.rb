@@ -37,5 +37,8 @@ RSpec.describe Runs::ServicesSync do
     repo.join("ansible/roles/docker/meta/console.yml").write("name: docker\n")
     expect { sync([ "fleet" ]) }.not_to(change { [ StoredCatalog.latest.attributes, InstanceService.count ] })
     expect(run.log_lines.pluck(:text).last).to start_with("The service catalog on main doesn't check, so services weren't recorded: docker:")
+    repo.join("ansible/roles/docker/meta/console.yml").write("name: [unclosed\n")
+    expect { sync([ "fleet" ]) }.not_to(change { StoredCatalog.latest.attributes })
+    expect(run.log_lines.pluck(:text).last).to start_with("The service catalog on main doesn't check, so services weren't recorded: (")
   end
 end

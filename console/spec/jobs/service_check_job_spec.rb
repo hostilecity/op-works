@@ -30,7 +30,7 @@ RSpec.describe Runs::ServiceCheckJob do
     ServiceSecret.put!(name: "STG_DB_PASSWORD", value: "staging-database-password", actor: operator)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
     recap
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil) }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby -rjson -e 'vars = ARGV.find { _1.start_with?("@") }&.delete_prefix("@"); File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil), vars: (JSON.parse(File.read(vars)) if vars), vars_mode: (File.stat(vars).mode & 0o777 if vars) }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => <<~PLAY }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" && echo "Cloning into '$8'..." ;;
@@ -54,7 +54,7 @@ RSpec.describe Runs::ServiceCheckJob do
 
   def check(name = "stg-shadetree") = Runs.check_services!(project: "shadetree", name:, actor: operator)
 
-  it "checks the instance's host from main with --check --diff, the key in a 0600 file and its secrets only in the environment" do
+  it "checks the instance's host from main with --check, the connection as extra variables and its secrets only in the environment" do
     run = check
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "a" * 40, summary: "In sync: nothing would change.")
@@ -62,10 +62,16 @@ RSpec.describe Runs::ServiceCheckJob do
 
     _clone, _rev, inventory, playbook = calls
     expect(inventory["args"]).to eq(%w[--list])
-    expect(playbook["args"]).to eq(%w[playbook.yml --limit stg-shadetree-vm.hostilecity.net --check --diff])
+    vars_file = playbook["args"][4]
+    expect(playbook["args"]).to eq([ "playbook.yml", "--limit", "stg-shadetree-vm.hostilecity.net", "--extra-vars", vars_file, "--check" ]) # no --diff (R149-5)
+    expect(vars_file).to start_with("@").and end_with("/ssh/connection.json")
+    expect(playbook["vars"]).to include("ansible_user" => "engineer", "ansible_port" => 22, "ansible_ssh_common_args" => "", "ansible_ssh_extra_args" => "",
+                                        "ansible_ssh_host_key_checking" => true, "ansible_connection" => "ssh")
+    expect(playbook["vars"]["ansible_ssh_private_key_file"]).to eq(playbook["env"]["ANSIBLE_PRIVATE_KEY_FILE"])
+    expect(playbook["vars"]["ansible_ssh_args"]).to include("UserKnownHostsFile=#{known_hosts}", "StrictHostKeyChecking=accept-new", "IdentitiesOnly=yes", "/cm-%C")
+    expect(playbook["vars_mode"]).to eq(0o600)
     expect(playbook["dir"]).to end_with("/repo/ansible")
     expect(playbook["env"]).to include("STG_DB_PASSWORD" => "staging-database-password", "ANSIBLE_REMOTE_USER" => "engineer", "ANSIBLE_HOST_KEY_CHECKING" => "True")
-    expect(playbook["env"]["ANSIBLE_SSH_ARGS"]).to include("UserKnownHostsFile=#{known_hosts}", "StrictHostKeyChecking=accept-new", "IdentitiesOnly=yes")
     expect([ playbook["key"], playbook["key_mode"] ]).to eq([ "#{ssh_key}\n", 0o600 ])
     expect(playbook["env"].keys).not_to include("GIT_CONFIG_VALUE_0") # GitHub's token is for git alone
     expect(known_hosts).to be_file
@@ -124,6 +130,30 @@ RSpec.describe Runs::ServiceCheckJob do
     run = check
     described_class.perform_now(run.id)
     expect(lines(run).last).to eq("Failed: a service secret can't be opened by this worker: set it again in Settings, Service secrets")
+  end
+
+  it "refuses an inventory that steers the connection, and a secret named like the worker's own settings" do
+    hostvars["stg-shadetree-vm.hostilecity.net"]["ansible_host"] = "attacker.example"
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
+    run = check
+    described_class.perform_now(run.id)
+    expect(lines(run).last).to eq("Failed: the inventory sets ansible_host for stg-shadetree: where Ansible connects is the worker's to say")
+
+    hostvars["stg-shadetree-vm.hostilecity.net"].delete("ansible_host")
+    hostvars["stg-shadetree-vm.hostilecity.net"]["postgres_app_password"] = "{{ lookup('env', 'ANSIBLE_SSH_ARGS') }}"
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
+    run = check
+    described_class.perform_now(run.id)
+    expect(lines(run).last).to eq("Failed: ANSIBLE_SSH_ARGS can't be a service secret's name: it would steer the run")
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+  end
+
+  it "records a failed check when the run stops on an unexpected error" do
+    allow(ServiceSecret).to receive(:where).and_raise(ActiveRecord::StatementInvalid, "boom")
+    run = check
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(ServiceCheck.last).to have_attributes(run:, state: "failed")
   end
 
   it "needs VM access set up" do

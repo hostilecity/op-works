@@ -3,9 +3,11 @@
 # of that name for the Ansible runs that need it. Never in git, the run log (masked) or a page after saving.
 class ServiceSecret < ApplicationRecord
   NAME = ServiceCatalog::ENV_NAME
+  MIN_LENGTH = 8 # the log masks only values of RunLog::Masker::MIN_LENGTH (6) or more
   MAX_BYTES = 4096
 
   validates :name, format: { with: NAME, message: "must be an environment variable name: capitals, digits and underscores" }, uniqueness: true
+  validates :name, format: { without: Runs::AnsibleWork::RESERVED_ENV, message: "is one Ansible, ssh, git or Python reads: pick another" }
 
   def self.context(name) = "service_secret:#{name}"
 
@@ -16,8 +18,8 @@ class ServiceSecret < ApplicationRecord
   # Sets or replaces the value, audited by name only. Raises ActiveRecord::RecordInvalid for a bad name or value.
   def self.put!(name:, value:, actor:, now: Time.current)
     secret = find_or_initialize_by(name: name.to_s.strip)
-    unless value.is_a?(String) && value.present? && value.bytesize <= MAX_BYTES && !value.match?(/[\r\n]/)
-      secret.errors.add(:value, "must be one line of text, at most #{MAX_BYTES} bytes")
+    unless value.is_a?(String) && value.length >= MIN_LENGTH && value.bytesize <= MAX_BYTES && !value.match?(/[\r\n]/)
+      secret.errors.add(:value, "must be one line of text, #{MIN_LENGTH} characters to #{MAX_BYTES} bytes")
       raise ActiveRecord::RecordInvalid, secret
     end
 

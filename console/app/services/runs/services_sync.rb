@@ -19,7 +19,7 @@ module Runs
         @names.each { record(_1, catalog) }
         InstanceService.where(project: @project).where.not(name: @names).delete_all
       end
-    rescue ServiceCatalog::Invalid => e
+    rescue ServiceCatalog::Invalid, Psych::Exception => e
       @log.console("The service catalog on main doesn't check, so services weren't recorded: #{e.message}")
     end
 

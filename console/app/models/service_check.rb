@@ -10,4 +10,10 @@ class ServiceCheck < ApplicationRecord
   validates :name, presence: true
 
   def self.latest_for(instance) = where(project: instance.project, name: instance.name).order(checked_at: :desc, id: :desc).first
+
+  # The latest check of each instance among these, by [project, name], in one query.
+  def self.latest_by_instance(projects:, names:)
+    select("DISTINCT ON (project, name) service_checks.*").where(project: projects, name: names)
+      .order(:project, :name, checked_at: :desc, id: :desc).index_by { [ _1.project, _1.name ] }
+  end
 end

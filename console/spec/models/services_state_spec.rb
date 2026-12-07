@@ -38,7 +38,9 @@ RSpec.describe "Services state" do
       run = Run.create!(job_type: "service_check", parameters: {}, project: "fleet", **Run.starter_columns(operator))
       old = ServiceCheck.create!(project: "fleet", name: "fleet", run:, state: "drifted", changed_tasks: 2, checked_at: 2.hours.ago)
       new = ServiceCheck.create!(project: "fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: 1.hour.ago)
-      expect([ row.latest_check, ServiceCheck.latest_for(instance) ]).to eq([ new, new ])
+      expect(ServiceCheck.latest_for(instance)).to eq(new)
+      other = ServiceCheck.create!(project: "fleet", name: "sandbox", run:, state: "failed", checked_at: 3.hours.ago)
+      expect(ServiceCheck.latest_by_instance(projects: [ "fleet" ], names: %w[fleet sandbox])).to eq([ "fleet", "fleet" ] => new, [ "fleet", "sandbox" ] => other)
       expect(old).to be_persisted
       expect(described_class.new(project: "fleet", name: "x", state: "odd", commit_sha: "a" * 40, synced_at: Time.current)).not_to be_valid
     end
@@ -63,10 +65,13 @@ RSpec.describe "Services state" do
       expect(AuditEvent.where(action: Audit::Actions::SERVICE_SECRET_REMOVED).last.changeset).to eq("name" => "SHADETREE_DB_PASSWORD")
     end
 
-    it "refuses a bad name, an empty, multi-line or oversized value" do
+    it "refuses a bad or reserved name, and an empty, short, multi-line or oversized value" do
       expect { described_class.put!(name: "lower", value: "v" * 10, actor: operator) }.to raise_error(ActiveRecord::RecordInvalid, /environment variable name/)
-      [ "", nil, "a\nb", "v" * 4097, 12 ].each do |value|
-        expect { described_class.put!(name: "GOOD", value:, actor: operator) }.to raise_error(ActiveRecord::RecordInvalid, /one line of text/), value.inspect
+      %w[PATH ANSIBLE_SSH_ARGS LD_PRELOAD PYTHONPATH GIT_SSH_COMMAND SSH_AUTH_SOCK].each do |name|
+        expect { described_class.put!(name:, value: "v" * 10, actor: operator) }.to raise_error(ActiveRecord::RecordInvalid, /Ansible, ssh, git or Python reads/), name
+      end
+      [ "", nil, "short", "a\nbcdefghij", "v" * 4097, 12 ].each do |value|
+        expect { described_class.put!(name: "GOOD", value:, actor: operator) }.to raise_error(ActiveRecord::RecordInvalid, /one line of text, 8 characters/), value.inspect
       end
       expect(described_class.count).to eq(0)
     end

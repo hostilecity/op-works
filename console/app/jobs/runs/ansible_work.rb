@@ -4,15 +4,19 @@ module Runs
   # that host. The key and the secrets reach Ansible only through the environment and a 0600 file in the run's workspace,
   # and are masked in the log.
   #
-  # Host keys are trusted on first use and kept in the worker's storage (KNOWN_HOSTS): a key that changes later fails the
-  # run. A VM rebuilt from an image gets new ones: its rebuild forgets the old key (VOLUME-REBUILD); until then,
-  # ssh-keygen -R <host> -f storage/ssh/known_hosts in the worker clears it (docs/runbooks/console-features.md).
+  # Where the key goes is not git's to say (as in TerraformWork): the user, key, port and SSH options are extra variables,
+  # which beat any inventory, group_vars, play keyword or ansible.cfg, and an inventory that sets an ansible_ variable
+  # for the host is refused. Host keys are trusted on first use and kept in the worker's storage (KNOWN_HOSTS): a key that
+  # changes later fails the run, as a VM created again under the same name has new ones. ssh-keygen -R <host> -f
+  # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md).
   module AnsibleWork
     extend ActiveSupport::Concern
     include TerraformWork
 
     ANSIBLE_TIMEOUT = 45.minutes
     KNOWN_HOSTS = -> { Rails.root.join("storage/ssh/known_hosts") }
+    # Environment names a service secret may not take: they would steer Ansible, ssh, git or the interpreters.
+    RESERVED_ENV = /\A(?:PATH|HOME|LANG|LC_\w*|TERM|SHELL|USER|TMPDIR|ANSIBLE_\w*|GIT_\w*|SSH_\w*|LD_\w*|PYTHON\w*|DYLD_\w*|OP_WORKS_\w*)\z/
     RECAP = /\A(?<host>\S+)\s+:\s+ok=(?<ok>\d+)\s+changed=(?<changed>\d+)\s+unreachable=(?<unreachable>\d+)\s+failed=(?<failed>\d+)/
     ENV_LOOKUP = /lookup\('env',\s*'(?<name>[A-Z][A-Z0-9_]{0,62})'\)/
 
@@ -39,6 +43,9 @@ module Runs
       raise Runs::Failure.new("refused", "the inventory has no host for #{name} in #{project}") if hosts.empty?
 
       @hostvars = hosts.values.first
+      steering = @hostvars.keys.grep(/\Aansible_/)
+      raise Runs::Failure.new("refused", "the inventory sets #{steering.sort.join(', ')} for #{name}: where Ansible connects is the worker's to say") if steering.any?
+
       hosts.keys.first
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "ansible-inventory gave no inventory")
@@ -48,6 +55,8 @@ module Runs
     # one isn't set in Settings, Service secrets: Ansible would set an empty password.
     def secret_env(log)
       names = @hostvars.to_json.scan(ENV_LOOKUP).flatten.uniq.sort
+      reserved = names.grep(RESERVED_ENV)
+      raise Runs::Failure.new("refused", "#{reserved.join(', ')} can't be a service secret's name: it would steer the run") if reserved.any?
       secrets = ServiceSecret.where(name: names).index_by(&:name)
       missing = names - secrets.keys
       raise Runs::Failure.new("refused", "#{missing.join(', ')} #{missing.one? ? 'isn\'t' : 'aren\'t'} set in Settings, Service secrets") if missing.any?
@@ -61,12 +70,28 @@ module Runs
       raise Runs::Failure.new("error", "a service secret can't be opened by this worker: set it again in Settings, Service secrets")
     end
 
-    # ansible-playbook for one host: --check --diff changes nothing. Returns the host's recap from the log, or nil when
-    # the log has none (cut, or Ansible stopped before it).
+    # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
+    # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
+    # Returns the host's recap from the log, or nil when the log has none (cut, or Ansible stopped before it).
     def playbook(log, workspace, host, env, check:)
-      argv = [ "ansible-playbook", "playbook.yml", "--limit", host, *(check ? %w[--check --diff] : []) ]
-      ansible(log).run(argv, env: ansible_env(workspace).merge(env), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
+      argv = [ "ansible-playbook", "playbook.yml", "--limit", host, "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
+      ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
       recap(host)
+    end
+
+    # The connection, as extra variables (the highest precedence): user, key, port and SSH options.
+    def connection_vars(workspace)
+      path = workspace.join("ssh/connection.json")
+      ansible_env(workspace) # writes the key and makes ssh/
+      File.write(path, { "ansible_user" => @ssh_user, "ansible_port" => 22, "ansible_ssh_private_key_file" => workspace.join("ssh/key").to_s,
+                         "ansible_ssh_args" => ssh_args(workspace), "ansible_ssh_common_args" => "", "ansible_ssh_extra_args" => "",
+                         "ansible_ssh_host_key_checking" => true, "ansible_connection" => "ssh" }.to_json, perm: 0o600)
+      path
+    end
+
+    def ssh_args(workspace)
+      "-o UserKnownHostsFile=#{self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
+        "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C"
     end
 
     def recap(host)
@@ -82,8 +107,7 @@ module Runs
       key = ssh.join("key")
       unless key.file?
         FileUtils.mkdir_p(ssh, mode: 0o700)
-        key.write(@credentials.fetch("vm_access"))
-        key.chmod(0o600)
+        File.write(key, @credentials.fetch("vm_access"), perm: 0o600)
       end
       known = self.class::KNOWN_HOSTS.()
       FileUtils.mkdir_p(known.dirname, mode: 0o700)
@@ -93,8 +117,7 @@ module Runs
         "ANSIBLE_REMOTE_USER" => @ssh_user,
         "ANSIBLE_PRIVATE_KEY_FILE" => key.to_s,
         "ANSIBLE_HOST_KEY_CHECKING" => "True",
-        "ANSIBLE_SSH_ARGS" => "-o UserKnownHostsFile=#{known} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
-                              "-o ControlPersist=60s -o ControlPath=#{ssh}/cm-%%C",
+        "ANSIBLE_SSH_ARGS" => ssh_args(workspace),
         "ANSIBLE_LOCAL_TEMP" => workspace.join("ansible-tmp").to_s,
         "ANSIBLE_RETRY_FILES_ENABLED" => "False",
         "ANSIBLE_NOCOLOR" => "1",

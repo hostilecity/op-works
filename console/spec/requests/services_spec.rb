@@ -80,11 +80,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.text).not_to include("Checks need VM access")
     end
 
-    it "starts a check with Check now, once, and only with VM access set up" do
-      record("fleet", services: { "docker" => {} })
+    it "starts a check with Check now, once, and only with VM access set up and services to check" do
       post check_services_instance_path(fleet)
       expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
       vm_access!
+      post check_services_instance_path(fleet)
+      expect(flash[:alert]).to eq("fleet has no services on main to check.")
+      record("fleet", services: { "docker" => {} })
       expect { post check_services_instance_path(fleet) }.to change(Run, :count).by(1)
       expect(flash[:notice]).to eq("Checking fleet's services.")
       expect(Run.last.parameters).to eq("project" => "fleet", "instance" => "fleet")
@@ -117,12 +119,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(flash[:notice]).to eq("Saved CMDB_DB. It reaches Ansible on the worker only.")
       expect(ServiceSecret.sole.value).to eq("the database password")
 
-      save("lower", "a value")
+      save("lower", "a long enough value")
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.text).to include("Name must be an environment variable name")
       expect(page.at_css("#service_secret_name")["value"]).to eq("lower")
       save("OTHER", "")
-      expect(page.text).to include("Value must be one line of text")
+      expect(page.text).to include("Value must be one line of text, 8 characters")
       expect(ServiceSecret.count).to eq(1)
     end
 

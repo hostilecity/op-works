@@ -11,10 +11,8 @@ class ServicesController < ApplicationController
       @catalog_problem = e.message
       nil
     end
-    current = Instance.current.in_project(project).pluck(:project, :name).to_set
-    @rows = InstanceService.where(state: "generated").order(:project, :name).select { current.include?([ _1.project, _1.name ]) }
-    checks = ServiceCheck.where(project: @rows.map(&:project).uniq, name: @rows.map(&:name).uniq).order(:checked_at, :id)
-    @checks = checks.index_by { [ _1.project, _1.name ] } # the latest wins
-    @instances = Instance.current.where(project: @rows.map(&:project).uniq, name: @rows.map(&:name).uniq).index_by { [ _1.project, _1.name ] }
+    @instances = Instance.current.in_project(project).index_by { [ _1.project, _1.name ] }
+    @rows = InstanceService.where(state: "generated").order(:project, :name).select { @instances.key?([ _1.project, _1.name ]) }
+    @checks = ServiceCheck.latest_by_instance(projects: @rows.map(&:project).uniq, names: @rows.map(&:name).uniq)
   end
 end

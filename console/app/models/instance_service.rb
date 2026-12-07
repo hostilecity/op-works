@@ -17,6 +17,4 @@ class InstanceService < ApplicationRecord
 
   # The environment variables its secret inputs name, which a run sets from ServiceSecret.
   def secret_names = services.values.flat_map { |inputs| inputs.values.filter_map { _1["secret"] if _1.is_a?(Hash) } }.uniq.sort
-
-  def latest_check = ServiceCheck.where(project:, name:).order(checked_at: :desc, id: :desc).first
 end

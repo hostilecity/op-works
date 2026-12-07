@@ -14,6 +14,7 @@ class StoredCatalog < ApplicationRecord
 
   def self.record!(catalog:, commit_sha:, now: Time.current)
     transaction do
+      connection.execute(sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "stored_catalog" ])) # one row, whichever plan records first
       row = latest || new
       row.update!(entries: catalog.data, commit_sha:, synced_at: now)
       where.not(id: row.id).delete_all
