@@ -10,6 +10,17 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 - **Runs.** The worker's catalog runs plan and apply for `network` like other projects. Nothing about the other projects changes.
 - **Guard.** OPNsense's automation filter knows only rules created within it. The acceptance check makes a hand-made rule, applies, and confirms the rule is untouched.
 
+## Status
+
+- **Part 1 (this pull request):**
+  - the `network` project, with its backend, the provider pinned to 0.26.0, and credential-bound variables;
+  - the OPNsense integration, with an address, an optional certificate pin and `key:secret`, and a connection test that reads filter, alias and NAT, and is refused the system and firmware APIs;
+  - the worker refusing committed `opnsense_*` values.
+- **Part 2:** the worker plans and applies `network`, with OPNsense's credentials instead of vSphere's and Cloudflare's. From review R128:
+  - Only VM projects get the vSphere `-var` flags, since an undeclared `-var` is an error (R128-8).
+  - Mask the key and the secret apart, with `Checks::Opnsense.secrets` (R128-6).
+  - Trust OPNsense through `SSL_CERT_FILE` with the pinned certificate, as for vSphere. Go also checks the name, so check the pinned certificate's names against the address's host first, and say so when they differ (R128-7).
+
 ## Acceptance criteria
 
 - [ ] The OPNsense integration tests its key against the firewall filter, alias and NAT endpoints and is sealed to the worker; the network project plans and applies on the worker like any project.

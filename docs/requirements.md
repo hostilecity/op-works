@@ -403,7 +403,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
-| OQ-8 | Which OPNsense provider: `browningluke/opnsense` (filter rules and aliases, pre-1.0), or its EthDevOps fork, which adds destination NAT for internet port forwards? And which OPNsense version runs here? | Access policies |
+| OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
 
 ## 13. Build order and definition of done
 

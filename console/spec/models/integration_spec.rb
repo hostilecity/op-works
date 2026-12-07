@@ -14,7 +14,7 @@ RSpec.describe Integration do
   it "lists every provider in catalog order, saved or not" do
     save_github
     expect(described_class.all_providers.map { [ _1.provider, _1.persisted? ] })
-      .to eq([ [ "vsphere", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ] ])
+      .to eq([ [ "vsphere", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ], [ "opnsense", false ] ])
     expect { described_class.for("aws") }.to raise_error(KeyError)
   end
 
