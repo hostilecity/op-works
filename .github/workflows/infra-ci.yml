@@ -52,7 +52,7 @@ jobs:
         with:
           filters: |
             terraform: ['tf-config/**', '.github/workflows/infra-ci.yml']
-            packer: ['images/**', '.github/workflows/infra-ci.yml']
+            packer: ['images/**', 'console/config/ansible-requirements.txt', '.github/workflows/infra-ci.yml']
             ansible: ['ansible/**', 'tf-config/projects/*/instance_*', 'images/harden.yml', 'images/roles/**', '.github/workflows/infra-ci.yml']
 
   terraform:
@@ -102,7 +102,8 @@ jobs:
     runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["self-hosted","op-works-ci"]') || fromJSON('["self-hosted","op-works-deploy"]') }}
     timeout-minutes: 10
     container:
-      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
+      # Debian with git, curl and unzip, which the setup actions need; 3.13, as ansible-core 2.22 requires (R122-1).
+      image: python:3.13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,6 +111,11 @@ jobs:
       - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: ${{ env.PACKER_VERSION }}
+      # Packer's ansible provisioner runs ansible-playbook --version while validating. The worker's own ansible-core,
+      # hash-checked from the console's requirements, so validate checks what builds run (R122-2).
+      - name: Install the worker's ansible-core
+        run: |
+          pip install --quiet --no-cache-dir --require-hashes --only-binary=:all: -r console/config/ansible-requirements.txt
       - name: packer init and validate
         working-directory: images
         env:
