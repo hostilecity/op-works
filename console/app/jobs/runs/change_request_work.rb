@@ -5,7 +5,7 @@ module Runs
     extend ActiveSupport::Concern
 
     included do
-      parameter :project, :project
+      parameter :project, :terraform_project # a VM project, or the network project for an access change
       validate_parameters do |values|
         { "change_request" => "is for another project" } unless ChangeRequest.find(values["change_request"]).project == values["project"]
       end
@@ -62,6 +62,7 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
+      return if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
 
       address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
       action = plan.instances.find { _1.address == address }&.planned_action

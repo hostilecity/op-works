@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services change_services]
+  before_action :load_instance, only: %i[show resize retire check_services change_services change_access]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -29,6 +29,18 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  end
+
+  # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may
+  # go, as a change of its access file in the network project.
+  def change_access
+    form = params[:access_request].is_a?(ActionController::Parameters) ? params[:access_request] : ActionController::Parameters.new
+    values = form.permit(:operation, :name, :ports, :protocol, :exposure, :from, :source, :wan_port, :reason, :id, :alias, :network, :source_network, :confirm_same_network).to_h
+    @access_request = AccessRequest.new(instance: @instance, operation: values.delete("operation"), params: values)
+    change = @access_request.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s access. The worker is opening the pull request and planning the network project."
   end
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.

@@ -26,7 +26,7 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services].freeze
+  KINDS = %w[request resize retire agent_version services access].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
@@ -44,7 +44,8 @@ class ChangeRequest < ApplicationRecord
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
-  validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
+  # An access change is the network project's (ADR 0016); every other kind is a VM project's.
+  validates :project, inclusion: { in: ->(change) { change.kind == "access" ? [ Projects::NETWORK ] : Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
@@ -82,6 +83,9 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
+      elsif file.key?("access")
+        values = file.fetch("access")
+        [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String)
@@ -98,7 +102,7 @@ class ChangeRequest < ApplicationRecord
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").delete_prefix("instance_")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a project")
@@ -315,6 +319,15 @@ class ChangeRequest < ApplicationRecord
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
+  # The instance's access policies as main has them (ACCESS-POLICIES): its last merged access change's state, or nil
+  # when it has none or the last one deleted the file. A pending one is the change open now.
+  def self.access_state(instance)
+    last = merged_newest_first.find_by(target_path: Generated::AccessFile.path_for(instance.name))
+    last && last.files.first["access"]&.fetch("state")
+  end
+
+  def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
+
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
@@ -380,6 +393,7 @@ class ChangeRequest < ApplicationRecord
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
+    return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
   end
@@ -402,6 +416,10 @@ class ChangeRequest < ApplicationRecord
     file_operations.each do |operation, target|
       next unless operation == :delete
 
+      if kind == "access"
+        errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s)
+        next
+      end
       match = Generated::Writer::PATH.match(target.to_s)
       errors.add(:files, "can delete only #{project}'s instance files") unless match && match[:project] == project
     end

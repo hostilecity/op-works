@@ -1,0 +1,89 @@
+require "rails_helper"
+
+# An instance's access file (ACCESS-POLICIES, ADR 0016): the module call terraform fmt leaves as it is, and every value
+# checked before it reaches HCL.
+RSpec.describe Generated::AccessFile do
+  let(:state) do
+    { "network" => "protected", "host" => "fleet-vm.hostilecity.net",
+      "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" }, "agent-api" => { "ports" => [ "443" ], "protocol" => "TCP" } },
+      "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "instance", "source" => "ci", "source_host" => "ci-vm.hostilecity.net", "source_network" => "private", "reason" => "tests" },
+                    { "id" => "g000002", "exposure" => "agent-api", "from" => "network", "source" => "public" },
+                    { "id" => "g000003", "exposure" => "agent-api", "from" => "internet", "wan_port" => 8443 } ],
+      "egress" => [ { "id" => "e000001", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP" } ] }
+  end
+
+  def file(changes = {}) = described_class.new(name: "fleet", state: state.merge(changes))
+
+  it "renders the module call, aligned as terraform fmt aligns it, under the generated header" do
+    expect(file.path).to eq("tf-config/projects/network/access_fleet.tf")
+    expect(file.declarations).to eq([ [ "module", "access_fleet" ] ])
+    expect(Generated::Header.state(file.content)).to eq(:intact)
+    expect(file.body).to eq(<<~HCL)
+      module "access_fleet" {
+        source        = "../../modules/access"
+        name          = "fleet"
+        host          = "fleet-vm.hostilecity.net"
+        host_alias    = "opw_fleet"
+        network       = "protected"
+        interfaces    = var.network_interfaces
+        wan_interface = var.wan_interface
+
+        exposures = {
+          "agent-api" = { alias = "opw_fleet_agent_api", ports = ["443"], protocol = "TCP" }
+          "postgres"  = { alias = "opw_fleet_postgres", ports = ["5432"], protocol = "TCP" }
+        }
+
+        grants = [
+          { id = "g000001", exposure = "postgres", from = "instance", source = "ci", source_host = "ci-vm.hostilecity.net", source_alias = "opw_fleet_g000001", source_network = "private" },
+          { id = "g000002", exposure = "agent-api", from = "network", source = "public" },
+          { id = "g000003", exposure = "agent-api", from = "internet", wan_port = 8443 },
+        ]
+
+        egress = [
+          { id = "e000001", alias = "fastly_public", ports = "443", protocol = "TCP" },
+        ]
+      }
+    HCL
+    expect(file("exposures" => {}, "grants" => [], "egress" => []).then { [ _1.empty?, _1.body.include?("exposures = {}"), _1.body.include?("grants = []") ] }).to eq([ true, true, true ])
+  end
+
+  it "names aliases opw_, short enough for OPNsense, with a hash when the name is long" do
+    expect(described_class.alias_name("fleet")).to eq("opw_fleet")
+    long = described_class.alias_name("a-very-long-instance-name", "an-exposure-name")
+    expect(long).to match(/\Aopw_a_very_long_instance_[0-9a-f]{6}\z/)
+    expect(long.length).to be <= 31
+    expect(described_class.alias_name("a-very-long-instance-name", "another-exposure")).not_to eq(long)
+    expect(described_class.new_id("g")).to match(/\Ag[0-9a-f]{6}\z/)
+  end
+
+  it "refuses anything that isn't a value it knows" do
+    {
+      { "network" => "dmz" } => "network must be one of public, protected, private",
+      { "host" => "not a host" } => "host must be a DNS name",
+      { "exposures" => [] } => "exposures must be a mapping",
+      { "exposures" => { "Bad Name" => {} }, "grants" => [] } => "\"Bad Name\" isn't an exposure name",
+      { "exposures" => { "web" => { "ports" => [ "0" ], "protocol" => "TCP" } }, "grants" => [] } => "web needs ports",
+      { "exposures" => { "web" => { "ports" => [ "90:80" ], "protocol" => "TCP" } }, "grants" => [] } => "web needs ports",
+      { "exposures" => { "web" => { "ports" => [ "80" ], "protocol" => "ICMP" } }, "grants" => [] } => "web's protocol must be TCP, UDP, TCP/UDP",
+      { "grants" => [ { "id" => "x", "exposure" => "postgres", "from" => "network", "source" => "public" } ] } => "a grant needs an id",
+      { "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "network", "source" => "public" } ] } => "grant g000009 is for \"web\", which isn't exposed",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "moon" } ] } => "grant g000009 must be from instance, network, internet",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "network", "source" => "public", "reason" => "x" * 201 } ] } => "grant g000009's reason is too long",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "Bad" } ] } => "grant g000009's source must be an instance name",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "ci", "source_host" => "x" } ] } => "grant g000009's source host must be a DNS name",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "ci", "source_host" => "ci.lan", "source_network" => "x" } ] } => "grant g000009's source network",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "network", "source" => "dmz" } ] } => "grant g000009's source must be one of",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "internet", "wan_port" => 70_000 } ] } => "grant g000009's WAN port must be 1 to 65535",
+      { "exposures" => { "web" => { "ports" => [ "80", "443" ], "protocol" => "TCP" } }, "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "internet", "wan_port" => 80 } ] } => "an internet grant needs one port",
+      { "egress" => [ { "id" => "g000001", "alias" => "x", "ports" => "443", "protocol" => "TCP" } ] } => "an egress grant needs an id",
+      { "egress" => [ { "id" => "e000009", "alias" => "opw_mine", "ports" => "443", "protocol" => "TCP" } ] } => "\"opw_mine\" isn't an OPNsense alias name",
+      { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "nope", "protocol" => "TCP" } ] } => "egress e000009's ports must be a port or a range",
+      { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "443", "protocol" => "GRE" } ] } => "egress e000009's protocol",
+      { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "443", "protocol" => "TCP", "reason" => "x" * 201 } ] } => "egress e000009's reason is too long",
+      { "egress" => [ { "id" => "e000001", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" }, { "id" => "e000001", "alias" => "other", "ports" => "80", "protocol" => "TCP" } ] } => "an id is used twice"
+    }.each do |changes, message|
+      expect { file(changes) }.to raise_error(ArgumentError, /#{Regexp.escape(message)}/), changes.inspect
+    end
+    expect { described_class.new(name: "Bad", state:) }.to raise_error(ArgumentError, "name must be a lowercase DNS label")
+  end
+end

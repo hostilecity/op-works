@@ -33,11 +33,21 @@ class RetireRequest
                                       actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015).
       change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
+      remove_access(actor)
       change
     end
   end
 
   private
+
+  # Its access file goes too (FR-6.3, AC-6.3): a change of the network project, opened beside the retire, since one
+  # pull request plans one project. Not while another access change for it is open; its page says so.
+  def remove_access(actor)
+    return if ChangeRequest.access_state(instance).nil? || ChangeRequest.pending_access(instance)
+
+    ChangeRequest.propose!(project: Projects::NETWORK, title: "Remove #{instance.name}'s access (retired)", kind: "access",
+                           files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
+  end
 
   def generated?
     @generated = ChangeRequest.generated_values(instance).present? unless defined?(@generated)
