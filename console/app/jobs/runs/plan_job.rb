@@ -1,12 +1,13 @@
 module Runs
   # terraform plan for one project's root, from main (P1-IMPORT, FR-1.2). Read-only: a plan changes nothing. It refreshes
   # state from vSphere and Cloudflare, so its JSON says what each VM really is; the worker records that on the project's
-  # instances (Instance) and keeps the plan's summary on the run. Credentials and the clone: Runs::TerraformWork.
+  # instances (Instance) and keeps the plan's summary on the run. The network project's plan reads OPNsense instead (ADR
+  # 0016). Credentials and the clone: Runs::TerraformWork.
   class PlanJob < RunJob
     include TerraformWork
 
     job_type "plan"
-    parameter :project, :project
+    parameter :project, :terraform_project
 
     # Longer than a plan can take: git's two steps and Terraform's three, at their timeouts (review R76-6).
     limits_concurrency to: 1, key: ->(run_id) { "plan:#{Run.find(run_id).project}" }, duration: 2.hours
@@ -20,7 +21,8 @@ module Runs
         root = project_root(workspace, run.project)
         refuse_bound_values!(workspace, root)
         plan = terraform_plan(log, workspace, root)
-        Runs::InstanceSync.new(run:, project: run.project, plan:, now: Time.current).call
+        # The network project has OPNsense's rules and no VMs (ADR 0016).
+        Runs::InstanceSync.new(run:, project: run.project, plan:, now: Time.current).call unless Projects.network?(run.project)
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
       end

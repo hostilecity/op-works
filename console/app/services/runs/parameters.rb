@@ -42,7 +42,7 @@ module Runs
       [ values, errors ]
     end
 
-    KINDS = %i[project name choice change_request].freeze
+    KINDS = %i[project terraform_project name choice change_request].freeze
 
     private
 
@@ -50,6 +50,8 @@ module Runs
       case spec.kind
       when :project
         Rails.configuration.x.console.fetch(:projects).include?(value) ? [ value, nil ] : [ nil, "is not a project" ]
+      when :terraform_project # a VM project, or the network project (ADR 0016)
+        Projects.terraform.include?(value) ? [ value, nil ] : [ nil, "is not a project" ]
       when :name
         value.is_a?(String) && value.match?(NAME) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and hyphens, starting with a letter" ]
       when :choice

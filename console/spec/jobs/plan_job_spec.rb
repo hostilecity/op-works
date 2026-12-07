@@ -33,7 +33,7 @@ RSpec.describe Runs::PlanJob do
       FAKE="#{fake}/x"; export FAKE
       #{record}
       case "$1" in
-        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" && echo "Cloning into '$8'..." ;;
+        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" "$8/tf-config/projects/network" && echo "Cloning into '$8'..." ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
     SH
@@ -133,6 +133,76 @@ RSpec.describe Runs::PlanJob do
     third = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
     described_class.perform_now(third.id)
     expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/fleet_agent.tfvars is set in git") # ADR 0016 (R128-9)
+  end
+
+  describe "the network project (ADR 0016, ACCESS-PROVIDER)" do
+    let(:opnsense_key) { "k" * 20 }
+    let(:opnsense_secret) { "s" * 40 }
+
+    def certificate_for(name)
+      rsa = OpenSSL::PKey::RSA.new(2048)
+      OpenSSL::X509::Certificate.new.tap do |cert|
+        cert.version = 2
+        cert.serial = 1
+        cert.subject = cert.issuer = OpenSSL::X509::Name.parse("/CN=#{name}")
+        cert.public_key = rsa.public_key
+        cert.not_before = 1.hour.ago
+        cert.not_after = 1.day.from_now
+        cert.sign(rsa, OpenSSL::Digest.new("SHA256"))
+      end
+    end
+
+    def opnsense(pin: nil) = save("opnsense", { url: "https://opnsense.lan", certificate_sha256: pin }, "#{opnsense_key}:#{opnsense_secret}")
+
+    it "plans with OPNsense's key and secret apart, its address after the var files, no vSphere at all, and records no instances" do
+      opnsense
+      run = plan("network")
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "succeeded", project: "network", summary: "2 to add, 1 to change, 0 to destroy.")
+      expect(Instance.count).to eq(0)
+      terraform_plan = calls.find { _1["args"].first == "plan" }
+      expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/network")
+      expect(terraform_plan["args"].last).to eq("-var=opnsense_url=https://opnsense.lan")
+      expect(terraform_plan["args"].grep(/vsphere/)).to be_empty # an undeclared -var is an error (R128-8)
+      expect(terraform_plan["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key, "TF_VAR_opnsense_api_secret" => opnsense_secret)
+      expect(terraform_plan["env"].keys.grep(/vsphere|cloudflare/i)).to be_empty
+      expect(terraform_plan["env"]).not_to include("SSL_CERT_FILE")
+      log = lines(run).join("\n")
+      expect(log).not_to include(opnsense_key, opnsense_secret)
+    end
+
+    it "needs the OPNsense integration, and refuses a project that isn't one" do
+      run = plan("network")
+      described_class.perform_now(run.id)
+      expect(lines(run).last).to eq("Failed: OPNsense is not set up in Settings, Integrations")
+      expect { plan("dmz") }.to raise_error(Runs::Refused)
+    end
+
+    it "trusts only a pinned certificate issued for the address's host (R128-7)" do
+      good = certificate_for("opnsense.lan")
+      allow(Integrations::Http).to receive(:peer_certificate).with("opnsense.lan", 443).and_return(good)
+      opnsense(pin: Integrations::Http.fingerprint(good))
+      run = plan("network")
+      described_class.perform_now(run.id)
+      expect(calls.find { _1["args"].first == "plan" }["env"]["SSL_CERT_FILE"]).to end_with("/opnsense.pem")
+
+      local = certificate_for("OPNsense.localdomain")
+      allow(Integrations::Http).to receive(:peer_certificate).with("opnsense.lan", 443).and_return(local)
+      opnsense(pin: Integrations::Http.fingerprint(local))
+      named = plan("network")
+      described_class.perform_now(named.id)
+      expect(lines(named).last).to start_with("Failed: OPNsense's certificate isn't issued for opnsense.lan (/CN=OPNsense.localdomain)")
+
+      opnsense(pin: "AB" * 32)
+      pinned = plan("network")
+      described_class.perform_now(pinned.id)
+      expect(lines(pinned).last).to end_with("isn't the pinned one: nothing was sent")
+
+      allow(Integrations::Http).to receive(:peer_certificate).and_raise(Integrations::Http::Unreachable, "opnsense.lan didn't answer")
+      gone = plan("network")
+      described_class.perform_now(gone.id)
+      expect(lines(gone).last).to eq("Failed: opnsense.lan didn't answer")
+    end
   end
 
   describe "the ESXi host's certificate (R76-1)" do

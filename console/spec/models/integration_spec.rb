@@ -98,4 +98,9 @@ RSpec.describe Integration do
     expect { described_class.new(provider: "aws").save!(validate: false) }.to raise_error(ActiveRecord::StatementInvalid, /integrations_provider_known/)
     expect { github.update_columns(credential_set_at: nil) }.to raise_error(ActiveRecord::StatementInvalid, /integrations_credential_has_time/)
   end
+
+  it "lets the database hold every provider in the catalog, and nothing else (ACCESS-PROVIDER)" do
+    Integrations::Catalog.keys.each { |key| expect { described_class.new(provider: key).save!(validate: false) }.not_to raise_error, key }
+    expect { described_class.new(provider: "aws").save!(validate: false) }.to raise_error(ActiveRecord::CheckViolation)
+  end
 end

@@ -14,6 +14,8 @@ module Runs
     GIT_TIMEOUT = 5.minutes
     TERRAFORM_TIMEOUT = 30.minutes
     NEEDED = %w[github vsphere cloudflare state_bucket].freeze
+    # The network project (ADR 0016): OPNsense's credential instead of vSphere's and Cloudflare's.
+    NETWORK_NEEDED = %w[github opnsense state_bucket].freeze
     # Variables only the worker may set. A committed value for any of them would steer a credential elsewhere.
     BOUND_VARIABLES = %w[vsphere_server vsphere_user vsphere_password vsphere_allow_unverified_ssl cloudflare_api_token
                          opnsense_url opnsense_api_key opnsense_api_secret].freeze
@@ -34,19 +36,23 @@ module Runs
       end
     end
 
-    def secrets_for(_run)
+    def secrets_for(run)
+      @network = Projects.network?(run.project)
       open_integrations!
-      {
-        "github_token" => @credentials["github"], "github_header" => @git_auth,
-        "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"]
-      }.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
+      providers = if @network
+        Integrations::Checks::Opnsense.secrets(@credentials["opnsense"], "opnsense_api_key") # key and secret apart too (R128-6)
+      else
+        { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
+      end
+      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(providers)
+        .merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
     end
 
     private
 
     # The integrations the job NEEDS, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
     def open_integrations!
-      @integrations = self.class::NEEDED.index_with { Integration.for(_1) }
+      @integrations = (@network ? self.class::NETWORK_NEEDED : self.class::NEEDED).index_with { Integration.for(_1) }
       missing = @integrations.reject { |_, integration| integration.set_up? }.values.map(&:label)
       raise Runs::Failure.new("error", "#{missing.to_sentence} #{missing.one? ? 'is' : 'are'} not set up in Settings, Integrations") if missing.any?
 
@@ -122,9 +128,28 @@ module Runs
     def terraform_env(workspace)
       base_env(workspace).merge(
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
-        "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"],
-        "TF_VAR_vsphere_password" => @credentials["vsphere"], "TF_VAR_cloudflare_api_token" => @credentials["cloudflare"]
-      ).merge(trust_vsphere(workspace, @integrations["vsphere"].settings)).merge(extra_terraform_env)
+        "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"]
+      ).merge(@network ? opnsense_env(workspace) : vm_env(workspace)).merge(extra_terraform_env)
+    end
+
+    def vm_env(workspace)
+      { "TF_VAR_vsphere_password" => @credentials["vsphere"], "TF_VAR_cloudflare_api_token" => @credentials["cloudflare"] }
+        .merge(trust_vsphere(workspace, @integrations["vsphere"].settings))
+    end
+
+    # The key and the secret apart, as the provider takes them (ADR 0016).
+    def opnsense_env(workspace)
+      key, secret = @credentials["opnsense"].to_s.split(":", 2)
+      { "TF_VAR_opnsense_api_key" => key, "TF_VAR_opnsense_api_secret" => secret }.merge(trust_opnsense(workspace, @integrations["opnsense"].settings))
+    end
+
+    # Where the credentials go, after every var file (review R76-2): only a VM project declares vSphere's, and an
+    # undeclared -var is an error (review R128-8).
+    def destination_vars
+      return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if @network
+
+      vsphere = @integrations["vsphere"].settings
+      [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
 
     # Variables a job adds for Terraform alone (a requested VM's agent token).
@@ -135,13 +160,11 @@ module Runs
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
     # Returns the parsed plan.
     def terraform_plan(log, workspace, root, lock: false)
-      vsphere = @integrations["vsphere"].settings
       env = terraform_env(workspace)
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *var_files(workspace, root), "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}",
-                          "-var=vsphere_allow_unverified_ssl=false" ], env:, chdir: root.to_s, allow_failure: true)
+                          *var_files(workspace, root), *destination_vars ], env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 
       json = workspace.join("plan.json")
@@ -180,6 +203,31 @@ module Runs
       end
 
       trusted = workspace.join("vsphere.pem")
+      trusted.write(certificate.to_pem)
+      { "SSL_CERT_FILE" => trusted.to_s }
+    rescue Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", e.message)
+    end
+
+    # OPNsense's certificate, checked before Terraform sends it the key (ADR 0016), as vSphere's is. Terraform's TLS also
+    # checks the name, so a pinned certificate must be issued for the address's host: OPNsense's own self-signed one
+    # often names OPNsense.localdomain, and the run says so before sending anything (review R128-7).
+    def trust_opnsense(workspace, opnsense)
+      pin = opnsense["certificate_sha256"]
+      return {} unless pin
+
+      uri = URI.parse(opnsense.fetch("url"))
+      certificate = Integrations::Http.peer_certificate(uri.host, uri.port)
+      presented = Integrations::Http.fingerprint(certificate)
+      unless ActiveSupport::SecurityUtils.secure_compare(presented, pin)
+        raise Runs::Failure.new("error", "#{uri.host}'s certificate (SHA-256 #{presented}) isn't the pinned one: nothing was sent")
+      end
+      unless OpenSSL::SSL.verify_certificate_identity(certificate, uri.host)
+        raise Runs::Failure.new("error", "OPNsense's certificate isn't issued for #{uri.host} (#{certificate.subject}): use the name it names in the " \
+                                         "integration's address, or give OPNsense a certificate for #{uri.host}")
+      end
+
+      trusted = workspace.join("opnsense.pem")
       trusted.write(certificate.to_pem)
       { "SSL_CERT_FILE" => trusted.to_s }
     rescue Integrations::Http::Unreachable => e
