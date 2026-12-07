@@ -64,3 +64,67 @@ module Integrations
     end
   end
 end
+
+module Integrations
+  module BackupBucket
+    # The worker's reads of the bucket with the reader key (P5-RUNS): listings and downloads, under a short-lived token
+    # the key signs. The key is never sent anywhere.
+    class Reader
+      TOKEN_URI = "https://oauth2.googleapis.com/token".freeze
+      SCOPE = "https://www.googleapis.com/auth/devstorage.read_only".freeze
+      API = "https://storage.googleapis.com/storage/v1".freeze
+      Entry = Data.define(:name, :bytes, :updated_at)
+
+      class Refused < StandardError; end
+
+      def initialize(bucket:, key:, beat: -> { }, on_token: ->(_) { })
+        @bucket = bucket
+        @key = key
+        @http = Http.new(beat:)
+        @on_token = on_token
+      end
+
+      # Every object under prefix, every page of the listing.
+      def list(prefix)
+        objects = []
+        page = nil
+        loop do
+          query = URI.encode_www_form({ prefix:, fields: "items(name,size,updated),nextPageToken", pageToken: page }.compact)
+          response = @http.get("#{API}/b/#{ERB::Util.url_encode(@bucket)}/o?#{query}", headers: auth)
+          raise Refused, "listing #{prefix} gave HTTP #{response.status}" unless response.ok?
+
+          body = response.json
+          objects.concat(Array(body["items"]).map { Entry.new(name: _1["name"], bytes: _1["size"].to_i, updated_at: Time.zone.parse(_1["updated"].to_s)) })
+          page = body["nextPageToken"] or break
+        end
+        objects
+      end
+
+      def download(name, to:)
+        response = @http.download("#{API}/b/#{ERB::Util.url_encode(@bucket)}/o/#{ERB::Util.url_encode(name)}?alt=media", to:, headers: auth)
+        raise Refused, "downloading #{name} gave HTTP #{response.status}" unless response.ok?
+      end
+
+      private
+
+      def auth = { "Authorization" => "Bearer #{token}" }
+
+      def token
+        return @token if @token && @token_at > Time.current - 40.minutes
+
+        raise Refused, "the reader key's token address isn't Google's" unless @key["token_uri"].in?([ nil, TOKEN_URI ])
+
+        now = Time.current.to_i
+        claims = { iss: @key["client_email"], scope: SCOPE, aud: TOKEN_URI, iat: now, exp: now + 3600 }
+        input = [ { alg: "RS256", typ: "JWT" }, claims ].map { Base64.urlsafe_encode64(_1.to_json, padding: false) }.join(".")
+        signature = OpenSSL::PKey::RSA.new(@key["private_key"]).sign(OpenSSL::Digest.new("SHA256"), input)
+        response = @http.post(TOKEN_URI, body: URI.encode_www_form(grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: "#{input}.#{Base64.urlsafe_encode64(signature, padding: false)}"),
+                                         headers: { "Content-Type" => "application/x-www-form-urlencoded" })
+        raise Refused, "Google refused the reader key (HTTP #{response.status})" unless response.ok?
+
+        @token_at = Time.current
+        @token = response.json.fetch("access_token").tap { @on_token.call(_1) }
+      end
+    end
+  end
+end

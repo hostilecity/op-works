@@ -123,6 +123,35 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Change ##{change.id} for fleet's services is still open.")
     end
 
+    it "shows the latest check and restore test, and starts either on demand once the integrations are set up (P5-RUNS)" do
+      record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "interval" => "daily", "at" => "02:00", "restore_tables" => %w[jobs] } })
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=backups_heading]")
+      expect(card.text).to include("Not checked yet", "Restore test: no restore test yet")
+      expect(card.at_css("#backup_policy_restore_tables")["value"]).to eq("jobs")
+
+      post check_backups_instance_path(fleet)
+      expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
+      vm_access!
+      bucket!
+      expect { post check_backups_instance_path(fleet) }.to change(Run, :count).by(1)
+      expect(flash[:notice]).to eq("Checking fleet's backups.")
+      post check_backups_instance_path(fleet)
+      expect(flash[:notice]).to eq("A check of fleet's backups is already on its way.")
+      expect { post test_restore_instance_path(fleet) }.to change(Run, :count).by(1)
+      expect(flash[:notice]).to eq("Testing a restore of fleet's newest backup.")
+      post test_restore_instance_path(sandbox)
+      expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
+
+      status_run, restore_run = Run.order(:id).last(2)
+      BackupCheck.create!(project: "fleet", name: "fleet", kind: "status", state: "problem", summary: "1 problem (pg_dump).", problems: [ "op-works-backup.timer isn't running." ],
+                          details: { "restore_from" => "2026-11-01T02:00:00Z" }, checked_at: Time.current, run: status_run)
+      BackupCheck.create!(project: "fleet", name: "fleet", kind: "restore_test", state: "ok", summary: "Restored 1 database (pg_dump).", checked_at: Time.current, run: restore_run)
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=backups_heading]")
+      expect(card.text).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Can restore to any moment since", "Restore test: Restored 1 database")
+    end
+
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
       get instance_path(fleet)

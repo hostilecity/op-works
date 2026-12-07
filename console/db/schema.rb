@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -43,6 +43,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
+
+  create_table "backup_checks", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "state", limit: 16, null: false
+    t.string "backup_method", limit: 16
+    t.text "summary"
+    t.jsonb "problems", default: [], null: false
+    t.jsonb "details", default: {}, null: false
+    t.datetime "last_backup_at"
+    t.datetime "checked_at", null: false
+    t.bigint "run_id"
+    t.index ["project", "name", "kind", "checked_at"], name: "idx_on_project_name_kind_checked_at_1b0f10856c"
+    t.index ["run_id"], name: "index_backup_checks_on_run_id"
+    t.check_constraint "jsonb_typeof(problems) = 'array'::text", name: "backup_checks_problems_is_array"
+    t.check_constraint "kind::text = ANY (ARRAY['status'::character varying, 'restore_test'::character varying]::text[])", name: "backup_checks_kind_known"
+    t.check_constraint "state::text = ANY (ARRAY['ok'::character varying, 'waiting'::character varying, 'problem'::character varying, 'failed'::character varying]::text[])", name: "backup_checks_state_known"
   end
 
   create_table "change_requests", force: :cascade do |t|
@@ -311,7 +330,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -390,6 +409,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
 
+  add_foreign_key "backup_checks", "runs", on_delete: :nullify
   add_foreign_key "change_requests", "runs", column: "apply_run_id"
   add_foreign_key "change_requests", "runs", column: "fleet_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"

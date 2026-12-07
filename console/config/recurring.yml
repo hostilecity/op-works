@@ -31,3 +31,10 @@ production:
   check_sizes:
     class: SizeChecksJob
     schedule: "55 5 * * * Etc/UTC"
+  # Backups are checked daily, after the night's runs (P5-RUNS, AC-5.3), and a restore test of each runs weekly.
+  check_backups:
+    class: BackupChecksJob
+    schedule: "10 6 * * * Etc/UTC"
+  test_restores:
+    class: RestoreTestsJob
+    schedule: "40 6 * * 1 Etc/UTC"

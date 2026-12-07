@@ -43,6 +43,37 @@ module Integrations
 
     def delete(url, headers: {}) = request(Net::HTTP::Delete, url, headers:)
 
+    # GET to a file, streamed, with no size limit: a backup to restore (P5-RUNS). Returns the response, whose body is
+    # read (to MAX_BODY) only when it isn't a success. A transfer may take as long as a large file needs.
+    def download(url, to:, headers: {})
+      uri = URI.parse(url)
+      raise Unreachable, "refused to send a credential over plain http" unless uri.is_a?(URI::HTTPS)
+
+      @beat.call
+      request = Net::HTTP::Get.new(uri)
+      { "User-Agent" => "op-works-console", "Accept-Encoding" => "identity" }.merge(headers).each { request[_1] = _2 }
+      connection(uri, verify: @pin.nil?).start do |http|
+        http.request(request) do |response|
+          return read(response, monotonic + DEADLINE) unless response.is_a?(Net::HTTPSuccess)
+
+          beaten = monotonic
+          File.open(to, "wb", 0o600) do |file|
+            response.read_body do |chunk|
+              file.write(chunk)
+              (beaten = monotonic) && @beat.call if monotonic - beaten > 30 # the worker is alive, without a write per chunk
+            end
+          end
+          return Response.new(status: response.code.to_i, body: "", headers: {})
+        end
+      end
+    rescue OpenSSL::SSL::SSLError => e
+      raise Unreachable, untrusted(uri, e)
+    rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout
+      raise Unreachable, "#{uri.host} didn't answer within #{@timeout} seconds"
+    rescue SocketError, SystemCallError, IOError => e
+      raise Unreachable, "couldn't reach #{uri.host} (#{e.class.name.demodulize})"
+    end
+
     # A certificate's SHA-256 fingerprint, as "AB:CD:…".
     def self.fingerprint(certificate) = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).upcase.scan(/../).join(":")
 

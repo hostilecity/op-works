@@ -29,6 +29,11 @@ inputs:
     label: At (UTC)
     type: time
     required: true
+  restore_tables:
+    label: Tables to count (restore test)
+    type: identifiers
+    required: false
+    description: Tables in the public schema whose rows the weekly restore test counts, such as jobs, customers.
   keep_full:
     label: Full backups kept (pgBackRest)
     type: count

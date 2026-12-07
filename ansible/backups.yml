@@ -1,0 +1,68 @@
+---
+# A backup host's state, read-only (P5-RUNS, FR-5.4): the console's backup_check run, limited to one host. Prints one
+# line the worker reads back: OP_WORKS_BACKUPS {"timers": {...}, "results": {...}, "succeeded": [...], "pgbackrest":
+# {...}, "archiver": [...]}.
+- name: Backups
+  hosts: backup_agent
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Read the backup timers and the last runs' results
+      ansible.builtin.command:
+        argv: [systemctl, show, '--property=Id,ActiveState,Result', op-works-backup.timer, op-works-backup.service, op-works-backup-full.timer,
+               op-works-backup-full.service, op-works-backup-diff.timer, op-works-backup-diff.service]
+      register: backups_units
+      changed_when: false
+      check_mode: false
+
+    - name: Read the last successful backups
+      ansible.builtin.command:
+        argv: [tail, -n, '40', /var/lib/op-works-backup/succeeded]
+      register: backups_succeeded
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read pgBackRest's view of the repository
+      ansible.builtin.command:
+        argv: [docker, exec, --user, postgres, postgres, pgbackrest, --stanza=main, info, --output=json]
+      register: backups_info
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: backup_agent_method == 'pgbackrest'
+
+    - name: Read WAL archiving's state
+      ansible.builtin.command:
+        argv: [docker, exec, postgres, psql, --username=postgres, --no-align, --tuples-only, '--field-separator=,', --command,
+               "SELECT current_setting('archive_mode'), coalesce(extract(epoch FROM last_archived_time)::bigint, 0),
+                coalesce(extract(epoch FROM last_failed_time)::bigint, 0), failed_count, extract(epoch FROM now())::bigint,
+                coalesce(last_archived_wal, ''), pg_walfile_name(pg_current_wal_lsn()) FROM pg_stat_archiver"]
+      register: backups_archiver
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: backup_agent_method == 'pgbackrest'
+
+    - name: Report the backups
+      vars:
+        backups_stanza: "{{ (backups_info.stdout | default('[]') | from_json | first | default({})) if (backups_info.rc | default(1)) == 0 else {} }}"
+        backups_last: "{{ (backups_stanza.backup | default([]))[-5:] }}"
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_BACKUPS {{ {
+            'units': backups_units.stdout,
+            'succeeded': backups_succeeded.stdout_lines | default([]),
+            'stanza_status': backups_stanza.status.code | default(None),
+            'archive_max': (backups_stanza.archive | default([{}]) | last).max | default(None),
+            'backups': backups_last | map(attribute='timestamp') | map(attribute='stop') | zip(
+              backups_last | map(attribute='type'), backups_last | map(attribute='info') | map(attribute='repository') | map(attribute='delta'),
+              backups_last | map(attribute='error', default=false)) | list,
+            'oldest_start': (backups_stanza.backup | default([{}]) | first).timestamp.start | default(None),
+            'archiver': (backups_archiver.stdout | default('')).split(',') if (backups_archiver.rc | default(1)) == 0 else [],
+            'errors': {
+              'info': (backups_info.stderr | default('') | truncate(300)) if (backups_info.rc | default(0)) != 0 else None,
+              'archiver': (backups_archiver.stderr | default('') | truncate(300)) if (backups_archiver.rc | default(0)) != 0 else None
+            }
+          } | to_json }}
