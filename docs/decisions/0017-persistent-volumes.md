@@ -3,7 +3,7 @@
 - Status: Proposed (owner decisions of 2026-12-06)
 - Decision issue: DEC-17 (VOLUMES-SPIKE)
 - Requirements: `FR-7.1`, `FR-7.2`, `FR-7.3`, `FR-7.4`, `FR-S.2`
-- Amends: [ADR 0004](0004-generated-terraform-and-vm-module.md) (the vm module takes volumes, and instance files declare them)
+- Amends: [ADR 0004](0004-generated-terraform-and-vm-module.md) (the vm module takes volumes, and instance files declare them); ADR 0007 is amended for the Google Cloud Storage target
 
 ## Context
 

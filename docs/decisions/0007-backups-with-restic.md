@@ -22,3 +22,9 @@ Rejected: provider-side snapshots of whole VM disks (large, not application-cons
 - Retention is enforced by the worker's prune, so a stopped worker means growing buckets, not lost data.
 - The console never sees plaintext backup data; it only records run results.
 - The restic repository password per VM is a secret the worker holds and the backup service installs.
+
+## Amendment (owner, 2026-12-06)
+
+- The offsite target is a Google Cloud Storage bucket the owner creates by hand, through restic's native `gs:` backend (OQ-2). "Write and list but not delete" maps to Storage Object Creator plus Storage Object Viewer for each VM's service account; the worker's prune key has Storage Object Admin. Soft delete on the bucket keeps pruned or deleted objects for a window, which covers a misused prune key without Object Lock.
+- restic removes its lock files at the end of a backup, which a key without delete can't do. The connection test checks that restic only warns and the snapshot is written; the worker's maintenance run removes stale locks before pruning. If restic refuses instead, the fallback is restic's REST server in append-only mode in front of the bucket.
+- Volumes (ADR 0017) are backed up as paths, except data directories of roles that keep a database, which are taken by `pg_dump`.

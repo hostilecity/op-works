@@ -632,3 +632,16 @@
   - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
+
+- key: VOLUME-RESTORE
+  title: "FR-7.5: restore a volume from a snapshot into a new volume and swap it in"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:backups"
+  covers: [FR-7.5, AC-7.4]
+  goal: "A volume is restored from a chosen snapshot, from either target, into a new volume, then swapped in through a change request, with the replaced volume kept."
+  done:
+  - "Restoring last night's offsite snapshot into a new volume and swapping it in serves the same files; the old volume stays on the datastore (AC-7.4)."
+  - "A database on a volume is restored from its dump into the new volume, not from its raw data directory."
+  blocked_by: [VOLUME-DISKS, P5-RUNS]

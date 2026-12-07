@@ -319,7 +319,11 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.3 Targets
 
-- Targets are a local mount and one S3-compatible bucket, Backblaze B2 or Amazon S3. (OQ-2) Adding one runs the connection test in FR-S.5, including proving that the VM key cannot delete.
+- Targets are a local mount and one Google Cloud Storage bucket, which the owner creates by hand (OQ-2, owner 2026-12-06). restic uses its native `gs:` backend, one repository per instance under its own prefix.
+- Each VM's key is a service account with Storage Object Creator and Storage Object Viewer only: it can add and read objects but not overwrite or delete them. The worker's prune key has Storage Object Admin. Both are sealed integrations, and the VM key reaches the VM only through user data or the backup-agent role.
+- The bucket keeps deleted objects (soft delete) for at least the retention's longest gap between snapshots, so even a misused prune key can be undone. It uses the Standard storage class, as Nearline and colder charge for objects pruned early, and has uniform bucket-level access and public access prevention.
+- Each repository's password is sealed in the console and also kept offline by the owner: without it, a backup can't be restored if the console is lost.
+- Adding a target runs the connection test in FR-S.5, including proving that the VM key cannot delete.
 - Object Lock is not used in this phase; a spike on pruning around a lock window comes first.
 
 ### FR-5.4 Runs and restore tests
@@ -385,11 +389,17 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - Retiring an instance detaches and keeps its volumes, listed as detached. A new instance requested with the same name can take them back; otherwise each is deleted on its own.
 
+### FR-7.5 Restore a volume
+
+- A volume can be restored from any of its snapshots, from either target. The restore goes into a new volume of the same size, never over the one in use; the operator then swaps it in, and the old one is kept until deleted on its own. Swapping is a change request, like any volume change.
+- A database is restored from its `pg_dump`, not from the files of its data directory, which are not consistent while it runs (FR-5.1). Backup policies leave a role's data directory out and take its dump instead.
+
 ### Persistent volume acceptance criteria
 
 - [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
 - [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
 - [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
+- [ ] **AC-7.4** A volume restored from last night's offsite snapshot into a new volume and swapped in serves the same files, and the replaced volume is still on the datastore.
 
 ## 11. Non-functional requirements
 
@@ -425,7 +435,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | ID | Question | Blocks |
 |---|---|---|
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
-| OQ-2 | Which offsite provider first: Backblaze B2 or Amazon S3? | Phase 5 |
+| OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand (FR-5.3). | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
 | OQ-4 | ~~Where does the console VM live?~~ Answered 2026-11-25: a new `console` VM in the platform project, built from the Packer image. Still open: how it is recovered if it is the VM that fails (NFR-2). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
