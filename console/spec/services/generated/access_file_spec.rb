@@ -23,18 +23,18 @@ RSpec.describe Generated::AccessFile do
         source        = "../../modules/access"
         name          = "fleet"
         host          = "fleet-vm.hostilecity.net"
-        host_alias    = "opw_fleet"
+        host_alias    = "opw_fleet_2740ea"
         network       = "protected"
         interfaces    = var.network_interfaces
         wan_interface = var.wan_interface
 
         exposures = {
-          "agent-api" = { alias = "opw_fleet_agent_api", ports = ["443"], protocol = "TCP" }
-          "postgres"  = { alias = "opw_fleet_postgres", ports = ["5432"], protocol = "TCP" }
+          "agent-api" = { alias = "opw_fleet_agent_api_4a36cd", ports = ["443"], protocol = "TCP" }
+          "postgres"  = { alias = "opw_fleet_postgres_964852", ports = ["5432"], protocol = "TCP" }
         }
 
         grants = [
-          { id = "g000001", exposure = "postgres", from = "instance", source = "ci", source_host = "ci-vm.hostilecity.net", source_alias = "opw_fleet_g000001", source_network = "private" },
+          { id = "g000001", exposure = "postgres", from = "instance", source = "ci", source_host = "ci-vm.hostilecity.net", source_alias = "opw_fleet_g000001_90b94c", source_network = "private" },
           { id = "g000002", exposure = "agent-api", from = "network", source = "public" },
           { id = "g000003", exposure = "agent-api", from = "internet", wan_port = 8443 },
         ]
@@ -47,12 +47,13 @@ RSpec.describe Generated::AccessFile do
     expect(file("exposures" => {}, "grants" => [], "egress" => []).then { [ _1.empty?, _1.body.include?("exposures = {}"), _1.body.include?("grants = []") ] }).to eq([ true, true, true ])
   end
 
-  it "names aliases opw_, short enough for OPNsense, with a hash when the name is long" do
-    expect(described_class.alias_name("fleet")).to eq("opw_fleet")
-    long = described_class.alias_name("a-very-long-instance-name", "an-exposure-name")
+  it "names aliases opw_, short enough for OPNsense, always with a hash of the kind and parts, so two never collide (R153-3)" do
+    expect(described_class.alias_name("host", "fleet")).to eq("opw_fleet_2740ea")
+    expect(described_class.alias_name("host", "web-db")).not_to eq(described_class.alias_name("port", "web", "db"))
+    long = described_class.alias_name("port", "a-very-long-instance-name", "an-exposure-name")
     expect(long).to match(/\Aopw_a_very_long_instance_[0-9a-f]{6}\z/)
     expect(long.length).to be <= 31
-    expect(described_class.alias_name("a-very-long-instance-name", "another-exposure")).not_to eq(long)
+    expect(described_class.alias_name("port", "a-very-long-instance-name", "another-exposure")).not_to eq(long)
     expect(described_class.new_id("g")).to match(/\Ag[0-9a-f]{6}\z/)
   end
 
@@ -77,6 +78,8 @@ RSpec.describe Generated::AccessFile do
       { "exposures" => { "web" => { "ports" => [ "80", "443" ], "protocol" => "TCP" } }, "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "internet", "wan_port" => 80 } ] } => "an internet grant needs one port",
       { "egress" => [ { "id" => "g000001", "alias" => "x", "ports" => "443", "protocol" => "TCP" } ] } => "an egress grant needs an id",
       { "egress" => [ { "id" => "e000009", "alias" => "opw_mine", "ports" => "443", "protocol" => "TCP" } ] } => "\"opw_mine\" isn't an OPNsense alias name",
+      { "egress" => [ { "id" => "e000009", "alias" => "any", "ports" => "443", "protocol" => "TCP" } ] } => "\"any\" isn't an OPNsense alias name",
+      { "egress" => [ { "id" => "e000009", "alias" => "opt2ip", "ports" => "443", "protocol" => "TCP" } ] } => "\"opt2ip\" isn't an OPNsense alias name",
       { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "nope", "protocol" => "TCP" } ] } => "egress e000009's ports must be a port or a range",
       { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "443", "protocol" => "GRE" } ] } => "egress e000009's protocol",
       { "egress" => [ { "id" => "e000009", "alias" => "fastly", "ports" => "443", "protocol" => "TCP", "reason" => "x" * 201 } ] } => "egress e000009's reason is too long",

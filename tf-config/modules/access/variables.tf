@@ -26,8 +26,7 @@ variable "interfaces" {
   description = "OPNsense's interface for each network (network_interfaces in the network project's networks.auto.tfvars)."
   type        = map(string)
   validation {
-    condition = alltrue([for n in concat([var.network], [for g in var.grants : g.from == "network" ? g.source : g.from == "instance" ? g.source_network : var.network]) :
-    can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, n, "")))])
+    condition     = alltrue([for n in concat([var.network], [for g in var.grants : g.from == "network" ? g.source : g.from == "instance" ? g.source_network : var.network]) : can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, n, "")))])
     error_message = "Set network_interfaces in tf-config/projects/network/networks.auto.tfvars: OPNsense's interface (lan, opt1, ...) for each network these rules use."
   }
 }

@@ -23,3 +23,7 @@ production:
   check_services:
     class: ServiceChecksJob
     schedule: "40 4 * * * Etc/UTC"
+  # OPNsense's aliases, read again daily (ACCESS-EGRESS): one made or deleted in OPNsense shows on the Access card.
+  sync_aliases:
+    class: AliasSyncScheduleJob
+    schedule: "20 5 * * * Etc/UTC"

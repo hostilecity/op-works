@@ -20,6 +20,8 @@ module Generated
     FROM = %w[instance network internet].freeze
     ID = /\A[ge][0-9a-f]{6}\z/
     ALIAS = /\A[A-Za-z][A-Za-z0-9_]{0,30}\z/ # an alias the owner made in OPNsense
+    # Words a rule's net takes as something else: every address, OPNsense itself, or an interface's net or address (R153-4).
+    NOT_ALIASES = /\A(?:any|self|(?:lan|wan|opt\d+|lo\d*)(?:ip)?)\z/i
     REASON = 200
 
     attr_reader :name, :state
@@ -28,12 +30,12 @@ module Generated
 
     def self.new_id(kind) = "#{kind}#{SecureRandom.hex(3)}"
 
-    # An OPNsense alias name the console owns: opw_, letters, digits and _, 31 characters at most, with a short hash
-    # when the name is longer, so two never collide.
-    def self.alias_name(*parts)
-      joined = parts.join("_").gsub(/[^A-Za-z0-9_]/, "_")
-      joined = "#{joined[0, 20]}_#{Digest::SHA256.hexdigest(parts.join('/'))[0, 6]}" if joined.length > 27
-      "opw_#{joined}"
+    # An OPNsense alias name the console owns: opw_, letters, digits and _, 31 characters at most. Alias names are global
+    # in OPNsense and the readable part is lossy (- becomes _), so a hash of the kind and parts always follows it: no two
+    # objects share one (review R153-3).
+    def self.alias_name(kind, *parts)
+      readable = parts.join("_").gsub(/[^A-Za-z0-9_]/, "_")[0, 20]
+      "opw_#{readable}_#{Digest::SHA256.hexdigest([ kind, *parts ].join('/'))[0, 6]}"
     end
 
     def initialize(name:, state:)
@@ -56,14 +58,14 @@ module Generated
 
     def body
       exposures = state["exposures"].map do |exposure, spec|
-        [ quote(exposure), "{ alias = #{quote(self.class.alias_name(name, exposure))}, ports = #{list(spec['ports'])}, protocol = #{quote(spec['protocol'])} }" ]
+        [ quote(exposure), "{ alias = #{quote(self.class.alias_name("port", name, exposure))}, ports = #{list(spec['ports'])}, protocol = #{quote(spec['protocol'])} }" ]
       end
       grants = state["grants"].map { |grant| object(grant_values(grant)) }
       egress = state["egress"].map { |e| object([ [ "id", quote(e["id"]) ], [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ] ]) }
       <<~HCL
         module #{quote("access_#{name}")} {
         #{aligned([ [ 'source', quote('../../modules/access') ], [ 'name', quote(name) ], [ 'host', quote(state['host']) ],
-                    [ 'host_alias', quote(self.class.alias_name(name)) ], [ 'network', quote(state['network']) ],
+                    [ 'host_alias', quote(self.class.alias_name("host", name)) ], [ 'network', quote(state['network']) ],
                     [ 'interfaces', 'var.network_interfaces' ], [ 'wan_interface', 'var.wan_interface' ] ], indent: 2)}
 
           exposures = #{exposures.empty? ? '{}' : "{\n#{aligned(exposures, indent: 4)}\n  }"}
@@ -82,7 +84,7 @@ module Generated
       case grant["from"]
       when "instance"
         values + [ [ "source", quote(grant["source"]) ], [ "source_host", quote(grant["source_host"]) ],
-                   [ "source_alias", quote(self.class.alias_name(name, grant["id"])) ], [ "source_network", quote(grant["source_network"]) ] ]
+                   [ "source_alias", quote(self.class.alias_name("source", name, grant["id"])) ], [ "source_network", quote(grant["source_network"]) ] ]
       when "network" then values + [ [ "source", quote(grant["source"]) ] ]
       else values + [ [ "wan_port", grant["wan_port"].to_s ] ]
       end
@@ -135,7 +137,7 @@ module Generated
 
     def check_egress(egress)
       raise ArgumentError, "an egress grant needs an id" unless ID.match?(egress["id"].to_s) && egress["id"].start_with?("e")
-      raise ArgumentError, "#{egress['alias'].inspect} isn't an OPNsense alias name" unless ALIAS.match?(egress["alias"].to_s) && !egress["alias"].start_with?("opw_")
+      raise ArgumentError, "#{egress['alias'].inspect} isn't an OPNsense alias name" unless ALIAS.match?(egress["alias"].to_s) && !egress["alias"].start_with?("opw_") && !NOT_ALIASES.match?(egress["alias"])
       raise ArgumentError, "egress #{egress['id']}'s ports must be a port or a range, such as 443 or 8000:8010" unless port?(egress["ports"].to_s)
       raise ArgumentError, "egress #{egress['id']}'s protocol must be #{PROTOCOLS.join(', ')}" unless PROTOCOLS.include?(egress["protocol"])
       raise ArgumentError, "egress #{egress['id']}'s reason is too long" if egress["reason"].to_s.length > REASON

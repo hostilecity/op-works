@@ -328,6 +328,15 @@ class ChangeRequest < ApplicationRecord
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
+  # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
+  def self.access_states
+    merged = merged_newest_first.where(kind: "access").to_a.uniq(&:target_path)
+    (merged + pending.where(kind: "access").to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
+      state = change.files.first["access"]&.fetch("state")
+      states[change.instance_name] << state if state
+    end
+  end
+
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))

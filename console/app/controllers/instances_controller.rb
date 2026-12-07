@@ -43,6 +43,15 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s access. The worker is opening the pull request and planning the network project."
   end
 
+  # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
+  def sync_aliases
+    back = Instance.current.find_by(id: params[:instance_id]) || instances_path
+    return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
+
+    run = Runs.sync_aliases!(actor: Current.operator)
+    redirect_to back, notice: run ? "Reading OPNsense's aliases." : "A read of OPNsense's aliases is already on its way."
+  end
+
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
     return redirect_to(@instance, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?

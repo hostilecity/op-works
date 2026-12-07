@@ -95,7 +95,8 @@ resource "opnsense_firewall_filter" "network_grants" {
 resource "opnsense_firewall_nat_port_forward" "internet_grants" {
   for_each = local.internet_grants
 
-  description = "opw ${var.name} grant ${each.key} ${each.value.exposure} from the internet"
+  # Port forward descriptions allow only letters, digits, spaces and dots (review R153-1).
+  description = replace("opw ${var.name} grant ${each.key} ${each.value.exposure} from the internet", "/[^a-zA-Z0-9 .]/", " ")
   sequence    = var.sequence
   interface   = [var.wan_interface]
   protocol    = lower(var.exposures[each.value.exposure].protocol)
@@ -133,6 +134,6 @@ resource "opnsense_firewall_filter" "egress" {
     direction   = "in"
     protocol    = each.value.protocol
     source      = { net = opnsense_firewall_alias.host.name }
-    destination = { net = each.value.alias, port = each.value.ports }
+    destination = { net = each.value.alias, port = replace(each.value.ports, ":", "-") } # a rule's range is 8000-8010 (R153-2)
   }
 }

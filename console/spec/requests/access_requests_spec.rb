@@ -50,7 +50,40 @@ RSpec.describe "Instance access", :signed_in, type: :request do
                                                   "image_ovf" => "/rails/storage/images/d.ova", "network" => "private" } } ], **ChangeRequest.requested_by(operator))
     get instance_path(fleet)
     expect(card.text).to include("Change ##{open.id} for fleet's access is still open.")
-    expect(card.css("form")).to be_empty
+    expect(card.css("form").map { _1["action"] }).to eq([ sync_aliases_path ]) # nothing to change while it's open; Sync now still reads
     expect(page.at_css("table").text).to include("Network", "private")
+  end
+
+  describe "egress to OPNsense's aliases (ACCESS-EGRESS)" do
+    let(:state) { { "network" => "protected", "host" => "fleet-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                    "egress" => [ { "id" => "e000001", "alias" => "gone_alias", "ports" => "443", "protocol" => "TCP", "reason" => "old" } ] } }
+
+    it "offers the aliases the last sync found, flags a grant whose alias is gone, and opens an egress change" do
+      OpnsenseAlias.create!(name: "fastly_public", alias_type: "urljson", description: "Fastly", seen_at: 1.hour.ago)
+      OpnsenseAlias.create!(name: "gone_alias", alias_type: "host", seen_at: 2.days.ago, missing_since: 1.hour.ago)
+      merged(state)
+      get instance_path(fleet)
+      expect(card.text).to include("gone_alias", "Not in OPNsense at the last sync", "Aliases read from OPNsense about 1 hour ago.")
+      expect(card.at_css("select#access_request_alias").css("option").map { _1["value"] }).to eq([ "fastly_public" ])
+
+      post change_access_instance_path(fleet), params: { access_request: { operation: "egress", alias: "fastly_public", ports: "443", protocol: "TCP", reason: "gems" } }
+      expect(response).to redirect_to(change_request_path(ChangeRequest.last))
+      expect(ChangeRequest.last.files.first["access"]["state"]["egress"].map { _1["alias"] }).to eq(%w[gone_alias fastly_public])
+    end
+
+    it "says the aliases haven't been read, and starts a read with Sync now once OPNsense is set up" do
+      get instance_path(fleet)
+      expect(card.text).to include("OPNsense's aliases haven't been read yet.")
+      post sync_aliases_path, params: { instance_id: fleet.id }
+      expect(response).to redirect_to(instance_path(fleet))
+      expect(flash[:alert]).to eq("Set up OPNsense in Settings, Integrations first.")
+
+      Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: "#{'k' * 20}:#{'s' * 40}", actor: operator) }
+      expect { post sync_aliases_path }.to change { Run.where(job_type: "alias_sync").count }.by(1)
+      expect(response).to redirect_to(instances_path)
+      expect(flash[:notice]).to eq("Reading OPNsense's aliases.")
+      post sync_aliases_path, params: { instance_id: fleet.id }
+      expect(flash[:notice]).to eq("A read of OPNsense's aliases is already on its way.")
+    end
   end
 end

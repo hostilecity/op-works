@@ -20,6 +20,8 @@ class RetireRequest
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
+    # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
+    return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
 
     nil
   end
@@ -40,10 +42,17 @@ class RetireRequest
 
   private
 
+  def pending_access
+    return @pending_access if defined?(@pending_access)
+
+    @pending_access = ChangeRequest.pending_access(instance)
+  end
+
   # Its access file goes too (FR-6.3, AC-6.3): a change of the network project, opened beside the retire, since one
-  # pull request plans one project. Not while another access change for it is open; its page says so.
+  # pull request plans one project. Grants in other instances' files that name it as a source stay, flagged on their
+  # Access cards, as removing them is each of those instances' own change.
   def remove_access(actor)
-    return if ChangeRequest.access_state(instance).nil? || ChangeRequest.pending_access(instance)
+    return if ChangeRequest.access_state(instance).nil?
 
     ChangeRequest.propose!(project: Projects::NETWORK, title: "Remove #{instance.name}'s access (retired)", kind: "access",
                            files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
@@ -61,6 +70,7 @@ class RetireRequest
   end
 
   def reset_checks
+    remove_instance_variable(:@pending_access) if defined?(@pending_access)
     remove_instance_variable(:@pending_change) if defined?(@pending_change)
     remove_instance_variable(:@generated) if defined?(@generated)
   end

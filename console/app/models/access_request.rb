@@ -37,6 +37,13 @@ class AccessRequest
 
   def egress = current["egress"]
 
+  # The owner's aliases, for the egress form; and those an egress grant names that the last sync didn't find.
+  def aliases = OpnsenseAlias.present.order(:name)
+
+  def missing_aliases
+    @missing_aliases ||= egress.map { _1["alias"] } - OpnsenseAlias.present.where(name: egress.map { _1["alias"] }).pluck(:name)
+  end
+
   def pending_change
     return @pending_change if defined?(@pending_change)
 
@@ -53,6 +60,12 @@ class AccessRequest
 
   # Instances a grant can come from: every current one but this, with the network each was requested on, if known.
   def source_instances = Instance.current.where.not(id: instance.id).where.not(dns_name: [ nil, "" ]).order(:name)
+
+  # A grant from an instance retired since: its rule stays until it's revoked here (review R153-6).
+  def gone_source?(grant)
+    @current_names ||= Instance.current.pluck(:name).to_set
+    grant["from"] == "instance" && !@current_names.include?(grant["source"])
+  end
 
   # A grant from an instance on the same network never crosses OPNsense, so it can't be enforced (FR-6.3).
   def same_network?(grant) = grant["from"] == "instance" ? grant["source_network"] == current["network"] : (grant["from"] == "network" && grant["source"] == current["network"])
@@ -131,7 +144,11 @@ class AccessRequest
       raise ArgumentError, "the console doesn't know #{source.name}'s network: choose it as the source's network" if network.blank?
       grant.merge!("source" => source.name, "source_host" => source.dns_name, "source_network" => network)
     when "network" then grant["source"] = params["source"].to_s
-    when "internet" then grant["wan_port"] = Integer(params["wan_port"].to_s, 10, exception: false) || raise(ArgumentError, "the WAN port must be a number")
+    when "internet"
+      grant["wan_port"] = Integer(params["wan_port"].to_s, 10, exception: false) || raise(ArgumentError, "the WAN port must be a number")
+      if (taken = wan_port_holder(grant["wan_port"], state))
+        raise ArgumentError, "WAN port #{grant['wan_port']} is forwarded to #{taken} already: two forwards of one port conflict"
+      end
     end
     if same_network?(grant) && params["confirm_same_network"] != "1"
       raise ArgumentError, "the source is on #{instance.name}'s own network, so its traffic never crosses OPNsense and the grant can't be enforced: confirm to record it anyway"
@@ -141,6 +158,14 @@ class AccessRequest
     state
   end
 
+  # Which instance's internet grant forwards this WAN port, on main or in an open change, if any (review R153-5).
+  def wan_port_holder(port, state)
+    holds = ->(s) { s["grants"].to_a.any? { _1["from"] == "internet" && _1["wan_port"] == port } }
+    return instance.name if holds.(state)
+
+    ChangeRequest.access_states.find { |name, states| name != instance.name && states.any?(&holds) }&.first
+  end
+
   def after_revoke(state)
     raise ArgumentError, "that grant isn't on main" unless state["grants"].reject! { _1["id"] == params["id"].to_s }
 
@@ -148,6 +173,11 @@ class AccessRequest
   end
 
   def after_egress(state)
+    # Only an alias the owner made in OPNsense, as the latest sync found it (FR-6.5).
+    unless OpnsenseAlias.present.exists?(name: params["alias"].to_s)
+      raise ArgumentError, "#{params['alias'].presence || 'that'} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
+    end
+
     state["egress"] << { "id" => Generated::AccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
                          "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(200) }
     state
