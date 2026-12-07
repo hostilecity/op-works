@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # Fetches Kamal and exactly the gems it needs, as Gemfile.lock pins them, and checks each against the lockfile's
-# SHA-256 (review R74-13). Run by the Deploy workflow on a GitHub-hosted runner; the self-hosted runner then installs
-# these files only, with no gem resolved from rubygems.org there.
+# SHA-256 (review R74-13). Run by the Deploy workflow's kamal-gems job, and by Console CI the same way; the deploy job
+# then installs these files only, with no gem resolved from rubygems.org there. Each gem gets FETCH_TIMEOUT seconds, and
+# the gem being fetched is printed first, so a hang names it (review R130-3).
 #
 #   bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]
 #
@@ -10,6 +11,9 @@ require "bundler"
 require "digest"
 require "fileutils"
 require "open3"
+
+$stdout.sync = true
+FETCH_TIMEOUT = Integer(ENV.fetch("FETCH_TIMEOUT", "60"))
 
 lockfile_path, output, runner_platform = ARGV
 abort "usage: bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]" unless lockfile_path && output
@@ -47,7 +51,9 @@ wanted.sort.each do |name|
   expected = checksums[key] or abort "#{key} has no checksum in #{lockfile_path}"
 
   Dir.chdir(output) do
-    out, status = Open3.capture2e("gem", "fetch", name, "--version", spec.version.to_s, "--platform", platform)
+    puts "fetching #{key}"
+    out, status = Open3.capture2e("timeout", "-k", "10", FETCH_TIMEOUT.to_s, "gem", "fetch", name, "--version", spec.version.to_s, "--platform", platform)
+    abort "gem fetch #{key} took over #{FETCH_TIMEOUT} seconds:\n#{out}" if status.exitstatus == 124
     abort "gem fetch #{key} failed:\n#{out}" unless status.success?
     file = platform == "ruby" ? "#{name}-#{spec.version}.gem" : "#{name}-#{spec.version}-#{platform}.gem"
     actual = Digest::SHA256.file(file).hexdigest
