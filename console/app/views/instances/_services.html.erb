@@ -42,3 +42,40 @@
   <% end %>
   <p class="hint">A check runs Ansible in check mode from main against this VM and changes nothing. Every instance with services is checked daily.</p>
 </section>
+<%# Change services (P4-INSTALL, FR-4.2): the catalog's Ansible services, each with its inputs. %>
+<% form = @services_request || ServicesRequest.new(instance:) %>
+<section class="card flex flex-col gap-3" aria-labelledby="change_services_heading">
+  <h2 id="change_services_heading" class="text-base font-medium">Change services</h2>
+  <% if (reason = form.refusal) %>
+    <p class="hint"><%= reason %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "text-primary" %><% end %></p>
+  <% else %>
+    <%= form_with url: change_services_instance_path(instance), method: :post, scope: :services_request, class: "flex flex-col gap-4" do |f| %>
+      <% if form.errors.any? %>
+        <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
+      <% end %>
+      <% form.offered.each do |entry| %>
+        <fieldset class="flex flex-col gap-2 border-t border-line-soft pt-3">
+          <legend class="sr-only"><%= entry.title %></legend>
+          <label class="flex items-start gap-2">
+            <%= check_box_tag "services_request[selected][#{entry.name}]", "1", form.services.key?(entry.name), id: "services_request_selected_#{entry.name}", class: "mt-1" %>
+            <span><strong><%= entry.title %></strong> <span class="hint font-mono text-xs"><%= entry.name %></span><br><span class="hint"><%= entry.description %></span>
+            <% if entry.depends_on.any? %><br><span class="hint">Needs <%= entry.depends_on.to_sentence %> on the same instance.</span><% end %></span>
+          </label>
+          <% entry.inputs.each do |input, spec| %>
+            <% id = "services_request_inputs_#{entry.name}_#{input}" %>
+            <div class="ml-6 flex flex-col gap-1 text-xs text-muted">
+              <label for="<%= id %>"><%= spec["label"] %><%= " (required)" if spec["required"] %></label>
+              <%= text_field_tag "services_request[inputs][#{entry.name}][#{input}]", form.shown(entry.name, input), id:, spellcheck: false, autocomplete: "off",
+                    class: "field-input max-w-[480px] font-mono", "aria-describedby": "#{id}_hint" %>
+              <span id="<%= id %>_hint"><%= { "identifiers" => "Names separated by commas.", "labels" => "Labels separated by commas.", "secret" => "The name of a service secret (Settings, Service secrets), never the value.",
+                                              "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name." }.fetch(spec["type"], spec["description"].to_s) %></span>
+            </div>
+          <% end %>
+          <% if form.current.key?(entry.name) %><p class="ml-6 hint">Unticking it stops the console managing it; Ansible doesn't uninstall it. <%= entry.uninstall %></p><% end %>
+        </fieldset>
+      <% end %>
+      <div><button type="submit" class="btn">Open pull request</button></div>
+      <p class="hint">Opens a pull request that writes <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.project, instance.name) %></span>, checks it with Ansible against <%= instance.name %>, and waits for your approval. Approving merges it and applies it with Ansible.</p>
+    <% end %>
+  <% end %>
+</section>

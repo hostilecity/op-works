@@ -48,7 +48,7 @@ RSpec.describe "Services", :signed_in, type: :request do
     end
 
     it "says so when the recorded catalog no longer checks" do
-      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => { "name" => "docker" } }, synced_at: Time.current)
+      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => "name: docker\n" }, synced_at: Time.current)
       get services_path
       expect(page.text).to include("The catalog on main doesn't check, so it isn't shown: docker:")
     end
@@ -92,6 +92,61 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(Run.last.parameters).to eq("project" => "fleet", "instance" => "fleet")
       expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
       expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
+    end
+  end
+
+  describe "Change services" do
+    let(:catalog_record) { StoredCatalog.record!(catalog:, commit_sha: "c" * 40) }
+
+    it "offers the catalog's services with their inputs, and opens a change" do
+      catalog_record
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+      record("fleet", services: { "docker" => {} })
+      get instance_path(fleet)
+      card = page.at_css("section[aria-labelledby=change_services_heading]")
+      expect(card.at_css("#services_request_selected_docker")["checked"]).to eq("checked")
+      expect(card.at_css("#services_request_inputs_postgres_app_password")).to be_present
+      expect(card.text).to include("Unticking it stops the console managing it")
+
+      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1", postgres: "1" },
+                                                                                inputs: { postgres: { app_user: "cmdb", app_databases: "cmdb_production", app_password: "CMDB_DB" } } } }
+      change = ChangeRequest.last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "services", target_path: "tf-config/projects/fleet/instance_fleet.services.yml")
+
+      get instance_path(fleet)
+      expect(page.text).to include("Change ##{change.id} for fleet's services is still open.")
+    end
+
+    it "shows a services change's check and approval in Ansible's words, without a power-off box (R152-6)" do
+      catalog_record
+      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+      change = ChangeRequest.propose!(project: "fleet", title: "Services on fleet", kind: "services", actor: operator,
+                                      files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {} } } } ])
+      run = Run.create!(job_type: "service_propose", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded",
+                        summary: "Ansible's check: 2 tasks would change.", **Run.starter_columns(operator))
+      change.update!(state: "waiting_for_approval", plan_run: run, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40, pr_number: 7)
+      get change_request_path(change)
+      expect(response).to have_http_status(:ok)
+      expect(page.text).to include("Ansible's check: 2 tasks would change.", "Ansible's check, which changes nothing, of commit bbbbbbb",
+                                   "only if main's services file and Ansible roles are the ones checked here", "instance_fleet.services.yml")
+      expect(page.at_css("input[name=power_off]")).to be_nil
+    end
+
+    it "shows why nothing was opened, refuses before a catalog is recorded, and takes malformed fields as nothing (R152-4)" do
+      get instance_path(fleet)
+      expect(page.text).to include("Services can be changed once a plan has recorded the catalog from main")
+      catalog_record
+      post change_services_instance_path(fleet), params: { services_request: { selected: { postgres: "1" } } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.text).to include("Nothing was opened.", "Postgres.app_user is required")
+      post change_services_instance_path(fleet)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.text).to include("Nothing was opened.")
+      post change_services_instance_path(fleet), params: { services_request: { selected: "docker", inputs: { docker: "x" } } }
+      expect(response).to have_http_status(:unprocessable_content)
+      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1" }, inputs: { docker: "x" } } }
+      expect(response).to redirect_to(change_request_path(ChangeRequest.last))
     end
   end
 

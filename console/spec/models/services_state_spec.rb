@@ -24,6 +24,7 @@ RSpec.describe "Services state" do
       expect([ first.id, described_class.latest.commit_sha ]).to eq([ second.id, "b" * 40 ])
       expect(described_class.catalog.entries.keys).to include("docker", "postgres")
       expect(described_class.new(commit_sha: "nope", entries: {}, synced_at: Time.current)).not_to be_valid
+      expect { described_class.new(entries: { "docker" => "name: [unclosed" }).catalog }.to raise_error(ServiceCatalog::Invalid, /the recorded catalog isn't YAML/)
     end
   end
 

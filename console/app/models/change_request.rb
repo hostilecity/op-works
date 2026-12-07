@@ -11,7 +11,10 @@
 #
 # files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "tf-config/projects/<p>/instance_<n>.tf" }],
 # as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. An
-# agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). target_path
+# agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). A
+# services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
+# file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
+# target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
 class ChangeRequest < ApplicationRecord
@@ -23,7 +26,10 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version].freeze
+  KINDS = %w[request resize retire agent_version services].freeze
+  # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
+  PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
+  APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
   # The project an agent_version change plans, the first configured: the file is read by every project, but creates or
   # changes no resource in any (modules/vm ignores guestinfo after creation), so one project's plan, which must show no
   # changes, stands for all.
@@ -44,6 +50,7 @@ class ChangeRequest < ApplicationRecord
   validate :files_match_kind
   validate :image_not_retired
 
+  before_validation :render_services_files, on: :create
   before_validation :set_target_path
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
@@ -75,6 +82,13 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
+      elsif file.key?("services")
+        values = file.fetch("services")
+        if values["content"].is_a?(String)
+          [ :write, Generated::ServicesFile::Rendered.new(project:, name: values.fetch("name"), content: values["content"]) ]
+        else
+          [ :write, Generated::ServicesFile.new(project:, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
+        end
       else
         [ :delete, file.fetch("delete") ]
       end
@@ -84,7 +98,10 @@ class ChangeRequest < ApplicationRecord
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s, ".tf").delete_prefix("instance_")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").delete_prefix("instance_")
+
+  # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
+  def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a project")
 
   # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
   # just after the worker got it from fleet-cmdb, and also by the expiry fleet-cmdb gave, whichever comes first, since
@@ -223,7 +240,7 @@ class ChangeRequest < ApplicationRecord
       if change.token_variable
         change.start_preregistration!(actor:)
       else
-        Runs.start!(job_type: "propose", parameters: { project:, change_request: change.id }, actor:)
+        Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { project:, change_request: change.id }, actor:)
       end
       change
     end
@@ -251,7 +268,7 @@ class ChangeRequest < ApplicationRecord
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
-      run = Runs.start!(job_type: "apply", parameters: { project:, change_request: id }, actor:)
+      run = Runs.start!(job_type: APPLY_JOB[kind], parameters: { project:, change_request: id }, actor:)
       update!(apply_run: run)
       Audit.record(actor:, action: Audit::Actions::CHANGE_APPROVED, target: self,
                    changes: { "plan_hash" => plan_hash, "commit" => head_sha, "pull_request" => pr_number })
@@ -308,7 +325,7 @@ class ChangeRequest < ApplicationRecord
       next false unless plan_again?
 
       update!(state: "proposing", failure: nil)
-      Runs.start!(job_type: "propose", parameters: { project:, change_request: id }, actor:)
+      Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { project:, change_request: id }, actor:)
       true
     end
   end
@@ -331,10 +348,26 @@ class ChangeRequest < ApplicationRecord
 
   def token_context = "change_request:#{id}:fleet_token"
 
+  # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
+  # content given is replaced, so the bytes are always the catalog's rendering of the services.
+  def render_services_files
+    return unless kind == "services" && files_shaped?
+
+    self.files = files.map do |file|
+      next file unless file["services"].is_a?(Hash)
+
+      values = file["services"].except("content")
+      rendered = Generated::ServicesFile.new(project:, name: values["name"], services: values["services"].to_h, catalog: services_catalog)
+      { "services" => values.merge("content" => rendered.content) }
+    end
+  rescue ServiceCatalog::Invalid, ArgumentError, NoMethodError, TypeError => e
+    @services_error = e
+  end
+
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
     self.target_path = files_shaped? ? paths.first : nil
-  rescue ArgumentError, KeyError, NoMethodError, TypeError
+  rescue ArgumentError, KeyError, NoMethodError, TypeError, ServiceCatalog::Invalid
     self.target_path = nil
   end
 
@@ -344,8 +377,9 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     shape = files.map(&:keys)
-    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ] }[kind]
-    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
+    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
+               "services" => [ [ "services" ] ] }[kind]
+    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
   end
@@ -361,6 +395,9 @@ class ChangeRequest < ApplicationRecord
 
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?
+    if @services_error
+      return errors.add(:files, @services_error.is_a?(ServiceCatalog::Invalid) ? "don't fit the service catalog: #{@services_error.message}" : "aren't generated files (#{@services_error.class.name.demodulize})")
+    end
 
     file_operations.each do |operation, target|
       next unless operation == :delete

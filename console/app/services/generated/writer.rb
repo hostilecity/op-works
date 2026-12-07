@@ -1,7 +1,7 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
-  # it touches are tf-config/projects/<project>/instance_<name>.tf for a configured project, and the fleet agent version
-  # file (AgentVersionFile, ADR 0013), never through a symlink;
+  # it touches are tf-config/projects/<project>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL) for a
+  # configured project, and the fleet agent version file (AgentVersionFile, ADR 0013), never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
   class Writer
@@ -49,9 +49,9 @@ module Generated
     # on the way must be a real directory inside the checkout, and the file itself, if present, a regular file.
     def checked(path)
       path = path.to_s # a Pathname too (review R87-6)
-      match = PATH.match(path)
+      match = PATH.match(path) || ServicesFile::PATH.match(path)
       unless path == AgentVersionFile::PATH || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf files in a project's folder, and #{AgentVersionFile::PATH}, not #{path.inspect}.")
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a project's folder, and #{AgentVersionFile::PATH}, not #{path.inspect}.")
       end
 
       absolute = File.join(@root, path)
