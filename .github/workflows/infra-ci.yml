@@ -143,7 +143,7 @@ jobs:
           ansible-lint --profile production
           python -m unittest discover -s tests -v
           ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml
+          ansible-playbook --syntax-check playbook.yml sizes.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
           echo "# edited" >> ../tf-config/projects/fleet/instance_fleet.services.yml
           if ansible-playbook --syntax-check playbook.yml; then echo "an edited services file was accepted"; exit 1; fi

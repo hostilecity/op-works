@@ -44,7 +44,7 @@ module Runs
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
-      "restore_test" => Runs::RestoreTestJob,
+      "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob,
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob
     }
@@ -97,6 +97,15 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{project}:#{name}" ]))
       busy = Run.where(job_type: "service_check", state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
       busy ? nil : start!(job_type: "service_check", parameters: { project:, instance: name }, actor:)
+    end
+  end
+
+  # A size check of one instance (P5-SIZES), unless one is already queued or running.
+  def check_sizes!(project:, name:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_sizes:#{project}:#{name}" ]))
+      busy = Run.where(job_type: "size_check", state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type: "size_check", parameters: { project:, instance: name }, actor:)
     end
   end
 

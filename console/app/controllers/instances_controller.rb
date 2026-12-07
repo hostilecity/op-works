@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups]
+  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -39,6 +39,21 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. The worker is opening the pull request and checking it with Ansible."
+  end
+
+  # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
+  def sizes
+    rows = SizeSample.for_instance(@instance.project, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
+    # A cell a spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line
+    # break is quoted.
+    cell = lambda do |value|
+      text = value.to_s
+      text = "'#{text}" if text.match?(/\A[=+\-@\t\r]/)
+      text.match?(/[",\r\n]/) ? "\"#{text.gsub('"', '""')}\"" : text
+    end
+    lines = [ %w[taken_at kind subject bytes capacity], *rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] } ]
+    csv = lines.map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
+    send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"
   end
 
   # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may
