@@ -31,6 +31,9 @@ env:
   TERRAFORM_VERSION: "1.17.3"
   PACKER_VERSION: "1.16.3"
   ANSIBLE_LINT_VERSION: "26.11.1"
+  # Packer's ansible provisioner runs ansible-playbook --version while validating; GitHub's hosted image had it, the
+  # Python container doesn't.
+  ANSIBLE_CORE_VERSION: "2.22.0"
 
 jobs:
   changes:
@@ -110,6 +113,8 @@ jobs:
       - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: ${{ env.PACKER_VERSION }}
+      - name: Install ansible-core, which Packer's ansible provisioner looks for
+        run: pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
       - name: packer init and validate
         working-directory: images
         env:
