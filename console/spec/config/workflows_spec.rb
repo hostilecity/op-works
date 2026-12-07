@@ -134,6 +134,14 @@ RSpec.describe "GitHub workflows" do
     expect(install["run"]).to include('mktemp -d "$RUNNER_TEMP/')
   end
 
+  # kamal deploy never starts accessories (P3-BUILD): Deploy starts the preseed server when it isn't up on IMAGE_BUILD_HTTP.
+  it "starts the image build's preseed server from Deploy, leaving a running one alone" do
+    run = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Deploy with Kamal" }["run"]
+    expect(run).to include('grep -qF "$IMAGE_BUILD_HTTP->8080/tcp"', "kamal accessory reboot preseed")
+    expect(run).not_to include("kamal accessory boot") # it skips a stopped container, or one on an old address (R147-1)
+    expect(run.index("kamal deploy")).to be < run.index("kamal accessory reboot")
+  end
+
   it "pins every action to a commit" do
     WORKFLOWS.each do |name, workflow|
       workflow["jobs"].each_value do |job|
