@@ -27,7 +27,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
     expect(page.at_css("input#resize_request_disk_gb")).to have_attributes(attributes: include("value" => have_attributes(value: "40"), "min" => have_attributes(value: "40")))
-    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
+    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
                                  "tf-config/projects/fleet/instance_sandbox.tf", "the console retires its host in fleet-cmdb too", "the change's page says which")
     expect(page.text).not_to include("Needs the VM off")
   end

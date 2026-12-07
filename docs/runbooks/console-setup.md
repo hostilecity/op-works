@@ -23,3 +23,25 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 ```
 docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.hostilecity.net -f storage/ssh/known_hosts
 ```
+
+## Network access policies (ACCESS-POLICIES)
+
+The console writes OPNsense rules through Terraform's network project (ADR 0016). It owns only its own `opw_` aliases and `opw <name> ...` rules.
+
+1. **Settings → Integrations → OPNsense:** the firewall's address, the certificate fingerprint if it's self-signed, and an API `key:secret`. The key's user should hold only the privileges the hint lists. The test reads filter, alias and NAT, and is refused the system and firmware APIs.
+2. **Tell the console which interface each network is on.**
+   - In OPNsense, **Interfaces → Assignments** shows each subnet's identifier (`lan`, `opt1`, ...).
+   - Put them in `tf-config/projects/network/networks.auto.tfvars` through a pull request:
+     ```
+     network_interfaces = {
+       public    = "opt1"
+       protected = "lan"
+       private   = "opt2"
+     }
+     wan_interface = "wan"
+     ```
+   - Until a network is listed here, any plan that uses it fails with a message saying so.
+3. **Rule order.** The console's rules live in OPNsense's automation filter (Firewall → Automation → Filter), with sequence 5000. OPNsense evaluates automation rules before the rules on each interface's tab, so a console grant applies even where a hand-made interface rule would block. Within the automation filter, rules run in sequence order, so add any automation rules of your own with a lower sequence to run first. Confirm this on your OPNsense version after the first grant: the rule shows in Firewall → Diagnostics, and the traffic passes. Port forwards (internet grants) need OPNsense 26.1 or later.
+4. **Use it.** An instance's page now has an **Access** card. "Expose ports" names a port or range. "Grant access" allows an instance, a whole network, or the internet (a port forward on a WAN port). Each opens a pull request of the network project, which you approve on its page. Retiring an instance opens the removal of its access file beside the retire.
+5. **Check.** After the first applied grant, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <instance> grant ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
+6. **Egress to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on any instance's Access card, or wait for the daily read. It then appears under "Allow egress to". The console never creates, edits or deletes your aliases. If you delete one that a grant uses, the grant is flagged, and the network project's plan fails until you restore the alias or stop the grant.
