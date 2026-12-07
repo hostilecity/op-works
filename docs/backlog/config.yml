@@ -31,6 +31,8 @@ milestones:
 
   - title: "Network access policies"
     description: "OPNsense rules from the console through Terraform: exposures, access grants from VMs, networks or the internet (owner, 2026-12-06). Exit criteria: AC-6.1 to AC-6.3. No gate."
+  - title: "Persistent volumes"
+    description: "Virtual disks an instance owns, mounted at /srv/<name>, kept when its VM is rebuilt on a new image or retired (owner, 2026-12-06). Exit criteria: AC-7.1 to AC-7.3. No gate."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }

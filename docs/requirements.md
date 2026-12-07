@@ -363,6 +363,34 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
 - [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
 
+## 10b. Persistent volumes
+
+The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 0017](decisions/0017-persistent-volumes.md).
+
+### FR-7.1 Volumes
+
+- An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
+- Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
+
+### FR-7.2 Rebuild
+
+- An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
+- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a backup policy, the rebuild runs it first and stops if it fails; skipping it takes a fresh second factor and is audited.
+
+### FR-7.3 Roles on volumes
+
+- Catalog roles that keep data take a volume input and keep their data on it: postgres first. A volume outside every backup policy is flagged on the instance page.
+
+### FR-7.4 Retire
+
+- Retiring an instance detaches and keeps its volumes, listed as detached. A new instance requested with the same name can take them back; otherwise each is deleted on its own.
+
+### Persistent volume acceptance criteria
+
+- [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
+- [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
+- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
+
 ## 11. Non-functional requirements
 
 ### NFR-1 Security
@@ -404,6 +432,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
+| OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 
 ## 13. Build order and definition of done
 
@@ -427,3 +456,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |
 | DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |
+| DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |

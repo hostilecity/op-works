@@ -569,3 +569,66 @@
   - "A generated instance shows its network (public for a request from before the choice); a hand-written one shows what its file declares or nothing."
   - "The resize form shows the network read-only, and a resize keeps it."
   blocked_by: [ACCESS-MOCKUPS]
+
+- key: VOLUMES-SPIKE
+  title: "OQ-10, DEC-17: prove a standalone virtual disk survives replacing its VM on ESXi"
+  milestone: 9
+  labels:
+  - "area:terraform"
+  covers: [FR-7.1]
+  goal: "A test VM on the homelab gets a `vsphere_virtual_disk` attached, is replaced from a newer image, and the disk comes back with its data, all through Terraform on standalone ESXi."
+  done:
+  - "A throwaway project creates the disk, attaches it next to the OVF deploy, replaces the VM, and the file on the datastore is unchanged; the plan outputs are attached."
+  - "Growing the disk works online, and the findings are in ADR 0017, which becomes Accepted or is revised."
+  blocked_by: []
+
+- key: VOLUMES-MOCKUPS
+  title: "Mockups: an instance's Storage tab, rebuild and detached volumes"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-7.1, FR-7.2, FR-7.4]
+  goal: "Screens for an instance's volumes, adding and growing one, rebuilding on the current image, and detached volumes are approved before any view is built."
+  done:
+  - "The Storage tab mockup shows volumes, add, grow and rebuild at desktop and phone widths."
+  - "The rebuild says what is kept and replaced, the backup it runs first, and the second-factor skip."
+  blocked_by: []
+
+- key: VOLUME-DISKS
+  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Storage tab"
+  milestone: 9
+  labels:
+  - "area:terraform"
+  - "area:console"
+  covers: [FR-7.1, FR-7.4, AC-7.3]
+  goal: "An instance's volumes are added, grown and deleted through change requests, mounted at `/srv/<name>` by label, and kept detached when the instance is retired."
+  done:
+  - "Adding a volume writes it to the instance file, and after the apply it is mounted at `/srv/<name>`; growing it grows the filesystem online."
+  - "Retiring keeps the volume's file; a new instance with the same name mounts it (AC-7.3). Deleting takes the typed name and a second factor."
+  blocked_by: [VOLUMES-SPIKE, VOLUMES-MOCKUPS]
+
+- key: VOLUME-ROLES
+  title: "FR-7.3: catalog roles keep their data on a volume, postgres first"
+  milestone: 9
+  labels:
+  - "area:ansible"
+  - "area:backups"
+  covers: [FR-7.3]
+  goal: "The postgres role takes a volume input and keeps its data directory there, and a volume outside every backup policy is flagged."
+  done:
+  - "postgres installed with a volume keeps its data under `/srv/<name>` and starts on an empty or an existing data directory."
+  - "The instance page flags a volume no backup policy covers."
+  blocked_by: [VOLUME-DISKS]
+
+- key: VOLUME-REBUILD
+  title: "FR-7.2: rebuild an instance on the current image, volumes kept"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:terraform"
+  covers: [FR-7.2, AC-7.1, AC-7.2]
+  goal: "Rebuilding runs the instance's backup policy, then a change request replaces only its VM from the current image; first boot mounts its volumes and its services are applied again."
+  done:
+  - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
+  - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
+  blocked_by: [VOLUME-ROLES, P5-RUNS]
