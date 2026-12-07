@@ -21,22 +21,24 @@ Until both are running, lb's runner carries both labels (#117). This runbook end
 
 On the console, request each VM through Instances → Request VM:
 
-| Name | Project | Size | Disk | Fleet agent |
-|---|---|---|---|---|
-| `runner` | platform | 2 vCPU, 4 GB | 40 GB | yes |
-| `ci` | platform | 2 vCPU, 4 GB | 60 GB (image layers and build cache) | yes |
+| Name | Project | Network | Size | Disk | Fleet agent |
+|---|---|---|---|---|---|
+| `runner` | platform | Protected | 2 vCPU, 4 GB | 40 GB | yes |
+| `ci` | platform | Private | 2 vCPU, 4 GB | 60 GB (image layers and build cache) | yes |
+
+`runner` sits on protected with the console VM it deploys to. `ci` runs pull-request code, so it sits on private, which takes no inbound traffic from the other networks (owner, 2026-12-06).
 
 A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). Approve it only once the platform project's #103 re-import is applied. Each request opens a pull request; approving it merges and applies it. That pull request's checks run on lb's runner while it carries `op-works-ci`.
 
 ## 2. Firewall (OPNsense)
 
-OPNsense filters only traffic that crosses it. Give **each** runner a VLAN and port group of its own, apart from the app VMs and from each other (R118-6). Otherwise traffic between them never reaches the firewall, and root on `ci` could reach `runner` directly.
+OPNsense filters only traffic that crosses it, so traffic between networks is filtered and traffic within one network isn't. `ci` is on private and `runner` on protected, so anything from `ci` to `runner` or the console VM crosses the firewall (R118-6). Within protected, `runner` reaches the console VM and lb directly; it is the trusted runner. The rules below go on each VM's network interface, matched on its address. Once the console manages access policies, they replace hand-written rules 2 and 3.
 
 For each VM's address, add rules in this order, on the interface its port group uses:
 
 1. Allow DNS (53/udp and 53/tcp) to the LAN resolver.
 2. Allow the fleet agent's API (the private address of `fleet-vm.hostilecity.net`, 443/tcp), which both enroll with (R118-7).
-3. `runner` only: allow 22/tcp and 443/tcp to the console VM. 22 is for Kamal. 443 is for `bin/deploy-pause`, which reaches the console over the LAN at `PUBLISH_PORT` (R118-4).
+3. `runner` needs no rule to reach the console VM: both are on protected. It uses 22/tcp for Kamal and 443/tcp for `bin/deploy-pause` (R118-4).
 4. Block every RFC 1918 destination (10/8, 172.16/12, 192.168/16). This keeps them off ESXi, OPNsense's own UI, the other VMs and lb.
 5. Block `storage.googleapis.com` (the Terraform state bucket) and `api.cloudflare.com`. Use an FQDN alias, which OPNsense keeps resolved.
 6. Allow 443/tcp and 80/tcp out.
