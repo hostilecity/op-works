@@ -44,7 +44,7 @@ module Runs
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
-      "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob,
+      "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob
     }

@@ -41,7 +41,7 @@ RSpec.describe "Backup jobs" do
     save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
     save("vm_access", { user: "engineer" }, ssh_key)
     save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dumps: (Dir.children(ENV["OP_WORKS_RESTORE_DUMPS"]).sort.to_h { |n| [n, File.read(File.join(ENV["OP_WORKS_RESTORE_DUMPS"], n))] } if ENV["OP_WORKS_RESTORE_DUMPS"]) }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], restore: ENV.select { |k, _| k.start_with?("OP_WORKS_RESTORE_") && k != "OP_WORKS_RESTORE_DUMPS" }, dumps: (Dir.children(ENV["OP_WORKS_RESTORE_DUMPS"]).sort.to_h { |n| [n, File.read(File.join(ENV["OP_WORKS_RESTORE_DUMPS"], n))] } if ENV["OP_WORKS_RESTORE_DUMPS"]) }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
@@ -52,7 +52,7 @@ RSpec.describe "Backup jobs" do
       fake.join(tool).chmod(0o755)
     end
     stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
-    [ Runs::BackupCheckJob, Runs::RestoreTestJob ].each do |klass|
+    [ Runs::BackupCheckJob, Runs::RestoreTestJob, Runs::RestoreJob ].each do |klass|
       stub_const("#{klass}::WORKSPACES", -> { workspaces.join("runs") })
       stub_const("#{klass}::KNOWN_HOSTS", -> { workspaces.join("known_hosts") })
     end
@@ -212,7 +212,7 @@ RSpec.describe "Backup jobs" do
     it "fails, and records it, without a dump to test, when a download is refused, or the play fails or reports badly" do
       host(pg_dump)
       play("OP_WORKS_RESTORE_TEST", counts)
-      expect(lines(test_restore).last).to eq("Failed: no dump to test for shadetree_production")
+      expect(lines(test_restore).last).to eq("Failed: no dump in the bucket for shadetree_production")
       name = "pgdump/daily/shadetree/shadetree_production/20261207T020001Z.dump.age"
       objects("daily", [ { name:, size: "10", updated: "2026-12-07T02:00:05Z" } ])
       stub_request(:get, "#{api}/#{ERB::Util.url_encode(name)}?alt=media").to_return(status: 403, body: "{}")
@@ -226,12 +226,64 @@ RSpec.describe "Backup jobs" do
         play("OP_WORKS_RESTORE_TEST", bad)
         expect(lines(test_restore).last).to eq("Failed: The play's report isn't the shape restore_test.yml prints.")
       end
-      expect(BackupCheck.where(kind: "restore_test", state: "failed").pluck(:summary).first).to eq("No dump to test for shadetree_production")
+      expect(BackupCheck.where(kind: "restore_test", state: "failed").pluck(:summary).first).to eq("No dump in the bucket for shadetree_production")
       allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(ArgumentError)
       test_restore
       expect(BackupCheck.last.summary).to eq("The restore test stopped on an error.")
       allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(Runs::Ended)
       expect { test_restore }.not_to change(BackupCheck, :count) # a cancelled test isn't a failed one
+    end
+  end
+
+  describe Runs::RestoreJob do
+    def restore(**parameters)
+      run = Runs.start!(job_type: "restore", parameters: { project: "shadetree", instance: "shadetree", database: "shadetree_production", into: "shadetree_restored" }.merge(parameters), actor: operator)
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    it "restores pgBackRest to a chosen time into a new database, telling the play what and where, and refuses a time past the archive" do
+      host(pgbackrest.merge("postgres_app_user" => "shadetree"))
+      BackupCheck.create!(project: "shadetree", name: "shadetree", kind: "status", state: "ok", checked_at: now, details: { "last_archived_at" => "2026-12-07T06:00:00Z" })
+      expect(lines(restore(time: "2026-12-07 06:05:00")).last).to eq("Failed: 2026-12-07 06:05:00 UTC is after the newest archived WAL (2026-12-07 06:00:00 UTC, at the last backup check): choose an earlier time, or check backups first")
+      fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=9 changed=4 unreachable=0 failed=0\n")
+      run = restore(time: "2026-12-07 05:50:00")
+      expect(run).to have_attributes(state: "succeeded", summary: "Restored shadetree_production into shadetree_restored on shadetree as at 2026-12-07 05:50:00 UTC. Check it, then point the app at it or copy what you need.")
+      expect(calls.last["args"]).to include("restore.yml")
+      expect(calls.last["restore"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_restored", "OP_WORKS_RESTORE_TIME" => "2026-12-07 05:50:00")
+    end
+
+    it "fetches and decrypts pg_dump's newest dump for the play, and refuses a point in time for pg_dump" do
+      host(pg_dump)
+      fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=9 changed=4 unreachable=0 failed=0\n")
+      name = "pgdump/daily/shadetree/shadetree_production/20261207T020001Z.dump.age"
+      objects("daily", [ { name:, size: "10", updated: "2026-12-07T02:00:05Z" } ])
+      encrypted, = Open3.capture2("age", "--recipient", Integrations::BackupBucket.recipient(BackupBundle.identity), stdin_data: "PGDMP", binmode: true)
+      stub_request(:get, "#{api}/#{ERB::Util.url_encode(name)}?alt=media").to_return(status: 200, body: encrypted)
+      run = restore
+      expect(run.summary).to start_with("Restored shadetree_production into shadetree_restored on shadetree from its newest backup.")
+      expect(calls.last["dumps"]).to eq("shadetree_production.dump" => "PGDMP")
+      expect(lines(restore(time: "2026-12-07 05:50:00")).last).to eq("Failed: a point-in-time restore needs pgBackRest; shadetree backs up with pg_dump")
+      fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=3 changed=1 unreachable=0 failed=1\n")
+      expect(lines(restore).last).to eq("Failed: The restore didn't finish: 0 unreachable, 1 failed. If shadetree_restored was made on shadetree, drop it by hand (docs/runbooks/console-setup.md).")
+      play("OP_WORKS_RESTORE_DROPPED", "OP_WORKS_RESTORE_DROPPED", recap: "ok=3 changed=1 unreachable=0 failed=1")
+      expect(lines(restore).last).to eq("Failed: The restore didn't finish: 0 unreachable, 1 failed; the new database shadetree_restored was dropped.")
+      play("OP_WORKS_RESTORE_EXISTS", "OP_WORKS_RESTORE_EXISTS", recap: "ok=1 changed=0 unreachable=0 failed=1")
+      expect(lines(restore(into: "shadetree_copy")).last).to eq("Failed: A database named shadetree_copy exists on shadetree: choose another name. Nothing was made or changed.")
+      expect(lines(restore(database: "other_db")).last).to eq("Failed: other_db isn't one of shadetree's backed-up databases (shadetree_production)")
+    end
+
+    it "refuses a restore over the database itself, a bad name, or a time that isn't a past UTC time, before anything runs" do
+      base = { project: "shadetree", instance: "shadetree", database: "shadetree_production" }
+      { { into: "shadetree_production" } => { "into" => "must differ from the database restored" },
+        { into: "Bad-Name" } => { "into" => "must be lowercase letters, digits and _, starting with a letter or _" },
+        { into: "x", time: "yesterday" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "2026-13-45 99:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "2026-02-30 00:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "0000-01-01 00:00:00" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },
+        { into: "x", time: "2027-01-01 00:00:00" } => { "time" => "must be in the past" } }.each do |more, errors|
+        expect { Runs.start!(job_type: "restore", parameters: base.merge(more), actor: operator) }.to raise_error(Runs::Refused) { expect(_1.errors).to eq(errors) }
+      end
     end
   end
 end

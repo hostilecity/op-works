@@ -42,7 +42,9 @@ module Runs
       [ values, errors ]
     end
 
-    KINDS = %i[project terraform_project name choice change_request].freeze
+    KINDS = %i[project terraform_project name choice change_request identifier utc_time].freeze
+    IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
+    UTC_TIME = /\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/
 
     private
 
@@ -57,10 +59,25 @@ module Runs
       when :choice
         spec.options.fetch(:in).include?(value) ? [ value, nil ] : [ nil, "must be one of #{spec.options.fetch(:in).join(', ')}" ]
       when :change_request then check_change_request(spec, value)
+      when :identifier # a PostgreSQL name: a database (P5-RUNS)
+        value.is_a?(String) && value.match?(IDENTIFIER) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and _, starting with a letter or _" ]
+      when :utc_time then check_utc_time(value)
       end
     end
 
     def id_of(value) = value.is_a?(Integer) ? value : (Integer(value, 10) if value.is_a?(String) && value.match?(/\A[1-9]\d{0,17}\z/))
+
+    # A moment in the past, UTC, as YYYY-MM-DD HH:MM:SS: a point-in-time restore's target (P5-RUNS).
+    def check_utc_time(value)
+      time = value.is_a?(String) && value.match?(UTC_TIME) && Time.find_zone("UTC").strptime(value, "%Y-%m-%d %H:%M:%S")
+      # strptime rolls 30 February over to March: only a time that prints back as given is one (review R160-5).
+      return [ nil, "must be a UTC time as YYYY-MM-DD HH:MM:SS" ] unless time && time.strftime("%Y-%m-%d %H:%M:%S") == value && time.year >= 2000
+      return [ nil, "must be in the past" ] unless time < Time.current
+
+      [ value, nil ]
+    rescue ArgumentError
+      [ nil, "must be a UTC time as YYYY-MM-DD HH:MM:SS" ]
+    end
 
     # A change request, by id, in one of the given states (P2-APPROVE-APPLY).
     def check_change_request(spec, value)

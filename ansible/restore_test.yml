@@ -26,16 +26,18 @@
 
     - name: Restore and count
       block:
-        - name: Remove a scratch container a stopped test left
+        # A stopped test's, or a stopped restore's (restore.yml), so neither holds memory or disk (review R160-2).
+        - name: Remove a scratch container a stopped test or restore left
           ansible.builtin.command:
-            argv: [docker, rm, --force, --volumes, "{{ restore_container }}"]
+            argv: [docker, rm, --force, --volumes, "{{ restore_container }}", op-works-restore]
           changed_when: false
           failed_when: false
 
-        - name: Start from an empty scratch folder
+        - name: Start from empty scratch folders
           ansible.builtin.file:
-            path: "{{ restore_dir }}"
+            path: "{{ item }}"
             state: absent
+          loop: ["{{ restore_dir }}", /var/lib/op-works-backup/restore]
 
         - name: Read the cluster's size and the room beside it
           ansible.builtin.shell:

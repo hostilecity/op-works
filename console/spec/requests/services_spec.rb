@@ -152,6 +152,33 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(card.text).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Can restore to any moment since", "Restore test: Restored 1 database")
     end
 
+    it "offers a restore into a new database, with a time for pgBackRest, and starts it or says why not (P5-RUNS)" do
+      record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "02:00" } })
+      get instance_path(fleet)
+      form = page.at_css("section[aria-labelledby=backups_heading] form[action$='/restore']")
+      expect(form.css("#restore_database option").map(&:text)).to eq(%w[cmdb_production])
+      expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "<database>_restored", "YYYY-MM-DD HH:MM:SS" ])
+
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy" } }
+      expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
+      vm_access!
+      bucket!
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00" } }
+      run = Run.last
+      expect(response).to redirect_to(run_path(run))
+      expect(run.parameters).to eq("project" => "fleet", "instance" => "fleet", "database" => "cmdb_production", "into" => "cmdb_copy", "time" => "2026-12-01 10:00:00")
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_production" } }
+      expect(flash[:alert]).to eq("Nothing was restored: into must differ from the database restored.")
+      post restore_instance_path(fleet), params: { restore: "x" }
+      expect(flash[:alert]).to eq("Nothing was restored: no database isn't one the policy backs up.")
+      post restore_instance_path(fleet), params: { restore: { database: "postgres" } }
+      expect(flash[:alert]).to eq("Nothing was restored: postgres isn't one the policy backs up.")
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production" } }
+      expect(Run.last.parameters).not_to have_key("into")
+      post restore_instance_path(sandbox), params: { restore: { database: "cmdb_production" } }
+      expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
+    end
+
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
       get instance_path(fleet)
