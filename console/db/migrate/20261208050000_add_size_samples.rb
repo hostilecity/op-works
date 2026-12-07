@@ -16,7 +16,8 @@ class AddSizeSamples < ActiveRecord::Migration[8.1]
       t.bigint :capacity
       t.datetime :taken_at, null: false
       t.references :run, foreign_key: { on_delete: :nullify }
-      t.index %i[project name kind subject taken_at], name: "index_size_samples_on_subject_and_time"
+      t.index %i[project name taken_at], name: "index_size_samples_on_instance_and_time"
+      t.index :taken_at
       t.check_constraint "kind IN ('database', 'filesystem')", name: "size_samples_kind_known"
       t.check_constraint "bytes >= 0 AND (capacity IS NULL OR capacity >= 0)", name: "size_samples_sizes_positive"
     end

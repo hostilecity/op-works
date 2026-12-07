@@ -44,7 +44,13 @@ class InstancesController < ApplicationController
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
   def sizes
     rows = SizeSample.for_instance(@instance.project, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
-    cell = ->(value) { value.to_s.match?(/[",\r\n]/) ? "\"#{value.to_s.gsub('"', '""')}\"" : value.to_s }
+    # A cell a spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line
+    # break is quoted.
+    cell = lambda do |value|
+      text = value.to_s
+      text = "'#{text}" if text.match?(/\A[=+\-@\t\r]/)
+      text.match?(/[",\r\n]/) ? "\"#{text.gsub('"', '""')}\"" : text
+    end
     lines = [ %w[taken_at kind subject bytes capacity], *rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] } ]
     csv = lines.map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
     send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"

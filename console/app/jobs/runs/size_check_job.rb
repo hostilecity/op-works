@@ -11,7 +11,9 @@ module Runs
     parameter :instance, :name
     limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
 
-    MARKER = "OP_WORKS_SIZES ".freeze
+    MARKER = "OP_WORKS_SIZE ".freeze
+    ERROR = "OP_WORKS_SIZES_ERROR ".freeze
+    BIGINT = (2**63) - 1
 
     def execute(run, log)
       project, name = run.parameters.values_at("project", "instance")
@@ -21,12 +23,12 @@ module Runs
         recap = playbook(log, workspace, host, {}, check: false, file: "sizes.yml")
         raise Runs::Failure.new("check_failed", "The size check didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
-        sizes = reported(run)
         taken_at = Time.current
-        rows = sizes.fetch("databases").map { |db, bytes| sample(run, "database", db, bytes, nil, taken_at) } +
-               sizes.fetch("filesystems").map { |mount, size, used| sample(run, "filesystem", mount, used, size, taken_at) }
+        rows = reported(run).map { |kind, subject, bytes, capacity| sample(run, kind, subject, bytes, capacity, taken_at) }
         SizeSample.insert_all!(rows) if rows.any?
-        summary = "#{sizes['databases'].size} databases, #{sizes['filesystems'].size} filesystems measured."
+        counts = rows.group_by { _1[:kind] }.transform_values(&:size)
+        summary = "#{counts.fetch('database', 0)} databases, #{counts.fetch('filesystem', 0)} filesystems measured."
+        summary += " The databases couldn't be read: #{@database_error}" if @database_error
         run.update_columns(summary:)
         log.console(summary)
       end
@@ -34,24 +36,29 @@ module Runs
 
     private
 
-    # The play's report, from the debug line Ansible prints ("msg": "OP_WORKS_SIZES {...}"), checked for its shape.
+    # The play's reports, one debug line per subject ("msg": "OP_WORKS_SIZE [kind, subject, bytes, capacity]"), each
+    # checked for its shape. The run sets Ansible's default output, so the lines are the same whatever ansible.cfg says.
     def reported(run)
-      line = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{MARKER}%").order(:position).last&.text
-      raise Runs::Failure.new("error", "The play reported no sizes.") unless line
+      messages = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"OP_WORKS_SIZE%").order(:position).pluck(:text).map do |line|
+        JSON.parse("{#{line.strip.delete_suffix(',')}}").fetch("msg")
+      end
+      @database_error = messages.find { _1.start_with?(ERROR) }&.then { JSON.parse(_1.delete_prefix(ERROR)).to_s.presence || "no message" }
+      messages.select { _1.start_with?(MARKER) }.map do |message|
+        row = JSON.parse(message.delete_prefix(MARKER))
+        raise Runs::Failure.new("error", "The play's report isn't the shape sizes.yml prints.") unless shape?(row)
 
-      sizes = JSON.parse(JSON.parse("{#{line.strip}}").fetch("msg").delete_prefix(MARKER))
-      databases = sizes["databases"]
-      filesystems = sizes["filesystems"]
-      ok = databases.is_a?(Array) && databases.all? { _1.is_a?(Array) && _1.size == 2 && number?(_1[1]) } &&
-           filesystems.is_a?(Array) && filesystems.all? { _1.is_a?(Array) && _1.size == 3 && number?(_1[1]) && number?(_1[2]) }
-      raise Runs::Failure.new("error", "The play's report isn't the shape sizes.yml prints.") unless ok
-
-      sizes
-    rescue JSON::ParserError, KeyError
+        row
+      end
+    rescue JSON::ParserError, KeyError, TypeError
       raise Runs::Failure.new("error", "The play's report isn't the shape sizes.yml prints.")
     end
 
-    def number?(value) = value.to_s.match?(/\A\d{1,19}\z/)
+    def shape?(row)
+      row.is_a?(Array) && row.size == 4 && row[0].in?(SizeSample::KINDS) && row[1].is_a?(String) && row[1].present? && bytes?(row[2]) &&
+        (row[0] == "database" ? row[3].nil? : bytes?(row[3]))
+    end
+
+    def bytes?(value) = value.is_a?(Integer) && value.between?(0, BIGINT)
 
     def sample(run, kind, subject, bytes, capacity, taken_at)
       { project: run.project, name: run.parameters.fetch("instance"), kind:, subject: subject.to_s.first(255), bytes: bytes.to_i,

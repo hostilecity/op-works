@@ -1,9 +1,20 @@
 # The Sizes card's chart (P5-SIZES): one database's size over the window as a thin line, inline SVG, with a native
-# tooltip on each day. The table under it is the chart's table view.
+# tooltip on each day. Its table view is the "Daily sizes" table under it (and the CSV).
 module SizesChartHelper
   WIDTH = 640
   HEIGHT = 160
   PAD = 8
+
+  def size_change(bytes) = bytes.zero? ? "No change" : "#{bytes.negative? ? '−' : '+'}#{number_to_human_size(bytes.abs)}"
+
+  # When a filesystem fills, in words; a database has no limit of its own.
+  def fill_estimate(series, now: Time.current)
+    return "" unless series.kind == "filesystem"
+    return (series.rate.nil? ? "Needs a week of samples" : "Not growing") unless series.full_at
+    return "Full now" if series.full_at <= now
+
+    series.full_at > now + 1.year ? "More than a year from now" : "about #{time_ago_in_words(series.full_at)} from now"
+  end
 
   def size_chart(series)
     points = series.samples

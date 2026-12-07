@@ -46,7 +46,7 @@ module Alerts
     # that stops filling, or whose instance is gone, is resolved.
     def check_sizes(now)
       raised = SizeSample.filling(now:).map do |project, name, fs|
-        key = "sizes.#{project}.#{name}.#{fs.subject}".first(255)
+        key = "sizes.#{project}.#{name}.#{Digest::SHA256.hexdigest(fs.subject).first(16)}" # a long or dotted mount can't collide (R157-10)
         Alerts.raise!(key:, now:, subject: "#{name}: #{fs.subject} fills by about #{fs.full_at.utc.to_date.iso8601}",
                       body: "#{fs.subject} on #{name} (#{project}) holds #{fs.latest.bytes} of #{fs.latest.capacity} bytes and grew #{fs.change} bytes " \
                             "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See #{name}'s Sizes card.")

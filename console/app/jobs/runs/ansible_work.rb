@@ -172,7 +172,10 @@ module Runs
         "ANSIBLE_NOCOLOR" => "1",
         "ANSIBLE_DISPLAY_SKIPPED_HOSTS" => "False",
         "ANSIBLE_DISPLAY_OK_HOSTS" => "False",
-        "ANSIBLE_DEPRECATION_WARNINGS" => "False"
+        "ANSIBLE_DEPRECATION_WARNINGS" => "False",
+        # The output the size and backup checks read their reports from, whatever ansible.cfg says (review R157-6).
+        "ANSIBLE_STDOUT_CALLBACK" => "ansible.builtin.default",
+        "ANSIBLE_CALLBACK_RESULT_FORMAT" => "json"
       )
     end
   end

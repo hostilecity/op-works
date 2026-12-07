@@ -7,7 +7,10 @@ RSpec.describe Runs::SizeCheckJob do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:report) { { "databases" => [ %w[postgres 7500000], %w[shadetree_production 88400000000] ], "filesystems" => [ %w[/ 20000000000 6000000000], %w[/srv/pgdata 150000000000 94100000000] ] } }
+  let(:report) do
+    [ [ "database", "postgres", 7_500_000, nil ], [ "database", "shadetree_production", 88_400_000_000, nil ],
+      [ "filesystem", "/", 6_000_000_000, 19_000_000_000 ], [ "filesystem", "/srv/my data", 94_100_000_000, 142_500_000_000 ] ]
+  end
 
   def save(provider, settings, secret) = Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
 
@@ -15,10 +18,11 @@ RSpec.describe Runs::SizeCheckJob do
 
   def lines(run) = run.log_lines.pluck(:text)
 
-  # What Ansible's default output prints for the play's debug task.
+  # What Ansible's default output prints for the play's looped debug tasks: one message per subject.
   def answer(report, recap: "ok=4 changed=0 unreachable=0 failed=0")
-    msg = report.is_a?(String) ? report : "OP_WORKS_SIZES #{report.to_json}"
-    fake.join("out").write("ok: [shadetree-vm.hostilecity.net] => {\n    \"msg\": #{msg.to_json}\n}\nPLAY RECAP ****\nshadetree-vm.hostilecity.net : #{recap}\n")
+    messages = report.map { _1.is_a?(String) ? _1 : "OP_WORKS_SIZE #{_1.to_json}" }
+    items = messages.map { "ok: [shadetree-vm.hostilecity.net] => (item=x) => {\n    \"msg\": #{_1.to_json}\n}\n" }.join
+    fake.join("out").write("#{items}PLAY RECAP ****\nshadetree-vm.hostilecity.net : #{recap}\n")
   end
 
   before do
@@ -26,7 +30,7 @@ RSpec.describe Runs::SizeCheckJob do
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "shadetree" } } } }.to_json)
     answer(report)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], callback: ENV.values_at("ANSIBLE_STDOUT_CALLBACK", "ANSIBLE_CALLBACK_RESULT_FORMAT") }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
@@ -56,7 +60,7 @@ RSpec.describe Runs::SizeCheckJob do
     expect(calls.last["args"]).not_to include("--check")
     expect(SizeSample.order(:kind, :subject).pluck(:kind, :subject, :bytes, :capacity)).to eq([
       [ "database", "postgres", 7_500_000, nil ], [ "database", "shadetree_production", 88_400_000_000, nil ],
-      [ "filesystem", "/", 6_000_000_000, 20_000_000_000 ], [ "filesystem", "/srv/pgdata", 94_100_000_000, 150_000_000_000 ]
+      [ "filesystem", "/", 6_000_000_000, 19_000_000_000 ], [ "filesystem", "/srv/my data", 94_100_000_000, 142_500_000_000 ]
     ])
     expect(SizeSample.pluck(:run_id).uniq).to eq([ run.id ])
   end
@@ -64,20 +68,28 @@ RSpec.describe Runs::SizeCheckJob do
   it "fails on an unfinished play, no report, or a report of the wrong shape, keeping nothing" do
     answer(report, recap: "ok=1 changed=0 unreachable=1 failed=0")
     expect(lines(check).last).to eq("Failed: The size check didn't finish: 1 unreachable, 0 failed.")
-    answer("nothing to see")
-    expect(lines(check).last).to eq("Failed: The play reported no sizes.")
-    answer("OP_WORKS_SIZES {\"databases\": [[\"x\", \"-1\"]], \"filesystems\": []}")
-    expect(lines(check).last).to eq("Failed: The play's report isn't the shape sizes.yml prints.")
-    answer("OP_WORKS_SIZES not json")
-    expect(lines(check).last).to eq("Failed: The play's report isn't the shape sizes.yml prints.")
+    [ [ "database", "x", -1, nil ], [ "database", "x", 2**63, nil ], [ "disk", "x", 1, nil ], [ "filesystem", "/", 1, nil ], [ "database", "", 1, nil ],
+      [ "database", "x", "12", nil ], "OP_WORKS_SIZE not json" ].each do |bad|
+      answer([ bad ])
+      expect(lines(check).last).to eq("Failed: The play's report isn't the shape sizes.yml prints.")
+    end
     fake.join("out").write("PLAY RECAP ****\n")
     expect(lines(check).last).to eq("Failed: The size check didn't finish.")
     expect(SizeSample.count).to eq(0)
   end
 
-  it "keeps nothing for a host with no databases or filesystems reported" do
-    answer({ "databases" => [], "filesystems" => [] })
+  it "keeps nothing for a host with nothing reported, and keeps the filesystems when the databases can't be read (R157-2)" do
+    answer([])
     expect(check.summary).to eq("0 databases, 0 filesystems measured.")
     expect(SizeSample.count).to eq(0)
+    answer([ "OP_WORKS_SIZES_ERROR #{%(psql: role "postgres" does not exist).to_json}", report.last ])
+    expect(check.summary).to eq("0 databases, 1 filesystems measured. The databases couldn't be read: psql: role \"postgres\" does not exist")
+    answer([ "OP_WORKS_SIZES_ERROR \"\"" ])
+    expect(check.summary).to end_with("The databases couldn't be read: no message")
+  end
+
+  it "sets Ansible's default output with JSON results, whatever ansible.cfg says (R157-6)" do
+    check
+    expect(calls.last["callback"]).to eq([ "ansible.builtin.default", "json" ])
   end
 end

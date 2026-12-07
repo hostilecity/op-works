@@ -33,4 +33,16 @@ RSpec.describe SizeSample do
     expect(described_class.filling(now:)).to be_empty
     expect(described_class.new(kind: "disk", bytes: -1)).not_to be_valid
   end
+
+  it "leaves out subjects the latest check didn't measure, stale instances, and prunes the window's leftovers (R157-4)" do
+    sample("/old", 99_000, 40)
+    sample("/old", 99_900, 10) # growing, but not measured by the latest check
+    sample("/", 60_000, 60)
+    sample("/", 70_000, 0)
+    expect(described_class.series_for("shadetree", "shadetree", now:).map(&:subject)).to eq([ "/" ])
+    expect(described_class.filling(now:)).to be_empty
+    expect(described_class.filling(now: now + 4.days)).to be_empty # nothing measured within three days
+    sample("/", 1, 92)
+    expect(described_class.prune!(now:)).to eq(1)
+  end
 end

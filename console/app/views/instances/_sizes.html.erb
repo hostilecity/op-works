@@ -11,11 +11,18 @@
   <% else %>
     <% filling = series.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN } %>
     <% filling.each do |fs| %>
-      <p><%= status(:fail, "#{fs.subject} is expected to fill by #{fs.full_at.to_date.to_fs(:long)} at the last 90 days' rate") %></p>
+      <p><%= status(:fail, "#{fs.subject} is expected to fill by #{fs.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
     <% end %>
     <% main = series.select { _1.kind == "database" }.reject { _1.subject.in?(%w[postgres]) }.max_by { _1.latest.bytes } %>
     <% if main && main.samples.size > 1 %>
       <%= size_chart(main) %>
+      <details class="text-xs">
+        <summary class="cursor-pointer text-primary">Daily sizes of <%= main.subject %></summary>
+        <table class="data-table">
+          <thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="text-right">Size</th></tr></thead>
+          <tbody><% main.samples.reverse_each do |s| %><tr><td><%= s.taken_at.utc.to_date.iso8601 %></td><td class="text-right"><%= number_to_human_size(s.bytes) %></td></tr><% end %></tbody>
+        </table>
+      </details>
     <% end %>
     <div class="overflow-x-auto">
       <table class="data-table">
@@ -25,8 +32,8 @@
             <tr>
               <td class="font-mono text-xs"><%= row.subject %><% if row.kind == "filesystem" %> <span class="hint font-sans">filesystem</span><% end %></td>
               <td class="text-right"><%= number_to_human_size(row.latest.bytes) %><% if row.latest.capacity %> <span class="hint">of <%= number_to_human_size(row.latest.capacity) %></span><% end %></td>
-              <td class="text-right"><%= row.change.negative? ? "−" : "+" %><%= number_to_human_size(row.change.abs) %></td>
-              <td><%= if row.kind != "filesystem" then "" elsif row.full_at then "about #{time_ago_in_words(row.full_at)} from now" elsif row.rate.nil? then "Needs a week of samples" else "Not growing" end %></td>
+              <td class="text-right"><%= size_change(row.change) %></td>
+              <td><%= fill_estimate(row) %></td>
             </tr>
           <% end %>
         </tbody>

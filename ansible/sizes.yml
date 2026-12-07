@@ -1,6 +1,8 @@
 ---
 # Database and disk sizes, read-only (P5-SIZES, FR-5.5): the console's size_check run, limited to one host. Prints one
-# line the worker reads back: OP_WORKS_SIZES {"databases": [[name, bytes]], "filesystems": [[mount, size, used]]}.
+# line per subject, which the worker reads back: OP_WORKS_SIZE ["database", name, bytes, null] or
+# ["filesystem", mount, used, used + available]. Available, not size: postgres runs as a user that can't use ext4's
+# reserved blocks (review R157-3). A database error is reported, not fatal, so the filesystems are kept (R157-2).
 - name: Sizes
   hosts: all
   remote_user: engineer
@@ -9,7 +11,7 @@
   tasks:
     - name: Read the filesystems' usage
       ansible.builtin.command:
-        argv: [df, -B1, '--output=target,size,used', -x, tmpfs, -x, devtmpfs, -x, overlay, -x, squashfs, -x, efivarfs]
+        argv: [df, -B1, '--output=used,avail,target', -x, tmpfs, -x, devtmpfs, -x, overlay, -x, squashfs, -x, efivarfs]
       register: sizes_df
       changed_when: false
       check_mode: false
@@ -24,17 +26,32 @@
 
     - name: Read the databases' sizes
       ansible.builtin.command:
-        argv: [docker, exec, postgres, psql, --username=postgres, --no-align, --tuples-only, '--field-separator=,', --command,
-               "SELECT datname, pg_database_size(datname) FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname"]
+        argv: [docker, exec, postgres, psql, --username=postgres, --no-align, --tuples-only, --command,
+               "SELECT coalesce(json_agg(json_build_array(datname, pg_database_size(datname)) ORDER BY datname), '[]')
+                FROM pg_database WHERE datallowconn AND NOT datistemplate"]
       register: sizes_databases
       changed_when: false
+      failed_when: false
       check_mode: false
       when: sizes_postgres.rc == 0 and sizes_postgres.stdout | length > 0
 
-    - name: Report the sizes
+    - name: Report a database error
       ansible.builtin.debug:
-        msg: >-
-          OP_WORKS_SIZES {{ {
-            'databases': (sizes_databases.stdout_lines | default([]) | map('split', ',') | map('list') | list),
-            'filesystems': (sizes_df.stdout_lines[1:] | map('split') | list)
-          } | to_json }}
+        msg: "OP_WORKS_SIZES_ERROR {{ sizes_databases.stderr | default('') | truncate(300) | to_json }}"
+      when: (sizes_databases.rc | default(0)) != 0
+
+    - name: Report each database's size
+      ansible.builtin.debug:
+        msg: "OP_WORKS_SIZE {{ ['database', item[0], item[1], none] | to_json }}"
+      loop: "{{ (sizes_databases.stdout | default('[]') | from_json) if (sizes_databases.rc | default(1)) == 0 else [] }}"
+      loop_control:
+        label: "{{ item[0] }}"
+
+    - name: Report each filesystem's usage
+      vars:
+        sizes_fs: "{{ item | trim | split(None, 2) }}"
+      ansible.builtin.debug:
+        msg: "OP_WORKS_SIZE {{ ['filesystem', sizes_fs[2], sizes_fs[0] | int, (sizes_fs[0] | int) + (sizes_fs[1] | int)] | to_json }}"
+      loop: "{{ sizes_df.stdout_lines[1:] }}"
+      loop_control:
+        label: "{{ item | trim | split(None, 2) | last }}"

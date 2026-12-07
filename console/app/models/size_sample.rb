@@ -5,6 +5,8 @@ class SizeSample < ApplicationRecord
   WINDOW = 90.days
   # A filesystem expected to fill within this raises an alert (AC-5.4).
   ALERT_WITHIN = 30.days
+  # Sizes older than this aren't news: a host whose checks fail stops raising alerts from them (review R157-4).
+  STALE_AFTER = 3.days
 
   belongs_to :run, optional: true
 
@@ -35,18 +37,26 @@ class SizeSample < ApplicationRecord
     end
   end
 
-  # Each subject's series for one instance over the window: databases first, then filesystems, by name.
+  # Each subject's series for one instance over the window, databases first, then filesystems, by name: only the
+  # subjects the latest check measured, so a dropped database or an unmounted filesystem leaves the card (R157-4).
   def self.series_for(project, name, now: Time.current)
-    for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at).group_by { [ _1.kind, _1.subject ] }
-                               .sort_by { |(kind, subject), _| [ KINDS.index(kind), subject ] }
-                               .map { |(kind, subject), rows| Series.new(kind:, subject:, samples: rows) }
+    rows = for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at).to_a
+    latest = rows.last&.taken_at
+    rows.group_by { [ _1.kind, _1.subject ] }
+        .select { |_, samples| samples.last.taken_at == latest }
+        .sort_by { |(kind, subject), _| [ KINDS.index(kind), subject ] }
+        .map { |(kind, subject), samples| Series.new(kind:, subject:, samples:) }
   end
 
-  # Filesystems on current instances expected to fill within ALERT_WITHIN: [[project, name, series]].
+  # Filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
+  # [[project, name, series]]. Only instances with a recent sample are read.
   def self.filling(now: Time.current)
-    instances = Instance.current.pluck(:project, :name)
-    instances.flat_map do |project, name|
+    recent = where(kind: "filesystem", taken_at: (now - STALE_AFTER)..).distinct.pluck(:project, :name)
+    (recent & Instance.current.pluck(:project, :name)).flat_map do |project, name|
       series_for(project, name, now:).select { _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ project, name, _1 ] }
     end
   end
+
+  # The window's samples are all that's shown or used: older ones go, daily (SizeChecksJob).
+  def self.prune!(now: Time.current) = where(taken_at: ...(now - WINDOW - 1.day)).delete_all
 end

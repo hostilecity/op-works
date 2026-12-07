@@ -383,8 +383,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_050000) do
     t.bigint "capacity"
     t.datetime "taken_at", null: false
     t.bigint "run_id"
-    t.index ["project", "name", "kind", "subject", "taken_at"], name: "index_size_samples_on_subject_and_time"
+    t.index ["project", "name", "taken_at"], name: "index_size_samples_on_instance_and_time"
     t.index ["run_id"], name: "index_size_samples_on_run_id"
+    t.index ["taken_at"], name: "index_size_samples_on_taken_at"
     t.check_constraint "bytes >= 0 AND (capacity IS NULL OR capacity >= 0)", name: "size_samples_sizes_positive"
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
