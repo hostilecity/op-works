@@ -17,11 +17,12 @@
 # The "console" environment must allow deployments from main only (Settings, Environments, Deployment branches): a
 # manual run from another branch would otherwise run that branch's copy of this file (review R74-13).
 #
-# Every job runs on the trusted runner, labelled op-works-deploy, which pull-request code never reaches (issue #50,
-# owner 2026-12-06): pull requests run on op-works-ci. It runs only after Console CI's runs for pushes to main of this
-# repository, and by hand, in the protected "console" environment. spec/config/workflows_spec.rb fails if a workflow a
-# pull request triggers could use the trusted runner. Secrets are given only to the steps that need
-# them, and reach the VM only through Kamal, which writes them to a mode-0600 env file there.
+# Every job runs on the homelab's trusted runner, labelled op-works-deploy (issue #50); CI runs on GitHub's hosted
+# runners. It runs only after Console CI's runs for pushes to main of this repository, and by hand, in the protected
+# "console" environment. spec/config/workflows_spec.rb checks that no committed workflow a pull request triggers uses the
+# runner; what keeps a pull request's own edited workflow off it is GitHub's: the runner's group allows only this
+# workflow on main, and fork pull requests wait for approval (docs/runbooks/runner-vms.md). Secrets are given only to
+# the steps that need them, and reach the VM only through Kamal, which writes them to a mode-0600 env file there.
 name: Deploy
 
 on:

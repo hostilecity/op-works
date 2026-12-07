@@ -1,6 +1,6 @@
 # The console's catalog entry for this role (ADR 0009, FR-4.1; #50). Each input is the role variable
-# github_runner_<input>. One runner per VM, with the labels workflows pick it by: op-works-deploy for main and deploys
-# (trusted), op-works-ci for pull requests (spec/config/workflows_spec.rb).
+# github_runner_<input>. One runner per VM, with the labels workflows pick it by: op-works-deploy for the Deploy workflow
+# (trusted); CI runs on GitHub's hosted runners (spec/config/workflows_spec.rb).
 name: github_runner
 title: GitHub Actions runner
 version: 1
