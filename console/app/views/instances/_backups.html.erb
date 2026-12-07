@@ -20,6 +20,28 @@
       <% if status_check&.problems.present? %><ul class="list-disc pl-6 text-sm"><% status_check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
       <% if (from = status_check&.details&.dig("restore_from")) %><p class="hint">Can restore to any moment since <%= Time.zone.parse(from).utc.to_fs(:long) %> UTC.</p><% end %>
       <p><%= backup_check_status(restore, "No restore test yet: one runs weekly.", label: "Restore test") %><% if restore&.run %> <span class="hint">· <%= link_to "#{time_ago_in_words(restore.checked_at)} ago", run_path(restore.run), class: "text-primary" %></span><% end %></p>
+      <% applied_inputs = policy.applied || {} %>
+      <details class="text-sm">
+        <summary class="cursor-pointer text-primary">Restore a database</summary>
+        <%= form_with url: restore_instance_path(instance), method: :post, scope: :restore, class: "flex flex-col gap-2 mt-2",
+                      data: { turbo: false } do |f| %>
+          <div class="grid gap-3 sm:grid-cols-3 text-xs text-muted">
+            <label class="flex flex-col gap-1">Database
+              <%= f.select :database, Array(applied_inputs["databases"]), {}, class: "field-input font-mono" %>
+            </label>
+            <label class="flex flex-col gap-1">Into a new database
+              <%= f.text_field :into, value: "#{Array(applied_inputs['databases']).first}_restored", class: "field-input font-mono", autocomplete: "off", spellcheck: false %>
+            </label>
+            <% if applied_inputs["method"] == "pgbackrest" %>
+              <label class="flex flex-col gap-1">To a time (UTC, optional)
+                <%= f.text_field :time, placeholder: "YYYY-MM-DD HH:MM:SS", class: "field-input font-mono", autocomplete: "off" %>
+              </label>
+            <% end %>
+          </div>
+          <p class="hint">Restores the newest backup<%= ", or the moment you give," if applied_inputs["method"] == "pgbackrest" %> into a new database beside the original, owned by the app's user. A name that exists is refused. To replace the original, check the copy, then follow the runbook.</p>
+          <div><button type="submit" class="btn btn-outline">Restore</button></div>
+        <% end %>
+      </details>
       <div class="flex flex-wrap gap-2">
         <%= button_to "Check backups now", check_backups_instance_path(instance), method: :post, class: "btn btn-outline", form: { class: "inline" } %>
         <%= button_to "Test a restore now", test_restore_instance_path(instance), method: :post, class: "btn btn-outline", form: { class: "inline" } %>

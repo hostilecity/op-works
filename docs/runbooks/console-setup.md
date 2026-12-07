@@ -93,4 +93,12 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
 
 8. **Check it.** On the instance's Backups card, **Check backups now** reads the timers, the newest backups and WAL archiving; the daily check does the same at 06:10 UTC and emails an alert when a timer stopped, a backup is overdue or failed, or WAL archiving is off or failing. **Test a restore now** restores the newest backup into a scratch server on the VM and counts rows (the weekly test runs Mondays at 06:40 UTC). For pg_dump the worker downloads the dump, so the VM needs free disk for one restored copy; for pgBackRest, room for the restored cluster.
 
+9. **Restore.** On the Backups card, **Restore a database** restores into a new database beside the original (`<database>_restored` by default), from the newest backup, or for pgBackRest from a moment you give in UTC (`YYYY-MM-DD HH:MM:SS`). Nothing that exists is changed. To put the copy in place of the original, after checking it:
+   ```
+   # on the VM, with the app stopped (kamal app stop, from the app's repository)
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production RENAME TO shadetree_production_old'
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production_restored RENAME TO shadetree_production'
+   # start the app, check it, and drop shadetree_production_old when you're sure
+   ```
+
 **Restoring by hand, without the console.** A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.

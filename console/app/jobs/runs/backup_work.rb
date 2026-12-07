@@ -32,6 +32,29 @@ module Runs
       raise Runs::Failure.new("error", "the Backup bucket can't be used: #{e.message}")
     end
 
+    # Each database's newest dump, downloaded and decrypted into the workspace, which is removed with the run.
+    def fetch_dumps(log, workspace, instance, databases)
+      reader = bucket_reader(log)
+      dumps = latest_dumps(reader, instance, databases)
+      missing = dumps.select { |_, dump| dump.nil? }.keys
+      raise Runs::Failure.new("refused", "no dump to test for #{missing.join(', ')}") if missing.any?
+
+      identity = workspace.join("age-identity")
+      File.write(identity, "#{@bundle.fetch('age_identity')}\n", perm: 0o600)
+      plain = workspace.join("dumps").tap { FileUtils.mkdir_p(_1, mode: 0o700) }
+      dumps.each do |db, dump|
+        encrypted = workspace.join("#{db}.dump.age")
+        log.console("Downloading #{dump.name} (#{dump.bytes} bytes).")
+        reader.download(dump.name, to: encrypted)
+        command(log, timeout: self.class::ANSIBLE_TIMEOUT).run([ "age", "--decrypt", "--identity", identity.to_s, "--output", plain.join("#{db}.dump").to_s, encrypted.to_s ],
+                                                                chdir: workspace.to_s)
+        FileUtils.rm_f(encrypted)
+      end
+      plain
+    rescue Integrations::BackupBucket::Reader::Refused, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "the Backup bucket couldn't be read: #{e.message}")
+    end
+
     # The newest pg_dump object of each database, from any period's folder: { database => Entry or nil }. Names carry
     # the time, so the greatest name is the newest.
     def latest_dumps(reader, instance, databases)

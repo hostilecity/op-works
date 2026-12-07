@@ -45,6 +45,7 @@ Rails.application.routes.draw do
     post :change_backups, on: :member
     post :check_backups, on: :member
     post :test_restore, on: :member
+    post :restore, on: :member
     get :sizes, on: :member
     post :change_access, on: :member
   end
