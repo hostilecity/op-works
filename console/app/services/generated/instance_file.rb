@@ -7,7 +7,9 @@ module Generated
     NAME = /\A[a-z][a-z0-9-]{0,61}[a-z0-9]\z/
     # Declared by every project's providers.tf.
     RESERVED = %w[placement].freeze
-    NETWORKS = %w[public protected].freeze
+    # Without console.yml's networks (#50), the two the console has always offered.
+    DEFAULT_NETWORKS = { "public" => "Public", "protected" => "Protected" }.freeze
+    NETWORK_KEY = /\A[a-z][a-z0-9_]{0,30}\z/
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
     # An OVA on the worker's volume (P2-REQUEST): an absolute path, no "..", nothing to escape.
     IMAGE = %r{\A/(?!.*\.\./)[A-Za-z0-9._/-]{1,250}\.ova\z}
@@ -24,7 +26,7 @@ module Generated
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
-      raise ArgumentError, "unknown network #{network.inspect}" unless NETWORKS.include?(network)
+      raise ArgumentError, "unknown network #{network.inspect}" unless self.class.networks.key?(network)
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
@@ -48,6 +50,18 @@ module Generated
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
         "fleet_agent" => fleet_agent.to_s
       }.compact
+    end
+
+    # Network key => its label, from console.yml's networks: keys modules/placement offers as network_ids, today public,
+    # protected and private (#50).
+    def self.networks
+      configured = Rails.configuration.x.console[:networks].presence
+      return DEFAULT_NETWORKS unless configured
+
+      configured.to_h.to_h { |key, label| [ key.to_s, label.to_s ] }.tap do |networks|
+        bad = networks.keys.grep_v(NETWORK_KEY)
+        raise ArgumentError, "console.yml networks: #{bad.join(', ')} isn't a network key" if bad.any?
+      end
     end
 
     def path = Writer.path_for(project, name)

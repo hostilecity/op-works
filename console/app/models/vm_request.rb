@@ -13,6 +13,7 @@ class VmRequest
 
   attribute :project, :string
   attribute :name, :string
+  attribute :network, :string, default: -> { Generated::InstanceFile.networks.keys.first } # #50
   attribute :size, :string # an InstanceType id, or "custom"
   attribute :vcpus, :integer
   attribute :memory_gb, :integer
@@ -20,6 +21,7 @@ class VmRequest
   attribute :fleet_agent, :boolean, default: false
   attribute :accept_warning, :boolean, default: false
 
+  validates :network, inclusion: { in: ->(_) { Generated::InstanceFile.networks.keys }, message: "isn't a network" }
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) }, message: "isn't a project" }
   validate :name_is_free
   validate :size_is_known
@@ -52,7 +54,7 @@ class VmRequest
 
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
-      values = { "name" => name, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
+      values = { "name" => name, "network" => network, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
     end

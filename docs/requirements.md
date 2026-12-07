@@ -226,7 +226,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, environment, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**.
+- The form takes name, environment, network, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**. The network is public (the default), protected or private: `console.yml`'s networks, each a port group and subnet `modules/placement` looks up (#50).
 - When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0015)
 - The name must be a valid hostname, unique, and not already in DNS.
 - Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.

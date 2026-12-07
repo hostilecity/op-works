@@ -40,6 +40,18 @@ RSpec.describe Generated::InstanceFile do
     end
   end
 
+  it "joins the network console.yml offers, as modules/placement names it, else public or protected (#50)" do
+    expect(sandbox(network: "private").body).to include("  network_id  = module.placement.network_ids.private\n")
+    expect(sandbox.body).to include("module.placement.network_ids.public")
+    expect(described_class.networks.keys).to eq(%w[public protected private])
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:networks).and_return(nil)
+    expect(described_class.networks).to eq(described_class::DEFAULT_NETWORKS)
+    expect { sandbox(network: "private") }.to raise_error(ArgumentError, /unknown network/)
+    allow(Rails.configuration.x.console).to receive(:[]).with(:networks).and_return({ "Bad Key": "x", ok: "Ok" })
+    expect { described_class.networks }.to raise_error(ArgumentError, "console.yml networks: Bad Key isn't a network key")
+  end
+
   it "tells an intact file from one edited by hand, one without the header, and none" do
     content = sandbox.content
     expect(Generated::Header.state(nil)).to eq(:absent)
