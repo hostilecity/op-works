@@ -7,9 +7,11 @@ module Generated
     NAME = /\A[a-z][a-z0-9-]{0,61}[a-z0-9]\z/
     # Declared by every project's providers.tf.
     RESERVED = %w[placement].freeze
+    # The port groups modules/placement looks up, as its network_ids output's keys (a spec keeps them equal). A file is
+    # rendered for any of them, so changing console.yml's list never breaks a change already made (R124-2).
+    PLACEMENT_NETWORKS = %w[public protected private].freeze
     # Without console.yml's networks (#50), the two the console has always offered.
     DEFAULT_NETWORKS = { "public" => "Public", "protected" => "Protected" }.freeze
-    NETWORK_KEY = /\A[a-z][a-z0-9_]{0,30}\z/
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
     # An OVA on the worker's volume (P2-REQUEST): an absolute path, no "..", nothing to escape.
     IMAGE = %r{\A/(?!.*\.\./)[A-Za-z0-9._/-]{1,250}\.ova\z}
@@ -26,7 +28,7 @@ module Generated
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
-      raise ArgumentError, "unknown network #{network.inspect}" unless self.class.networks.key?(network)
+      raise ArgumentError, "unknown network #{network.inspect}" unless PLACEMENT_NETWORKS.include?(network)
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
@@ -52,15 +54,15 @@ module Generated
       }.compact
     end
 
-    # Network key => its label, from console.yml's networks: keys modules/placement offers as network_ids, today public,
-    # protected and private (#50).
+    # The networks a request may choose, key => label: console.yml's networks, each one placement has (R124-1), else
+    # public and protected. Checked at boot too (config/initializers/console_networks.rb).
     def self.networks
       configured = Rails.configuration.x.console[:networks].presence
       return DEFAULT_NETWORKS unless configured
 
-      configured.to_h.to_h { |key, label| [ key.to_s, label.to_s ] }.tap do |networks|
-        bad = networks.keys.grep_v(NETWORK_KEY)
-        raise ArgumentError, "console.yml networks: #{bad.join(', ')} isn't a network key" if bad.any?
+      configured.to_h { |key, label| [ key.to_s, label.to_s ] }.tap do |networks|
+        unknown = networks.keys - PLACEMENT_NETWORKS
+        raise ArgumentError, "console.yml networks: #{unknown.join(', ')} isn't a network modules/placement has" if unknown.any?
       end
     end
 
