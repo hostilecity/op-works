@@ -54,6 +54,20 @@
   - "The token appears in no log on the VM or in Terraform output, and the install verifies the release signature first."
   blocked_by: [P0-CLOUD-INIT]
 
+- key: OPS-ACTIONS-LOCKDOWN
+  title: "Lock down Actions for the public repository: workflow ruleset and runner group"
+  milestone: 6
+  labels:
+  - "area:ops"
+  - security
+  covers: [NFR-1]
+  goal: "A pull request's edited workflow can never run on the homelab's self-hosted runner, and workflow files change only through reviewed pull requests."
+  done:
+  - "A ruleset on main protects `.github/workflows/**`: changes only through a pull request with the required checks, no force pushes or deletions."
+  - "lb's runner (later the `runner` VM) is in a runner group that allows public repositories, only op-works, and only `deploy.yml@refs/heads/main`; a test workflow on a branch that asks for `op-works-deploy` stays queued."
+  - "Fork pull requests need approval before workflows run."
+  blocked_by: []
+
 - key: FLEET-API
   title: "fleet-cmdb operator API for pre-registration and host state (optional, after the MVP)"
   milestone: 7
