@@ -10,6 +10,7 @@ module Alerts
       Integration.where.not(credential_box: nil).includes(:last_check_run).find_each { check_integration(_1, now) }
       check_images(now)
       check_sizes(now)
+      check_backups(now)
     end
 
     private
@@ -54,6 +55,29 @@ module Alerts
       end
       Alert.open.where("key LIKE 'sizes.%'").where.not(key: raised).find_each do |alert|
         Alerts.resolve!(key: alert.key, body: "#{alert.subject.split(':').first} is no longer expected to fill within 30 days.", now:)
+      end
+    end
+
+    # Each instance with a backup policy on main (P5-RUNS, FR-5.4, AC-5.3): its latest backup check found a problem or
+    # couldn't run, or its latest restore test failed. An instance that loses its policy, or goes, is resolved.
+    def check_backups(now)
+      raised = []
+      InstanceService.where(state: "generated").where("services ? 'backup_agent'").pluck(:project, :name).each do |project, name|
+        next unless Instance.current.exists?(project:, name:)
+
+        status = BackupCheck.latest(project, name, "status")
+        if status && status.state.in?(%w[problem failed])
+          raised << key = "backups.#{project}.#{name}"
+          Alerts.raise!(key:, now:, subject: "#{name}: backups need attention", body: "#{status.summary}\n\n#{status.problems.map { "- #{_1}" }.join("\n")}\n\nSee #{name}'s Backups card.".squeeze("\n"))
+        end
+        test = BackupCheck.latest(project, name, "restore_test")
+        next unless test&.state == "failed"
+
+        raised << key = "restore_test.#{project}.#{name}"
+        Alerts.raise!(key:, now:, subject: "#{name}: its restore test failed", body: "#{test.summary}\n\nSee the run's log from #{name}'s Backups card.")
+      end
+      Alert.open.where("key LIKE 'backups.%' OR key LIKE 'restore_test.%'").where.not(key: raised).find_each do |alert|
+        Alerts.resolve!(key: alert.key, body: "#{alert.subject.split(':').first}'s backups are fine again.", now:)
       end
     end
 

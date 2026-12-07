@@ -12,6 +12,20 @@
       <%= status(:warn, "No backup policy on main") %>
     <% end %>
   </p>
+  <% if policy.applied? %>
+    <% status_check = BackupCheck.latest(instance.project, instance.name, "status") %>
+    <% restore = BackupCheck.latest(instance.project, instance.name, "restore_test") %>
+    <div class="flex flex-col gap-1">
+      <p><%= backup_check_status(status_check, "Not checked yet: backups are checked daily.") %><% if status_check&.run %> <span class="hint">· <%= link_to "checked #{time_ago_in_words(status_check.checked_at)} ago", run_path(status_check.run), class: "text-primary" %></span><% end %></p>
+      <% if status_check&.problems.present? %><ul class="list-disc pl-6 text-sm"><% status_check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
+      <% if (from = status_check&.details&.dig("restore_from")) %><p class="hint">Can restore to any moment since <%= Time.zone.parse(from).utc.to_fs(:long) %> UTC.</p><% end %>
+      <p><%= backup_check_status(restore, "No restore test yet: one runs weekly.", label: "Restore test") %><% if restore&.run %> <span class="hint">· <%= link_to "#{time_ago_in_words(restore.checked_at)} ago", run_path(restore.run), class: "text-primary" %></span><% end %></p>
+      <div class="flex flex-wrap gap-2">
+        <%= button_to "Check backups now", check_backups_instance_path(instance), method: :post, class: "btn btn-outline", form: { class: "inline" } %>
+        <%= button_to "Test a restore now", test_restore_instance_path(instance), method: :post, class: "btn btn-outline", form: { class: "inline" } %>
+      </div>
+    </div>
+  <% end %>
   <% unless policy.bucket.set_up? %>
     <p class="hint">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "text-primary" %> before applying a policy.</p>
   <% end %>
@@ -47,6 +61,10 @@
       <label class="flex flex-col gap-1 text-xs text-muted">Databases
         <%= f.text_field :databases, value: policy.databases, class: "field-input font-mono max-w-[480px]", autocomplete: "off", spellcheck: false, "aria-describedby": "backup_policy_databases_hint" %>
         <span id="backup_policy_databases_hint">Separated by commas. The app's own; Solid Queue, Cache and Cable's are left out unless you add them.</span>
+      </label>
+      <label class="flex flex-col gap-1 text-xs text-muted">Tables to count (restore test)
+        <%= f.text_field :restore_tables, value: policy.restore_tables, class: "field-input font-mono max-w-[480px]", autocomplete: "off", spellcheck: false, placeholder: "jobs, customers" %>
+        <span>Optional. The weekly restore test counts these tables' rows in the restored copy, in each database that has them.</span>
       </label>
       <div><button type="submit" class="btn">Apply policy</button></div>
       <p class="hint">Opens a pull request that changes the backup_agent service in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.project, instance.name) %></span>, checked by Ansible and applied once you approve it. How long pg_dump backups are kept is the bucket's lifecycle rules on <span class="font-mono">pgdump/daily/</span>, <span class="font-mono">weekly/</span> and <span class="font-mono">monthly/</span> (docs/runbooks/console-setup.md).</p>

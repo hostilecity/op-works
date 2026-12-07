@@ -123,6 +123,15 @@ module Runs
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C"
     end
 
+    # The messages a play's debug tasks printed that start with marker, in order: Ansible's default output with JSON
+    # results (ansible_env sets it) prints each as its own "msg": "..." line. Runs::Failure when one isn't JSON.
+    def play_messages(run, marker)
+      lines = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{marker}%").order(:position).pluck(:text)
+      lines.map { JSON.parse("{#{_1.strip.delete_suffix(',')}}").fetch("msg") }.select { _1.start_with?(marker) }
+    rescue JSON::ParserError, KeyError, TypeError
+      raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
+    end
+
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?

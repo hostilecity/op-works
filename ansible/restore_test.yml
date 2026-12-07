@@ -1,0 +1,128 @@
+---
+# A restore test, on the backup host itself (P5-RUNS, FR-5.4): the console's restore_test run, limited to one host.
+# pgBackRest restores its latest backup into a scratch data folder; pg_dump restores the dumps the worker fetched and
+# decrypted (OP_WORKS_RESTORE_DUMPS, a folder on the worker) into a scratch postgres. The scratch container has no
+# network and never archives WAL, and both it and its data are removed at the end, whatever happened. Prints one line:
+# OP_WORKS_RESTORE_TEST {"<database>": [tables, {"<table>": rows}]}.
+- name: Restore test
+  hosts: backup_agent
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  vars:
+    restore_dir: /var/lib/op-works-backup/restore-test
+    restore_container: op-works-restore-test
+    restore_tables: "{{ backup_agent_restore_tables | default([]) }}"
+  tasks:
+    - name: Check the inputs (the inventory checks them too)
+      ansible.builtin.assert:
+        that:
+          - backup_agent_method in ['pg_dump', 'pgbackrest']
+          - backup_agent_databases | reject('match', '^[a-z_][a-z0-9_]{0,62}$') | list | length == 0
+          - restore_tables | reject('match', '^[a-z_][a-z0-9_]{0,62}$') | list | length == 0
+        quiet: true
+
+    - name: Restore and count
+      block:
+        - name: Remove a scratch container a stopped test left
+          ansible.builtin.command:
+            argv: [docker, rm, --force, --volumes, "{{ restore_container }}"]
+          changed_when: false
+          failed_when: false
+
+        - name: Start from an empty scratch folder
+          ansible.builtin.file:
+            path: "{{ restore_dir }}"
+            state: absent
+
+        - name: Make the scratch folder
+          ansible.builtin.file:
+            path: "{{ restore_dir }}/data"
+            state: directory
+            owner: '999'
+            group: '999'
+            mode: '0700'
+
+        - name: Restore pgBackRest's latest backup into the scratch folder, archiving off
+          ansible.builtin.command:
+            argv: [docker, run, --rm, --network, none, --user, postgres,
+                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro, --volume, "{{ restore_dir }}/data:/restore",
+                   op-works/postgres-pgbackrest:17, pgbackrest, --stanza=main, --pg1-path=/restore/pgdata, --type=immediate,
+                   --target-action=promote, --archive-mode=off, restore]
+          changed_when: true
+          when: backup_agent_method == 'pgbackrest'
+
+        - name: Start the restored server, with no network and no archiving
+          ansible.builtin.command:
+            argv: [docker, run, --detach, --name, "{{ restore_container }}", --network, none,
+                   --env, PGDATA=/var/lib/postgresql/data/pgdata, --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data",
+                   --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro,
+                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off]
+          changed_when: true
+          when: backup_agent_method == 'pgbackrest'
+
+        - name: Copy the decrypted dumps from the worker
+          ansible.builtin.copy:
+            src: "{{ lookup('env', 'OP_WORKS_RESTORE_DUMPS') }}/"
+            dest: "{{ restore_dir }}/dumps/"
+            owner: '999'
+            group: '999'
+            mode: '0600'
+            directory_mode: '0700'
+          when: backup_agent_method == 'pg_dump'
+
+        - name: Start a scratch server for the dumps, with no network
+          ansible.builtin.command:
+            argv: [docker, run, --detach, --name, "{{ restore_container }}", --network, none, --env, POSTGRES_HOST_AUTH_METHOD=trust,
+                   --volume, "{{ restore_dir }}/dumps:/dumps:ro", postgres:17]
+          changed_when: true
+          when: backup_agent_method == 'pg_dump'
+
+        - name: Wait for the scratch server
+          ansible.builtin.command:
+            argv: [docker, exec, --user, postgres, "{{ restore_container }}", pg_isready, --quiet]
+          register: restore_ready
+          until: restore_ready.rc == 0
+          retries: 90
+          delay: 2
+          changed_when: false
+
+        - name: Restore each dump into its own database
+          ansible.builtin.shell:
+            cmd: >-
+              set -euo pipefail;
+              docker exec --user postgres {{ restore_container }} createdb {{ item }} &&
+              docker exec --user postgres {{ restore_container }} pg_restore --no-owner --no-privileges --exit-on-error
+              --dbname={{ item }} /dumps/{{ item }}.dump
+            executable: /bin/bash
+          loop: "{{ backup_agent_databases }}"
+          changed_when: true
+          when: backup_agent_method == 'pg_dump'
+
+        - name: Count each database's tables and the chosen tables' rows
+          ansible.builtin.command:
+            argv: [docker, exec, --user, postgres, "{{ restore_container }}", psql, "--dbname={{ item }}", --no-align, --tuples-only, --command,
+                   "SELECT json_build_array((SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')),
+                    coalesce((SELECT json_object_agg(table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I',
+                    table_schema, table_name), false, true, '')))[1]::text::bigint) FROM information_schema.tables
+                    WHERE table_schema = 'public' AND table_name = ANY(string_to_array('{{ restore_tables | join(',') }}', ','))), '{}'::json))"]
+          loop: "{{ backup_agent_databases }}"
+          register: restore_counts
+          changed_when: false
+
+        - name: Report the restore test
+          ansible.builtin.debug:
+            msg: >-
+              OP_WORKS_RESTORE_TEST {{ dict(restore_counts.results | map(attribute='item') | zip(restore_counts.results |
+              map(attribute='stdout') | map('from_json'))) | to_json }}
+      always:
+        - name: Remove the scratch server
+          ansible.builtin.command:
+            argv: [docker, rm, --force, --volumes, "{{ restore_container }}"]
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the scratch folder
+          ansible.builtin.file:
+            path: "{{ restore_dir }}"
+            state: absent

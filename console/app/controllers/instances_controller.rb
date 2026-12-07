@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes]
+  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes check_backups test_restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -34,12 +34,17 @@ class InstancesController < ApplicationController
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
   def change_backups
     form = params[:backup_policy].is_a?(ActionController::Parameters) ? params[:backup_policy] : ActionController::Parameters.new
-    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :keep_full).to_h)
+    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :keep_full, :restore_tables).to_h)
     change = @backup_policy.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. The worker is opening the pull request and checking it with Ansible."
   end
+
+  # Check backups now and Test a restore now (P5-RUNS, FR-5.4): read-only, and a scratch restore on the VM.
+  def check_backups = start_backup_run(:check_backups!, "Checking #{@instance.name}'s backups.", "A check of #{@instance.name}'s backups is already on its way.")
+
+  def test_restore = start_backup_run(:test_restore!, "Testing a restore of #{@instance.name}'s newest backup.", "A restore test of #{@instance.name} is already on its way.")
 
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
   def sizes
@@ -122,6 +127,16 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def start_backup_run(starter, started, busy)
+    unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+      return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+    end
+    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.services&.key?("backup_agent")
+
+    run = Runs.public_send(starter, project: @instance.project, name: @instance.name, actor: Current.operator)
+    redirect_to @instance, notice: run ? started : busy
+  end
 
   def load_instance
     @instance = Instance.current.find(params[:id])

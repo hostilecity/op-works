@@ -87,6 +87,23 @@ RSpec.describe Alerts do
       expect(subjects.last).to start_with("[Homelab Cloud] Resolved: shadetree: /srv/pgdata fills by about")
     end
 
+    it "alerts on backups with a problem and a failed restore test, and resolves them (P5-RUNS, AC-5.3)" do
+      Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+      InstanceService.create!(project: "shadetree", name: "shadetree", state: "generated", services: { "backup_agent" => { "method" => "pg_dump" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      InstanceService.create!(project: "shadetree", name: "gone", state: "generated", services: { "backup_agent" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+      check = ->(kind, state, summary, problems = []) { BackupCheck.create!(project: "shadetree", name: "shadetree", kind:, state:, summary:, problems:, checked_at: Time.current) }
+      check.("status", "problem", "1 problem (pg_dump).", [ "op-works-backup.timer isn't running: no backups are being taken." ])
+      check.("restore_test", "failed", "The restore test didn't finish: 0 unreachable, 1 failed.")
+      described_class.perform_now
+      expect(subjects).to contain_exactly("[Homelab Cloud] shadetree: backups need attention", "[Homelab Cloud] shadetree: its restore test failed")
+      expect(ActionMailer::Base.deliveries.find { _1.subject.include?("attention") }.body.to_s).to include("- op-works-backup.timer isn't running")
+      travel 1.minute
+      check.("status", "ok", "Backups are current (pg_dump).")
+      check.("restore_test", "ok", "Restored 1 database (pg_dump).")
+      described_class.perform_now
+      expect(subjects.last(2)).to all(start_with("[Homelab Cloud] Resolved: shadetree:"))
+    end
+
     it "says when a failed test left no result" do
       run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "error",
                         finished_at: Time.current, **Run.starter_columns(operator))
