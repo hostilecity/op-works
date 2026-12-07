@@ -352,6 +352,15 @@ jobs:
           [ "${#DEPLOY_TOKEN}" -ge 32 ] || { echo "::error::DEPLOY_TOKEN must be at least 32 characters (openssl rand -hex 32)"; exit 1; }
           # The pre-deploy hook pauses runs, or stops here while one is applying (bin/deploy-pause).
           kamal deploy --skip-push --version "$DEPLOY_SHA"
+          # The image build's preseed server (P3-BUILD): kamal deploy never starts accessories. Left alone while it is up on
+          # IMAGE_BUILD_HTTP, so a build fetching from it isn't cut off; otherwise booted, or rebooted when a stopped one or
+          # one on an old address has the name. Its files are in a volume, which neither touches.
+          if [ -n "$IMAGE_BUILD_HTTP" ]; then
+            details="$(kamal accessory details preseed 2>/dev/null || true)"
+            if ! grep -qF "$IMAGE_BUILD_HTTP->8080/tcp" <<< "$details"; then
+              kamal accessory boot preseed || kamal accessory reboot preseed
+            fi
+          fi
 
       - name: Resume runs after a failed or cancelled deploy
         if: failure() || cancelled()
