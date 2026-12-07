@@ -103,6 +103,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
     end
 
+    def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
+
     it "shows the policy main has, says when the bucket isn't set up, and opens a services change" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres })
       get instance_path(fleet)
@@ -111,6 +113,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(card.at_css("#backup_policy_backup_method_none")["checked"]).to eq("checked")
       expect(card.at_css("#backup_policy_databases")["value"]).to eq("cmdb_production")
 
+      bucket!
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production", interval: "weekly", at: "01:45" } }
       change = ChangeRequest.last
       expect(response).to redirect_to(change_request_path(change))
@@ -125,9 +128,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       get instance_path(fleet)
       expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("pgBackRest: full on Sundays, differential other days, at 03:00 UTC", "cmdb_production")
 
-      post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production", interval: "daily", at: "9am" } }
+      bucket!
+      post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production, cmdb_other", interval: "daily", at: "9am" } }
       expect(response).to have_http_status(:unprocessable_content)
-      expect(page.at_css("section[aria-labelledby=backups_heading] [role=alert]").text).to include("Backup_agent.at isn't a valid time")
+      card = page.at_css("section[aria-labelledby=backups_heading]")
+      expect(card.at_css("[role=alert]").text).to include("At isn't valid")
+      expect([ card.at_css("#backup_policy_backup_method_pg_dump")["checked"], card.at_css("#backup_policy_databases")["value"] ]).to eq([ "checked", "cmdb_production, cmdb_other" ]) # as typed
       post change_backups_instance_path(fleet), params: { backup_policy: "x" }
       expect(response).to have_http_status(:unprocessable_content)
 

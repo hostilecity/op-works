@@ -310,8 +310,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-5.1 Policies
 
 - Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its Backups tab (DEC-18):
-  - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, kept by a chosen retention, for small databases. Restores into any Postgres version.
-  - **pgBackRest**: a full physical backup on a schedule, differentials between, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
+  - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, for small databases, kept as long as the bucket's lifecycle rule for that period says (set by the owner; the console holds no key that can change the bucket). Restores into any Postgres version.
+  - **pgBackRest**: a full physical backup weekly (Sundays at a set time), differentials on the other days, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
   - **None.**
 - Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
 - Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.

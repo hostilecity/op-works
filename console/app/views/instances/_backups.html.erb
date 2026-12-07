@@ -3,10 +3,10 @@
 <% policy = @backup_policy || BackupPolicy.new(instance:) %>
 <section class="card flex flex-col gap-3" aria-labelledby="backups_heading">
   <h2 id="backups_heading" class="text-base font-medium">Backups</h2>
-  <% applied = policy.applied %>
   <p>
-    <% if applied %>
-      <%= status(:ok, applied["method"] == "pgbackrest" ? "pgBackRest: full on Sundays, differential other days, at #{applied['at']} UTC" : "pg_dump #{applied['interval']} at #{applied['at']} UTC") %>
+    <% if policy.applied? %>
+      <% applied = policy.applied || {} %>
+      <%= status(:ok, applied["method"] == "pgbackrest" ? "pgBackRest: full on Sundays, differential other days, at #{applied['at']} UTC" : BackupPolicy.describe(applied)) %>
       <span class="hint"> · <%= Array(applied["databases"]).join(", ") %></span>
     <% else %>
       <%= status(:warn, "No backup policy on main") %>
