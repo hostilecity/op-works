@@ -92,8 +92,12 @@ jobs:
         run: bin/ci
 
       # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
+      # On the homelab runner this hung until the job's timeout: fail in minutes instead, saying where it stopped.
       - name: Fetch Kamal's gems as the deploy does
-        run: bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
+        timeout-minutes: 5
+        run: |
+          gem env | grep -A2 "REMOTE SOURCES"
+          timeout 240 bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems" || { echo "::error::fetching Kamal's gems failed or took over 4 minutes"; exit 1; }
 
       # This container ran as root in the runner's kept workspace: give it back to the runner's user, so the next job's
       # checkout can clean it (R117-4).
