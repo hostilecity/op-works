@@ -151,7 +151,7 @@ Nothing is preselected (OQ-14, answered 2026-12-08): the requester always picks 
 
 - **A second, separate image pipeline for Ubuntu.** It would mean two pages, two schedules and two promotion flows, and fleet-cmdb asked for one view.
 - **Ubuntu's cloud images (`*-server-cloudimg-amd64.ova`) instead of building from the ISO.** They are prebuilt, so the ISO-to-image provenance that ADR 0005 records is lost. Canonical decides their package set, including snapd. Their disk layout differs from Debian's. Building from the ISO keeps one method for both families.
-- **Ubuntu Pro on the images.** It would put a token in the image pipeline, and the free tier covers 5 machines. fleet-cmdb's decision 1 rejected it too.
+- **Ubuntu Pro on the images.** It would put a token in the image pipeline, and the free tier covers 5 machines. fleet-cmdb's decision 1 rejected it too. Amended 2026-12-08 by [ADR 0022](0022-ubuntu-pro-per-vm.md): the images stay unattached, but a VM may be attached to Pro (ESM only) after first boot.
 - **HWE kernels.** They roll to each new series, and fleet-cmdb treats them as a deviation (its default 5).
 - **Inferring the OS from the image path or name.** That breaks for hand-built VMs and renamed files. The family is stored.
 - **Letting a resize or rebuild change the OS.** A VM's OS is fixed for its life. Moving an app to another OS means a new instance and a restore (FR-5.4).
