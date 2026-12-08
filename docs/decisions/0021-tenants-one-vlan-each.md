@@ -1,6 +1,6 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege. Everything marked "(proposed)" awaits the owner's confirmation.
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
 - Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
@@ -94,7 +94,7 @@ The firewall runs 26.7.7, so creating a tenant needs no hand step:
 
 The owner chose (2026-12-08) to let the console create port groups, which needs `Host.Config.Network`, and made a separate account for it the same day (`op-works-net`, role `op-works-network`, only that privilege, granted on the host). That privilege covers the whole host: it could change a legacy port group's VLAN or a vSwitch's security settings.
 
-**Its own account (proposed).** A second ESXi account and integration holds only what port groups need. Its credential is opened only for the host-level root's runs (`tf-config/projects/host/`, its own state, proposed), as the OPNsense key is opened only for the network project's. The VM account's check still refuses everything under `Host.Config.*`, so no VM project's run can touch networking. Terraform manages only port groups named `t_`; the legacy ones are never in its state.
+**Its own account.** The owner's `op-works-net` account holds only what port groups need. A new integration for it (proposed) is opened only for the host-level root's runs (`tf-config/projects/host/`, its own state, proposed), as the OPNsense key is opened only for the network project's. The VM account's check still refuses everything under `Host.Config.*`, so no VM project's run can touch networking. Terraform manages only port groups named `t_`; the legacy ones are never in its state.
 
 ### 7. DHCP
 

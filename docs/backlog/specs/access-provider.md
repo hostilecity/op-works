@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 ## Scope
 
-- **Choose the provider (OQ-8).** `browningluke/opnsense` has filter rules and aliases. Port forwards use OPNsense's destination NAT API, which needs OPNsense 26.1 or later (confirmed here, OQ-8); ADR 0016 pins `browningluke/opnsense` 0.26.0, which has them. Record the choice in ADR 0016, and pin the version and lock file.
+- **Choose the provider (OQ-8).** `browningluke/opnsense` has filter rules and aliases. Port forwards use OPNsense's destination NAT API, which needs OPNsense 26.1 or later (the homelab runs 26.7.7, OQ-8); ADR 0016 pins `browningluke/opnsense` 0.26.0, which has them. Record the choice in ADR 0016, and pin the version and lock file.
 - **The network project.** `tf-config/projects/network/` gets a backend with its own state prefix, a provider block whose URL comes from the integration, and the `op-works:` naming convention. It starts with no rules. Infra CI validates it.
 - **The integration.** OPNsense joins Settings, Integrations with three fields: URL, API key and API secret. They are sealed to the worker (CredentialBox, ADR 0003) and passed to the network project's runs only. The connection test reads the filter, alias and NAT endpoints and writes nothing. Optionally, a certificate pin, as fleet-cmdb has.
 - **Runs.** The worker's catalog runs plan and apply for `network` like other projects. Nothing about the other projects changes.
