@@ -493,6 +493,13 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 - **Declared support.** A catalog role declares the families it supports (`platforms`). A services change refuses a role the instance's family isn't listed for.
 - **Vendor repositories.** The only vendor repositories are Docker's and PostgreSQL PGDG's, on both families (fleet-cmdb's decision 13).
 
+### FR-8.8 Ubuntu Pro per VM
+
+- **Opt-in.** An Ubuntu VM can be attached to Ubuntu Pro when requested or later, from its page. Only ESM Infra and ESM Apps are enabled; Livepatch stays off, because it needs snapd (owner, 2026-12-08). The images are never attached ([ADR 0022](decisions/0022-ubuntu-pro-per-vm.md)).
+- **The token.** An "Ubuntu Pro" integration, sealed to the worker, holds the token and the number of machines op-works may attach. The token never reaches git, a pull request, Terraform state, cloud-init user data or a log.
+- **Attach and detach.** The worker attaches over SSH after first boot and adds the ESM security origins to unattended-upgrades. Unticking, retiring or rebuilding detaches. An attach beyond the machine count is refused with the reason.
+- **fleet-cmdb.** A paired fleet-cmdb change adds a "Pro attached" variant to its Ubuntu baseline (ESM sources allowed; ESM Infra and Apps only).
+
 ### Ubuntu 26.04 LTS images acceptance criteria
 
 - [ ] **AC-8.1** A scheduled Sunday builds a Debian 13 and an Ubuntu 26.04 image, one after the other, and each passes every gate, the baseline gate included.
@@ -500,6 +507,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 - [ ] **AC-8.3** On that VM, every B1 to B10 check passes. Once fleet-cmdb's agent supports Ubuntu, the VM enrolls, and its Baseline panel in fleet-cmdb shows no deviation and no `baseline_unknown`.
 - [ ] **AC-8.4** Promoting an Ubuntu build leaves the Debian default unchanged, and the reverse. Retention applies per family: each family's default, newest build, images in use and images younger than the retention period are kept.
 - [ ] **AC-8.5** The Docker and PostgreSQL roles install and pass their checks on an Ubuntu VM. A role that doesn't list `ubuntu2604` is refused there with the reason.
+- [ ] **AC-8.6** An Ubuntu VM requested with Ubuntu Pro shows ESM Infra and ESM Apps enabled and Livepatch disabled, installs an ESM update unattended, and appears in fleet-cmdb as "Pro attached" with no deviation; retiring it frees its seat, and no token appears in the repository, the pull request, Terraform state or the run's log.
 
 ## 11. Non-functional requirements
 
@@ -578,3 +586,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-19 | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind | [0019](decisions/0019-sentry-error-reporting.md) |
 | DEC-20 | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's baseline | [0020](decisions/0020-image-families-ubuntu-2604.md) |
 | DEC-21 | Tenants: each project is one VLAN with one /28, filtered only by OPNsense | [0021](decisions/0021-tenants-one-vlan-each.md) |
+| DEC-22 | Ubuntu Pro per VM, ESM only, attached after first boot | [0022](decisions/0022-ubuntu-pro-per-vm.md) |

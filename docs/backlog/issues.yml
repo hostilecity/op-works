@@ -827,6 +827,22 @@
   - "UBI-SPIKE's findings are posted on fleet-cmdb's UB-SPIKE (#379), and its UB-HANDOFF page (#404) matches the image op-works builds."
   blocked_by: [UBI-SPIKE]
 
+- key: UBI-PRO
+  title: "FR-8.8: attach Ubuntu Pro (ESM Infra and ESM Apps) to an Ubuntu VM"
+  milestone: 10
+  labels:
+  - "area:console"
+  - "area:ansible"
+  - "area:fleet-cmdb"
+  - security
+  covers: [FR-8.8, AC-8.6]
+  spec: specs/ubi-pro.md
+  goal: "An Ubuntu VM can be attached to Ubuntu Pro with ESM Infra and ESM Apps only, from its request or its page, without the token ever leaving the worker."
+  done:
+  - "Mockups first; then the Ubuntu Pro integration, the request and instance toggles, and the `ubuntu_pro` role attach and detach a VM, with the seat count enforced."
+  - "AC-8.6 is recorded on the homelab, with the paired fleet-cmdb pull request for the \"Pro attached\" variant linked and merged."
+  blocked_by: [UBI-REQUEST, UBI-FLEET]
+
 - key: UBI-ACCEPT
   title: "AC-8.1 to AC-8.5: Ubuntu 26.04 images accepted on the homelab"
   milestone: 10
