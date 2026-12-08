@@ -114,6 +114,7 @@ OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in b
 
 ## Consequences
 
+- Image build and test-boot VMs share the platform tenant with the console and lb, unfiltered by OPNsense (owner, 2026-12-08). Accepted for now: they are short-lived, run only op-works' own images, and the console host's static nftables accepts only SSH and declared ports. A later `images` tenant on protected, with one grant to the preseed server, would wall them off like the runner.
 - At most 13 VMs per tenant. A larger tenant takes a second /28 later, by its own decision.
 - A posture change, or a move from legacy, gives VMs new addresses.
 - No manual step per tenant on the homelab's OPNsense (26.7.7); the hand-step fallback stays for an API refusal.
