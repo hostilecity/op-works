@@ -3,7 +3,7 @@
 <% content_for :actions do %>
   <nav aria-label="Settings" class="flex flex-wrap gap-1">
     <% [ [ "Integrations", integrations_path, controller_name == "integrations" ], [ "Sizes and capacity", sizes_path, controller_name.in?(%w[sizes instance_types]) ],
-       [ "Fleet agent", fleet_agent_path, controller_name == "fleet_agents" ] ].each do |label, path, current| %>
+       [ "Fleet agent", fleet_agent_path, controller_name == "fleet_agents" ], [ "Service secrets", service_secrets_path, controller_name == "service_secrets" ] ].each do |label, path, current| %>
       <%= link_to label, path, class: [ "text-action", ("bg-primary-soft" if current) ], "aria-current": (current ? "page" : nil) %>
     <% end %>
   </nav>

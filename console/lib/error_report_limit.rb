@@ -1,6 +1,6 @@
 # Caps the error events one kind of error sends to Sentry: at most LIMIT an hour and DAILY_LIMIT a day per process,
 # keyed by the error's class and the first frame in the app (or by the message, for a message event). Every app shares
-# one Sentry account and its monthly quota, so a single noisy error must not use it up (ADR 0016). The log keeps
+# one Sentry account and its monthly quota, so a single noisy error must not use it up (ADR 0019). The log keeps
 # every error; only the copies sent to Sentry are capped.
 class ErrorReportLimit
   LIMIT = 10

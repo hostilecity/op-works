@@ -121,7 +121,7 @@ RSpec.describe "config/deploy.yml" do
     expect(config.role("web").env("console.lan").secret_keys).not_to include("SMTP_PASSWORD")
   end
 
-  it "gives both roles SENTRY_DSN as a secret when it is set, and neither when it isn't (ADR 0016)" do
+  it "gives both roles SENTRY_DSN as a secret when it is set, and neither when it isn't (ADR 0019)" do
     with = rendered(**EVERYTHING)
     without = rendered(**EVERYTHING.except("SENTRY_DSN"))
     %w[web worker].each do |role|

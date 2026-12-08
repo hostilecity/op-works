@@ -1,0 +1,17 @@
+# Written by the console's backup_agent role (ADR 0018). The repository is encrypted; its passphrase is derived from the
+# console's age identity for this instance, so the owner's offline copy of that identity can recover it.
+[global]
+repo1-type=gcs
+repo1-gcs-bucket={{ lookup('env', 'OP_WORKS_BACKUP_BUCKET') }}
+repo1-gcs-key=/etc/pgbackrest/gcs.json
+repo1-path=/pgbackrest/{{ instance_name }}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ lookup('env', 'OP_WORKS_PGBACKREST_PASSPHRASE') }}
+repo1-retention-full={{ backup_agent_keep_full | default(4) }}
+compress-type=zst
+process-max=2
+start-fast=y
+log-level-console=info
+
+[main]
+pg1-path=/var/lib/postgresql/data/pgdata

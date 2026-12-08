@@ -43,10 +43,10 @@ module Runs
   def job_classes
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
-      "service_check" => Runs::ServiceCheckJob, "service_apply" => Runs::ServiceApplyJob,
-      "backup_apply" => Runs::BackupApplyJob, "restore_test" => Runs::RestoreTestJob,
+      "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
+      "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
-      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob
+      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob
     }
   end
 
@@ -79,6 +79,41 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.refresh_plans" ]))
       busy = Run.where(job_type: "plan", state: %w[queued running], project: projects).distinct.pluck(:project)
       (projects - busy).map { start!(job_type: "plan", parameters: { project: _1 }, actor:) }
+    end
+  end
+
+  # Starts a read of OPNsense's aliases (ACCESS-EGRESS), unless one is queued or running. Returns the run, or nil.
+  def sync_aliases!(actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.sync_aliases" ]))
+      Run.where(job_type: "alias_sync", state: %w[queued running]).exists? ? nil : start!(job_type: "alias_sync", parameters: {}, actor:)
+    end
+  end
+
+  # Starts an Ansible check of an instance's services (P4-INSTALL), unless one is queued or running for it. Returns the
+  # run, or nil when one was already on its way.
+  def check_services!(project:, name:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{project}:#{name}" ]))
+      busy = Run.where(job_type: "service_check", state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type: "service_check", parameters: { project:, instance: name }, actor:)
+    end
+  end
+
+  # A size check of one instance (P5-SIZES), unless one is already queued or running.
+  def check_sizes!(project:, name:, actor:) = start_once!("size_check", project:, name:, actor:)
+
+  # A backup check, or a restore test, of one instance (P5-RUNS), unless one is already queued or running.
+  def check_backups!(project:, name:, actor:) = start_once!("backup_check", project:, name:, actor:)
+
+  def test_restore!(project:, name:, actor:) = start_once!("restore_test", project:, name:, actor:)
+
+  # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
+  def start_once!(job_type, project:, name:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.#{job_type}:#{project}:#{name}" ]))
+      busy = Run.where(job_type:, state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type:, parameters: { project:, instance: name }, actor:)
     end
   end
 

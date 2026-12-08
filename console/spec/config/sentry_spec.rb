@@ -1,7 +1,7 @@
 require "rails_helper"
 require "sentry/rails/error_subscriber"
 
-# ADR 0016: Sentry is off without SENTRY_DSN; with it, errors go out without personal data and capped by
+# ADR 0019: Sentry is off without SENTRY_DSN; with it, errors go out without personal data and capped by
 # ErrorReportLimit.
 RSpec.describe "Sentry error reporting" do # rubocop:disable RSpec/DescribeClass
   let(:initializer) { Rails.root.join("config/initializers/sentry.rb") }

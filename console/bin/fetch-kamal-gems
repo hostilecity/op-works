@@ -1,7 +1,9 @@
 #!/usr/bin/env ruby
 # Fetches Kamal and exactly the gems it needs, as Gemfile.lock pins them, and checks each against the lockfile's
-# SHA-256 (review R74-13). Run by the Deploy workflow on a GitHub-hosted runner; the self-hosted runner then installs
-# these files only, with no gem resolved from rubygems.org there.
+# SHA-256 (review R74-13). Run by the Deploy workflow's kamal-gems job, and by Console CI the same way; the deploy job
+# then installs these files only, with no gem resolved from rubygems.org there. Each .gem is downloaded by its URL, as
+# the lockfile already names the exact file: `gem fetch` re-read rubygems.org's index for every gem, a minute or two
+# each on the homelab runner (#131). Each download gets FETCH_TIMEOUT seconds, and the gem is printed first.
 #
 #   bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]
 #
@@ -9,7 +11,27 @@
 require "bundler"
 require "digest"
 require "fileutils"
-require "open3"
+require "net/http"
+require "timeout"
+
+$stdout.sync = true
+FETCH_TIMEOUT = Integer(ENV.fetch("FETCH_TIMEOUT", "60"))
+SOURCE = "https://rubygems.org/gems/".freeze
+
+# The .gem's bytes, following rubygems.org's redirects to its CDN over HTTPS only.
+def download(url, redirects = 3)
+  uri = URI(url)
+  abort "#{url}: not HTTPS" unless uri.is_a?(URI::HTTPS)
+
+  response = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 15, read_timeout: FETCH_TIMEOUT) { _1.get(uri.request_uri) }
+  case response
+  when Net::HTTPSuccess then response.body
+  when Net::HTTPRedirection
+    abort "#{url}: too many redirects" if redirects.zero?
+    download(URI.join(url, response["location"]).to_s, redirects - 1)
+  else abort "#{url}: HTTP #{response.code}"
+  end
+end
 
 lockfile_path, output, runner_platform = ARGV
 abort "usage: bin/fetch-kamal-gems Gemfile.lock OUTPUT_DIR [PLATFORM]" unless lockfile_path && output
@@ -46,13 +68,14 @@ wanted.sort.each do |name|
   key = platform == "ruby" ? "#{name} (#{spec.version})" : "#{name} (#{spec.version}-#{platform})"
   expected = checksums[key] or abort "#{key} has no checksum in #{lockfile_path}"
 
-  Dir.chdir(output) do
-    out, status = Open3.capture2e("gem", "fetch", name, "--version", spec.version.to_s, "--platform", platform)
-    abort "gem fetch #{key} failed:\n#{out}" unless status.success?
-    file = platform == "ruby" ? "#{name}-#{spec.version}.gem" : "#{name}-#{spec.version}-#{platform}.gem"
-    actual = Digest::SHA256.file(file).hexdigest
-    abort "#{file}: SHA-256 #{actual} isn't the lockfile's #{expected}" unless actual == expected
+  file = platform == "ruby" ? "#{name}-#{spec.version}.gem" : "#{name}-#{spec.version}-#{platform}.gem"
+  puts "fetching #{key}"
+  body = Timeout.timeout(FETCH_TIMEOUT) { download(SOURCE + file) }
+  actual = Digest::SHA256.hexdigest(body)
+  abort "#{file}: SHA-256 #{actual} isn't the lockfile's #{expected}" unless actual == expected
 
-    puts "#{file} sha256=#{actual}"
-  end
+  File.binwrite(File.join(output, file), body)
+  puts "#{file} sha256=#{actual}"
+rescue Timeout::Error, Net::OpenTimeout, Net::ReadTimeout, SystemCallError, OpenSSL::SSL::SSLError => e
+  abort "fetching #{key} failed: #{e.class}: #{e.message}"
 end

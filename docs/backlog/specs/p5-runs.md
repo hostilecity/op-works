@@ -1,13 +1,11 @@
-# P5-RUNS: backup runs, restore tests and alerts
+# P5-RUNS: backup runs, restores, restore tests and alerts
 
-Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-5.4, AC-5.3).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-5.4, AC-5.1, AC-5.3). Decision: [ADR 0018](../../decisions/0018-database-backups.md).
 
 ## Scope
 
-- Runs report through an authenticated endpoint on the worker side or by the worker reading restic snapshots; decide in the PR.
-- Prune runs in the worker on a schedule.
-
-## Acceptance criteria
-
-- [ ] Stopping a VM's backup timer raises an overdue alert within one day (AC-5.3).
-- [ ] A restore test restores the latest snapshot to scratch space and checks row counts of chosen tables.
+- **Reports**, read by the worker rather than posted by the VMs (no VM reaches the console): a daily `backup_check` run per instance with a policy (`BackupChecksJob`, 06:10 UTC) and Check backups now. `ansible/backups.yml` reads the host's backup timers and their last results, and for pgBackRest `pgbackrest info` (newest backups, their size, the restorable window) and `pg_stat_archiver` with `archive_mode`; for pg_dump the worker lists the bucket with the reader key for each database's newest dump. Each run records a `BackupCheck`: ok, waiting (no backup yet), problem (in words: a stopped timer, a failed or overdue backup, a repository pgBackRest can't read, WAL archiving off, failing or more than an hour behind) or failed.
+- **Restore tests** (`restore_test` run, weekly on Mondays at 06:40 UTC, and Test a restore now), on the instance's own VM (`ansible/restore_test.yml`): pgBackRest restores its newest backup (`--type=immediate`, `--archive-mode=off`) into a scratch folder and starts it with archiving off, no published port and little memory (it reads WAL from the bucket, so it keeps the network); for pg_dump the worker downloads each database's newest dump with the reader key, decrypts it with the age identity in the run's workspace, and the play restores it into a scratch `postgres:17` with no network. The test starts only when the disk has room for a copy of the cluster plus 10% and 5 GB. Each database's tables, and the policy's `restore_tables` rows, are counted; the scratch server and its data are removed whatever happened.
+- **Alerts** (`Alerts::CheckJob`): a backup check with a problem or that couldn't run, and a failed restore test, each raise an email alert per instance, resolved when the next run is fine. Shown on the instance's Backups card.
+- **Restores** (`restore` run, from the Backups card's "Restore a database"): into a new database beside the original, owned by the app's user, on the instance's VM (`ansible/restore.yml`); `createdb` refuses a name that exists, and a failed restore drops the half-made database. pgBackRest restores its newest backup, or a chosen UTC time, into a scratch server (archiving off, little memory) and the database is copied from it with pg_dump and pg_restore; pg_dump's newest dump is fetched and decrypted by the worker, as for a restore test. The run starts only when the disk has room for twice the cluster plus 10% and 5 GB.
+- **Replacing the original** stays by hand (the runbook): stop the app, rename the databases, start the app. The console never drops or renames an existing database.

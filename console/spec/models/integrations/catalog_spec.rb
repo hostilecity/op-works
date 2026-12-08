@@ -37,6 +37,23 @@ RSpec.describe Integrations::Catalog do
     expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end
 
+  it "takes OPNsense's https address, and its key and secret apart, sealed as key:secret (ADR 0016)" do
+    expect(clean("opnsense", { "url" => "https://OPNsense.lan/" })).to eq([ { "url" => "https://opnsense.lan", "certificate_sha256" => nil }, {} ])
+    expect(clean("opnsense", { "url" => "http://opnsense.lan" }).last).to eq("url" => "must be an https:// address with no user, query or fragment")
+    pair = ->(key, secret) { described_class.check_secret(described_class.fetch("opnsense").secret, { "key" => key, "secret" => secret }) }
+    key, secret = "a" * 80, "b/+=" * 20
+    expect(pair.(key, secret)).to eq([ "#{key}:#{secret}", nil ])
+    expect(pair.(" key=#{key}\n", "secret=#{secret}")).to eq([ "#{key}:#{secret}", nil ]) # as in OPNsense's downloaded file
+    expect(pair.("", " ")).to eq([ nil, nil ])
+    expect(pair.(key, "")).to eq([ nil, "must be typed together: the API secret is blank" ])
+    expect(pair.(nil, secret)).to eq([ nil, "must be typed together: the API key is blank" ])
+    expect(pair.("short", secret)).to eq([ nil, "must be as OPNsense made them: check the API key" ])
+    expect(pair.("#{key}:#{secret}", "#{secret} x")).to eq([ nil, "must be as OPNsense made them: check the API key and the API secret" ])
+    expect(pair.([ key ], secret)).to eq([ nil, "must be text" ])
+    expect(described_class.check_secret(described_class.fetch("opnsense").secret, "#{key}:#{secret}")).to eq([ nil, "must be text" ])
+    expect(described_class.check_secret(described_class.fetch("opnsense").secret, nil)).to eq([ nil, nil ])
+  end
+
   it "checks a credential for its kind, keeping a blank one" do
     secret = ->(key, value) { described_class.check_secret(described_class.fetch(key).secret, value) }
     expect(secret.("github", "")).to eq([ nil, nil ])
@@ -53,8 +70,28 @@ RSpec.describe Integrations::Catalog do
     end
   end
 
+  it "takes VM access's Linux user and an OpenSSH private key (P4-INSTALL)" do
+    provider = described_class.fetch("vm_access")
+    expect(described_class.clean(provider, { "user" => "engineer" })).to eq([ { "user" => "engineer" }, {} ])
+    expect(described_class.clean(provider, { "user" => "Root Admin" }).last).to eq("user" => "must be a Linux user name: lowercase letters, digits, _ and -")
+    key = "-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\r\n-----END OPENSSH PRIVATE KEY-----\r\n"
+    expect(described_class.check_secret(provider.secret, key)).to eq([ "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----\n", nil ])
+    [ "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "ssh-ed25519 AAAA", "-----BEGIN OPENSSH PRIVATE KEY-----\n$(rm -rf)\n-----END OPENSSH PRIVATE KEY-----" ].each do |bad|
+      expect(described_class.check_secret(provider.secret, bad)).to eq([ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ])
+    end
+  end
+
+  it "takes the Backup bucket's name, bound into its box, and a bundle of three keys and an age identity (P5-AGENT)" do
+    provider = described_class.fetch("backup_bucket")
+    expect(described_class.clean(provider, { "bucket" => "op-works-backups" })).to eq([ { "bucket" => "op-works-backups" }, {} ])
+    expect(provider.context("bucket" => "op-works-backups")).to eq("integration:backup_bucket|bucket=op-works-backups")
+    credential = BackupBundle.credential
+    expect(described_class.check_secret(provider.secret, " #{credential}\n")).to eq([ credential, nil ])
+    expect(described_class.check_secret(provider.secret, BackupBundle.credential(age_identity: "x"))).to eq([ nil, "age_identity must be an age secret key (AGE-SECRET-KEY-1...)" ])
+  end
+
   it "binds each provider to its own context and checker" do
-    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb])
+    expect(described_class.keys).to eq(%w[vsphere github cloudflare state_bucket fleet_cmdb opnsense vm_access backup_bucket])
     expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")

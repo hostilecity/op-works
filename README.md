@@ -2,7 +2,7 @@
 
 ## Homelab Cloud console (planned)
 
-A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, backups with an offsite copy, and fleet agents enrolled on first boot. Phase 0 is done and Phase 1 has started. Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
+A Rails console, in [`console/`](console/README.md), that will turn the manual steps in this README into a self-service pipeline: VMs requested through pull requests, a weekly hardened image, a service catalog, database backups to a Cloud Storage bucket, network access policies in OPNsense, and fleet agents enrolled on first boot. Phase 2 is accepted; Phases 1 and 3 to 5 and the access policies are built and await acceptance on the console VM; persistent volumes wait on a spike on the ESXi host and their mockups' approval. What the owner sets up, in order, is in [`docs/runbooks/console-setup.md`](docs/runbooks/console-setup.md). Start with [`docs/proposal.md`](docs/proposal.md); the requirements, decisions, mockups and backlog are in [`docs/`](docs/), and [`AGENTS.md`](AGENTS.md) describes how the work is run.
 
 ## Running Terraform
 
@@ -37,30 +37,9 @@ The single state was split per project once, in #53 (`split-state.sh`, removed a
 
 ---
 
-### ISO Management
+### Images
 
-New VMs will use the Packer template in [`images/`](images/README.md) instead of these manual steps (#12). The steps below remain for the existing VMs until they are rebuilt.
-
-1. Download latest stable ISO here: https://www.debian.org/releases/
-
-    - Example for [Debian 12.7](https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.7.0-amd64-netinst.iso)
-    
-2. Upload the ISO to the /images/ directory in datastore1
-
-3. Manually provision a VM with the ISO:
-    - complete installation
-    - install ssh keys
-    - disable password auth
-    - configure sudo
-    - configure hostname
-
-4. Export OVF, NVRAM, and VMDK files 
-5. Download VMware OVF Tool: https://developer.broadcom.com/tools/open-virtualization-format-ovf-tool/latest
-6. Convert to OVA to be used with terraform
-```
-~ $ cd Downloads/VMwareOVFTool/
-./ovftool ~/Downloads/vm01.ovf ~/Downloads/vm01.ova
-```
+Images are built weekly by the console from the Packer template in [`images/`](images/README.md): the latest Debian 13 netinst, hardened with a CIS-aligned role, test-booted, then promoted on the console's Images page. Requests use the promoted image. The manual ISO, export and `ovftool` steps used for the original VMs are in this file's git history.
 
 ---
 
@@ -119,51 +98,37 @@ Notes:
 
 ---
 
-### Install Docker
+### Services: Docker and PostgreSQL
+
+Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. A secret input, such as a database password, names an environment variable; set it when you run.
+
+Break-glass runs from a laptop, in `ansible/` (`ansible.cfg` points at the inventory):
 
 ```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags docker --ask-become-pass
+cd ansible
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook playbook.yml --tags docker --ask-become-pass --check --diff          # what would change, everywhere
+SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
 ```
 
-### Install Postgres
-
-```
-ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
-```
-
-
-### Setup database
-```
-HOMEALERT_DB_PASSWORD=yourpassword CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --tags postgres-container --ask-become-pass
-```
-
-To configure only the Fleet database:
-```
-CMDB_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit fleet --tags postgres-container --ask-become-pass
-```
-
-To configure only the Shadetree databases (production and staging use separate passwords):
-```
-SHADETREE_DB_PASSWORD=yourpassword SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree --tags postgres-container --ask-become-pass
-```
-
-Use `--limit shadetree_staging` or `--limit shadetree_production` to target one environment.
+Each host's password variable is named in its services file: `HOMEALERT_DB_PASSWORD` (security), `CMDB_DB_PASSWORD` (fleet), `SHADETREE_DB_PASSWORD` (shadetree), `SHADETREE_STAGING_DB_PASSWORD` (stg-shadetree) and `CONSOLE_DB_PASSWORD` (console). Limit a run to the hosts whose variables you set. A run with `--check --diff` reads the database and changes nothing; on the existing hosts it should report no changes.
 
 ### Shadetree and Kamal
 
-Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from `ansible/group_vars/shadetree.yml`, no other project is affected):
+Shadetree deploys with Kamal (Shadetree ADR 0029): kamal-proxy takes ports 80 and 443 on the VM, serves the Cloudflare Origin CA certificate for the tunnel, and starts each release beside the old one. The app runs on a Docker network called `kamal`, so op-works does two things for the `shadetree` hosts (both from the `postgres` inputs `kamal_network` and `kamal_subnet` in their services files; the console VM sets its own):
 
 - creates the network `kamal` with a fixed subnet, `172.30.5.0/24`, before Kamal can create it with one of its own (a subnet it picks would not match the app's `TRUSTED_PROXIES`); and
-- joins the `postgres` container to it, beside `postgres_net`, so the app reaches it as `postgres`. `--tags postgres-container` does both; the playbook stops if `kamal` already exists with another subnet.
+- joins the `postgres` container to it, beside `postgres_net`, so the app reaches it as `postgres`. `--tags postgres` does both; the run stops if `kamal` already exists with another subnet.
 
 Joining a network recreates the container, so the database restarts for a few seconds. Do staging first, check the app, then production in a quiet period:
 
 ```
-SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_staging --tags postgres-container --ask-become-pass
-SHADETREE_DB_PASSWORD=yourpassword ansible-playbook ansible/playbook.yml -i ansible/hosts --limit shadetree_production --tags postgres-container --ask-become-pass
+cd ansible
+SHADETREE_STAGING_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
+SHADETREE_DB_PASSWORD=yourpassword ansible-playbook playbook.yml --limit shadetree-vm.hostilecity.net --tags postgres --ask-become-pass
 ```
 
-Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the playbook's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The playbook now also creates the `_cable` databases Shadetree uses (four per environment).
+Shadetree's restore drill creates scratch databases, so its role must be `LOGIN CREATEDB`; the role's `createuser` does not grant that, so run `ALTER ROLE shadetree CREATEDB` once on each VM (Shadetree's `docs/runbooks/operations.md`, "The `kamal` network (op-works)"). The role also creates the `_cable` databases Shadetree uses (four per environment).
 
 In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172.30.5.0/24` and delete the `DB_NETWORK` variable. The first Kamal deploy then replaces the old container, with a short outage (Shadetree's runbook). Cloudflare's tunnel keeps its origin `https://<vm>:443`; its TLS server name must be the VM's name (`ORIGIN_HOST`), which the Origin CA certificate covers. Shadetree runs two app containers during a deploy: production has 4 GB for that, staging 2 GB.
 

@@ -1,7 +1,7 @@
 # Non-secret values every project uses (ADR 0012). Credentials never go here: the console's worker passes them from
 # its integrations, and tf-config/bin/tf from the ignored tf-config/terraform.tfvars. A committed value for a
 # credential-bound variable (vsphere_server, vsphere_user, vsphere_password, vsphere_allow_unverified_ssl,
-# cloudflare_api_token) fails the console's runs.
+# cloudflare_api_token, opnsense_url, opnsense_api_key, opnsense_api_secret) fails the console's runs.
 
 # The hostilecity.net zone, where every project's VM records live.
 cloudflare_zone_id = "ed3652d139200623d4f5f5aaad0d46bf"

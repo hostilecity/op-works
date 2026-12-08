@@ -14,7 +14,7 @@
   <% else %>
     <p><%= status(:warn, "No host totals yet") %> <span class="text-ink-soft">: requests are refused until they are set.</span></p>
   <% end %>
-  <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3" do |f| %>
+  <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
     <% if host_errors.any? %><div class="notice-alert w-full" role="alert">Nothing was saved. <%= pluralize(host_errors.attribute_names.size, "field") %> to fix below.</div><% end %>
     <% [ [ :vcpus, "vCPU you allow to be reserved", "vCPU", "More than the host's threads overcommits." ], [ :memory_gb, "Memory", "GB", nil ], [ :disk_gb, "Disk (datastore)", "GB", nil ] ].each do |field, label, unit, hint| %>
       <div class="flex flex-col gap-1 text-xs text-muted">
@@ -48,8 +48,8 @@
   <% if errors.any? %><div class="text-xs" id="<%= error_id %>"><%= status(:fail, "#{label} #{errors.first}") %></div><% end %>
 <% end %>
 <% new_type = @new_type || InstanceType.new %>
-<%= form_with url: instance_types_path, id: "new_instance_type", class: "hidden" do %><% end %>
-<% if @editing %><%= form_with url: instance_type_path(@editing), method: :patch, id: "edit_instance_type", class: "hidden" do %><% end %><% end %>
+<%= form_with url: instance_types_path, id: "new_instance_type", class: "hidden", data: { turbo: false } do %><% end %>
+<% if @editing %><%= form_with url: instance_type_path(@editing), method: :patch, id: "edit_instance_type", class: "hidden", data: { turbo: false } do %><% end %><% end %>
 <section class="card flex flex-col gap-3" aria-labelledby="catalog_heading">
   <div class="flex flex-wrap justify-between gap-2">
     <h2 id="catalog_heading" class="text-base font-medium">Size catalog</h2>

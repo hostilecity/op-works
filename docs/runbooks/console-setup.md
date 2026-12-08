@@ -1,0 +1,118 @@
+# Console setup: what the owner configures
+
+The steps the console's features need from you, in the order they become useful. Each section says which feature needs it. Settings pages are under **Settings** in the console. Saving a credential needs your second factor.
+
+## Start here: the order to do it in
+
+Each step links to its section below or to its own runbook.
+
+1. **Deploy settings.** In the `console` environment's variables (console/README.md), set `IMAGE_BUILD_HTTP` to the console VM's **private IP** and a port of 1024 or above, such as `192.168.1.10:8800`: Deploy refuses anything else, and starts the preseed accessory itself.
+2. **Lock down Actions (#150).** Follow `docs/backlog/specs/ops-actions-lockdown.md` (summarised at the top of `docs/runbooks/runner-vms.md`): fork pull requests wait for approval, the runner group allows only `deploy.yml` on `main` (with "Allow public repositories" on), and a ruleset on `main`; a ruleset on `.github/workflows/**` too, if your plan offers it.
+3. **Services (Phase 4).** [Services](#services-phase-4): the worker's SSH key, its public key on the VMs, and service secrets. Then press Check now on an instance.
+4. **Network access (ACCESS-POLICIES).** [Network access policies](#network-access-policies-access-policies): the OPNsense integration and `network_interfaces`.
+5. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore.
+6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
+7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the VM through the console, so it comes after the phases above are accepted. Until then lb keeps the `op-works-deploy` label.
+8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue and the volume mockups (#143) are approved.
+9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and needs an answer to OQ-9 (same-network traffic). Your current rules keep working until then.
+
+## Services (Phase 4)
+
+The console checks and applies Ansible roles on VMs over SSH from its worker.
+
+1. **Make the worker a key.** On any machine, run `ssh-keygen -t ed25519 -N '' -C homelab-console-worker -f console-worker`. Keep the private key only long enough to paste it in step 2, then delete both files.
+2. **Settings → Integrations → VM access (SSH).**
+   - **User:** the admin user cloud-init creates (`admin_user` in `tf-config/shared.tfvars`, `engineer` today).
+   - **Private key:** the contents of `console-worker`.
+
+   Save, and the test shows the public key.
+3. **Put the public key on the VMs.**
+   - **New VMs:** add the key to `admin_ssh_public_keys` in `tf-config/shared.tfvars` through a pull request.
+   - **VMs that exist already:** append the key to `~engineer/.ssh/authorized_keys` on each one, for example with `ssh-copy-id -f -i console-worker.pub engineer@<vm>`.
+4. **Settings → Service secrets.** Set each name the page lists as "Not set", such as `SHADETREE_DB_PASSWORD`, to the value the service uses today. Values must be 8 characters or more, on one line. They're sealed to the worker and never shown again.
+5. **Check.** On an instance with services, press **Check now**. The run should end "In sync" or "Drifted". "Drifted" means Ansible would change something, and nothing was changed.
+
+**Host keys.** The worker trusts each VM's SSH host key the first time it connects, and refuses a different key later. If a VM is created again under the same name, forget its old key in the worker container:
+
+```
+docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.hostilecity.net -f storage/ssh/known_hosts
+```
+
+## Network access policies (ACCESS-POLICIES)
+
+The console writes OPNsense rules through Terraform's network project (ADR 0016). It owns only its own `opw_` aliases and `opw <name> ...` rules.
+
+1. **Settings → Integrations → OPNsense:** the firewall's address, the certificate fingerprint if it's self-signed, and an API `key:secret`. The key's user should hold only the privileges the hint lists. The test reads filter, alias and NAT, and is refused the system and firmware APIs.
+2. **Tell the console which interface each network is on.**
+   - In OPNsense, **Interfaces → Assignments** shows each subnet's identifier (`lan`, `opt1`, ...).
+   - Put them in `tf-config/projects/network/networks.auto.tfvars` through a pull request:
+     ```
+     network_interfaces = {
+       public    = "opt1"
+       protected = "lan"
+       private   = "opt2"
+     }
+     wan_interface = "wan"
+     ```
+   - Until a network is listed here, any plan that uses it fails with a message saying so.
+3. **Rule order.** The console's rules live in OPNsense's automation filter (Firewall → Automation → Filter), with sequence 5000. OPNsense evaluates automation rules before the rules on each interface's tab, so a console grant applies even where a hand-made interface rule would block. Within the automation filter, rules run in sequence order, so add any automation rules of your own with a lower sequence to run first. Confirm this on your OPNsense version after the first grant: the rule shows in Firewall → Diagnostics, and the traffic passes. Port forwards (internet grants) need OPNsense 26.1 or later.
+4. **Use it.** An instance's page now has an **Access** card. "Expose ports" names a port or range. "Grant access" allows an instance, a whole network, or the internet (a port forward on a WAN port). Each opens a pull request of the network project, which you approve on its page. Retiring an instance opens the removal of its access file beside the retire.
+5. **Check.** After the first applied grant, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <instance> grant ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
+6. **Egress to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on any instance's Access card, or wait for the daily read. It then appears under "Allow egress to". The console never creates, edits or deletes your aliases. If you delete one that a grant uses, the grant is flagged, and the network project's plan fails until you restore the alias or stop the grant.
+
+## Database backups (Phase 5, P5-AGENT)
+
+The `backup_agent` service backs up an instance's databases to a Cloud Storage bucket you own (ADR 0018): by `pg_dump` on a schedule, or by pgBackRest with WAL archived continuously. The console never holds a key that can change the bucket's settings, so you make the bucket, its folders, accounts and lifecycle rules once, by hand. Replace `BUCKET` and `PROJECT` below.
+
+1. **Make the age identity, and keep it offline.** On a trusted machine, run `age-keygen -o op-works-backups.age`. Put the `AGE-SECRET-KEY-1...` line in your password manager. Without it no backup can be read, and every pgBackRest passphrase is derived from it.
+2. **Make the bucket**, Standard class, soft delete for 30 days, and no public access:
+   ```
+   gcloud storage buckets create gs://BUCKET --project=PROJECT --location=us-central1 --default-storage-class=STANDARD \
+     --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+   gcloud storage managed-folders create gs://BUCKET/pgdump/
+   gcloud storage managed-folders create gs://BUCKET/pgbackrest/
+   ```
+3. **Make three service accounts**, each with one grant:
+   ```
+   for a in writer pgbackrest reader; do gcloud iam service-accounts create opw-backup-$a --project=PROJECT; done
+   sa() { echo "serviceAccount:opw-backup-$1@PROJECT.iam.gserviceaccount.com"; }
+   gcloud storage managed-folders add-iam-policy-binding gs://BUCKET/pgdump/ --member="$(sa writer)" --role=roles/storage.objectCreator
+   gcloud storage managed-folders add-iam-policy-binding gs://BUCKET/pgbackrest/ --member="$(sa pgbackrest)" --role=roles/storage.objectUser
+   gcloud storage buckets add-iam-policy-binding gs://BUCKET --member="$(sa reader)" --role=roles/storage.objectViewer
+   ```
+   The writer can only add objects under `pgdump/`, so a VM can't read, replace or delete a dump. pgBackRest's account reads, writes and deletes under `pgbackrest/`, which its expiry needs; soft delete covers a misuse.
+4. **Set the lifecycle rules** for pg_dump's folders (pgBackRest expires its own). Save as `lifecycle.json`, adjusting the ages to the retention you want:
+   ```
+   {"rule": [
+     {"action": {"type": "Delete"}, "condition": {"age": 14, "matchesPrefix": ["pgdump/daily/"]}},
+     {"action": {"type": "Delete"}, "condition": {"age": 90, "matchesPrefix": ["pgdump/weekly/"]}},
+     {"action": {"type": "Delete"}, "condition": {"age": 400, "matchesPrefix": ["pgdump/monthly/"]}}
+   ]}
+   ```
+   Then `gcloud storage buckets update gs://BUCKET --lifecycle-file=lifecycle.json`. The connection test leaves a small file under `pgdump/daily/_check/` each time, which the daily rule removes.
+5. **Make the keys and the bundle.** If your organization blocks key creation (`iam.disableServiceAccountKeyCreation`), allow it for this project first.
+   ```
+   for a in writer pgbackrest reader; do gcloud iam service-accounts keys create $a.json --iam-account=opw-backup-$a@PROJECT.iam.gserviceaccount.com; done
+   jq -n --slurpfile w writer.json --slurpfile p pgbackrest.json --slurpfile r reader.json --arg a "$(grep AGE-SECRET-KEY op-works-backups.age)" \
+     '{writer: $w[0], pgbackrest: $p[0], reader: $r[0], age_identity: $a}' > bundle.json
+   ```
+6. **Settings → Integrations → Backup bucket.** Bucket: `BUCKET`. Keys and age identity: the contents of `bundle.json`. Save, then **Test**. Every line should pass: the writer uploads and is refused reading and deleting, the reader reads and is refused deleting, pgBackRest's key lists `pgbackrest/` and is refused `pgdump/`. The test also shows the age recipient. Then delete `bundle.json` and the three key files.
+7. **Turn backups on for an instance.** On its page, **Change services**, tick **Database backups**, and choose:
+   - **Method:** `pg_dump` for small databases; `pgbackrest` for large ones or point-in-time restores. pgBackRest restarts postgres once, on a postgres image with pgBackRest in it.
+   - **Databases:** the app's own, not `*_queue`, `*_cache` or `*_cable`.
+   - **How often** (pg_dump only) and **At (UTC)**. pgBackRest runs a full backup on Sundays and a differential on other days, at that time.
+   - **Full backups kept** (pgBackRest only, 4 if blank).
+
+   Approve the pull request as usual. Check the VM with `systemctl list-timers 'op-works-backup*'`; after the first run, `/var/lib/op-works-backup/succeeded` has a line per backup, and objects appear in the bucket.
+
+8. **Check it.** On the instance's Backups card, **Check backups now** reads the timers, the newest backups and WAL archiving; the daily check does the same at 06:10 UTC and emails an alert when a timer stopped, a backup is overdue or failed, or WAL archiving is off or failing. **Test a restore now** restores the newest backup into a scratch server on the VM and counts rows (the weekly test runs Mondays at 06:40 UTC). For pg_dump the worker downloads the dump, so the VM needs free disk for one restored copy; for pgBackRest, room for the restored cluster.
+
+9. **Restore.** On the Backups card, **Restore a database** restores into a new database beside the original (`<database>_restored` by default), from the newest backup, or for pgBackRest from a moment you give in UTC (`YYYY-MM-DD HH:MM:SS`, no later than the newest archived WAL the last check saw). Nothing that exists is changed; the copy does add to the next pgBackRest backup's size until you drop it. Extensions the source has are made by the superuser first. The run checks free disk on both the backup folder's and postgres's filesystems. If a run is stopped part-way (the worker restarted), its message says so: drop the half-made database with `docker exec -u postgres postgres dropdb <name>`, and the next restore or restore test removes the scratch server and folder. To put the copy in place of the original, after checking it:
+   ```
+   # on the VM, with the app stopped (kamal app stop, from the app's repository)
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production RENAME TO shadetree_production_old'
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production_restored RENAME TO shadetree_production'
+   # start the app, check it, and drop shadetree_production_old when you're sure
+   ```
+
+**Restoring by hand, without the console.** A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.

@@ -1,0 +1,12 @@
+# The console's catalog entry for the fleet agent (ADR 0009, FR-4.1). It has no tasks: cloud-init installs it at first
+# boot from a one-time token (ADR 0008), and fleet-cmdb reports whether it runs. The console shows it, never installs it.
+name: fleet_agent
+title: Fleet agent
+version: 1
+description: fleet-cmdb's agent, installed on first boot by cloud-init when the VM is requested with it.
+installed_by: cloud-init
+depends_on: []
+inputs: {}
+ports: []
+check: fleet-cmdb's host page, linked from the instance.
+uninstall: Through fleet-cmdb's own flow; retiring the VM retires its host.

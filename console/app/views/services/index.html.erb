@@ -1,0 +1,46 @@
+<%# Services (P4-INSTALL; mockup services.html): the catalog, where each service is installed, and drift. %>
+<% content_for :title, "Services" %>
+<% if current_project %>
+  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
+<% end %>
+<% if @catalog_problem %>
+  <div class="notice-alert" role="alert">The catalog on main doesn't check, so it isn't shown: <%= @catalog_problem %></div>
+<% elsif @catalog.nil? %>
+  <section class="card flex flex-col gap-2">
+    <h2 class="text-base font-medium">Nothing recorded yet</h2>
+    <p class="text-muted">The Ansible role catalog, what is installed where, and drift. The next plan of a project (hourly, or Refresh on Instances) records them from main.</p>
+  </section>
+<% else %>
+  <p class="hint">The catalog as main had it at <span class="font-mono"><%= @stored.commit_sha.first(7) %></span>, recorded <%= time_ago_in_words(@stored.synced_at) %> ago. Install or change a service on an instance's page.</p>
+  <div class="flex flex-col gap-4">
+    <% @catalog.entries.each_value do |entry| %>
+      <% hosts = @rows.select { _1.services.key?(entry.name) } %>
+      <section class="card flex flex-col gap-2" aria-labelledby="service_<%= entry.name %>">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="service_<%= entry.name %>" class="text-base font-medium"><%= entry.title %> <span class="hint font-mono text-xs"><%= entry.name %> v<%= entry.version %></span></h2>
+          <span class="hint">
+            <% if !entry.ansible? %>Installed by cloud-init on first boot
+            <% elsif hosts.empty? %>Not installed
+            <% else %><%= pluralize(hosts.size, "instance") %>, <%= hosts.count { @checks[[ _1.project, _1.name ]]&.state == "drifted" } %> drifted<% end %>
+          </span>
+        </div>
+        <p class="hint"><%= entry.description %></p>
+        <% if hosts.any? %>
+          <table class="data-table">
+            <thead><tr><th scope="col">Instance</th><th scope="col">Project</th><th scope="col">Latest check</th></tr></thead>
+            <tbody>
+              <% hosts.each do |row| %>
+                <% instance = @instances[[ row.project, row.name ]] %>
+                <tr>
+                  <td><%= instance ? link_to(row.name, instance_path(instance), class: "text-primary") : row.name %></td>
+                  <td><%= row.project %></td>
+                  <td><%= service_check_status(@checks[[ row.project, row.name ]]) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        <% end %>
+      </section>
+    <% end %>
+  </div>
+<% end %>

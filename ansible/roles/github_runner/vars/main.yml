@@ -1,0 +1,7 @@
+---
+# The GitHub Actions runner release, pinned with its SHA-256 from the release notes (actions/runner). The runner then
+# updates itself, as GitHub requires recent versions; a new install starts from this one.
+github_runner_version: "2.338.0"
+github_runner_sha256: af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
+github_runner_home: /opt/actions-runner
+github_runner_user: runner

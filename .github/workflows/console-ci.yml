@@ -1,8 +1,9 @@
 # Console CI (P1-APP, NFR-4).
 # Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
-# (ADR 0011), on GitHub-hosted runners only. Pull-request code never runs on the self-hosted runner (issue #50);
-# the only job planned there is P1-DEPLOY's `kamal deploy`, for merges to main, in a protected environment.
+# (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
+# homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
+# runner. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
 #
 # Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   changes:
     name: Detect console changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
     steps:
@@ -38,15 +39,21 @@ jobs:
           filters: |
             console:
               - 'console/**'
-              # Every workflow: spec/config/workflows_spec.rb keeps pull-request code off the self-hosted runner (#50).
+              # The catalog and the services files the console's specs check (P4-ROLES).
+              - 'ansible/roles/*/meta/console.yml'
+              - 'tf-config/projects/*/instance_*.services.yml'
+              # Every workflow: spec/config/workflows_spec.rb checks which runner each job uses and that none has a secret.
               - '.github/workflows/**'
 
   test:
     name: bin/ci
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
+    container:
+      image: ruby:3.4.13
     defaults:
       run:
         working-directory: console
@@ -56,8 +63,6 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -65,8 +70,8 @@ jobs:
           --health-retries 10
     env:
       RAILS_ENV: test
-      # database.yml sets no host or user, so libpq reads these for every connection.
-      PGHOST: localhost
+      # database.yml sets no host or user, so libpq reads these for every connection. The service's name is its host.
+      PGHOST: postgres
       PGUSER: postgres
       PGPASSWORD: postgres
     steps:
@@ -74,49 +79,53 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        with:
-          working-directory: console # reads console/.ruby-version
-          bundler-cache: true
+      - name: Check the image's Ruby is .ruby-version's
+        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
+
+      # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018).
+      - name: Install age
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+
+      - name: Install the gems
+        run: bundle install --jobs 4
 
       - name: Run bin/ci
         run: bin/ci
 
       # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
+      # Each gem gets a minute (the script names it), and two probes say whether DNS or HTTPS to rubygems.org is the
+      # trouble. Diagnostics never fail the step.
       - name: Fetch Kamal's gems as the deploy does
-        run: bin/fetch-kamal-gems Gemfile.lock "$RUNNER_TEMP/kamal-gems"
+        timeout-minutes: 8
+        run: |
+          getent ahosts rubygems.org | head -4 || true
+          timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
+          # In the workspace, not RUNNER_TEMP: this job runs as root in a container (R134-1).
+          bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
+          rm -rf tmp/kamal-gems
 
   image:
     name: Image and Kamal config
     needs: changes
     if: needs.changes.outputs.console == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # On the runner itself: it builds and runs images. Ruby runs in its official image (ruby() below).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: console
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    env:
+      # This run's own names for its containers, network and image (R117-8).
+      CI_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        with:
-          working-directory: console
-          bundler-cache: true
+      - name: Install the gems, in Ruby's image
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle -v "$PWD:/console" -w /console \
+            "ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
 
       # Dummy settings for config/deploy.yml, used by every step below.
       - name: Set the deploy settings Kamal renders
@@ -129,62 +138,82 @@ jobs:
             echo "GOOGLE_CLIENT_ID=not-used-here"; echo "GOOGLE_CLIENT_SECRET=not-used-here"; echo "SECOND_FACTOR_KEY=not-used-here"
             echo "TLS_CERT_FILE=/dev/null"; echo "TLS_KEY_FILE=/dev/null"
             echo "CREDENTIALS_PUBLIC_KEY=not-used-here"; echo "CREDENTIALS_PRIVATE_KEY=not-used-here"
-          } >> "$GITHUB_ENV"
+          } > "$RUNNER_TEMP/deploy.env"
+          cat "$RUNNER_TEMP/deploy.env" >> "$GITHUB_ENV"
+          # Ruby, in its official image, with these settings.
+          cat > "$RUNNER_TEMP/ruby" <<SH
+          #!/bin/sh
+          exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
+            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
+          SH
+          chmod +x "$RUNNER_TEMP/ruby"
 
       - name: Render config/deploy.yml
-        run: bundle exec kamal config --version "$GITHUB_SHA" > /dev/null
+        run: '"$RUNNER_TEMP/ruby" bundle exec kamal config --version "$GITHUB_SHA" > /dev/null'
 
       - name: Build the image
-        run: docker build --label service=console -t console:ci .
+        run: docker build --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
+
+      # PostgreSQL on a network of this run's own, never published on the host (R117-8).
+      - name: Start PostgreSQL
+        run: |
+          docker network create --label op-works-ci="$CI_NAME" "$CI_NAME" > /dev/null
+          docker run -d --name "$CI_NAME-postgres" --label op-works-ci="$CI_NAME" --network "$CI_NAME" --network-alias postgres \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s postgres:17 > /dev/null
+          for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$CI_NAME-postgres")" = healthy ] && exit 0; sleep 1; done
+          echo "::error::PostgreSQL never became healthy"; exit 1
 
       # Each role starts with the options Kamal renders for it (bin/kamal-docker-flags: hardening, tmpfs sizes, memory),
-      # so a change to deploy.yml is what is tested. Only the network differs: the host's, to reach the PostgreSQL service.
+      # so a change to deploy.yml is what is tested. Only the network differs: this run's own, with PostgreSQL on it.
       - name: Run web and worker as Kamal would, and check /up, hosts, HTTPS and the worker
         run: |
-          mapfile -t web_flags < <(bin/kamal-docker-flags web)
-          mapfile -t worker_flags < <(bin/kamal-docker-flags worker)
+          mapfile -t web_flags < <("$RUNNER_TEMP/ruby" bundle exec bin/kamal-docker-flags web)
+          mapfile -t worker_flags < <("$RUNNER_TEMP/ruby" bundle exec bin/kamal-docker-flags worker)
           printf 'web: %s\n' "${web_flags[*]}"; printf 'worker: %s\n' "${worker_flags[*]}"
           for flag in --read-only "--cap-drop ALL" "--security-opt no-new-privileges"; do
             [[ " ${web_flags[*]} " == *" $flag "* && " ${worker_flags[*]} " == *" $flag "* ]] || { echo "::error::both roles must run with $flag"; exit 1; }
           done
           # A fresh credentials key pair (P1-INTEGRATIONS): the public half for both roles, the private half for the worker.
-          read -r public_key private_key < <(ruby -ropenssl -rbase64 -e 'k = OpenSSL::PKey.generate_key("X25519"); puts [k.raw_public_key, k.raw_private_key].map { Base64.strict_encode64(_1) }.join(" ")')
-          env_flags=(--network host -e PGHOST=localhost -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
+          read -r public_key private_key < <("$RUNNER_TEMP/ruby" ruby -ropenssl -rbase64 -e 'k = OpenSSL::PKey.generate_key("X25519"); puts [k.raw_public_key, k.raw_private_key].map { Base64.strict_encode64(_1) }.join(" ")')
+          web="$CI_NAME-web"; worker="$CI_NAME-worker"
+          env_flags=(--network "$CI_NAME" --label op-works-ci="$CI_NAME" -e PGHOST=postgres -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres
             -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e APP_HOST=console.example.com -e CREDENTIALS_PUBLIC_KEY="$public_key")
-          docker run -d --name web "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
-            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" console:ci
+          # Published on loopback only, at a port Docker picks.
+          docker run -d --name "$web" -p 127.0.0.1::3000 "${web_flags[@]}" "${env_flags[@]}" -e GOOGLE_CLIENT_ID=ci -e GOOGLE_CLIENT_SECRET=ci \
+            -e SECOND_FACTOR_KEY="$(openssl rand -hex 32)" "console:$CI_NAME"
+          port="$(docker port "$web" 3000/tcp | head -1 | sed 's/.*://')"
           up=no
-          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:3000/up && { up=yes; break; }; sleep 1; done
-          docker logs web | tail -20
+          for _ in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:$port/up && { up=yes; break; }; sleep 1; done
+          docker logs "$web" | tail -20
           [ "$up" = yes ] || { echo "::error::the web container never answered /up"; exit 1; }
-          test "$(docker exec web id -u)" = 1000
-          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:3000$2"; }
+          test "$(docker exec "$web" id -u)" = 1000
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "${@:3}" "http://127.0.0.1:$port$2"; }
           # /up answers on any host and over plain HTTP, as kamal-proxy checks it; pages only on APP_HOST, and only
           # after sign-in (P1-ACCESS).
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/up)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$port/up)" = 200
           test "$(code other.example /up)" = 200
           test "$(code other.example /)" = 403
           test "$(code console.example.com /)" = 302
           test "$(code console.example.com /sign_in)" = 200
           # HSTS on pages, and an outdated browser is turned away (allow_browser).
-          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:3000/ | grep -qi '^strict-transport-security: max-age='
+          curl -s -D - -o /dev/null -H 'Host: console.example.com' -H 'X-Forwarded-Proto: https' http://127.0.0.1:$port/ | grep -qi '^strict-transport-security: max-age='
           test "$(code console.example.com / -A 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko')" = 406
           # The worker boots without web's sign-in settings.
-          docker run -d --name worker "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" console:ci bin/jobs
+          docker run -d --name "$worker" "${worker_flags[@]}" "${env_flags[@]}" -e CONSOLE_ROLE=worker -e CREDENTIALS_PRIVATE_KEY="$private_key" "console:$CI_NAME" bin/jobs
           sleep 15
-          docker logs worker | tail -20
-          test "$(docker inspect -f '{{.State.Running}}' worker)" = true
+          docker logs "$worker" | tail -20
+          test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
           # The worker's tools run as the container's user in its read-only file system, at the versions the Dockerfile
           # pins (P1-RUNS). HOME is a writable place, as Runs::Command sets it to the run's workspace.
-          for tool in "terraform version" "packer version" "ansible-playbook --version" "restic version"; do
-            docker exec -e HOME=/tmp worker $tool
+          for tool in "terraform version" "packer version" "ansible-playbook --version" "age --version" "age-keygen --version"; do
+            docker exec -e HOME=/tmp "$worker" $tool
           done
 
   result:
     name: Console CI
     needs: [changes, test, image]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Fail if the console check failed
         if: >-

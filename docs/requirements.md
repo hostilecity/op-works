@@ -50,7 +50,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Packer | `images/` | Weekly image build from the Debian ISO |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
-| Backups | restic on each VM; local mount and B2 or S3 | Snapshots, pruning, restore tests (DEC-07) |
+| Backups | pg_dump or pgBackRest per instance, to a Google Cloud Storage bucket | Database backups, restores, restore tests, sizes (DEC-18) |
 
 Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid Cache and Solid Cable, Hotwire, Tailwind, RSpec.
 
@@ -226,7 +226,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, environment, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**.
+- The form takes name, environment, network, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**. The network is public (the default), protected or private: `console.yml`'s networks, each a port group and subnet `modules/placement` looks up (#50).
 - When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0015)
 - The name must be a valid hostname, unique, and not already in DNS.
 - Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
@@ -309,30 +309,116 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.1 Policies
 
-- A backup policy names what to back up (databases by `pg_dump` in a throwaway container, Docker volumes, paths), schedule, retention and targets. Policies attach to instances. (DEC-07)
-- The default "Standard" policy: nightly, 30 days plus the oldest of each month for a year, local and offsite targets, a restore test after each run. (OQ-3)
+- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its Backups tab (DEC-18):
+  - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, for small databases, kept as long as the bucket's lifecycle rule for that period says (set by the owner; the console holds no key that can change the bucket). Restores into any Postgres version.
+  - **pgBackRest**: a full physical backup weekly (Sundays at a set time), differentials on the other days, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
+  - **None.**
+- Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
+- Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.
+- Applying a policy applies the backup-agent service with Ansible (FR-4.2); it is not a Terraform change. pgBackRest switches the postgres service to an image with pgBackRest in it.
 
-### FR-5.2 Agent and keys
+### FR-5.2 Agents and keys
 
-- Each VM runs restic from a systemd timer, installed by the backup-agent service (FR-4.1). Snapshots are encrypted on the VM.
-- Each VM's offsite key can write and list but cannot delete. Pruning uses a separate key held only by the worker, in a scheduled maintenance run.
+- pg_dump runs from a systemd timer on the VM, inside the instance's postgres container (so at the server's own version), and encrypts each dump on the VM with `age` to the console's public key before it leaves.
+- pgBackRest runs inside the postgres container: `archive_command` pushes WAL, and a systemd timer runs the full and differential backups. Its repository is encrypted (`repo1-cipher-type`), with a passphrase per instance derived from the console's `age` identity (HMAC-SHA256 of `pgbackrest:<instance>`).
+- The VM's bucket key can only add objects under `pgdump/` for pg_dump; pgBackRest's key can add, read and delete under `pgbackrest/`, as pgBackRest expires its own backups. One pgBackRest key serves every pgBackRest instance (a key per instance would be a bucket change per instance); the bucket's soft delete covers its misuse. The worker gets each VM only the key its method needs. Restores use the worker's key.
+- The `age` private key is sealed in the console and also kept offline by the owner; each pgBackRest passphrase is derived from it, so that one copy is enough. Without it, nothing can be restored if the console is lost.
 
-### FR-5.3 Targets
+### FR-5.3 Target
 
-- Targets are a local mount and one S3-compatible bucket, Backblaze B2 or Amazon S3. (OQ-2) Adding one runs the connection test in FR-S.5, including proving that the VM key cannot delete.
-- Object Lock is not used in this phase; a spike on pruning around a lock window comes first.
+- One Google Cloud Storage bucket the owner creates by hand (OQ-2), configured as the "Backup bucket" integration: the bucket name, and one sealed bundle of a create-only key for pg_dump, a key for pgBackRest, a read key for the worker's restores and restore tests, and the `age` identity. The integration's check proves the create-only key can't read or delete, the read key can't delete, and pgBackRest's key can't reach `pgdump/`.
+- Layout: `pgdump/<period>/<instance>/<database>/<time>.dump.age`, where period is `daily`, `weekly` or `monthly`, and `pgbackrest/<instance>/`. Bucket lifecycle rules delete pg_dump objects by period, matched by prefix (for example `pgdump/daily/` after 30 days, `pgdump/monthly/` after 365); pgBackRest expires its own.
+- The bucket has soft delete for at least 30 days, the Standard storage class (colder classes charge for early deletion), uniform bucket-level access and public access prevention.
 
-### FR-5.4 Runs and restore tests
+### FR-5.4 Runs, restores and restore tests
 
-- Each backup run reports to the console: time, size, snapshot id, result.
-- A restore test restores the latest snapshot into scratch space and runs a check (for a database, row counts of chosen tables).
-- An overdue or failed backup or restore test raises an alert and shows on the overview and the instance's page.
+- Each backup reports to the console: time, size, result; for pgBackRest also the last archived WAL and the window it can restore to.
+- A restore test restores the latest backup into a scratch Postgres and checks row counts of chosen tables, on the policy's schedule (by default weekly).
+- A restore goes into a new database beside the original by default. Replacing the original asks for a fresh second factor, stops the app's services and backs up the current database first. pgBackRest restores to a chosen point in time.
+- An overdue or failed backup, WAL archiving that falls behind, or a failed restore test raises an alert and shows on the overview and the instance's page.
+
+### FR-5.5 Database and volume sizes
+
+- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's Backups tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
+- A volume expected to be full within 30 days at its 90-day rate raises an alert.
 
 ### Phase 5 acceptance criteria
 
-- [ ] **AC-5.1** A VM with the Standard policy has a snapshot in both targets the next morning, and a passing restore test
-- [ ] **AC-5.2** Using a VM's offsite key to delete a snapshot is refused by the provider
-- [ ] **AC-5.3** Stopping a VM's backup timer raises an overdue alert within one day
+- [ ] **AC-5.1** shadetree on pgBackRest restores into a new database to a point in time ten minutes ago, and a VM on pg_dump has its dump in the bucket after its scheduled time, with a passing restore test.
+- [ ] **AC-5.2** A VM's pg_dump key is refused by Google Cloud Storage when it tries to read or delete a dump.
+- [ ] **AC-5.3** Stopping a VM's backup timer, or pgBackRest's WAL archiving, raises an alert within one day.
+- [ ] **AC-5.4** The Backups tab shows a database's daily size for the last 90 days and when its volume will be full.
+
+## 10a. Network access policies
+
+The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 0016](decisions/0016-access-policies-in-opnsense.md).
+
+### FR-6.1 OPNsense through Terraform
+
+- A `network` Terraform project, with its own state, manages OPNsense firewall rules and aliases through an OPNsense provider. The OPNsense API key is an integration sealed to the worker.
+- The console manages only the rules and aliases it creates (an `op-works:` prefix, in OPNsense's automation filter), never hand-made ones.
+
+### FR-6.2 Exposures
+
+- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing writes `tf-config/projects/network/access_<name>.tf` through a change request. Exposing alone allows nothing.
+
+### FR-6.3 Access grants
+
+- Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
+- A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
+- An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
+
+### FR-6.4 Addresses
+
+- A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A network is its OPNsense interface net.
+
+### FR-6.5 Egress to OPNsense aliases
+
+- An instance can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
+- Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
+- An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
+
+### FR-6.6 Default deny on protected and private (planned)
+
+- The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
+- A baseline, also in the network project, keeps what every VM needs: DNS and NTP to OPNsense, the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
+- Traffic between two VMs on the same network doesn't cross OPNsense, so it stays open until each VM gets a host firewall or its own segment (OQ-9).
+- Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
+
+### Access policy acceptance criteria
+
+- [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
+- [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
+- [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
+- [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
+
+## 10b. Persistent volumes
+
+The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 0017](decisions/0017-persistent-volumes.md).
+
+### FR-7.1 Volumes
+
+- An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
+- Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
+
+### FR-7.2 Rebuild
+
+- An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
+- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
+
+### FR-7.3 Roles on volumes
+
+- Catalog roles that keep data take a volume input and keep their data on it: postgres first.
+
+### FR-7.4 Retire
+
+- Retiring an instance detaches and keeps its volumes, listed as detached. A new instance requested with the same name can take them back; otherwise each is deleted on its own.
+
+### Persistent volume acceptance criteria
+
+- [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
+- [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
+- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
 
 ## 11. Non-functional requirements
 
@@ -352,7 +438,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - `/health` reports the database, the worker's last heartbeat, the age of the newest image, and overdue backups.
 - Alerts (failed build, failed or overdue backup, drift, expiring credential) go to one configurable channel (email through the existing SES setup to start).
-- Errors go to an error tracker (Sentry, ADR 0016) when `SENTRY_DSN` is set: unhandled errors and those the console handles itself, without personal data or exception messages, at most 10 of one kind an hour and 30 a day per process. Off without the setting.
+- Errors go to an error tracker (Sentry, ADR 0019) when `SENTRY_DSN` is set: unhandled errors and those the console handles itself, without personal data or exception messages, at most 10 of one kind an hour and 30 a day per process. Off without the setting.
 
 ### NFR-4 Maintainability
 
@@ -369,12 +455,15 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 | ID | Question | Blocks |
 |---|---|---|
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
-| OQ-2 | Which offsite provider first: Backblaze B2 or Amazon S3? | Phase 5 |
+| OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand, for database backups only (FR-5.3, DEC-18). | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
 | OQ-4 | ~~Where does the console VM live?~~ Answered 2026-11-25: a new `console` VM in the platform project, built from the Packer image. Still open: how it is recovered if it is the VM that fails (NFR-2). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
+| OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
+| OQ-9 | Open: whether same-network traffic on protected and private should be enforced too (FR-6.6), by an nftables policy each VM's image applies from its grants, or by moving VMs onto their own segments. | ACCESS-DEFAULT-DENY |
+| OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 
 ## 13. Build order and definition of done
 
@@ -397,3 +486,7 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
 | DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |
+| DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |
+| DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |
+| DEC-18 | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes restic (DEC-07) | [0018](decisions/0018-database-backups.md) |
+| DEC-19 | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind | [0019](decisions/0019-sentry-error-reporting.md) |

@@ -1,17 +1,12 @@
-# P5-AGENT: backup agent, keys and targets
+# P5-AGENT: backup agents and the backup bucket integration
 
-Implementation details for the GitHub issue with this key. The issue states only the goal and acceptance criteria; this file is the source of truth for everything else. Goal, requirement IDs, acceptance criteria, and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-5.2, FR-5.3, AC-5.2).
-
-## Context
-
-[ADR 0007](../../decisions/0007-backups-with-restic.md). OQ-2 picks the provider first.
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-5.2, FR-5.3, AC-5.2). Decision: [ADR 0018](../../decisions/0018-database-backups.md).
 
 ## Scope
 
-- restic repository per VM per target; repository password held by the worker and installed by the role.
-- Object Lock not enabled (spike later).
-
-## Acceptance criteria
-
-- [ ] Using a VM's offsite key to delete a snapshot is refused by the provider (AC-5.2).
-- [ ] Adding a target runs a test that writes, reads and fails to delete a small object.
+- **Integration** "Backup bucket": the bucket name, and one sealed JSON bundle: a create-only service-account key (Storage Object Creator on the managed folder `pgdump/`) for pg_dump, a key for pgBackRest (Storage Object User on the managed folder `pgbackrest/`), a read key (Storage Object Viewer on the bucket) for the worker, and the console's age identity. Its check uploads an object under `pgdump/daily/_check/` with the create-only key and proves that key can't read or delete it, reads it with the read key and proves that key can't delete it, lists `pgbackrest/` with pgBackRest's key and proves it is refused `pgdump/`, and shows the age recipient. Soft delete and uniform access are bucket settings none of these keys may read; the runbook sets them.
+- **Worker environment.** For a host with `backup_agent`, the worker adds `OP_WORKS_BACKUP_BUCKET`, `OP_WORKS_AGE_RECIPIENT` and only the key the method needs: `OP_WORKS_BACKUP_WRITER_KEY` for pg_dump, or `OP_WORKS_BACKUP_PGBACKREST_KEY` and `OP_WORKS_PGBACKREST_PASSPHRASE` for pgBackRest. Each is masked in the log; none is in git. `OP_WORKS_*` can't be a service secret's name.
+- **Catalog input types** `choice` (one of `choices`), `time` (HH:MM, UTC) and `count` (1–3650), in the console and the inventory script alike.
+- **Role `backup_agent`**, method `pg_dump`: a systemd timer runs `pg_dump -Fc` for each chosen database in the instance's postgres container (the server's own version), pipes it through `age -r <console public key>`, and uploads it to `pgdump/<period>/<instance>/<database>/<time>.dump.age` with the create-only key, and on the 1st of the month to `pgdump/monthly/` as well. The console reads results from the bucket (P5-RUNS).
+- **Role `backup_agent`**, method `pgbackrest`: the role builds `op-works/postgres-pgbackrest:17` from the postgres image plus Debian's pgbackrest, and writes `postgres.pgbackrest.yml`, which the postgres role deploys with `postgres.yml` while it exists; `archive_mode = on`, `archive_command = pgbackrest archive-push %p`; repository `gcs` at `pgbackrest/<instance>/`, `repo1-cipher-type=aes-256-cbc` with a passphrase per instance, HMAC-SHA256 of `pgbackrest:<instance>` under the age identity; timers for `backup --type=full` and `--type=diff`; `expire` by `repo1-retention-full`.
+- **Keys offline.** The owner makes the age identity and keeps a copy offline; the runbook shows how to derive any instance's pgBackRest passphrase from it with openssl.

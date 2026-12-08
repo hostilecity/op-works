@@ -2,10 +2,12 @@
 #   Terraform: fmt -check over tf-config/, validate in every project root, test in modules with tests (init -backend=false,
 #              so no state is read).
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
-#   Ansible:   ansible-lint at the "min" profile; raised as Phase 4 rewrites the tasks as roles. The image's hardening
-#              role (images/roles/harden) at the "production" profile, with a syntax check.
-# GitHub-hosted runners only; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to
-# versions, so CI changes only when this file does; Dependabot proposes updates (.github/dependabot.yml).
+#   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
+#              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
+#              "production" profile, with a syntax check.
+# On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
+# container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
+# are tags (python:3.12), so their patch releases arrive on their own. Dependabot proposes updates (.github/dependabot.yml).
 #
 # Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
 # filtering never leaves a required check pending.
@@ -32,7 +34,7 @@ env:
 jobs:
   changes:
     name: Detect infra changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read # paths-filter lists PR files through the API
@@ -47,15 +49,17 @@ jobs:
         with:
           filters: |
             terraform: ['tf-config/**', '.github/workflows/infra-ci.yml']
-            packer: ['images/**', '.github/workflows/infra-ci.yml']
-            ansible: ['ansible/**', 'images/harden.yml', 'images/roles/**', '.github/workflows/infra-ci.yml']
+            packer: ['images/**', 'console/config/ansible-requirements.txt', '.github/workflows/infra-ci.yml']
+            ansible: ['ansible/**', 'tf-config/projects/*/instance_*', 'images/harden.yml', 'images/roles/**', '.github/workflows/infra-ci.yml']
 
   terraform:
     name: Terraform fmt and validate
     needs: changes
     if: needs.changes.outputs.terraform == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    container:
+      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,9 +70,9 @@ jobs:
           terraform_wrapper: false
       - name: terraform fmt -check
         run: terraform -chdir=tf-config fmt -check -recursive -diff
-      - name: terraform validate (every project root, and the image test boot's)
+      - name: terraform validate (every project root, the image test boot's and the volumes spike's)
         run: |
-          for root in tf-config/projects/*/ tf-config/test-boot/; do
+          for root in tf-config/projects/*/ tf-config/test-boot/ tf-config/test-volumes/; do
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
             terraform -chdir="$root" validate
@@ -86,8 +90,11 @@ jobs:
     name: Packer validate
     needs: changes
     if: needs.changes.outputs.packer == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
+    container:
+      # Debian with git, curl and unzip, which the setup actions need; 3.13, as ansible-core 2.22 requires (R122-1).
+      image: python:3.13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +102,11 @@ jobs:
       - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: ${{ env.PACKER_VERSION }}
+      # Packer's ansible provisioner runs ansible-playbook --version while validating. The worker's own ansible-core,
+      # hash-checked from the console's requirements, so validate checks what builds run (R122-2).
+      - name: Install the worker's ansible-core
+        run: |
+          pip install --quiet --no-cache-dir --require-hashes --only-binary=:all: -r console/config/ansible-requirements.txt
       - name: packer init and validate
         working-directory: images
         env:
@@ -115,21 +127,26 @@ jobs:
     name: ansible-lint
     needs: changes
     if: needs.changes.outputs.ansible == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
+    container:
+      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: ansible-lint (min profile)
+      - name: ansible-lint (production profile), inventory tests and syntax check, ansible/
         working-directory: ansible
         run: |
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           ansible-galaxy collection install -r requirements.yml
-          ansible-lint --profile min
+          ansible-lint --profile production
+          python -m unittest discover -s tests -v
+          ./inventory.py > /dev/null
+          ansible-playbook --syntax-check playbook.yml sizes.yml backups.yml restore_test.yml restore.yml
+          # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
+          echo "# edited" >> ../tf-config/projects/fleet/instance_fleet.services.yml
+          if ansible-playbook --syntax-check playbook.yml; then echo "an edited services file was accepted"; exit 1; fi
       # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
       # ansible.builtin. A syntax check too, as Packer's provisioner runs it.
       - name: ansible-lint (production profile) and syntax check, images/harden.yml
@@ -140,9 +157,10 @@ jobs:
 
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
+
   wording:
     name: CIS-aligned wording
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,7 +176,7 @@ jobs:
     name: Infra CI
     needs: [changes, terraform, packer, ansible, wording]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Fail if any infra check failed
         if: >-

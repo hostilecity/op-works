@@ -14,7 +14,7 @@ RSpec.describe Integration do
   it "lists every provider in catalog order, saved or not" do
     save_github
     expect(described_class.all_providers.map { [ _1.provider, _1.persisted? ] })
-      .to eq([ [ "vsphere", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ] ])
+      .to eq([ [ "vsphere", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ], [ "opnsense", false ], [ "vm_access", false ], [ "backup_bucket", false ] ])
     expect { described_class.for("aws") }.to raise_error(KeyError)
   end
 
@@ -97,5 +97,10 @@ RSpec.describe Integration do
     expect(described_class.new(provider: "github")).not_to be_valid
     expect { described_class.new(provider: "aws").save!(validate: false) }.to raise_error(ActiveRecord::StatementInvalid, /integrations_provider_known/)
     expect { github.update_columns(credential_set_at: nil) }.to raise_error(ActiveRecord::StatementInvalid, /integrations_credential_has_time/)
+  end
+
+  it "lets the database hold every provider in the catalog, and nothing else (ACCESS-PROVIDER)" do
+    Integrations::Catalog.keys.each { |key| expect { described_class.new(provider: key).save!(validate: false) }.not_to raise_error, key }
+    expect { described_class.new(provider: "aws").save!(validate: false) }.to raise_error(ActiveRecord::CheckViolation)
   end
 end

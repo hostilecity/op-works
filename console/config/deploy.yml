@@ -17,7 +17,7 @@
   # Settings both roles read, set only when given so the app's defaults apply.
   # CREDENTIALS_PUBLIC_KEY seals integration credentials (P1-INTEGRATIONS); it is public, and opens nothing.
   plain = %w[APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL CREDENTIALS_PUBLIC_KEY]
-  # SENTRY_DSN (optional, ADR 0016): both roles report their errors to Sentry when it is set.
+  # SENTRY_DSN (optional, ADR 0019): both roles report their errors to Sentry when it is set.
   shared_secrets = %w[SECRET_KEY_BASE DATABASE_PASSWORD SENTRY_DSN]
   # Only web signs operators in and checks their codes (P1-ACCESS): the Google client and the second-factor key.
   # DEPLOY_TOKEN authenticates the deploy hooks' calls to /deploy/pause and /deploy/resume (P1-DEPLOY).
@@ -117,8 +117,8 @@ servers:
 
 <% unless image_build_http.empty? %>
 # The image build's preseed server (P3-BUILD, review R93-1): busybox httpd, serving only the console_preseed volume,
-# read-only, as nobody, published on IMAGE_BUILD_HTTP alone. A deploy doesn't restart it; start it once with
-# `kamal accessory boot preseed` (console/README.md, Deploy). The worker writes one preseed per build there, under a
+# read-only, as nobody, published on IMAGE_BUILD_HTTP alone. The Deploy workflow starts it when it isn't up on that
+# address (console/README.md, Deploy). The worker writes one preseed per build there, under a
 # random name, and removes it when the build ends; it holds no password, only a crypt hash (R93-3).
 accessories:
   preseed:

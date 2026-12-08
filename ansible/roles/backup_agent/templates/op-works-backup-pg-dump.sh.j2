@@ -1,0 +1,72 @@
+#!/bin/bash
+# Written by the console's backup_agent role (ADR 0018, FR-5.2): each database dumped with pg_dump, encrypted with age
+# to the console's recipient before it leaves the VM, and uploaded with a key that can only create objects, to
+# pgdump/<period>/<instance>/<database>/<time>.dump.age, the period first so the bucket's lifecycle rules can match it
+# by prefix. On the first of the month a copy goes to pgdump/monthly/ as well, which those rules keep longest.
+set -euo pipefail
+umask 077
+. /etc/op-works-backup/backup.env
+KEY=/etc/op-works-backup/writer.json
+RECIPIENT=$(cat /etc/op-works-backup/age-recipient)
+WORK=/var/lib/op-works-backup
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# An OAuth token for the service account, signed with its key; the key never leaves the VM. The assertion goes to curl
+# on stdin, never in its arguments, which any user on the VM can read.
+token() {
+  local email now header claims sig
+  email=$(jq -r .client_email "$KEY")
+  now=$(date +%s)
+  header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+  claims=$(jq -nc --arg e "$email" --argjson n "$now" \
+    '{iss:$e,scope:"https://www.googleapis.com/auth/devstorage.read_write",aud:"https://oauth2.googleapis.com/token",iat:$n,exp:($n+3000)}' | b64url)
+  sig=$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign <(jq -r .private_key "$KEY") | b64url)
+  printf 'grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Ajwt-bearer&assertion=%s' "$header.$claims.$sig" |
+    curl -fsS --max-time 60 --data @- https://oauth2.googleapis.com/token | jq -r .access_token
+}
+
+# One database: dumped, encrypted to a file, and streamed up (curl -T never holds it in memory) once per period. The
+# token is in a 0600 header file, not curl's arguments.
+backup() {
+  local db=$1 file headers tok period name
+  file=$(mktemp "$WORK/dump.XXXXXX")
+  headers=$(mktemp "$WORK/headers.XXXXXX")
+  # Each step checked by hand: set -e doesn't apply inside a function called as an if's condition.
+  docker exec postgres pg_dump --format=custom --username=postgres "$db" | age --recipient "$RECIPIENT" > "$file" || return 1
+  tok=$(token) || return 1 # per database: a large dump can outlast a token
+  case "$tok" in ''|null) echo "Google gave no token" >&2; return 1 ;; esac
+  printf 'Authorization: Bearer %s\nContent-Type: application/octet-stream\n' "$tok" > "$headers"
+  for period in "${periods[@]}"; do
+    name=$(jq -rn --arg n "pgdump/$period/$INSTANCE/$db/$stamp.dump.age" '$n|@uri')
+    curl -fsS --max-time 14400 -X POST -H "@$headers" -T "$file" \
+      "https://storage.googleapis.com/upload/storage/v1/b/$BUCKET/o?uploadType=media&name=$name" > /dev/null || return 1
+  done
+}
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+day=$((10#$(date -u +%d)))
+periods=("$INTERVAL")
+# The month's first run also goes to monthly/, which the lifecycle rules keep longest: a weekly backup's first run of
+# the month falls on day 1 to 7.
+case "$INTERVAL" in
+  daily) [ "$day" -eq 1 ] && periods+=(monthly) ;;
+  weekly) [ "$day" -le 7 ] && periods+=(monthly) ;;
+esac
+# A database that fails doesn't stop the others; the run fails at the end, so systemd shows it.
+failed=()
+for db in $DATABASES; do
+  ok=0
+  backup "$db" && ok=1
+  rm -f "$WORK"/dump.* "$WORK"/headers.* # the dump and the token's header file, whatever happened
+  if [ "$ok" = 1 ]; then
+    echo "$db: $(date -u +%FT%TZ)" >> "$WORK/succeeded"
+  else
+    echo "$db: backup failed" >&2
+    failed+=("$db")
+  fi
+done
+if [ -n "${failed[*]}" ]; then
+  echo "Failed: ${failed[*]}" >&2
+  exit 1
+fi

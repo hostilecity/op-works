@@ -1,0 +1,146 @@
+"""inventory.py against the repository's own instance and services files, and the files it must refuse (P4-ROLES)."""
+import contextlib
+import os
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import inventory  # noqa: E402
+
+HEADER = inventory.FIRST_LINE + "# the console refuses to overwrite a changed file. Change it through the console instead.\n"
+
+
+def generated(body):
+    return f"{HEADER}# checksum: sha256:{hashlib.sha256(body.encode()).hexdigest()}\n\n{body}"
+
+
+class RepositoryTest(unittest.TestCase):
+    def test_groups_hosts_by_service_and_project(self):
+        listing = inventory.inventory()
+        # Every PostgreSQL host has Docker; lb has Docker alone, for the Actions runner until #50.
+        self.assertEqual(sorted(listing["docker"]["hosts"]), sorted(listing["postgres"]["hosts"] + ["lb.hostilecity.net"]))
+        self.assertIn("stg-shadetree-vm.hostilecity.net", listing["postgres"]["hosts"])
+        self.assertNotIn("sandbox-vm.hostilecity.net", listing["docker"]["hosts"])
+        self.assertIn("lb.hostilecity.net", listing["project_platform"]["hosts"])
+        stg = listing["_meta"]["hostvars"]["stg-shadetree-vm.hostilecity.net"]
+        self.assertEqual(stg["postgres_app_databases"], ["shadetree_staging", "shadetree_staging_cache", "shadetree_staging_queue", "shadetree_staging_cable"])
+        self.assertEqual(stg["postgres_app_password"], "{{ lookup('env', 'SHADETREE_STAGING_DB_PASSWORD') }}")
+        self.assertEqual((stg["postgres_kamal_network"], stg["postgres_kamal_subnet"]), ("kamal", "172.30.5.0/24"))
+        self.assertNotIn("postgres_kamal_network", listing["_meta"]["hostvars"]["security-vm.hostilecity.net"])
+
+
+class AnsiblePythonTest(unittest.TestCase):
+    def test_reads_the_python_ansible_runs_on(self):
+        from unittest import mock
+        out = "ansible [core 2.19.4]\n  python version = 3.13.1 (main, Dec  3 2024) [Clang 16.0.0 (clang-1600.0.26.4)] (%s)\n" % sys.executable
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(inventory.ansible_python(), sys.executable)
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="python version = 3.13 (no path)\n")):
+            self.assertIsNone(inventory.ansible_python())
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertIsNone(inventory.ansible_python())
+        spaced = "/Users/a b/proj (old)/.venv/bin/python"
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="  python version = 3.13.1 (main) [Clang] (%s)\n" % spaced)), \
+                mock.patch("os.access", return_value=True):
+            self.assertEqual(inventory.ansible_python(), spaced)
+
+    def test_reexecutes_once_without_pyyaml(self):
+        import subprocess
+        script = [sys.executable, "-S", inventory.__file__, "--list"]  # -S: no site-packages, so no PyYAML
+        env = dict(os.environ, OP_WORKS_INVENTORY_REEXEC="1")
+        guarded = subprocess.run(script, env=env, capture_output=True, text=True)
+        self.assertEqual((guarded.returncode, "needs PyYAML" in guarded.stderr), (1, True))
+        no_ansible = subprocess.run(script, env=dict(os.environ, PATH="/nonexistent"), capture_output=True, text=True)
+        self.assertEqual((no_ansible.returncode, "needs PyYAML" in no_ansible.stderr), (1, True))
+
+
+class RefusalTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.path = self.dir / "instance_x.services.yml"
+        self.entries = inventory.catalog()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def refused(self, text, message):
+        self.path.write_text(text)
+        with self.assertRaisesRegex(inventory.Refused, message):
+            inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+
+    def test_refuses_files_the_console_did_not_write_or_that_were_edited(self):
+        self.refused("docker: {}\n", "not generated")
+        self.refused(generated("docker: {}\n").replace("docker: {}", "docker: {} "), "edited by hand")
+
+    def test_refuses_what_ruby_refuses_too(self):
+        self.refused(generated("docker: {}\n").replace("Change it through", "Change it via"), "edited by hand")
+        self.path.write_bytes(generated("docker: {}\n").replace("\n", "\r\n").encode())
+        with self.assertRaises(inventory.Refused):  # CRLF lines aren't the header's
+            inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.path.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(inventory.Refused, "not UTF-8"):
+            inventory.body(self.path)
+        base = "docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  kamal_network: k\n"
+        for subnet in ("127.0.0.0/24", "169.254.1.0/24", "192.0.2.0/24", "198.18.0.0/24"):
+            self.refused(generated(base + f"  app_databases: [a]\n  kamal_subnet: {subnet}\n"), "valid subnet24")
+        self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
+
+    def test_runner_inputs(self):
+        good = "docker: {}\ngithub_runner:\n  repository: hostilecity/op-works\n  labels: [op-works-ci]\n"
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found["github_runner_labels"], roles), (["op-works-ci"], ["docker", "github_runner"]))
+        self.refused(generated(good.replace("op-works-ci", "Op_CI")), "valid labels")
+        self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
+
+    def test_backup_inputs(self):
+        good = ("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  kamal_network: k\n"
+                "  kamal_subnet: 10.0.0.0/24\nbackup_agent:\n  method: pgbackrest\n  databases: [a]\n  interval: weekly\n  at: '02:30'\n"
+                "  keep_full: 4\n")
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual([found[f"backup_agent_{k}"] for k in ("method", "interval", "at", "keep_full")], ["pgbackrest", "weekly", "02:30", 4])
+        self.assertIn("backup_agent", roles)
+        self.refused(generated(good.replace("pgbackrest", "restic")), "valid choice")
+        self.refused(generated(good.replace("'02:30'", "'24:00'")), "valid time")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: 0")), "valid count")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: 'four'")), "valid count")
+        self.refused(generated(good.replace("keep_full: 4", "keep_full: true")), "valid count")
+
+    def test_main_refuses_cleanly(self):
+        original = inventory.PROJECTS
+        project = self.dir / "fleet"
+        project.mkdir()
+        (project / "instance_xy.tf").write_text('module "x" {}\n')
+        (project / "instance_xy.services.yml").write_text(generated("docker: [unclosed\n"))
+        inventory.PROJECTS = self.dir
+        try:
+            self.assertEqual(inventory.main(["inventory.py", "--list"]), 1)
+            (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_project": "fleet"})
+        finally:
+            inventory.PROJECTS = original
+
+    def test_refuses_inputs_outside_the_catalog(self):
+        base = "app_user: a\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"
+        self.refused(generated("nginx: {}\n"), "isn't a service Ansible installs")
+        self.refused(generated("fleet_agent: {}\n"), "isn't a service Ansible installs")
+        self.refused(generated(f"docker: {{}}\npostgres:\n  {base}  shell: rm\n"), "has no input shell")
+        self.refused(generated("docker: {}\npostgres:\n  app_user: a\n"), "is required")
+        self.refused(generated(f"postgres:\n  {base}"), "needs docker")
+        self.refused(generated(f"docker: {{}}\npostgres:\n  {base}  kamal_network: kamal\n"), "set together")
+        self.refused(generated(f"docker: {{}}\npostgres:\n  {base}  kamal_network: kamal\n  kamal_subnet: 8.8.8.0/24\n"), "valid subnet24")
+        self.refused(generated("docker: {}\npostgres:\n  app_user: \"a'; drop\"\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"), "valid identifier")
+        self.refused(generated("docker: {}\npostgres:\n  app_user: a\n  app_databases: [a]\n  app_password: hunter2\n"), "valid secret")
+
+
+if __name__ == "__main__":
+    unittest.main()

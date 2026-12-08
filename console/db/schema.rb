@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_064000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -43,6 +43,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.check_constraint "(actor_type::text = 'system'::text) = (actor_id IS NULL)", name: "audit_events_actor_id_matches_type"
     t.check_constraint "actor_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "audit_events_actor_type_valid"
     t.check_constraint "jsonb_typeof(changeset) = 'object'::text", name: "audit_events_changeset_is_object"
+  end
+
+  create_table "backup_checks", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "state", limit: 16, null: false
+    t.string "backup_method", limit: 16
+    t.text "summary"
+    t.jsonb "problems", default: [], null: false
+    t.jsonb "details", default: {}, null: false
+    t.datetime "last_backup_at"
+    t.datetime "checked_at", null: false
+    t.bigint "run_id"
+    t.index ["project", "name", "kind", "checked_at"], name: "idx_on_project_name_kind_checked_at_1b0f10856c"
+    t.index ["run_id"], name: "index_backup_checks_on_run_id"
+    t.check_constraint "jsonb_typeof(problems) = 'array'::text", name: "backup_checks_problems_is_array"
+    t.check_constraint "kind::text = ANY (ARRAY['status'::character varying, 'restore_test'::character varying]::text[])", name: "backup_checks_kind_known"
+    t.check_constraint "state::text = ANY (ARRAY['ok'::character varying, 'waiting'::character varying, 'problem'::character varying, 'failed'::character varying]::text[])", name: "backup_checks_state_known"
   end
 
   create_table "change_requests", force: :cascade do |t|
@@ -90,7 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying, 'registered'::character varying, 'register_failed'::character varying, 'retiring'::character varying, 'retired'::character varying, 'absent'::character varying, 'by_hand'::character varying, 'unchecked'::character varying, 'retire_failed'::character varying]::text[]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying::text, 'resize'::character varying::text, 'retire'::character varying::text, 'agent_version'::character varying::text])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text])", name: "change_requests_state"
     t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
@@ -138,11 +157,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.datetime "updated_at", null: false
     t.jsonb "gates", default: {}, null: false
     t.string "failed_gate", limit: 32
+    t.datetime "promoted_at"
+    t.string "promoted_by_label", limit: 255
+    t.datetime "retired_at"
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
+    t.index ["promoted_at"], name: "index_images_on_promoted_at"
     t.index ["version"], name: "index_images_on_version", unique: true
     t.check_constraint "jsonb_typeof(gates) = 'object'::text", name: "images_gates_is_object"
+    t.check_constraint "promoted_at IS NULL OR state::text = 'built'::text", name: "images_promoted_is_built"
     t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
     t.check_constraint "state::text = ANY (ARRAY['building'::character varying::text, 'built'::character varying::text, 'failed'::character varying::text])", name: "images_state"
+  end
+
+  create_table "instance_services", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.string "state", limit: 16, null: false
+    t.jsonb "services", default: {}, null: false
+    t.string "problem", limit: 500
+    t.string "commit_sha", limit: 40, null: false
+    t.datetime "synced_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["project", "name"], name: "index_instance_services_on_project_and_name", unique: true
+    t.check_constraint "state::text = ANY (ARRAY['generated'::character varying, 'edited'::character varying, 'none'::character varying]::text[])", name: "instance_services_state_known"
   end
 
   create_table "instance_types", force: :cascade do |t|
@@ -180,6 +218,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.datetime "updated_at", null: false
     t.jsonb "drift", default: [], null: false
     t.boolean "fleet_agent"
+    t.string "ovf_path", limit: 255
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
@@ -205,7 +244,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.check_constraint "jsonb_typeof(check_results) = 'array'::text", name: "integrations_check_results_is_array"
     t.check_constraint "jsonb_typeof(settings) = 'object'::text", name: "integrations_settings_is_object"
     t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying::text, 'failed'::character varying::text]))", name: "integrations_check_state_valid"
-    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying::text, 'github'::character varying::text, 'cloudflare'::character varying::text, 'state_bucket'::character varying::text, 'fleet_cmdb'::character varying::text])", name: "integrations_provider_known"
+    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying, 'opnsense'::character varying, 'vm_access'::character varying, 'backup_bucket'::character varying]::text[])", name: "integrations_provider_known"
   end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|
@@ -240,6 +279,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.datetime "updated_at", null: false
     t.index ["email"], name: "index_operators_on_email"
     t.index ["google_uid"], name: "index_operators_on_google_uid", unique: true
+  end
+
+  create_table "opnsense_aliases", force: :cascade do |t|
+    t.string "name", limit: 32, null: false
+    t.string "alias_type", limit: 32, null: false
+    t.string "description", limit: 255
+    t.integer "entries"
+    t.datetime "seen_at", null: false
+    t.datetime "missing_since"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_opnsense_aliases_on_name", unique: true
   end
 
   create_table "run_log_lines", force: :cascade do |t|
@@ -279,7 +330,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -308,6 +359,57 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
     t.index ["operator_id"], name: "index_second_factors_on_operator_id", unique: true
   end
 
+  create_table "service_catalogs", force: :cascade do |t|
+    t.string "commit_sha", limit: 40, null: false
+    t.jsonb "entries", default: {}, null: false
+    t.datetime "synced_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  create_table "service_checks", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.bigint "run_id", null: false
+    t.string "state", limit: 16, null: false
+    t.integer "changed_tasks"
+    t.string "commit_sha", limit: 40
+    t.datetime "checked_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["project", "name", "checked_at"], name: "index_service_checks_on_project_and_name_and_checked_at"
+    t.index ["run_id"], name: "index_service_checks_on_run_id"
+    t.check_constraint "state::text = ANY (ARRAY['in_sync'::character varying, 'drifted'::character varying, 'failed'::character varying]::text[])", name: "service_checks_state_known"
+  end
+
+  create_table "service_secrets", force: :cascade do |t|
+    t.string "name", limit: 63, null: false
+    t.binary "box", null: false
+    t.string "set_by_label", limit: 254, null: false
+    t.datetime "set_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_service_secrets_on_name", unique: true
+    t.check_constraint "name::text ~ '^[A-Z][A-Z0-9_]{0,62}$'::text", name: "service_secrets_name_shape"
+  end
+
+  create_table "size_samples", force: :cascade do |t|
+    t.string "project", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "subject", limit: 255, null: false
+    t.bigint "bytes", null: false
+    t.bigint "capacity"
+    t.datetime "taken_at", null: false
+    t.bigint "run_id"
+    t.index ["project", "name", "taken_at"], name: "index_size_samples_on_instance_and_time"
+    t.index ["run_id"], name: "index_size_samples_on_run_id"
+    t.index ["taken_at"], name: "index_size_samples_on_taken_at"
+    t.check_constraint "bytes >= 0 AND (capacity IS NULL OR capacity >= 0)", name: "size_samples_sizes_positive"
+    t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
+  end
+
+  add_foreign_key "backup_checks", "runs", on_delete: :nullify
   add_foreign_key "change_requests", "runs", column: "apply_run_id"
   add_foreign_key "change_requests", "runs", column: "fleet_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"
@@ -318,6 +420,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
   add_foreign_key "run_log_lines", "runs", on_delete: :cascade
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
+  add_foreign_key "service_checks", "runs"
+  add_foreign_key "size_samples", "runs", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.audit_events_append_only()

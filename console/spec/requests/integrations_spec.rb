@@ -19,7 +19,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb" ])
+    expect(rows.map(&:first)).to eq([ "ESXi host", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "VM access (SSH)", "Backup bucket" ])
     expect(rows[1]).to eq([ "GitHub", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
     expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
     expect(response.body).not_to include(token)
@@ -188,6 +188,22 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     get edit_integration_path("github")
     expect(page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('github'), :check)} li")).to be_empty
     expect(page.text).to include("Failed: interrupted")
+  end
+
+  it "takes OPNsense's key and secret in their own boxes, outside Turbo, and lists its address" do
+    get edit_integration_path("opnsense")
+    expect(page.css("input[type=password]").map { _1["name"] }).to eq([ "integration[secret][key]", "integration[secret][secret]" ])
+    expect(page.at_css("form[action='#{integration_path('opnsense')}']")["data-turbo"]).to eq("false") # a deploy must not lose the answer
+    save("opnsense", settings: { url: "https://opnsense.lan" }, secret: { key: "k" * 80, secret: "" })
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.text).to include("API key and secret must be typed together: the API secret is blank")
+    expect(response.body).not_to include("k" * 80)
+    expect(page.css("input[aria-invalid]").map { _1["id"] }).to eq([ "integration_secret_secret" ])
+    save("opnsense", settings: { url: "https://opnsense.lan" }, secret: { key: "k" * 80, secret: "s" * 80 })
+    expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
+    expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
+    get integrations_path
+    expect(page.css("tbody tr")[5].css("td")[1].text).to eq("https://opnsense.lan")
   end
 
   it "has no route for an unknown provider" do

@@ -1,7 +1,7 @@
 module Integrations
   # The providers Settings can hold, one integration each (FR-S.5): the connection details an operator types (checked
   # here, never free text that reaches a shell), the one credential each needs, and the checker that tests it on the
-  # worker (Runs::IntegrationCheckJob). Backup targets join in Phase 5.
+  # worker (Runs::IntegrationCheckJob).
   module Catalog
     # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
     # into the sealed box and a change needs the credential typed again (review R73-1). bound_when_blank: false leaves a
@@ -34,6 +34,10 @@ module Integrations
     BUCKET = /\A[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\z/
     PREFIX = %r{\A(?:[A-Za-z0-9._-]+/)+\z}
     USERNAME = /\A[A-Za-z0-9._@\\-]{1,64}\z/
+    UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+    # A :key_secret credential's two boxes, each with what it must look like: typed apart, sealed together as key:secret.
+    KEY_SECRET = { "key" => [ "API key", /\A[A-Za-z0-9+\/=]{16,128}\z/ ], "secret" => [ "API secret", /\A[A-Za-z0-9+\/=]{16,256}\z/ ] }.freeze
+    SSH_PRIVATE_KEY = /\A-----BEGIN OPENSSH PRIVATE KEY-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END OPENSSH PRIVATE KEY-----\z/
 
     PROVIDERS = [
       Provider.new(
@@ -86,6 +90,36 @@ module Integrations
                            hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister and hosts:retire only. " \
                                  "When it is replaced or expires, save the new one here (ADR 0015)"),
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, and not hosts:reenroll (NFR-1)" ]
+      ),
+      Provider.new(
+        key: "opnsense", label: "OPNsense", checker_name: "Integrations::Checks::Opnsense",
+        fields: [
+          Field.new(name: "url", label: "Address", kind: :url, destination: true, hint: "The firewall's web address, https://, as the worker reaches it on the LAN"),
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For OPNsense's own self-signed certificate: only this certificate is accepted. A test of an untrusted address shows its fingerprint.")
+        ],
+        secret: Secret.new(name: "api_key", label: "API key and secret", kind: :key_secret,
+                           hint: "From System, Access, Users, API keys, for a user that holds only the privileges " \
+                                 "#{Integrations::Checks::Opnsense::PRIVILEGES} (ADR 0016, NFR-1)"),
+        checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
+      ),
+      Provider.new(
+        key: "vm_access", label: "VM access (SSH)", checker_name: "Integrations::Checks::VmAccess",
+        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every VM (admin_user in tf-config/shared.tfvars)") ],
+        secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
+                           hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
+                                 "Its public key goes in admin_ssh_public_keys and in authorized_keys on the VMs that were created before it."),
+        checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the VMs" ]
+      ),
+      Provider.new(
+        key: "backup_bucket", label: "Backup bucket", checker_name: "Integrations::Checks::BackupBucket",
+        fields: [ Field.new(name: "bucket", label: "Bucket", kind: :bucket, destination: true, hint: "The Cloud Storage bucket for database backups, kept apart from the state bucket") ],
+        secret: Secret.new(name: "bundle", label: "Keys and age identity", kind: :backup_bundle,
+                           hint: "JSON: {\"writer\": <key file>, \"pgbackrest\": <key file>, \"reader\": <key file>, \"age_identity\": \"AGE-SECRET-KEY-1...\"}. " \
+                                 "docs/runbooks/console-setup.md, Backup bucket, has each account's roles. Keep an offline copy of the age identity: " \
+                                 "without it no backup can be read."),
+        checks: [ "The writer uploads under pgdump/ and is refused reading or deleting", "The reader reads and is refused deleting",
+                  "pgBackRest's key lists pgbackrest/ and is refused pgdump/", "Shows the age recipient the VMs encrypt to" ]
       )
     ].freeze
 
@@ -122,9 +156,11 @@ module Integrations
       case field.kind
       when :host then match(value.downcase, HOST, "must be a host name, optionally with :port")
       when :username then match(value, USERNAME, "must be a user name: letters, digits and . _ @ \\ -")
+      when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
+      when :url then url(value)
       when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)
       when :zones then zones(value)
@@ -183,12 +219,19 @@ module Integrations
 
     # A credential as typed: refused unless it's sensible for its kind. Returns [value, error].
     def check_secret(secret, value)
+      return key_secret(value) if secret.kind == :key_secret
       return [ nil, nil ] if value.nil? || value == "" # blank keeps the saved one
       return [ nil, "must be text" ] unless value.is_a?(String)
       return [ nil, nil ] if value.strip.empty?
       return [ nil, "is too long" ] if value.bytesize > 16_384
 
       case secret.kind
+      when :ssh_private_key
+        value = value.strip.gsub("\r\n", "\n")
+        value.match?(SSH_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ]
+      when :backup_bundle
+        Integrations::BackupBucket.parse(value)
+        [ value.strip, nil ]
       when :json
         parsed = JSON.parse(value)
         ok = parsed.is_a?(Hash) && parsed["type"] == "service_account" && parsed["private_key"].present? && parsed["client_email"].present?
@@ -199,6 +242,24 @@ module Integrations
       end
     rescue JSON::ParserError
       [ nil, "must be a service account key file (JSON with type service_account)" ]
+    rescue Integrations::BackupBucket::Unreadable => e
+      [ nil, e.message ]
+    end
+
+    # { "key" =>, "secret" => } as typed, to "key:secret". OPNsense's downloaded file has key=... and secret=... lines, so a
+    # part pasted with its name is taken too. Both blank keeps the saved pair.
+    def key_secret(value)
+      return [ nil, nil ] if value.blank?
+      return [ nil, "must be text" ] unless value.respond_to?(:key?) && KEY_SECRET.keys.all? { value[_1].nil? || value[_1].is_a?(String) }
+
+      parts = KEY_SECRET.keys.index_with { value[_1].to_s.strip.delete_prefix("#{_1}=") }
+      return [ nil, nil ] if parts.values.all?(&:empty?)
+
+      blank = parts.key("")
+      return [ nil, "must be typed together: the #{KEY_SECRET[blank].first} is blank" ] if blank
+
+      bad = KEY_SECRET.filter_map { |part, (label, pattern)| label unless parts[part].match?(pattern) }
+      bad.empty? ? [ parts.values.join(":"), nil ] : [ nil, "must be as OPNsense made them: check the #{bad.join(' and the ')}" ]
     end
   end
 end

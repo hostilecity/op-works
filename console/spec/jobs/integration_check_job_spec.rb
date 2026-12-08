@@ -27,7 +27,7 @@ RSpec.describe Runs::IntegrationCheckJob do
   it "is a catalog job with one closed parameter" do
     expect(Runs.job_types).to include("integration_check")
     expect { Runs.start!(job_type: "integration_check", parameters: { integration: "aws" }, actor: operator) }
-      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("integration" => "must be one of vsphere, github, cloudflare, state_bucket, fleet_cmdb") }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("integration" => "must be one of vsphere, github, cloudflare, state_bucket, fleet_cmdb, opnsense, vm_access, backup_bucket") }
   end
 
   it "opens the credential, tests, records the result on the integration, and tells the open page" do
@@ -97,7 +97,7 @@ RSpec.describe Runs::IntegrationCheckJob do
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "check_failed")
     expect(integration.reload).to have_attributes(status: :failed, check_results: [ { "ok" => false, "text" => "The test stopped on an unexpected error (NoMethodError)" } ])
-    # Reported to Sentry when it is set up (ADR 0016), which withholds the message holding the token.
+    # Reported to Sentry when it is set up (ADR 0019), which withholds the message holding the token.
     expect(Rails.error).to have_received(:report).with(kind_of(NoMethodError), hash_including(handled: true, source: "integrations"))
   end
 

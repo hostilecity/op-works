@@ -5,7 +5,7 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire]
+  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
   def index
@@ -17,6 +17,98 @@ class InstancesController < ApplicationController
 
   # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
   def show; end
+
+  # Change services (P4-INSTALL, FR-4.2): opens a change that writes the instance's services file, checked by Ansible
+  # before approval and applied by Ansible after the merge.
+  def change_services
+    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
+    selected = form[:selected].is_a?(ActionController::Parameters) ? form[:selected].permit!.to_h : {}
+    inputs = form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {}
+    @services_request = ServicesRequest.new(instance: @instance, selected:, inputs:)
+    change = @services_request.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  end
+
+  # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
+  def change_backups
+    form = params[:backup_policy].is_a?(ActionController::Parameters) ? params[:backup_policy] : ActionController::Parameters.new
+    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :keep_full, :restore_tables).to_h)
+    change = @backup_policy.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. The worker is opening the pull request and checking it with Ansible."
+  end
+
+  # Check backups now and Test a restore now (P5-RUNS, FR-5.4): read-only, and a scratch restore on the VM.
+  def check_backups = start_backup_run(:check_backups!, "Checking #{@instance.name}'s backups.", "A check of #{@instance.name}'s backups is already on its way.")
+
+  def test_restore = start_backup_run(:test_restore!, "Testing a restore of #{@instance.name}'s newest backup.", "A restore test of #{@instance.name} is already on its way.")
+
+  # Restore (P5-RUNS, FR-5.4): a database into a new one beside it, never over one that exists.
+  def restore
+    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
+    parameters = { project: @instance.project, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
+                   time: form["time"].to_s.strip.presence }.compact
+    return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+
+    policy = InstanceService.for(@instance)&.services&.dig("backup_agent")
+    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    unless Array(policy["databases"]).include?(parameters[:database])
+      return redirect_to(@instance, alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+    end
+
+    run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
+    redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."
+  rescue Runs::Refused => e
+    redirect_to @instance, alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
+  end
+
+  # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
+  def sizes
+    rows = SizeSample.for_instance(@instance.project, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
+    # A cell a spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line
+    # break is quoted.
+    cell = lambda do |value|
+      text = value.to_s
+      text = "'#{text}" if text.match?(/\A[=+\-@\t\r]/)
+      text.match?(/[",\r\n]/) ? "\"#{text.gsub('"', '""')}\"" : text
+    end
+    lines = [ %w[taken_at kind subject bytes capacity], *rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] } ]
+    csv = lines.map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
+    send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"
+  end
+
+  # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may
+  # go, as a change of its access file in the network project.
+  def change_access
+    form = params[:access_request].is_a?(ActionController::Parameters) ? params[:access_request] : ActionController::Parameters.new
+    values = form.permit(:operation, :name, :ports, :protocol, :exposure, :from, :source, :wan_port, :reason, :id, :alias, :network, :source_network, :confirm_same_network).to_h
+    @access_request = AccessRequest.new(instance: @instance, operation: values.delete("operation"), params: values)
+    change = @access_request.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s access. The worker is opening the pull request and planning the network project."
+  end
+
+  # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
+  def sync_aliases
+    back = Instance.current.find_by(id: params[:instance_id]) || instances_path
+    return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
+
+    run = Runs.sync_aliases!(actor: Current.operator)
+    redirect_to back, notice: run ? "Reading OPNsense's aliases." : "A read of OPNsense's aliases is already on its way."
+  end
+
+  # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
+  def check_services
+    return redirect_to(@instance, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(@instance, alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
+
+    run = Runs.check_services!(project: @instance.project, name: @instance.name, actor: Current.operator)
+    redirect_to @instance, notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+  end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
   # without opening anything.
@@ -54,6 +146,16 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def start_backup_run(starter, started, busy)
+    unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+      return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+    end
+    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.services&.key?("backup_agent")
+
+    run = Runs.public_send(starter, project: @instance.project, name: @instance.name, actor: Current.operator)
+    redirect_to @instance, notice: run ? started : busy
+  end
 
   def load_instance
     @instance = Instance.current.find(params[:id])

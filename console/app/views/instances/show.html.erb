@@ -3,7 +3,8 @@
 <% content_for :title, @instance.name %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%= turbo_stream_from :instances %>
+<%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
+<%= turbo_stream_from :instances if request.get? %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -65,6 +66,10 @@
         <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
       <% end %>
     </section>
+    <%= render "access", instance: @instance %>
+    <%= render "backups", instance: @instance %>
+    <%= render "sizes", instance: @instance %>
+    <%= render "services", instance: @instance %>
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
@@ -77,10 +82,21 @@
           <tr><th scope="row">Project</th><td><%= @instance.project %><%= " · protected" if @instance.protected %></td></tr>
           <tr><th scope="row">State</th><td><%= instance_state(@instance) %></td></tr>
           <tr><th scope="row">Size</th><td><% if @instance.size %><%= @instance.size %> <span class="hint">(<%= @instance.in_state ? "as vSphere reports" : "as the plan declares" %>)</span><% else %>—<% end %></td></tr>
+          <%# The network it was requested on (NETWORK-SHOW, FR-2.2): public for a request from before the choice. %>
+          <tr><th scope="row">Network</th><td><%= (values = ChangeRequest.generated_values(@instance)) ? values.fetch("network", "public") : tag.span("Not recorded: created before the console", class: "hint") %></td></tr>
           <tr><th scope="row">Address</th><td class="font-mono text-xs break-all"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(" · ").presence || "—" %></td></tr>
           <tr><th scope="row">OS</th><td><%= @instance.os || "—" %><% if @instance.guest_id %> <span class="hint">(declared to vSphere as <%= @instance.guest_id %>)</span><% end %></td></tr>
           <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>
-          <tr><th scope="row">Image and services</th><td class="hint">With their phases (P3, P4); backup too (P5)</td></tr>
+          <%# Which image it was created from and how old that is (FR-3.3, AC-3.3), from the OVA its state records. %>
+          <tr><th scope="row">Image</th><td>
+            <% if (image = @instance.image) %>
+              <%= link_to image.version, image_path(image), class: "font-mono text-primary" %> <span class="hint">built <%= time_ago_in_words(image.built_at) %> ago<%= ", the default" if image.default? %></span>
+            <% elsif @instance.ovf_path %>
+              <span class="font-mono text-xs break-all"><%= @instance.ovf_path %></span> <span class="hint">not a console build</span>
+            <% else %>
+              <span class="hint">None recorded: created before the console, or not created yet</span>
+            <% end %>
+          </td></tr>
         </tbody>
       </table>
     </section>

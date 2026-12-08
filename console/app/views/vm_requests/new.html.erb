@@ -22,6 +22,12 @@
           <%= f.select :project, projects, {}, class: "field-input w-56", **invalid.(:project) %>
           <%= field_error.(:project) %>
         </div>
+        <div class="flex flex-col gap-1">
+          <%= f.label :network, "Network" %>
+          <%= f.select :network, Generated::InstanceFile.networks.map { |key, label| [ label, key ] }, {}, class: "field-input", **invalid.(:network, hint: "vm_request_network_hint") %>
+          <%= field_error.(:network) %>
+          <%= tag.span("The port group its network card joins; the firewall's rules are per network.", class: "hint", id: "vm_request_network_hint") %>
+        </div>
       </section>
       <section class="card flex flex-col gap-3" aria-labelledby="size_heading">
         <h2 id="size_heading" class="text-base font-medium">2. Size</h2>

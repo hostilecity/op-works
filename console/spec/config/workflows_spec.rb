@@ -1,7 +1,11 @@
 require "rails_helper"
 
-# GitHub Actions (issue #50, P1-DEPLOY): pull-request code never runs on the self-hosted runner, which can reach the
-# LAN and the console VM. Only the Deploy workflow uses it, after Console CI's runs on main, in its protected environment.
+# GitHub Actions (issue #50, P1-DEPLOY). CI runs on GitHub's hosted runners, free once the repository is public (owner,
+# 2026-12-06): no job a pull request starts is given a secret, a deployment environment or more than read permissions,
+# and none uses pull_request_target, so a fork's pull request runs there safely. Only the Deploy workflow runs on the
+# homelab's trusted runner, op-works-deploy; its deploy job alone has the console environment. These examples check the
+# committed workflows. A pull request can edit its own copy, so what keeps one off the trusted runner is GitHub's: a
+# runner group allowing only deploy.yml on main, and approval for fork pull requests (docs/runbooks/runner-vms.md).
 RSpec.describe "GitHub workflows" do
   WORKFLOWS = Rails.root.join("../.github/workflows").glob("*.yml").to_h { [ _1.basename.to_s, YAML.safe_load_file(_1, aliases: true) ] }.freeze
 
@@ -19,6 +23,12 @@ RSpec.describe "GitHub workflows" do
 
   def self_hosted?(job) = !hosted?(job)
 
+  DEPLOY_RUNNER = %w[self-hosted op-works-deploy].freeze
+
+  def deploy_runner?(job) = job["runs-on"] == DEPLOY_RUNNER
+
+  def raw(name) = Rails.root.join("../.github/workflows", name).read
+
   def pull_request_triggered?(workflow) = triggers(workflow).any? { _1.start_with?("pull_request") || _1 == "issue_comment" }
 
   # The job's own `if`, and those of the jobs it needs, as one string.
@@ -33,14 +43,28 @@ RSpec.describe "GitHub workflows" do
     expect(WORKFLOWS.keys).to include("console-ci.yml", "deploy.yml")
   end
 
-  it "runs every job of a workflow a pull request can start on GitHub's hosted runners, with no reusable workflow" do
+  it "runs a pull request's jobs on GitHub's hosted runners, with no secret, no environment and read permissions" do
     WORKFLOWS.each do |name, workflow|
       next unless pull_request_triggered?(workflow)
 
+      expect(triggers(workflow)).not_to include("pull_request_target"), name
+      # In any expression, however written (secrets['X'], toJSON(secrets)), or passed on whole (R117-6).
+      expect(raw(name)).not_to match(/\$\{\{[^}]*\bsecrets\b|^\s*secrets:/), "#{name} gives a pull request's code a secret"
+      permissions = workflow["permissions"]
+      expect(permissions == "read-all" || (permissions.is_a?(Hash) && permissions.values.all? { %w[read none].include?(_1) })).to be(true),
+                                                                       "#{name}: permissions #{permissions.inspect} (R117-7)"
       workflow["jobs"].each do |job_name, job|
         expect(job["uses"]).to be_nil, "#{name}: #{job_name} calls a reusable workflow, which could pick any runner"
-        expect(hosted?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}, not one of GitHub's hosted runners"
+        expect(job["environment"]).to be_nil, "#{name}: #{job_name} uses a deployment environment and its secrets"
+        expect(hosted?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}: a pull request's code runs on GitHub's runners only"
+        Array(job["permissions"]).each { |scope, level| expect(%w[read none]).to include(level), "#{name}: #{job_name}: #{scope}: #{level}" }
       end
+    end
+  end
+
+  it "runs only the Deploy workflow on the homelab's runner, and CI on GitHub's" do
+    WORKFLOWS.except("deploy.yml").each do |name, workflow|
+      workflow["jobs"].each { |job_name, job| expect(hosted?(job)).to be(true), "#{name}: #{job_name} runs-on #{job['runs-on'].inspect}" }
     end
   end
 
@@ -57,6 +81,24 @@ RSpec.describe "GitHub workflows" do
     end
   end
 
+  # GitHub refuses the whole workflow file when a context is used where it isn't available, and reports that as a failed
+  # run with no jobs (2026-12-06). In expressions only (R119-2), over every key that takes them before a job runs (R119-1).
+  JOB_LEVEL = %w[env runs-on container services concurrency timeout-minutes strategy continue-on-error if environment].freeze
+  UNAVAILABLE = /\$\{\{[^}]*\b(?:runner|steps|job|env)\./
+
+  it "uses no context where GitHub doesn't offer it: runner, steps, job or env at job level, secrets in an if" do
+    WORKFLOWS.each do |name, workflow|
+      expect(workflow.slice("env", "concurrency", "run-name").to_yaml).not_to match(UNAVAILABLE), "#{name}: workflow level"
+      workflow["jobs"].each do |job_name, job|
+        expect(job.slice(*JOB_LEVEL).to_yaml).not_to match(UNAVAILABLE), "#{name}: #{job_name}"
+        conditions = [ job["if"], *job["steps"].to_a.map { _1["if"] } ].compact.join("\n")
+        expect(conditions).not_to match(/\bsecrets\b/), "#{name}: #{job_name} reads a secret in an if"
+      end
+    end
+    expect({ "env" => { "A" => "${{ runner.temp }}/x", "B" => "runner.lan" } }.slice(*JOB_LEVEL).to_yaml).to match(UNAVAILABLE)
+    expect({ "env" => { "B" => "runner.lan" } }.to_yaml).not_to match(UNAVAILABLE)
+  end
+
   it "counts only GitHub's hosted images as hosted" do
     expect([ "ubuntu-24.04", "ubuntu-latest", "macos-15" ].map { hosted?("runs-on" => _1) }).to all(be(true))
     expect([ "self-hosted", "homelab", [ "ubuntu-24.04" ], "${{ inputs.runner }}", { "group" => "x" } ].map { hosted?("runs-on" => _1) }).to all(be(false))
@@ -67,13 +109,36 @@ RSpec.describe "GitHub workflows" do
     expect(triggers(deploy)).to contain_exactly("workflow_run", "workflow_dispatch")
     expect((deploy["on"] || deploy[true])["workflow_run"]).to include("workflows" => [ "Console CI" ], "branches" => [ "main" ])
     expect(deploy.dig("jobs", "gate", "if")).to include("workflow_run.event == 'push'", "head_repository.full_name == github.repository")
-    runners = deploy["jobs"].select { |_, job| self_hosted?(job) }
+    expect(deploy["jobs"].values).to all(satisfy { deploy_runner?(_1) }) # never the runner pull requests reach (R117-3)
+    runners = deploy["jobs"].select { |_, job| job["environment"] }
     expect(runners.keys).to eq([ "deploy" ])
     expect(runners["deploy"].dig("environment", "name")).to eq("console")
     expect(runners["deploy"]["permissions"]).to eq("contents" => "read", "packages" => "read")
     expect(deploy.dig("jobs", "kamal-gems", "steps").map { _1["run"] }.compact.join).to include("bin/fetch-kamal-gems console/Gemfile.lock")
     resume = runners["deploy"]["steps"].find { _1["run"].to_s.include?("deploy-pause resume") }
     expect(resume["if"]).to eq("failure() || cancelled()")
+  end
+
+  # Console CI's container jobs run as root and share RUNNER_TEMP with Deploy's host jobs (a root-owned kamal-gems
+  # directory there broke Install Kamal on the runner, 2026-12-07).
+  it "keeps every root-run container job out of RUNNER_TEMP, and installs Kamal into a directory of the deploy's own" do
+    WORKFLOWS.each do |name, workflow|
+      workflow["jobs"].each do |id, job|
+        next unless job["container"]
+
+        expect(job["steps"].map { _1["run"].to_s }.join).not_to match(/\$RUNNER_TEMP|\$\{\{\s*runner\.temp/), "#{name} #{id} runs as root"
+      end
+    end
+    install = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Install Kamal" }
+    expect(install["run"]).to include('mktemp -d "$RUNNER_TEMP/')
+  end
+
+  # kamal deploy never starts accessories (P3-BUILD): Deploy starts the preseed server when it isn't up on IMAGE_BUILD_HTTP.
+  it "starts the image build's preseed server from Deploy, leaving a running one alone" do
+    run = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Deploy with Kamal" }["run"]
+    expect(run).to include('grep -qF "$IMAGE_BUILD_HTTP->8080/tcp"', "kamal accessory reboot preseed")
+    expect(run).not_to include("kamal accessory boot") # it skips a stopped container, or one on an old address (R147-1)
+    expect(run.index("kamal deploy")).to be < run.index("kamal accessory reboot")
   end
 
   it "pins every action to a commit" do

@@ -22,6 +22,9 @@ class Instance < ApplicationRecord
 
   def running? = power_state == "on"
 
+  # The console build it was created from (FR-3.3), by its OVA, or nil.
+  def image = ovf_path && Image.find_by(ova_path: ovf_path)
+
   def drifted? = drift.any? || !in_git || !in_state
 
   def drift_of(kind) = drift.select { _1["kind"] == kind }

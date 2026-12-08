@@ -7,11 +7,11 @@ RSpec.describe Runs::TerraformPlan do
   it "lists each vm module in git or state, with what vSphere reports and what the plan would do" do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: true },
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: true, ovf_path: nil },
       { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: nil, dns_name: nil, guest_id: "otherLinux64Guest", drift: [], fleet_agent: nil },
+        memory_mb: 4096, disk_gb: 40, ipv4: nil, dns_name: nil, guest_id: "otherLinux64Guest", drift: [], fleet_agent: nil, ovf_path: nil },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
-        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: false }
+        memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], fleet_agent: false, ovf_path: nil }
     ])
   end
 
@@ -29,6 +29,16 @@ RSpec.describe Runs::TerraformPlan do
     expect(action.(changes.([ "update" ], [ "delete" ]))).to eq("delete")
     expect(action.(changes.([ "update" ]))).to eq("update")
     expect(action.(changes.([ "forget" ], [ "no-op" ]))).to eq("no-op") # a re-import changes nothing in vSphere (R103-6)
+  end
+
+  it "records the OVA a VM was created from, as state holds it, or will be, as the plan does (P3-PROMOTE)" do
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    vm = json.dig("prior_state", "values", "root_module", "child_modules").find { _1["address"] == "module.fleet" }["resources"].find { _1["type"] == "vsphere_virtual_machine" }
+    vm["values"]["ovf_deploy"] = [ { "local_ovf_path" => "/rails/storage/images/debian13-2026-w48/debian13-2026-w48.ova" } ]
+    expect(described_class.new(json).instances.find { _1.name == "fleet" }.ovf_path).to eq("/rails/storage/images/debian13-2026-w48/debian13-2026-w48.ova")
+    planned = json.dig("planned_values", "root_module", "child_modules").find { _1["address"] == "module.newbox" }["resources"].find { _1["type"] == "vsphere_virtual_machine" }
+    planned["values"]["ovf_deploy"] = [ { "local_ovf_path" => "/rails/storage/images/debian13-2026-w49/debian13-2026-w49.ova" } ]
+    expect(described_class.new(json).instances.find { _1.name == "newbox" }.ovf_path).to eq("/rails/storage/images/debian13-2026-w49/debian13-2026-w49.ova") # not created yet (R114-2)
   end
 
   it "reads an imported VM's call, from modules/vm/imported, as in git with its agent (#102, R103-5)" do

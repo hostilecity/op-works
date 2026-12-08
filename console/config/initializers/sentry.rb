@@ -1,4 +1,4 @@
-# Error reporting to Sentry (ADR 0016): on only when SENTRY_DSN is set, so never in development, test or CI.
+# Error reporting to Sentry (ADR 0019): on only when SENTRY_DSN is set, so never in development, test or CI.
 # Errors only (no tracing, profiling or logs), without personal data: send_default_pii stays off, so Sentry gets no
 # IP address, cookies, query string, request body or user details; request headers go with credential and address
 # headers filtered. Unhandled request and job errors are caught by sentry-rails; errors the app handles

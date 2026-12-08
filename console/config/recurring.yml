@@ -19,3 +19,22 @@ production:
   build_image:
     class: ScheduledImageBuildJob
     schedule: "0 3 * * 0 Etc/UTC"
+  # Drift in services is found within a day (P4-INSTALL, AC-4.2): an Ansible check of each instance with services.
+  check_services:
+    class: ServiceChecksJob
+    schedule: "40 4 * * * Etc/UTC"
+  # OPNsense's aliases, read again daily (ACCESS-EGRESS): one made or deleted in OPNsense shows on the Access card.
+  sync_aliases:
+    class: AliasSyncScheduleJob
+    schedule: "20 5 * * * Etc/UTC"
+  # Database and disk sizes, read daily (P5-SIZES, FR-5.5): growth shows on each instance's Sizes card.
+  check_sizes:
+    class: SizeChecksJob
+    schedule: "55 5 * * * Etc/UTC"
+  # Backups are checked daily, after the night's runs (P5-RUNS, AC-5.3), and a restore test of each runs weekly.
+  check_backups:
+    class: BackupChecksJob
+    schedule: "10 6 * * * Etc/UTC"
+  test_restores:
+    class: RestoreTestsJob
+    schedule: "40 6 * * 1 Etc/UTC"

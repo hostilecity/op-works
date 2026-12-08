@@ -40,10 +40,23 @@ Rails.application.routes.draw do
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member
+    post :check_services, on: :member
+    post :change_services, on: :member
+    post :change_backups, on: :member
+    post :check_backups, on: :member
+    post :test_restore, on: :member
+    post :restore, on: :member
+    get :sizes, on: :member
+    post :change_access, on: :member
   end
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
-  resources :images, only: %i[index show create]
-  get "services" => "pages#services"
+  resources :images, only: %i[index show create] do
+    # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.
+    post :promote, on: :member
+  end
+  get "services" => "services#index"
+  # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
+  post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
   get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"
@@ -74,5 +87,7 @@ Rails.application.routes.draw do
     # Settings → Fleet agent (FR-1.5, mockup fleet-agent.html): the version new VMs install; proposing one opens a change.
     get "fleet-agent" => "fleet_agents#show", as: :fleet_agent
     post "fleet-agent" => "fleet_agents#create"
+    # Settings → Service secrets (P4-INSTALL, AC-4.3): values a service's secret inputs name, sealed to the worker.
+    resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
   end
 end

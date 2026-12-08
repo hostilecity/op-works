@@ -55,7 +55,7 @@ class RunJob < ApplicationJob
     rescue StandardError => e
       (log || RunLog.new(@run)).console("Failed: #{e.class}")
       Rails.logger.error("[runs] run #{@run.id} (#{@run.job_type}) failed: #{e.class}")
-      Rails.error.report(e, handled: true, source: "runs", context: { job_type: @run.job_type }) # Sentry (ADR 0016)
+      Rails.error.report(e, handled: true, source: "runs", context: { job_type: @run.job_type }) # Sentry (ADR 0019)
       @run.finish!("failed", reason: "error")
     end
   end

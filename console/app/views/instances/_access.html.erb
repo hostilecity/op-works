@@ -1,0 +1,116 @@
+<%# Access (ACCESS-POLICIES, FR-6.2, FR-6.3, FR-6.5; mockup access.html): what this VM exposes, who may reach it, and the
+    OPNsense aliases it may reach outbound, as main has them. Each form opens one change of its access file. %>
+<% form = @access_request || AccessRequest.new(instance:) %>
+<section class="card flex flex-col gap-3" aria-labelledby="access_heading">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="access_heading" class="text-base font-medium">Access</h2>
+    <span class="hint">Network: <%= form.current["network"].presence || "not known" %> · rules in <span class="font-mono"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
+  </div>
+  <% if form.errors.any? %>
+    <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
+  <% end %>
+  <% if (reason = form.refusal) %>
+    <p class="hint"><%= reason %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "text-primary" %><% end %></p>
+  <% end %>
+
+  <h3 class="text-sm font-medium">Exposes</h3>
+  <% if form.exposures.empty? %>
+    <p class="hint">Nothing. Exposing ports allows no traffic until access is granted.</p>
+  <% else %>
+    <div class="overflow-x-auto">
+      <table class="data-table">
+        <thead><tr><th scope="col">Exposure</th><th scope="col">Ports</th><th scope="col">Who may reach it</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          <% form.exposures.each do |name, spec| %>
+            <tr>
+              <td><strong><%= name %></strong></td>
+              <td class="font-mono text-xs"><%= spec["ports"].join(", ") %>/<%= spec["protocol"].downcase %></td>
+              <td>
+                <% grants = form.grants.select { _1["exposure"] == name } %>
+                <% if grants.empty? %><span class="hint">Nobody yet.</span><% end %>
+                <% grants.each do |grant| %>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="chip"><%= { "instance" => "Instance: #{grant['source']}", "network" => "Network: #{grant['source']}", "internet" => "Internet, WAN port #{grant['wan_port']}" }.fetch(grant["from"]) %></span>
+                    <% if form.same_network?(grant) %><%= status(:warn, "Same network: not enforced") %><% end %>
+                    <% if form.gone_source?(grant) %><%= status(:warn, "#{grant['source']} was retired: revoke this") %><% end %>
+                    <% if grant["reason"].present? %><span class="hint"><%= grant["reason"] %></span><% end %>
+                    <% unless form.refusal %>
+                      <%= button_to "Revoke", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "revoke", id: grant["id"] } }, class: "text-action", form: { class: "inline" } %>
+                    <% end %>
+                  </div>
+                <% end %>
+              </td>
+              <td><% unless form.refusal %><%= button_to "Stop exposing", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "unexpose", name: } }, class: "text-action" %><% end %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+
+  <% unless form.refusal %>
+    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
+      <%= f.hidden_field :operation, value: "expose" %>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :name, "Expose: name" %><%= f.text_field :name, required: true, maxlength: 31, class: "field-input w-36", placeholder: "postgres" %></div>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, required: true, class: "field-input w-36 font-mono", placeholder: "5432 or 8000-8010" %></div>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, {}, class: "field-input" %></div>
+      <% unless form.network_known? %>
+        <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :network, "Its network" %><%= f.select :network, Generated::InstanceFile.networks.keys, {}, class: "field-input" %></div>
+      <% end %>
+      <button type="submit" class="btn btn-outline">Open pull request</button>
+    <% end %>
+
+    <% if form.exposures.any? %>
+      <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
+        <%= f.hidden_field :operation, value: "grant" %>
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :exposure, "Grant access to" %><%= f.select :exposure, form.exposures.keys, {}, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :from, "From" %><%= f.select :from, [ [ "An instance", "instance" ], [ "A whole network", "network" ], [ "The internet (port forward)", "internet" ] ], {}, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source, "Instance or network" %>
+            <%= f.select :source, grouped_options_for_select({ "Instances" => form.source_instances.map(&:name), "Networks" => Generated::InstanceFile.networks.keys }), { include_blank: "—" }, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source_network, "Source's network, if not known" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—" }, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :wan_port, "WAN port (internet)" %><%= f.number_field :wan_port, min: 1, max: 65535, class: "field-input w-28" %></div>
+        </div>
+        <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why (on the grant)" %><%= f.text_field :reason, maxlength: 200, class: "field-input max-w-[480px]" %></div>
+        <label class="flex items-start gap-2 text-sm"><%= f.check_box :confirm_same_network, class: "mt-1" %> <span>If the source is on <%= instance.name %>'s own network, record it anyway: that traffic never crosses OPNsense, so the grant can't be enforced.</span></label>
+        <div><button type="submit" class="btn btn-outline">Open pull request</button></div>
+      <% end %>
+    <% end %>
+  <% end %>
+  <h3 class="text-sm font-medium border-t border-line-soft pt-3">Egress to OPNsense aliases</h3>
+  <% if form.egress.empty? %>
+    <p class="hint">None. Other outbound traffic follows OPNsense's own rules.</p>
+  <% else %>
+    <div class="overflow-x-auto">
+      <table class="data-table">
+        <thead><tr><th scope="col">Alias</th><th scope="col">Ports</th><th scope="col">Why</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          <% form.egress.each do |egress| %>
+            <tr>
+              <td><span class="font-mono text-xs"><%= egress["alias"] %></span><% if form.missing_aliases.include?(egress["alias"]) %><br><%= status(:warn, "Not in OPNsense at the last sync: the next plan fails until it's back or this is stopped") %><% end %></td>
+              <td class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></td>
+              <td class="hint"><%= egress["reason"] %></td>
+              <td><% unless form.refusal %><%= button_to "Stop", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "unegress", id: egress["id"] } }, class: "text-action" %><% end %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+  <div class="flex flex-wrap items-center gap-2">
+    <span class="hint"><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases read from OPNsense #{time_ago_in_words(synced)} ago." : "OPNsense's aliases haven't been read yet." %></span>
+    <%= button_to "Sync now", sync_aliases_path, method: :post, params: { instance_id: instance.id }, class: "text-action", form: { class: "inline" } %>
+  </div>
+  <% if !form.refusal && form.aliases.any? %>
+    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3", data: { turbo: false } do |f| %>
+      <%= f.hidden_field :operation, value: "egress" %>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :alias, "Allow egress to" %><%= f.select :alias, form.aliases.map { [ "#{_1.name}: #{_1.alias_type}#{", #{_1.description}" if _1.description}", _1.name ] }, {}, class: "field-input max-w-[320px]" %></div>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: "443", required: true, class: "field-input w-28 font-mono" %></div>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, {}, class: "field-input" %></div>
+      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why" %><%= f.text_field :reason, maxlength: 200, class: "field-input w-56" %></div>
+      <button type="submit" class="btn btn-outline">Open pull request</button>
+    <% end %>
+    <p class="hint">Only aliases made in OPNsense are listed (Firewall, Aliases); the console never creates, edits or deletes one.</p>
+  <% end %>
+  <p class="hint">Each change opens a pull request of the network project's access file, planned against OPNsense, and waits for your approval. The console manages only its own opw_ aliases and rules; hand-made OPNsense rules are never read or changed. An internet grant is a port forward from OPNsense's WAN address: prefer the Cloudflare tunnel for web apps.</p>
+</section>

@@ -1,0 +1,94 @@
+# Runner VM: move Deploy's runner off lb (#50)
+
+CI (Console CI, Infra CI) runs on GitHub's hosted runners, free since the repository is public (owner, 2026-12-06). Only the Deploy workflow needs a runner of the homelab's own, since it reaches the console VM on the LAN. One VM in the platform project replaces lb's runner:
+
+| VM | Label | Runs | Reaches |
+|---|---|---|---|
+| `runner` | `op-works-deploy` | The Deploy workflow | The internet allowlist below, and SSH (22) and HTTPS (443) to the console VM |
+
+`spec/config/workflows_spec.rb` checks that no committed workflow but Deploy asks for `op-works-deploy`. **A label is not a boundary by itself (R118-1, R148-1).** A pull request runs its own copy of the workflows, so one could ask for `op-works-deploy` and run its code on the LAN. The real limits are GitHub's settings:
+
+- **Fork pull requests wait for approval.** Settings → Actions → General → "Require approval for all external contributors". Approve a fork's run only after reading its workflow changes.
+- **The runner's group allows only Deploy on main.** In the organization's Settings → Actions → Runner groups, put the runner in a group with "Allow public repositories" on (a group refuses public repositories by default, and Deploy would then wait forever), selected repositories `op-works`, and "Selected workflows" `hostilecity/op-works/.github/workflows/deploy.yml@refs/heads/main`. A pull request's edited workflow is then never given this runner.
+- **Who can push.** Add a ruleset on `.github/workflows/**` so workflow changes land only through reviewed pull requests.
+- **What persists.** After every job, a clean-up hook removes the containers, volumes and networks the job started (R118-10).
+
+The runner is the `github_runner` Ansible role (`ansible/roles/github_runner`) on top of `docker`. It holds no vSphere, Cloudflare, state-bucket or tunnel credentials.
+
+Until it runs, lb's runner carries `op-works-deploy` (#117). This runbook ends with lb running only cloudflared.
+
+## 1. Create the VM
+
+On the console, request it through Instances → Request VM:
+
+| Name | Project | Network | Size | Disk | Fleet agent |
+|---|---|---|---|---|---|
+| `runner` | platform | Protected | 2 vCPU, 4 GB | 40 GB | yes |
+
+`runner` sits on protected with the console VM it deploys to.
+
+A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). Approve it only once the platform project's #103 re-import is applied. Each request opens a pull request; approving it merges and applies it.
+
+## 2. Firewall (OPNsense)
+
+OPNsense filters only traffic that crosses it, so traffic between networks is filtered and traffic within one network isn't. Within protected, `runner` reaches the console VM and lb directly. The rules below go on its network interface, matched on its address. Once the console manages access policies, they replace hand-written rules 2 and 3.
+
+For its address, add rules in this order, on the interface its port group uses:
+
+1. Allow DNS (53/udp and 53/tcp) to the LAN resolver.
+2. Allow the fleet agent's API (the private address of `fleet-vm.hostilecity.net`, 443/tcp), which it enrolls with (R118-7).
+3. `runner` needs no rule to reach the console VM: both are on protected. It uses 22/tcp for Kamal and 443/tcp for `bin/deploy-pause` (R118-4).
+4. Block every RFC 1918 destination (10/8, 172.16/12, 192.168/16). This keeps them off ESXi, OPNsense's own UI, the other VMs and lb.
+5. Block `storage.googleapis.com` (the Terraform state bucket) and `api.cloudflare.com`. Use an FQDN alias, which OPNsense keeps resolved.
+6. Allow 443/tcp and 80/tcp out.
+7. Block all IPv6 from it, or turn off router advertisements on its VLAN (R118-5).
+
+Rule 6 is wide on purpose. Jobs reach GitHub's ever-changing Actions, artifact and cache hosts, Docker Hub's CDN, rubygems.org, pypi.org, releases.hashicorp.com and registry.terraform.io, and deb.debian.org and security.debian.org. IP aliases can't follow wildcards, so a strict allowlist needs a host- or SNI-filtering proxy, such as Squid in OPNsense. Without one, what keeps it out of the state bucket and the Cloudflare API is rule 5, and holding no credentials for either.
+
+To check from it:
+- `curl -sI https://github.com` answers.
+- `nc -vz <esxi> 443` times out.
+- `nc -vz console-vm.hostilecity.net 22` and `nc -vz console-vm.hostilecity.net 443` succeed.
+- `curl -s --max-time 5 https://storage.googleapis.com` fails.
+- `curl -6 -s --max-time 5 https://github.com` fails.
+
+## 3. Write its services file
+
+From a laptop checkout of main, once its instance file is merged:
+
+```
+cd console
+bin/rails services:write PROJECT=platform NAME=runner SERVICES='{"docker":{},"github_runner":{"repository":"hostilecity/op-works","labels":["op-works-deploy"],"registration_token":{"secret":"RUNNER_REGISTRATION_TOKEN"}}}'
+```
+
+Commit it through a pull request. It names the token variable; it never holds a token.
+
+## 4. Install and register
+
+Get a registration token: the repository's Settings → Actions → Runners → New self-hosted runner. It is the `--token` value and lasts an hour. Then, in `ansible/`:
+
+```
+RUNNER_REGISTRATION_TOKEN=… ansible-playbook playbook.yml --limit runner-vm.hostilecity.net --tags docker,github_runner --ask-become-pass
+```
+
+Check that it shows as Idle in Settings → Actions → Runners, with its label, and add it to the runner group above. A second run of the command, with or without the token, should report `changed=0`.
+
+## 5. Move the label off lb, and the runner
+
+1. In Settings → Actions → Runners, remove the labels `op-works-ci` and `op-works-deploy` from lb's runner.
+2. Run Deploy (Run workflow); it should run on `runner` and reach the console VM.
+3. On lb, remove op-works's runner. Shadetree's runner, if lb runs one for `ryaan-anthony/shadetree`, stays until it moves too: that is a registration of its own, and this VM's firewall rules don't reach the Shadetree VMs yet (R118-8). In op-works's runner folder, as its user:
+   ```
+   sudo ./svc.sh stop && sudo ./svc.sh uninstall
+   ./config.sh remove --token <a removal token from the runner's page in Settings>
+   ```
+   Then remove that folder.
+4. Take Docker off lb, which ran CI until now (R120-4):
+   - Delete `tf-config/projects/platform/instance_lb.services.yml` through a pull request.
+   - On lb, run `sudo apt purge docker-ce docker-ce-cli containerd.io` and `sudo gpasswd -d engineer docker`, then remove `/etc/apt/sources.list.d/docker.sources` and `/var/lib/docker`.
+5. On lb, `systemctl list-units --type=service --state=running` should show cloudflared, and Shadetree's runner if it is still there, and nothing else from Actions.
+
+## Afterwards
+
+- To change a runner's labels or repository, the role refuses and says how. Remove the registration (`./config.sh remove`), then run it again with a new token.
+- A new runner release needs no action, because the runner updates itself. `github_runner_version` in the role pins only what a fresh install starts from.

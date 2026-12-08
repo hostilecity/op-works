@@ -11,11 +11,13 @@ RSpec.describe Runs do
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
   it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_apply backup_apply restore_test integration_check fleet_preregister fleet_retire])
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply restore_test size_check backup_check restore integration_check fleet_preregister fleet_retire alias_sync])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
-    expect(described_class.job_classes.values.map { |job| job.parameter_schema.names }).to all(be_present)
+    # Each acts on what its parameters name; a read of OPNsense's aliases (alias_sync) acts on one fixed thing.
+    expect(described_class.job_classes.except("alias_sync").values.map { |job| job.parameter_schema.names }).to all(be_present)
+    expect(Runs::AliasSyncJob.parameter_schema.names).to eq([])
   end
 
   it "refuses a job type that isn't listed, and the database refuses one too" do
@@ -29,8 +31,9 @@ RSpec.describe Runs do
   end
 
   it "refuses a job type whose work arrives in a later issue, saying which, with nothing queued" do
-    expect { described_class.start!(job_type: "service_apply", parameters: { instance: "fleet", role: "docker" }, actor: operator) }
-      .to raise_error(Runs::Refused, "job_type service_apply is not available until #{Runs::ServiceApplyJob.arrives_in}")
+    allow(Runs::RestoreTestJob).to receive(:arrives_in).and_return("P9-LATER") # every job type has arrived; this one pretends not to
+    expect { described_class.start!(job_type: "restore_test", parameters: {}, actor: operator) }
+      .to raise_error(Runs::Refused, "job_type restore_test is not available until P9-LATER")
     expect(Run.count).to eq(0)
     expect(enqueued_jobs).to be_empty
   end
@@ -49,8 +52,8 @@ RSpec.describe Runs do
       refused("plan", {}) { expect(_1).to eq("project" => "is required") }
       refused("plan", { project: "nonexistent" }) { expect(_1).to eq("project" => "is not a project") }
       refused("plan", { project: [ "fleet" ] }) { expect(_1).to eq("project" => "is not a project") }
-      refused("service_check", { instance: "web; rm -rf /", role: "Postgres" }) do
-        expect(_1.keys).to eq(%w[instance role])
+      refused("service_check", { project: "fleet", instance: "web; rm -rf /" }) do
+        expect(_1.keys).to eq(%w[instance])
         expect(_1.values).to all(include("lowercase letters"))
       end
       refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13") }

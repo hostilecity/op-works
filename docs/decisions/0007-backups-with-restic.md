@@ -1,6 +1,6 @@
 # ADR 0007: Backups with restic and write-only VM keys
 
-- Status: Proposed
+- Status: Superseded by [ADR 0018](0018-database-backups.md) (owner, 2026-12-06): only databases are backed up, by pg_dump or pgBackRest per instance, to a Google Cloud Storage bucket.
 - Decision issue: DEC-07
 - Requirements: `FR-5.1`, `FR-5.2`, `FR-5.3`, `FR-5.4`, `AC-5.1`, `AC-5.2`, `AC-5.3`, `NFR-2`
 

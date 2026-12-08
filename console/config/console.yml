@@ -5,6 +5,12 @@ shared:
     - fleet
     - shadetree
     - platform
+  # The networks a requested VM can join (#50): each key one of modules/placement's port groups, and its own subnet
+  # behind OPNsense. The first is the default; the text is the form's.
+  networks:
+    public: "Public: app VMs, reachable through the tunnel"
+    protected: "Protected: platform VMs (console, lb)"
+    private: "Private: no inbound from the other networks"
   # The six VMs from before the console (P1-IMPORT), by project, and what they run (OQ-5, answered 2026-12-04). They
   # declare debian11_64Guest to vSphere because this ESXi host lists no Debian 12 or 13 ID. Recorded on each of these
   # alone when its first plan finds it (review R76-11).
@@ -14,10 +20,14 @@ shared:
   fleet_cmdb_dashboard_url: # https://<fleet-cmdb dashboard host>, set by the owner
   # The image Request a VM creates VMs from (P2-REQUEST, owner, 2026-12-04): the Packer OVA, copied onto the worker's
   # volume (console_worker, mounted at /rails/storage). Each generated file keeps the path it was created with, so a
-  # new default changes no existing VM. Blank: requests are refused until it is set. Phase 3's builds replace this.
+  # new default changes no existing VM. Blank: requests are refused until it is set. Once an image build is promoted
+  # (P3-PROMOTE, FR-3.3), requests use that instead; this one is kept on the volume while it is set.
   default_image:
     label: # for example debian13-2026-w47
     ovf_path: # for example /rails/storage/images/debian13-2026-w47.ova
+  # How many weeks an image build no instance uses is kept before its OVA is deleted (P3-PROMOTE, FR-3.3). The default
+  # image and the newest build are always kept.
+  image_retention_weeks: 8
   imported_instances:
     homealert: [ security ]
     fleet: [ fleet, sandbox ]

@@ -4,7 +4,6 @@ class PagesController < ApplicationController
   RECENT_RUNS = 5
 
   AREAS = {
-    services: [ "Services", "The Ansible role catalog, what is installed where, and drift.", "Phase 4" ],
     backups: [ "Backups", "Backup policies, runs, restore tests and offsite targets.", "Phase 5" ]
   }.freeze
 

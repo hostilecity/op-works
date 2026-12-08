@@ -84,25 +84,29 @@ module Runs
     # What each kind of change must find on main: a requested VM is new, so its file isn't there yet (review R89-6); a
     # resize changes a VM that exists, so its file is; a retire removes a file that is. Anything else would create or
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
-    EXPECTED = { "request" => :created, "resize" => :updated, "retire" => :deleted, "agent_version" => :updated }.freeze
+    # A services change writes an instance's services file, new or changed (P4-INSTALL).
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
+                 "services" => %i[created updated], "access" => %i[created updated deleted] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
-      return if result == EXPECTED.fetch(change.kind)
+      return if EXPECTED.fetch(change.kind).include?(result)
 
       path = operation == :write ? target.path : target
-      name = File.basename(path, ".tf").delete_prefix("instance_")
+      name = change.instance_name
       raise Runs::Failure.new("refused", {
         "request" => "#{path} is already on main: #{name} exists or was requested before",
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
         "retire" => "#{path} isn't on main: #{name} was already retired",
-        "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main"
+        "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
+        "services" => "main already has these services for #{change.instance_name}: nothing to change",
+        "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change"
       }.fetch(change.kind))
     end
 
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
-        "The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).\n\n" \
+        "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end
   end

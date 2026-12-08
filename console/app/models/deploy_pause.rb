@@ -10,7 +10,7 @@
 class DeployPause < ApplicationRecord
   # The job types that change nothing. Every other type changes infrastructure, so a deploy is refused while one runs
   # (FR-1.1, review R74-4): a new job type is busy until it is listed here.
-  READ_ONLY_JOB_TYPES = %w[plan propose service_check integration_check].freeze # propose writes only to GitHub
+  READ_ONLY_JOB_TYPES = %w[plan propose service_check service_propose integration_check alias_sync size_check backup_check].freeze # the proposes write only to GitHub
   LOCK = "console:deploy-pause".freeze
 
   Result = Data.define(:paused, :busy)

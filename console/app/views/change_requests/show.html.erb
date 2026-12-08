@@ -27,7 +27,7 @@
       </div>
       <% if @change.plan_run&.summary.present? %>
         <pre class="whitespace-pre-wrap font-mono text-xs"><%= @change.plan_run.summary %></pre>
-        <p class="hint">terraform plan, read-only, of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
+        <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
       <% else %>
         <p class="hint">The plan appears here when the worker has made it.</p>
       <% end %>
@@ -55,8 +55,12 @@
       <p class="hint">Approval closes an hour before the token stops working, and the VM would be created without enrolling. Reject this change and request the VM again: the console pre-registers it again, reusing its pending host in fleet-cmdb.</p>
       <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start" %>
     <% elsif @change.waiting_for_approval? %>
-      <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
-      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3" do %>
+      <% if @change.kind == "services" %>
+        <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
+      <% else %>
+        <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
+      <% end %>
+      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>
         <% if @change.needs_power_off %>
           <p><%= status(:warn, "Needs the VM off") %></p>

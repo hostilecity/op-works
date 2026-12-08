@@ -27,7 +27,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
     expect(page.at_css("input#resize_request_disk_gb")).to have_attributes(attributes: include("value" => have_attributes(value: "40"), "min" => have_attributes(value: "40")))
-    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
+    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
                                  "tf-config/projects/fleet/instance_sandbox.tf", "the console retires its host in fleet-cmdb too", "the change's page says which")
     expect(page.text).not_to include("Needs the VM off")
   end
@@ -50,11 +50,30 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(Run.order(:id).last).to have_attributes(job_type: "propose")
   end
 
+  it "keeps the network: the one it was requested on, or public for a request from before the choice (R124-3)" do
+    resize
+    expect(ChangeRequest.order(:id).last.file_operations.sole.last.content).to include("network_ids.public") # no network key
+    ChangeRequest.order(:id).last.update!(state: "rejected")
+    requested.update!(files: [ { "write" => values.merge("network" => "private") } ])
+    resize
+    change = ChangeRequest.order(:id).last
+    expect(change.files.sole["write"]).to include("network" => "private")
+    expect(change.file_operations.sole.last.content).to include("network_ids.private")
+  end
+
   it "keeps the disk when none is typed, even for a catalog size with a smaller one" do
     resize(size: small.id.to_s, disk_gb: "")
     expect(page.text).to include("That is the size it has")
     resize(size: SizeFields::CUSTOM, vcpus: "1", memory_gb: "3", disk_gb: "")
     expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("memory_mb" => 3072, "disk_gb" => 40)
+  end
+
+  it "listens for live refreshes on the page, not on a refused form's answer, whose address takes only POST (R154-1)" do
+    get instance_path(instance)
+    expect(page.at_css("turbo-cable-stream-source")).to be_present
+    resize(disk_gb: "30")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("turbo-cable-stream-source")).to be_nil
   end
 
   it "refuses a shrinking disk, a protected shrink, a bad number and a size over capacity" do
