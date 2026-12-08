@@ -62,11 +62,16 @@ RSpec.describe ImageFamilies do
     expect(described_class.fetch("debian13").support_ends).to eq(Date.new(2028, 8, 31))
   end
 
-  it "checks at boot that each enabled family's template exists and that no family in use was removed" do
+  it "has a template in images/ for each enabled family (checked here: the console's image has no images/ folder)" do
+    described_class.enabled.each { expect(Rails.root.join("../images", _1.template)).to be_file }
+  end
+
+  it "checks at boot that no enabled family is one the worker can't build yet, and that no family in use was removed" do
     expect { described_class.check! }.not_to raise_error
-    Dir.mktmpdir do |dir|
-      expect { described_class.check!(images_dir: Pathname(dir)) }.to raise_error(ArgumentError, %r{debian13: images/debian13.pkr.hcl doesn't exist})
-    end
+    with_families(valid.merge(ubuntu2604: valid[:debian13].merge(label: "Ubuntu 26.04 LTS", os: "ubuntu", release: "26.04", template: "ubuntu2604.pkr.hcl")))
+    expect { described_class.check! }.to raise_error(ArgumentError, /ubuntu2604: ubuntu images can't be built yet, so it can't be enabled/)
+    described_class.reset!
+    allow(Rails.configuration.x).to receive(:image_families).and_call_original
     Instance.create!(project: "fleet", name: "old", address: "module.old", family: "debian12")
     expect { described_class.check! }.to raise_error(ArgumentError, /no longer has debian12, which images or instances still use/)
   end

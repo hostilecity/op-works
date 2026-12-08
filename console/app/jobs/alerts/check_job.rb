@@ -31,13 +31,8 @@ module Alerts
 
     # Per image family (ADR 0020): the weekly build missed or failed, counted from the family's last image built, or,
     # before its first, from its first build started. Nothing before a family's first build has started, so enabling one
-    # doesn't alert before its first Sunday (R93-6). A disabled family's alerts resolve. The keys from before families
-    # resolve too.
-    def check_images(now)
-      toggle("images.gate_failed", false, now:, subject: "Images: the gates", body: "")
-      toggle("images.overdue", false, now:, subject: "Images: the weekly build", body: "")
-      ImageFamilies.all.each_value { check_family(_1, now) }
-    end
+    # doesn't alert before its first Sunday (R93-6). A disabled family's alerts resolve.
+    def check_images(now) = ImageFamilies.all.each_value { check_family(_1, now) }
 
     def check_family(family, now)
       images = Image.of_family(family.key).newest_first

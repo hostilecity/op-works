@@ -58,6 +58,13 @@ RSpec.describe Image do
     expect(described_class.new(family: "gone")).not_to be_valid
   end
 
+  it "queues every enabled family's build on Sunday, in the file's order" do
+    allow(ImageFamilies).to receive_messages(enabled: ImageFamilies.all.values, enabled_keys: ImageFamilies.keys)
+    expect { ScheduledImageBuildJob.perform_now }.to change { Run.where(job_type: "image_build").count }.by(2)
+    expect(Run.where(job_type: "image_build").order(:id).map { _1.parameters["image"] }).to eq(%w[debian13 ubuntu2604])
+    expect { ScheduledImageBuildJob.perform_now }.not_to(change { Run.count }) # each still queued
+  end
+
   it "is built every Sunday by the schedule, one per enabled family" do
     expect { ScheduledImageBuildJob.perform_now }.to change { Run.where(job_type: "image_build", started_by_type: "system").count }.by(1)
     schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "build_image")

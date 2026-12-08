@@ -3,6 +3,9 @@
 module ImageFamilies
   KEY = /\A[a-z][a-z0-9]{1,15}\z/
   OSES = %w[debian ubuntu].freeze
+  # What Runs::ImageBuildJob can build so far: UBI-TEMPLATE adds ubuntu. An enabled family of another OS is refused at
+  # boot, so the schedule never queues a build that can only fail.
+  BUILDS = %w[debian].freeze
   VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
 
   Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since) do
@@ -42,11 +45,12 @@ module ImageFamilies
   # backfill of hand-built VMs, which leaves a shared ID unknown).
   def by_guest_id = all.values.group_by(&:guest_id).filter_map { |id, families| [ id, families.first.key ] if families.one? }.to_h
 
-  # At boot (config/initializers/image_families.rb): the file parses, each template exists in images/, and no family
-  # that images or instances still name has been removed.
-  def check!(images_dir: Rails.root.join("../images"))
+  # At boot (config/initializers/image_families.rb): the file parses, every enabled family is one the worker can build,
+  # and no family that images or instances still name has been removed. Templates are checked by a spec, not here: the
+  # console's image has no images/ folder (the worker clones the repository to build).
+  def check!
     all.each_value do |family|
-      raise ArgumentError, "config/image_families.yml #{family.key}: images/#{family.template} doesn't exist" if family.enabled? && !images_dir.join(family.template).file?
+      raise ArgumentError, "config/image_families.yml #{family.key}: #{family.os} images can't be built yet, so it can't be enabled" if family.enabled? && !BUILDS.include?(family.os)
     end
     used = (Image.distinct.pluck(:family) + Instance.where.not(family: nil).distinct.pluck(:family)).uniq - keys
     raise ArgumentError, "config/image_families.yml no longer has #{used.sort.to_sentence}, which images or instances still use: retire them first" if used.any?

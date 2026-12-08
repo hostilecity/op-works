@@ -54,6 +54,21 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).not_to include("Applied")
   end
 
+  it "shows a card per family, each with its own Build now and state, and both families' builds in one table (ADR 0020)" do
+    ubuntu = ImageFamilies.fetch("ubuntu2604")
+    allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
+    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+    post images_path(family: "ubuntu2604")
+    expect(flash[:notice]).to include("Queued a Ubuntu 26.04 LTS build")
+    get images_path
+    debian = page.at_css("section[aria-labelledby=family_debian13]")
+    ubuntu_card = page.at_css("section[aria-labelledby=family_ubuntu2604]")
+    expect(ubuntu_card.text).to include("Queued", "none yet")
+    expect(ubuntu_card.at_css("button")["disabled"]).to be_present
+    expect(debian.text).not_to include("Queued")
+    expect(debian.at_css("button")["disabled"]).to be_nil
+  end
+
   it "builds a family now, once: a second press while its build is queued is refused, and a family that doesn't build is (ADR 0020)" do
     expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1)
     expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "debian13" })

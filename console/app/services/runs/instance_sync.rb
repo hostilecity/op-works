@@ -12,6 +12,7 @@ module Runs
 
     def call
       seen = @plan.instances
+      @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
         seen.each { record(_1) }
         Instance.where(project: @project, removed_at: nil).where.not(name: seen.map(&:name)).update_all(removed_at: @now, updated_at: @now)
@@ -32,11 +33,12 @@ module Runs
       instance.save!
     end
 
-    # Its image family (ADR 0020): the console build its OVA came from, else for the six imported VMs the family whose
-    # label is console.yml's imported_os (OQ-5). Never guessed from a name or a guest ID: anything else stays unknown.
+    # Its image family (ADR 0020): the console build its OVA came from; console.yml's default_image, which requests used
+    # before the first promotion, is Debian 13's; for the six imported VMs, the family whose label is imported_os (OQ-5).
+    # Never guessed from a name or a guest ID: anything else stays unknown.
     def family_of(instance)
-      from_image = instance.ovf_path && Image.where(ova_path: instance.ovf_path).pick(:family)
-      return from_image if from_image
+      return @image_families[instance.ovf_path] if @image_families.key?(instance.ovf_path)
+      return VmRequest::FAMILY if instance.ovf_path.present? && instance.ovf_path == console[:default_image].to_h.symbolize_keys[:ovf_path]
 
       ImageFamilies.all.values.find { _1.label == console[:imported_os] }&.key if imported?(instance.name)
     end

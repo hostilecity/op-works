@@ -215,8 +215,9 @@ RSpec.describe Runs::ImageBuildJob do
     busy = Image.build!(family: "debian13", actor: operator)
     other = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "running", started_at: Time.current, heartbeat_at: Time.current,
                         **Run.starter_columns(operator))
-    described_class.perform_now(busy.id)
-    expect(lines(busy).last).to include("another image build is running")
+    expect { described_class.perform_now(busy.id) }.to have_enqueued_job(described_class).with(busy.id) # waits, queued
+    expect(busy.reload.state).to eq("queued")
+    busy.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
     other.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
 
     stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 200, body: "#{'d' * 64}  debian-14.0.0-amd64-netinst.iso\n")
@@ -242,6 +243,15 @@ RSpec.describe Runs::ImageBuildJob do
     expect(ubuntu.reload.failure_reason).to eq("refused")
     expect(lines(ubuntu).last).to include("Ubuntu 26.04 LTS builds arrive with UBI-TEMPLATE")
     expect(Image.count).to eq(0)
+  end
+
+  it "keeps a build queued, tried again later, while another family's build is running" do
+    run # queued first
+    other = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "running", started_at: Time.current, heartbeat_at: Time.current,
+                        **Run.starter_columns(operator))
+    expect { described_class.perform_now(run.id) }.to have_enqueued_job(described_class).with(run.id)
+    expect(run.reload.state).to eq("queued")
+    other.update_columns(state: "succeeded", finished_at: Time.current)
   end
 
   it "records a build that stops unexpectedly as failed" do

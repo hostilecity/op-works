@@ -13,7 +13,7 @@
       <div class="flex justify-between gap-2"><span>Support ends</span><span><%= family.support_ends.iso8601 %><%= " (ended)" unless family.supported? %></span></div>
       <% last = @last_built[family.key] %>
       <div class="flex justify-between gap-2"><span>Last build</span><span><%= last ? "#{last.version}, #{last.state}" : "none yet" %></span></div>
-      <% if (built_at = Image.last_built_at(family.key)) %><div class="flex justify-between gap-2"><span>Last built</span><span><%= clock(built_at) %></span></div><% end %>
+      <% if (built_at = @last_built_at[family.key]) %><div class="flex justify-between gap-2"><span>Last built</span><span><%= clock(built_at) %></span></div><% end %>
       <% if (run = @building[family.key]) %>
         <p><%= link_to(run.running? ? "Building now" : "Queued", run_path(run), class: "text-primary") %></p>
       <% end %>

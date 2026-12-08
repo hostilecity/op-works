@@ -16,6 +16,9 @@ class Image < ApplicationRecord
 
   belongs_to :build_run, class_name: "Run"
 
+  # Kept for the release before families, until a later migration drops it (os_version replaces it).
+  self.ignored_columns += %w[debian_version]
+
   # Images reloads in place as a build starts, records and ends.
   after_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:images) }
 

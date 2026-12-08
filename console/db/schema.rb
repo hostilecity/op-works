@@ -107,7 +107,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
     t.index ["state"], name: "index_change_requests_on_state"
     t.index ["target_path", "merged_at"], name: "index_change_requests_on_target_path_and_merged_at"
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
-    t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
+    t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying, 'registered'::character varying, 'register_failed'::character varying, 'retiring'::character varying, 'retired'::character varying, 'absent'::character varying, 'by_hand'::character varying, 'unchecked'::character varying, 'retire_failed'::character varying]::text[]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
     t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -143,7 +143,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
     t.string "state", limit: 16, default: "building", null: false
     t.bigint "build_run_id", null: false
     t.string "commit_sha", limit: 40
-    t.string "os_version", limit: 16
+    t.string "debian_version", limit: 16
     t.string "iso_url", limit: 255
     t.string "iso_sha256", limit: 64
     t.string "ova_path", limit: 255
@@ -160,7 +160,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
     t.datetime "promoted_at"
     t.string "promoted_by_label", limit: 255
     t.datetime "retired_at"
-    t.string "family", limit: 16, null: false
+    t.string "family", limit: 16, default: "debian13", null: false
+    t.string "os_version", limit: 16
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
     t.index ["family", "promoted_at"], name: "index_images_on_family_and_promoted_at"
     t.index ["promoted_at"], name: "index_images_on_promoted_at"

@@ -28,8 +28,10 @@ module Runs
     parameter :image, :choice, in: -> { ImageFamilies.enabled_keys }
 
     PACKER_TIMEOUT = 3.hours
-    # Longer than a build plus its test boot, so the next family's never starts while one is going.
-    limits_concurrency to: 1, key: ->(*) { "image_build" }, duration: 5.hours
+    # Solid Queue holds this from the moment a build is queued, so it covers time waiting in the queue too. Should one
+    # outlast it, perform still waits for the running build rather than failing (BUSY_RETRY).
+    limits_concurrency to: 1, key: ->(*) { "image_build" }, duration: 12.hours
+    BUSY_RETRY = 5.minutes
 
     # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
     NEEDED = %w[github vsphere cloudflare].freeze
@@ -59,6 +61,13 @@ module Runs
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
               "cleanup" => "Test VM removed" }.freeze
 
+    # A family's build that reaches a thread while another build runs stays queued and is tried again, as during a deploy.
+    def perform(run_id)
+      return retry_job(wait: BUSY_RETRY) if Run.where(job_type: "image_build", state: "running").where.not(id: run_id).exists?
+
+      super
+    end
+
     def secrets_for(_run)
       open_integrations!
       @build_password = SecureRandom.alphanumeric(32)
@@ -70,7 +79,7 @@ module Runs
       raise Runs::Failure.new("refused", "another image build is running: one at a time") if Run.where(job_type: "image_build", state: "running").where.not(id: run.id).exists?
 
       family = ImageFamilies.fetch(run.parameters.fetch("image"))
-      raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless family.os == "debian"
+      raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
 
       http = preseed_address
       enough_space!

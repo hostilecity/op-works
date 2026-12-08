@@ -40,14 +40,16 @@ RSpec.describe Runs::InstanceSync do
     expect(Instance.find_by!(name: "newbox").removed_at).to be_nil
   end
 
-  it "records each instance's image family: the imported six as Debian 13, a console build's from its image, others unknown (ADR 0020)" do
+  it "records each instance's image family: the imported six as Debian 13, a console build's from its image, the pre-promotion default as Debian 13, others unknown (ADR 0020)" do
     sync
     expect(Instance.order(:name).pluck(:name, :family)).to eq([ [ "fleet", "debian13" ], [ "newbox", nil ], [ "sandbox", "debian13" ] ])
+    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:) }
     build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(operator))
-    Image.create!(family: "debian13", version: "debian13-2026-w50", build_run: build, ova_path: "/rails/storage/images/x.ova")
-    newbox = Instance.find_by!(name: "newbox")
-    newbox.update_columns(ovf_path: "/rails/storage/images/x.ova")
-    described_class.new(run:, project: "fleet", plan:, now: Time.current).send(:family_of, newbox).then { expect(_1).to eq("debian13") }
+    Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w50", build_run: build, ova_path: "/rails/storage/images/u.ova")
+    allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(default_image: { ovf_path: "/rails/storage/images/first.ova" }))
+    plan = Struct.new(:instances).new([ vm.("fromimage", "/rails/storage/images/u.ova"), vm.("early", "/rails/storage/images/first.ova"), vm.("byhand", "/elsewhere/x.ova") ])
+    sync(with: plan)
+    expect(Instance.where(name: %w[fromimage early byhand]).pluck(:name, :family).to_h).to eq("fromimage" => "ubuntu2604", "early" => "debian13", "byhand" => nil)
   end
 
   it "protects the console's own VM when it first sees it" do
