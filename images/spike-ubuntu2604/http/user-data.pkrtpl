@@ -1,0 +1,34 @@
+#cloud-config
+# UBI-SPIKE's autoinstall (ADR 0020 section 3). Served by Packer's HTTP server for the hand build only.
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: UTC
+  refresh-installer:
+    update: no
+  apt:
+    geoip: false
+    preserve_sources_list: false
+    fallback: abort
+  kernel:
+    package: linux-generic # the GA kernel, never HWE (fleet-cmdb B2)
+  storage:
+    swap:
+      size: 0 # the direct layout otherwise makes /swap.img
+    layout:
+      name: direct
+  identity:
+    hostname: ubuntu2604
+    username: packer
+    realname: Packer build
+    password: "${build_password_hash}"
+  ssh:
+    install-server: true
+    allow-pw: true # the build only: base.sh turns password logins off
+  updates: security
+  late-commands:
+    # The build user's sudo rule, as Debian's preseed gives it; base.sh validates it with visudo -cf (visudo-rs here).
+    - "echo 'packer ALL=(ALL) NOPASSWD:ALL' > /target/etc/sudoers.d/90-packer-build"
+    - "chmod 0440 /target/etc/sudoers.d/90-packer-build"

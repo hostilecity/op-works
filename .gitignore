@@ -13,6 +13,11 @@ ansible/.secrets
 # Packer templates are committed; variable files (which may hold credentials) are not.
 !images/*.pkr.hcl
 images/*.pkrvars.hcl
+images/spike-ubuntu2604/*.pkrvars.hcl
+images/spike-ubuntu2604/output/
+images/spike-ubuntu2604/spike-findings.tgz
+images/spike-ubuntu2604/SHA256SUMS*
+!images/spike-ubuntu2604/*.pkr.hcl
 images/manifest.json
 images/output/
 
