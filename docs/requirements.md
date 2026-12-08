@@ -382,8 +382,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.6 Default deny on protected and private (planned)
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
-- A baseline, also in the network project, keeps what every VM needs: DNS and NTP to OPNsense, the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
-- Traffic between two VMs on the same network doesn't cross OPNsense, but it is denied by default too (OQ-9, answered 2026-12-08): the owner configures the default deny, and access grants are the only way to allow a same-network flow.
+- A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
+- Traffic between two VMs on the same network doesn't cross OPNsense. Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
 
 ### Access policy acceptance criteria
@@ -528,12 +528,12 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
 | OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand, for database backups only (FR-5.3, DEC-18). | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
-| OQ-4 | **Answered.** 2026-11-25: a new `console` VM in the platform project, built from the Packer image. 2026-12-08 (recovery): if the console VM itself fails, the owner re-applies its Terraform by hand from a workstation and restores its database from the Backup bucket, by a runbook (OPS-CONSOLE-RECOVERY). No standby VM, and ESXi snapshots are not relied on. | Phase 1 |
+| OQ-4 | **Answered.** 2026-11-25: a new `console` VM in the platform project, built from the Packer image. 2026-12-08 (recovery): if the console VM itself fails, the owner re-applies its Terraform by hand from a workstation and restores its database from the Backup bucket, by a runbook (OPS-CONSOLE-RECOVERY, after P5-ACCEPT turns on the console's own backup). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Answered.** 2026-12-06: `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. 2026-12-08: the firewall runs OPNsense 26.1 or later, so internet grants can manage port forwards through its destination NAT API. | ACCESS-POLICIES |
-| OQ-9 | **Answered 2026-12-08:** same-network traffic on protected and private is denied by default too; the owner configures that default deny, and op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY records how same-network denial is enforced (a host firewall built from each VM's grants, or separate segments) and checks it. | ACCESS-DEFAULT-DENY |
+| OQ-9 | **Answered 2026-12-08:** Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. | ACCESS-DEFAULT-DENY |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |

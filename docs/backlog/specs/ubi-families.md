@@ -6,8 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
 
 - **`config/image_families.yml`**, checked at boot (a malformed file stops the app, with the reason):
   ```yaml
-  default: debian13
-  families:
+  families:                       # no default: the requester always picks (OQ-14)
     debian13:
       label: Debian 13
       os: debian

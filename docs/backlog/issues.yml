@@ -76,10 +76,9 @@
   spec: specs/ops-console-recovery.md
   goal: "If the console VM itself fails, the owner can rebuild it by hand from git and restore its database from the Backup bucket, following one runbook (OQ-4)."
   done:
-    - "`docs/runbooks/console-recovery.md` covers: re-applying the platform project's `instance_console.tf` from a workstation, redeploying the console with Kamal, and restoring its database from the newest backup."
-    - "The console's own database has a backup policy in the Backup bucket with a passing restore test."
-    - "A rehearsal on the homelab (a scratch VM standing in for the console) is recorded in the issue, with the time it took."
-  blocked_by: []
+    - "`docs/runbooks/console-recovery.md` takes the owner from a lost console VM to a working console: an OVA built from the workstation, the VM recreated on `modules/vm`, Ansible, the database restored, then a deploy."
+    - "A rehearsal on the homelab (a scratch VM standing in for the console, restored from the console's offsite backup) is recorded in the issue, with the time it took and every step that needed fixing."
+  blocked_by: [P5-ACCEPT]
 
 - key: FLEET-API
   title: "fleet-cmdb operator API for pre-registration and host state (optional, after the MVP)"
@@ -623,7 +622,7 @@
   done:
   - "A baseline (DNS, NTP, package mirrors, the fleet agent, the worker's route to OPNsense and GitHub) is in the network project, and the console can still apply after the switch."
   - "Switching a network over is a change request whose plan lists every flow still allowed; a flow without a grant is blocked afterwards."
-  - "Same-network traffic on protected and private is denied unless a grant allows it (OQ-9), checked between two VMs on one network."
+  - "Same-network traffic on protected and private is denied unless a grant allows it (OQ-9), checked between two VMs on one network including a Docker-published port, and ADR 0016 records how it is enforced."
   blocked_by: [ACCESS-POLICIES, ACCESS-EGRESS]
 
 - key: NETWORK-SHOW
