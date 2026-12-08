@@ -23,7 +23,7 @@ autoinstall:
     hostname: ubuntu2604
     username: packer
     realname: Packer build
-    password: "${password_hash}"
+    password: "${build_password_hash}"
   ssh:
     install-server: true
     allow-pw: true # the build only: base.sh turns password logins off

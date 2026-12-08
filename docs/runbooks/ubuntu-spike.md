@@ -33,7 +33,8 @@ vsphere_user   = "<user>"
 ubuntu_version = "26.04.1"
 iso_checksum   = "<sha256 from step 1>"
 VARS
-export PKR_VAR_vsphere_password='<password>' PKR_VAR_build_password="$(openssl rand -hex 16)"
+read -rs PKR_VAR_vsphere_password && export PKR_VAR_vsphere_password   # not left in shell history
+export PKR_VAR_build_password="$(openssl rand -hex 16)"
 packer init .
 packer build -on-error=abort -var-file=spike.pkrvars.hcl .
 ```
@@ -45,13 +46,14 @@ While it runs, open the VM's console in the ESXi Host Client and note:
 - **The boot line.** Does GRUB's console accept the `linux … autoinstall 'ds=nocloud;s=…'` line, and are the 3-second waits enough?
 - **The installer's progress.** It should run without asking anything. If it stops at a question, record the question.
 - **Packer's SSH.** Packer should keep failing to sign in during the install, because the installer's own SSH has no `packer` user, and connect only after the installed system boots. Record whether it ever connects too early.
-- **The hardening role.** Its failures are expected. Copy them; UBI-HARDEN fixes them.
+- **The hardening role** is skipped by default. Its failures stop the build, so run it on a second build with `-var run_harden=true` once the findings are in hand, and copy its failures; UBI-HARDEN fixes them.
+- **The certificate.** Hand builds skip the ESXi certificate check by default (`insecure_connection`), as Debian's do. Set it false if your machine trusts the host's certificate.
 
 If the host refuses `ubuntu64Guest` (OQ-11), the build fails at "Creating virtual machine" with the reason. Record it, then try `-var guest_id=otherLinux64Guest`.
 
 ## 3. The findings
 
-The build downloads `spike-findings.tgz` before generalizing. Unpack it, and record each file's content in the issue:
+The build downloads `spike-findings.tgz` as soon as the installed system is up, before `base.sh` changes anything (it replaces chrony with timesyncd and upgrades the kernel). Unpack it, and record each file's content in the issue:
 
 | File | What it answers |
 |---|---|
@@ -71,13 +73,14 @@ Also record any step of `base.sh` or `generalize.sh` that failed or warned under
 
 ```sh
 cd ../../tf-config/test-boot
-export TF_VAR_vsphere_server=esxi.hostilecity.net TF_VAR_vsphere_user='<user>' TF_VAR_vsphere_password='<password>' TF_VAR_cloudflare_api_token=unused
+export TF_VAR_vsphere_server=esxi.hostilecity.net TF_VAR_vsphere_user='<user>' TF_VAR_cloudflare_api_token=unused
+read -rs TF_VAR_vsphere_password && export TF_VAR_vsphere_password
 terraform init
 terraform apply -var name=ubuntu-spike-clone -var image_ovf="$PWD/../../images/spike-ubuntu2604/output/ubuntu2604-spike/ubuntu2604-spike.ova" \
   -var disk_gb=30 -var 'admin_ssh_public_keys=["ssh-ed25519 AAAA... you"]'
 ```
 
-Use local state only, and never commit it. SSH in as `engineer`, copy `images/check-clone.sh` over, and run `sh check-clone.sh 30`. Expect it to count two partitions on `sda`: Ubuntu's direct layout puts a small `bios_grub` partition first, while Debian's has one. Record that as a known difference, not a failure. Then record:
+Use local state only, and never commit it. test-boot checks the ESXi certificate (`allow_unverified_ssl = false`), so your machine must trust it. SSH in as `engineer`, copy `images/check-clone.sh` over, and run `sudo sh check-clone.sh 30`. Expect it to count two partitions on `sda`: Ubuntu's direct layout puts a small `bios_grub` partition first, while Debian's has one. Record that as a known difference, not a failure. Then record:
 
 - **Network:** does it come up on `ens192`?
 - **cloud-init:** does `cloud-init query ds` say VMware, and are guestinfo values redacted?
