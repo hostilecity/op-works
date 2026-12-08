@@ -8,7 +8,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 - **Switch-over, per network.** A change request whose plan lists every flow the grants and baseline allow on that network, then a block rule last on its interface. The owner removes OPNsense's hand-made pass rules for that network; the console never touches them.
 - **Lock-out guard.** The plan refuses a switch that would cut the console VM from OPNsense's API, GitHub or the state bucket.
 - **Same network.** Enforced by OPNsense only (owner, 2026-12-08): no firewall rules inside VMs or Docker are generated from grants, and the images' static nftables baseline stays as it is. Protected and private get one VLAN per project (FR-6.7), so traffic between projects routes through OPNsense and grants decide it; VMs in the same project share a segment and reach each other freely. (OQ-9, FR-6.7) This issue builds on ACCESS-SEGMENTS: the block rule goes last on every segment's interface of the network being switched, and the baseline applies to each segment.
-- **Wording to update:** `AccessRequest#same_network?` becomes same-project: a grant between two VMs of one project adds no rule and says the segment already allows it; one across projects on the same network is a normal OPNsense rule. The "Same network: not enforced" badge in `_access.html.erb`, `access-policies.md` and the `access.html` mockup change to match (mockup first).
+- **Grant wording** (same project versus same network) is ACCESS-SEGMENTS' work; this issue relies on it.
 
 ## Acceptance criteria
 

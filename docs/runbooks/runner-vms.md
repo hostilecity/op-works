@@ -38,7 +38,7 @@ For its address, add rules in this order, on the interface its port group uses:
 1. Allow DNS (53/udp and 53/tcp) to the LAN resolver.
 2. Allow the fleet agent's API (the private address of `fleet-vm.hostilecity.net`, 443/tcp), which it enrolls with (R118-7).
 3. `runner` needs no rule to reach the console VM: both are on protected. It uses 22/tcp for Kamal and 443/tcp for `bin/deploy-pause` (R118-4).
-4. Block every RFC 1918 destination (10/8, 172.16/12, 192.168/16). This keeps them off ESXi, OPNsense's own UI, the other VMs and lb.
+4. Block every RFC 1918 destination (10/8, 172.16/12, 192.168/16). This keeps them off ESXi, OPNsense's own UI, the other VMs and lb. It can't stop traffic to VMs on the runner's own subnet, which never reaches OPNsense; once ACCESS-SEGMENTS lands, the runner is requested in its own project (`ci`) so its segment is separate from the console's and lb's.
 5. Block `storage.googleapis.com` (the Terraform state bucket) and `api.cloudflare.com`. Use an FQDN alias, which OPNsense keeps resolved.
 6. Allow 443/tcp and 80/tcp out.
 7. Block all IPv6 from it, or turn off router advertisements on its VLAN (R118-5).

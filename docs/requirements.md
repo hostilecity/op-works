@@ -389,9 +389,9 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.7 A segment per project on protected and private (planned)
 
 - Each project with VMs on protected or private gets its own VLAN: an ESXi port group, an OPNsense VLAN interface and a subnet, from a VLAN ID range and address block set in `config/console.yml`. A network (protected, private) becomes a group of these segments with the same policy.
-- A VM joins its project's segment on its network. Moving a VM to another project gives it a new address; rules follow it by its DNS name (FR-6.4).
-- Grants between VMs of the same project add no rule: the segment already allows it, and the grant form says so. Grants across projects are pass rules on OPNsense like any other.
-- Public keeps its shared subnet.
+- A VM joins its project's segment on its network. Today's protected port group and subnet become the platform project's segment, so no existing VM moves; the VLAN range is for new projects. Moving a VM to another project gives it a new address; rules follow it by its DNS name (FR-6.4).
+- Grants between VMs of the same project add no rule: the segment already allows it, and the grant form says so. Grants across projects are pass rules on OPNsense like any other. A network grant's source is every segment of that network, now and later.
+- Public keeps its shared subnet, so a same-network grant there still can't be enforced and still asks for a yes.
 
 ### Access policy acceptance criteria
 
@@ -399,6 +399,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
 - [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
 - [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
+- [ ] **AC-6.5** Two VMs of different projects on protected can't connect until a grant is applied; two VMs of one project can, with no rule.
 
 ## 10b. Persistent volumes
 
@@ -546,6 +547,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |
 | OQ-13 | **Answered 2026-12-08:** Ubuntu VMs keep chrony with Ubuntu's NTS pools. OPNsense allows UDP 123 and TCP 4460 to the hosts UBI-SPIKE records from `/etc/chrony/sources.d` (and any bootstrap server); the baseline grant includes them. Debian VMs keep `systemd-timesyncd`. | UBI-HARDEN |
 | OQ-14 | **Answered 2026-12-08:** no default. The request form preselects no OS, and a request (form or API) without one is refused with "Choose an operating system". | UBI-REQUEST |
+| OQ-15 | Open: how a segment is built on this homelab. Is OPNsense a VM on this ESXi host (a VLAN 4095 trunk port group, or one vNIC per segment, at most 10) or a separate box (a tagged uplink)? Can `browningluke/opnsense` 0.26.0 or OPNsense's API create and assign a VLAN interface and its DHCP range, and with which DHCP backend (Dnsmasq or Kea)? Which extra privileges does the OPNsense key need? | ACCESS-SEGMENTS-SPIKE |
 
 ## 13. Build order and definition of done
 
