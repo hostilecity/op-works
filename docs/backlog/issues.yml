@@ -612,20 +612,20 @@
   blocked_by: [ACCESS-POLICIES]
 
 - key: ACCESS-SEGMENTS-SPIKE
-  title: "OQ-15: prove a VLAN segment per project on this ESXi host and OPNsense, by hand"
+  title: "DEC-21, OQ-15: prove a tenant VLAN by hand: port group, OPNsense interface, Kea beside ISC"
   milestone: 8
   labels:
   - "area:network"
   covers: [FR-6.7]
   spec: specs/access-segments-spike.md
-  goal: "A scratch project segment, built by hand, shows how segments are made on this homelab and what Terraform and OPNsense's API can automate."
+  goal: "Two scratch tenant VLANs, built partly by Terraform and partly by hand, prove the tenant design on this homelab before it is built."
   done:
-  - "The issue records the topology (OPNsense as a VM or a box), the DHCP backend, and which of the port group, VLAN interface, assignment and DHCP the provider or API can create."
-  - "Two VMs on one scratch segment reach each other; a VM on another segment can't until a pass rule is added (answers OQ-15)."
+  - "The issue records the uplink path, the timed hand assignment, and whether Kea on tenant interfaces runs beside ISC on the legacy ones (answers OQ-15)."
+  - "Two VMs on one scratch tenant reach each other; a VM on the other can't until a pass rule is added; a VM moved by editing its network gets an address on the new VLAN."
   blocked_by: []
 
 - key: ACCESS-SEGMENTS
-  title: "FR-6.7: one VLAN per project on protected and private, routed through OPNsense"
+  title: "FR-6.7: tenants: each project is one VLAN and /28, filtered by OPNsense"
   milestone: 8
   labels:
   - "area:network"
@@ -633,10 +633,10 @@
   - "area:console"
   covers: [FR-6.7, AC-6.5]
   spec: specs/access-segments.md
-  goal: "Each project on protected or private has its own VLAN, port group and subnet, so traffic between projects crosses OPNsense and only grants allow it."
+  goal: "Creating a tenant gives it its own VLAN, /28 and posture through one change request, and grants between tenants are enforced by OPNsense alone."
   done:
-  - "Mockups first; then a segment change request (owner's port group verified, OPNsense interface and addressing applied or verified) makes a project's segment, and a new VM on that project and network lands in it."
-  - "Today's protected port group is the platform project's segment with no VM moved, and AC-6.5 is recorded on the homelab."
+  - "Mockups first; then a tenant change request makes the port group and VLAN device, pauses for the owner's assignment, verifies it, and adds Kea DHCP and posture rules; a VM requested in the tenant lands in it."
+  - "A legacy VM moves into its tenant by an edit, the platform tenant keeps protected's /24 with nothing moved, and AC-6.5 is recorded on the homelab."
   blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS]
 
 - key: ACCESS-DEFAULT-DENY
@@ -650,7 +650,7 @@
   done:
   - "A baseline (DNS, NTP, package mirrors, the fleet agent, the worker's route to OPNsense and GitHub) is in the network project, and the console can still apply after the switch."
   - "Switching a network over is a change request whose plan lists every flow still allowed; a flow without a grant is blocked afterwards."
-  - "Traffic between two projects on protected or private is denied unless a grant allows it, checked through OPNsense between VMs of two projects on one network; nothing is added inside VMs (OQ-9)."
+  - "Traffic between tenants is denied unless a grant allows it, checked through OPNsense between VMs of two tenants; nothing is added inside VMs (OQ-9)."
   blocked_by: [ACCESS-POLICIES, ACCESS-EGRESS, ACCESS-SEGMENTS]
 
 - key: NETWORK-SHOW

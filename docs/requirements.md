@@ -383,15 +383,16 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
 - A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
-- Traffic between two VMs on one subnet never reaches OPNsense. Enforced by OPNsense only (owner, 2026-12-08): no firewall rules inside VMs or Docker are generated from grants, and the images' static nftables baseline stays as it is. Protected and private get one VLAN per project (FR-6.7), so traffic between projects routes through OPNsense and grants decide it; VMs in the same project share a segment and reach each other freely. (OQ-9)
+- Traffic between two VMs on one subnet never reaches OPNsense, so each project becomes a tenant with its own VLAN (FR-6.7, ADR 0021); OPNsense is the only enforcement. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
 
-### FR-6.7 A segment per project on protected and private (planned)
+### FR-6.7 Tenants: one VLAN per project (planned)
 
-- Each project with VMs on protected or private gets its own VLAN: an ESXi port group, an OPNsense VLAN interface and a subnet, from a VLAN ID range and address block set in `config/console.yml`. A network (protected, private) becomes a group of these segments with the same policy.
-- A VM joins its project's segment on its network. Today's protected port group and subnet become the platform project's segment, so no existing VM moves; the VLAN range is for new projects. Moving a VM to another project gives it a new address; rules follow it by its DNS name (FR-6.4).
-- Grants between VMs of the same project add no rule: the segment already allows it, and the grant form says so. Grants across projects are pass rules on OPNsense like any other. A network grant's source is every segment of that network, now and later.
-- Public keeps its shared subnet, so a same-network grant there still can't be enforced and still asks for a yes.
+- A tenant is a project with one VLAN, one /28 and one posture (public, protected or private), per [ADR 0021](decisions/0021-tenants-one-vlan-each.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants.
+- Postures are address pools: public `10.28.0.0/16`, protected `10.27.0.0/16`, private `10.29.0.0/16`. Each pool's first /24 is its legacy VLAN (today's interface); tenant /28s are allocated from `.1.0/24` onward, with VLAN IDs from a range in `config/console.yml`.
+- Creating a tenant is a change request: Terraform makes the ESXi port group and OPNsense VLAN device, the owner assigns the interface in OPNsense (no API exists), the worker verifies it, then Terraform adds Kea DHCP, the tenant's alias, posture rules and the baseline.
+- Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. A posture limits sources: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound.
+- Existing projects stay on the legacy VLANs; a VM moves into its tenant by an edit on its page, which gives it a new address. The platform tenant keeps protected's legacy /24 as its VLAN, so the console and lb never move.
 
 ### Access policy acceptance criteria
 
@@ -399,7 +400,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
 - [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
 - [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
-- [ ] **AC-6.5** Two VMs of different projects on protected can't connect until a grant is applied; two VMs of one project can, with no rule.
+- [ ] **AC-6.5** Two VMs in different tenants can't connect until a grant from one tenant to the other's exposure is applied; two VMs of one tenant can, with no rule.
 
 ## 10b. Persistent volumes
 
@@ -503,7 +504,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 
 ### NFR-1 Security
 
-- Least privilege per provider: a vSphere role limited to one folder and resource pool, a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
+- Least privilege per provider: a vSphere role limited to one folder and resource pool, plus `Host.Config.Network` for tenant port groups (ADR 0021), a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
 - Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker.
 - Standard Rails protections: CSRF, strict content security policy, secure cookies, Brakeman and bundler-audit in CI.
 
@@ -541,13 +542,13 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Answered.** 2026-12-06: `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. 2026-12-08: the firewall runs OPNsense 26.1 or later, so internet grants can manage port forwards through its destination NAT API. | ACCESS-POLICIES |
-| OQ-9 | **Answered 2026-12-08:** Enforced by OPNsense only (owner, 2026-12-08): no firewall rules inside VMs or Docker are generated from grants, and the images' static nftables baseline stays as it is. Protected and private get one VLAN per project (FR-6.7), so traffic between projects routes through OPNsense and grants decide it; VMs in the same project share a segment and reach each other freely. | ACCESS-SEGMENTS |
+| OQ-9 | **Answered 2026-12-08:** enforced by OPNsense only, never by firewall rules inside VMs or Docker (the images' static nftables baseline stays). Each project is a tenant with its own VLAN and /28, so flows between tenants cross OPNsense; VMs in one tenant reach each other (FR-6.7, ADR 0021). | ACCESS-SEGMENTS |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |
 | OQ-13 | **Answered 2026-12-08:** Ubuntu VMs keep chrony with Ubuntu's NTS pools. OPNsense allows UDP 123 and TCP 4460 to the hosts UBI-SPIKE records from `/etc/chrony/sources.d` (and any bootstrap server); the baseline grant includes them. Debian VMs keep `systemd-timesyncd`. | UBI-HARDEN |
 | OQ-14 | **Answered 2026-12-08:** no default. The request form preselects no OS, and a request (form or API) without one is refused with "Choose an operating system". | UBI-REQUEST |
-| OQ-15 | Open: how a segment is built on this homelab. Is OPNsense a VM on this ESXi host (a VLAN 4095 trunk port group, or one vNIC per segment, at most 10) or a separate box (a tagged uplink)? Can `browningluke/opnsense` 0.26.0 or OPNsense's API create and assign a VLAN interface and its DHCP range, and with which DHCP backend (Dnsmasq or Kea)? Which extra privileges does the OPNsense key need? | ACCESS-SEGMENTS-SPIKE |
+| OQ-15 | **Partly answered 2026-12-08:** OPNsense is a separate box; its interfaces use ISC DHCP; the console may create port groups (`Host.Config.Network` granted); `10.27`, `10.28` and `10.29.1.0` onward are free. Still open: whether Kea on tenant interfaces runs beside ISC on the legacy ones, and the uplink path that must carry the tenant VLAN IDs. | ACCESS-SEGMENTS-SPIKE |
 
 ## 13. Build order and definition of done
 
@@ -575,3 +576,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-18 | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes restic (DEC-07) | [0018](decisions/0018-database-backups.md) |
 | DEC-19 | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind | [0019](decisions/0019-sentry-error-reporting.md) |
 | DEC-20 | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's baseline | [0020](decisions/0020-image-families-ubuntu-2604.md) |
+| DEC-21 | Tenants: each project is one VLAN with one /28, filtered only by OPNsense | [0021](decisions/0021-tenants-one-vlan-each.md) |
