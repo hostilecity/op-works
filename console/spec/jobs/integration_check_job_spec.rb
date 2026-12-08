@@ -92,10 +92,13 @@ RSpec.describe Runs::IntegrationCheckJob do
     integration.update_columns(last_check_state: "passed", last_success_at: 1.day.ago)
     stub_request(:get, hosts).to_return(status: 200, body: "[]")
     allow_any_instance_of(Integrations::Checks::FleetCmdb).to receive(:checks).and_raise(NoMethodError, "undefined method for #{token}")
+    allow(Rails.error).to receive(:report).and_call_original
     run = start
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "check_failed")
     expect(integration.reload).to have_attributes(status: :failed, check_results: [ { "ok" => false, "text" => "The test stopped on an unexpected error (NoMethodError)" } ])
+    # Reported to Sentry when it is set up (ADR 0019), which withholds the message holding the token.
+    expect(Rails.error).to have_received(:report).with(kind_of(NoMethodError), hash_including(handled: true, source: "integrations"))
   end
 
   it "keeps a test's result only while it is the latest, so an older test can't speak for a newer save (R73-3)" do

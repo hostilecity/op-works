@@ -240,9 +240,12 @@ RSpec.describe RunJob do
     logger = ActiveSupport::Logger.new(output)
     allow(Rails).to receive(:logger).and_return(logger)
     allow(ActiveJob::Base).to receive(:logger).and_return(logger)
+    allow(Rails.error).to receive(:report).and_call_original
     expect { Runs::PlanJob.perform_now(run.id) }.not_to raise_error # a run is never retried by the queue
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
     expect(lines).to eq([ "Failed: ArgumentError" ])
+    # Reported to Sentry when it is set up (ADR 0019), which withholds the message.
+    expect(Rails.error).to have_received(:report).with(kind_of(ArgumentError), hash_including(handled: true, source: "runs"))
     expect(output.string).to include("failed: ArgumentError")
     expect(output.string).not_to include(secret) # the worker's log neither (review R71-3)
   end

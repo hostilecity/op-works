@@ -22,3 +22,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0016](0016-access-policies-in-opnsense.md) | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own (proposed) | ACCESS-PROVIDER |
 | [0017](0017-persistent-volumes.md) | Persistent volumes are virtual disks an instance owns, kept across rebuilds (proposed) | VOLUMES-SPIKE |
 | [0018](0018-database-backups.md) | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes 0007 (proposed) | P5-AGENT |
+| [0019](0019-sentry-error-reporting.md) | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #112 |

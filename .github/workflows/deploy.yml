@@ -344,6 +344,7 @@ jobs:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
           CREDENTIALS_PRIVATE_KEY: ${{ secrets.CREDENTIALS_PRIVATE_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }} # optional (ADR 0019)
           DEPLOY_SKIP_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_pause && 'true' || 'false' }}
         run: |
           [[ "$IMAGE" == "${IMAGE,,}" ]] || { echo "::error::the image name $IMAGE must be lowercase, as the build pushed it"; exit 1; }

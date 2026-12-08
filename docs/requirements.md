@@ -438,6 +438,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - `/health` reports the database, the worker's last heartbeat, the age of the newest image, and overdue backups.
 - Alerts (failed build, failed or overdue backup, drift, expiring credential) go to one configurable channel (email through the existing SES setup to start).
+- Errors go to an error tracker (Sentry, ADR 0019) when `SENTRY_DSN` is set: unhandled errors and those the console handles itself, without personal data or exception messages, at most 10 of one kind an hour and 30 a day per process. Off without the setting.
 
 ### NFR-4 Maintainability
 
@@ -488,3 +489,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |
 | DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |
 | DEC-18 | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes restic (DEC-07) | [0018](decisions/0018-database-backups.md) |
+| DEC-19 | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind | [0019](decisions/0019-sentry-error-reporting.md) |

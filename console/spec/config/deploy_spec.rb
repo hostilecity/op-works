@@ -82,14 +82,15 @@ RSpec.describe "config/deploy.yml" do
   end
 
   # P1-DEPLOY: web may only have keys on this list, so a new one fails here until it is reviewed (AC-1.3).
-  WEB_ALLOWED = %w[SECRET_KEY_BASE DATABASE_PASSWORD GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY DEPLOY_TOKEN
+  WEB_ALLOWED = %w[SECRET_KEY_BASE DATABASE_PASSWORD SENTRY_DSN GOOGLE_CLIENT_SECRET SECOND_FACTOR_KEY DEPLOY_TOKEN
                    APP_REVISION APP_HOST ORIGIN_HOST TRUSTED_PROXIES PGHOST DATABASE_NAME DATABASE_USER RAILS_LOG_LEVEL
                    CREDENTIALS_PUBLIC_KEY GOOGLE_CLIENT_ID WORKER_STOP_TIMEOUT].freeze
   EVERYTHING = {
     "ORIGIN_HOST" => "origin.example.com", "PGHOST" => "postgres", "DATABASE_NAME" => "console_production", "DATABASE_USER" => "console",
     "RAILS_LOG_LEVEL" => "info", "CREDENTIALS_PUBLIC_KEY" => "public", "CREDENTIALS_PRIVATE_KEY" => "x", "GOOGLE_CLIENT_ID" => "client",
     "GOOGLE_CLIENT_SECRET" => "x", "SECOND_FACTOR_KEY" => "x", "DEPLOY_TOKEN" => "x", "SMTP_ADDRESS" => "email-smtp.example.com",
-    "SMTP_PORT" => "587", "SMTP_USERNAME" => "user", "SMTP_PASSWORD" => "x", "MAIL_FROM" => "console@example.com", "ALERT_EMAIL" => "ops@example.com"
+    "SMTP_PORT" => "587", "SMTP_USERNAME" => "user", "SMTP_PASSWORD" => "x", "MAIL_FROM" => "console@example.com", "ALERT_EMAIL" => "ops@example.com",
+    "SENTRY_DSN" => "x"
   }.freeze
 
   it "gives web only the keys on its allowlist, with every setting given (P1-DEPLOY, AC-1.3)" do
@@ -100,7 +101,7 @@ RSpec.describe "config/deploy.yml" do
   # Kamal reads role secrets only from .kamal/secrets: one listed in deploy.yml but not there fails the role's boot (R74-1).
   it "finds every secret each role is given in .kamal/secrets" do
     secrets = { "SECRET_KEY_BASE" => "s", "DATABASE_PASSWORD" => "d", "GOOGLE_CLIENT_SECRET" => "g", "SECOND_FACTOR_KEY" => "k",
-                "DEPLOY_TOKEN" => "t", "CREDENTIALS_PRIVATE_KEY" => "p", "SMTP_PASSWORD" => "m" }
+                "DEPLOY_TOKEN" => "t", "CREDENTIALS_PRIVATE_KEY" => "p", "SMTP_PASSWORD" => "m", "SENTRY_DSN" => "e" }
     config = rendered(**EVERYTHING.merge(secrets))
     saved = secrets.keys.index_with { ENV[_1] }
     secrets.each { ENV[_1] = _2 }
@@ -118,6 +119,15 @@ RSpec.describe "config/deploy.yml" do
     expect(worker.secret_keys).to include("SMTP_PASSWORD")
     expect(worker.clear).to include("SMTP_ADDRESS" => "email-smtp.example.com", "ALERT_EMAIL" => "ops@example.com", "MAIL_FROM" => "console@example.com")
     expect(config.role("web").env("console.lan").secret_keys).not_to include("SMTP_PASSWORD")
+  end
+
+  it "gives both roles SENTRY_DSN as a secret when it is set, and neither when it isn't (ADR 0019)" do
+    with = rendered(**EVERYTHING)
+    without = rendered(**EVERYTHING.except("SENTRY_DSN"))
+    %w[web worker].each do |role|
+      expect(with.role(role).env("console.lan").secret_keys).to include("SENTRY_DSN")
+      expect(without.role(role).env("console.lan").secret_keys).not_to include("SENTRY_DSN")
+    end
   end
 
   it "lets a stopping worker finish its run: a long stop timeout, and Solid Queue's two minutes inside it (P1-DEPLOY)" do

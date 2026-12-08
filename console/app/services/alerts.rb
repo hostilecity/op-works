@@ -41,6 +41,7 @@ module Alerts
     true
   rescue StandardError => e
     Rails.logger.error("[alert] couldn't send #{subject.inspect}: #{e.class}")
+    Rails.error.report(e, handled: true, source: "alerts")
     false
   end
 end
