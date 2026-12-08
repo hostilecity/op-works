@@ -145,7 +145,7 @@ The console's pages show families side by side:
 - **Request:** an OS choice first, showing each family's default image, its age and its support end.
 - **Instance page:** the OS, its image and its support end.
 
-Nothing is preselected except the family the owner sets as the default in `config/image_families.yml` (Debian 13 to start).
+Nothing is preselected (OQ-14, answered 2026-12-08): the requester always picks the OS.
 
 ## Rejected
 

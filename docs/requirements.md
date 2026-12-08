@@ -382,8 +382,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.6 Default deny on protected and private (planned)
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
-- A baseline, also in the network project, keeps what every VM needs: DNS and NTP to OPNsense, the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
-- Traffic between two VMs on the same network doesn't cross OPNsense, so it stays open until each VM gets a host firewall or its own segment (OQ-9).
+- A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
+- Traffic between two VMs on the same network doesn't cross OPNsense. Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
 
 ### Access policy acceptance criteria
@@ -469,7 +469,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 
 ### FR-8.5 Choosing the OS
 
-- **The request.** It starts with the OS. Each enabled family shows its default image, that image's age and the family's support end. A family with no promoted image, past its support end, or disabled can't be chosen, and the page says why.
+- **The request.** It starts with the OS, and none is preselected (OQ-14): a request without one is refused. Each enabled family shows its default image, that image's age and the family's support end. A family with no promoted image, past its support end, or disabled can't be chosen, and the page says why.
 - **Fixed for life.** The instance's family is fixed. A resize keeps it; a rebuild (FR-7.2) stays within it.
 - **Where it shows.** The OS appears on the Instances list, which can filter by it, and on each instance's page.
 
@@ -528,17 +528,17 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-1 | Which sizes belong in the catalog, and what host CPU, memory and disk should capacity be set against? | Phase 2 |
 | OQ-2 | **Answered 2026-12-06:** Google Cloud Storage, a bucket the owner creates by hand, for database backups only (FR-5.3, DEC-18). | Phase 5 |
 | OQ-3 | What retention beyond 30 days plus monthly for a year, if any? | Phase 5 |
-| OQ-4 | ~~Where does the console VM live?~~ Answered 2026-11-25: a new `console` VM in the platform project, built from the Packer image. Still open: how it is recovered if it is the VM that fails (NFR-2). | Phase 1 |
+| OQ-4 | **Answered.** 2026-11-25: a new `console` VM in the platform project, built from the Packer image. 2026-12-08 (recovery): if the console VM itself fails, the owner re-applies its Terraform by hand from a workstation and restores its database from the Backup bucket, by a runbook (OPS-CONSOLE-RECOVERY, after P5-ACCEPT turns on the console's own backup). | Phase 1 |
 | OQ-5 | Which OS do the current VMs run? They declare `debian11_64Guest`, and Debian 11 security support ended on 31 August 2026. **Answered 2026-12-04:** all six run Debian 13. They keep `debian11_64Guest` because this ESXi host lists no Debian 12 or 13 ID, and VMware's guidance is the closest version of the same distribution. The console records the OS on each instance. | Phase 1 |
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
-| OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
-| OQ-9 | Open: whether same-network traffic on protected and private should be enforced too (FR-6.6), by an nftables policy each VM's image applies from its grants, or by moving VMs onto their own segments. | ACCESS-DEFAULT-DENY |
+| OQ-8 | **Answered.** 2026-12-06: `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. 2026-12-08: the firewall runs OPNsense 26.1 or later, so internet grants can manage port forwards through its destination NAT API. | ACCESS-POLICIES |
+| OQ-9 | **Answered 2026-12-08:** Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. | ACCESS-DEFAULT-DENY |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
-| OQ-12 | Open: whether to keep `minisign`, which first-boot enrollment needs, if UBI-SPIKE finds it only in universe on 26.04. Universe packages get security fixes only through Ubuntu Pro, so fleet-cmdb would show its flaws as Pro-only. The default is to keep it and accept that. | UBI-HARDEN |
-| OQ-13 | Open: chrony's NTS default needs egress on UDP 123 and TCP 4460 to the servers Ubuntu's `/etc/chrony/sources.d` names (UBI-SPIKE records the full list, including any bootstrap server). Should Ubuntu VMs use Ubuntu's pools, or a time source on the LAN (OPNsense)? Debian VMs use `systemd-timesyncd` with Debian's pool today. | UBI-HARDEN |
-| OQ-14 | Open: which family new requests default to. Debian 13 to start; the owner may switch it in `config/image_families.yml`. | UBI-REQUEST |
+| OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |
+| OQ-13 | **Answered 2026-12-08:** Ubuntu VMs keep chrony with Ubuntu's NTS pools. OPNsense allows UDP 123 and TCP 4460 to the hosts UBI-SPIKE records from `/etc/chrony/sources.d` (and any bootstrap server); the baseline grant includes them. Debian VMs keep `systemd-timesyncd`. | UBI-HARDEN |
+| OQ-14 | **Answered 2026-12-08:** no default. The request form preselects no OS, and a request (form or API) without one is refused with "Choose an operating system". | UBI-REQUEST |
 
 ## 13. Build order and definition of done
 

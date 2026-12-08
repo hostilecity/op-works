@@ -13,7 +13,7 @@ ADR 0001 holds: the console changes infrastructure only through pull requests, a
 
 ## Decision
 
-- **Terraform, one more project.** A new root, `tf-config/projects/network/`, with its own state (ADR 0010), uses `browningluke/opnsense`, pinned to exactly 0.26.0 because it is pre-1.0 and upgraded by hand. It has filter rules, aliases and port forwards (`opnsense_firewall_nat_port_forward`). Port forwards use OPNsense's destination NAT API, which OPNsense has from 26.1, so internet grants need that version or later (OQ-8). The provider's hashes are committed in the project's lock file.
+- **Terraform, one more project.** A new root, `tf-config/projects/network/`, with its own state (ADR 0010), uses `browningluke/opnsense`, pinned to exactly 0.26.0 because it is pre-1.0 and upgraded by hand. It has filter rules, aliases and port forwards (`opnsense_firewall_nat_port_forward`). Port forwards use OPNsense's destination NAT API, which OPNsense has from 26.1, so internet grants need that version or later (OQ-8; the homelab's is 26.1 or later, confirmed 2026-12-08). The provider's hashes are committed in the project's lock file.
 - **Generated files.** Exposures and access grants are one generated file per exposing instance: `tf-config/projects/network/access_<name>.tf`. It has the same header and checksum as instance files, and is written only through a change request (plan, approval with a fresh second factor, apply from main). The console never edits OPNsense outside a plan and apply.
 - **Addresses by name.** Each VM is an OPNsense host alias of its DNS name (`<name>-vm.hostilecity.net`), which OPNsense keeps resolved, so a new DHCP address doesn't break a rule. Networks are OPNsense's own interface nets (`public`, `protected`, `private`).
 - **Only its own rules.** The console manages only the rules and aliases it creates. They live in OPNsense's automation filter, which knows only rules created within it, and are named with an `op-works:` prefix. Hand-made rules, and the default between networks, stay the owner's and are never read or changed (owner, 2026-12-06).
@@ -30,4 +30,4 @@ Rejected:
 - Access between VMs becomes reviewable in pull requests, and a VM's page can list what it exposes and who may reach it.
 - A retired VM's exposures and grants must be removed in the same change, or the network project's plan keeps aliases of a name that no longer resolves.
 - The OPNsense provider is pre-1.0; its schema may change on upgrade, so it is pinned and upgraded by hand.
-- Rules within one network never cross OPNsense, so access policies can't separate VMs on the same network; the network choice does.
+- Rules within one network never cross OPNsense, so OPNsense alone can't separate VMs on the same network. Amended 2026-12-08 (OQ-9): same-network traffic on protected and private is denied by default too, and access policies are the only allow; ACCESS-DEFAULT-DENY enforces it on each VM and records how here.
