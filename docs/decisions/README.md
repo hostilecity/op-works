@@ -23,3 +23,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0017](0017-persistent-volumes.md) | Persistent volumes are virtual disks an instance owns, kept across rebuilds (proposed) | VOLUMES-SPIKE |
 | [0018](0018-database-backups.md) | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes 0007 (proposed) | P5-AGENT |
 | [0019](0019-sentry-error-reporting.md) | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #112 |
+| [0020](0020-image-families-ubuntu-2604.md) | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's op-works baseline (proposed; amends 0005 and 0014) | UBI-SPIKE |
