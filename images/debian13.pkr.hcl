@@ -64,8 +64,9 @@ variable "datastore" {
 }
 
 variable "network" {
-  type    = string
-  default = "Public Network"
+  description = "The build VM's port group: protected, beside the console host, so the installer reaches the preseed server without crossing OPNsense (owner, 2026-12-08). With tenants it is the platform tenant's VLAN (ADR 0021)."
+  type        = string
+  default     = "Protected Network"
 }
 
 variable "folder" {

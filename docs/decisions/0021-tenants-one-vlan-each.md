@@ -66,7 +66,7 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 ### 4. Legacy VLANs, and migrating by editing the VM
 
 - **Legacy stays.** The public and private interfaces and their port groups stay as legacy VLANs. Existing projects on them keep working unchanged.
-- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface and ISC DHCP, uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed.
+- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface and ISC DHCP, uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed. Image build and test-boot VMs run in the platform tenant too, beside the console's preseed server (owner, 2026-12-08).
 - **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change request on the VM's page, run in this order:
   1. Apply the in-place network change.
   2. Reboot the guest.
