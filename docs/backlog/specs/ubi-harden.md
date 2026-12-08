@@ -24,7 +24,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 | Firewall | Purge `ufw`; nftables as on Debian. Docker's rules go through `iptables-nft`, as on Debian | |
 | Unneeded services | Purge `multipath-tools`, `open-iscsi`, `apport`, `popularity-contest`, `landscape-common` and `ubuntu-release-upgrader-core`'s prompt (`Prompt=never`) | |
 | SSH | The same drop-in in `sshd_config.d` (`sshd -t` still validates). `ssh` is socket-activated on 26.04, so nothing may rely on sshd's `ListenAddress` or `Port` | |
-| Time | Keep chrony with NTS (Ubuntu's default). Don't install `systemd-timesyncd`. OQ-13 decides between Ubuntu's NTS pools and a LAN source | |
+| Time | Keep chrony with NTS (Ubuntu's default). Don't install `systemd-timesyncd`. Ubuntu's NTS pools (OQ-13, answered); the hosts UBI-SPIKE records go into the network baseline grant | |
 | sudo | `sudo-rs`: the role writes no sudoers rules. `base.sh`'s build-only rule is validated with `visudo -cf`, which is `visudo-rs` | |
 
 - **The README's table** gains a column of CIS Ubuntu Linux 26.04 LTS v1.0.0 section references next to Debian's, as references only, in our own words ("CIS-aligned").
@@ -33,7 +33,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 
 - **Purging cascades.** Purging a package can remove a metapackage (`ubuntu-server` depends on several of these). The role holds no metapackage back, but it fails if the purge would remove `openssh-server`, `cloud-init`, `open-vm-tools`, `nftables`, `unattended-upgrades` or `needrestart`. It checks with `apt-get -s` first.
 - **`autoremove` after purging** must not remove `linux-generic` or the running kernel.
-- **minisign (OQ-12).** If it is in universe, it is kept (enrollment needs it). The README says that fleet-cmdb shows its flaws as Pro-only fixes. `age` and `jq` (backup_agent) are installed by that role on the VM, not baked into the image.
+- **minisign (OQ-12, answered: keep).** It is kept even if it is in universe (enrollment needs it). The README says that fleet-cmdb shows its flaws as Pro-only fixes. `age` and `jq` (backup_agent) are installed by that role on the VM, not baked into the image.
 - **Phased updates** are left at Ubuntu's default (B9). `base.sh`'s `full-upgrade` may hold some back; the package list records what was installed.
 - **AppArmor** may block a service role's container. Roles add no profiles, and a problem shows up in UBI-ROLES' acceptance runs.
 - **Debian must not change.** The Debian image's package list and settings stay the same, which a diff of `packages.txt` before and after shows. The one exception: if fleet-cmdb's `debian-13.yml` disagrees with the Debian image's apt sources, the role writes Debian's sources file the same explicit way (deb822, `trixie trixie-updates trixie-security`), and the README says so.
@@ -48,5 +48,4 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 
 ## Open questions
 
-- OQ-12: keep `minisign`. Default: yes.
-- OQ-13: chrony's time source. Default: Ubuntu's NTS pools, with the egress written down.
+- OQ-12 and OQ-13 are answered (2026-12-08): keep `minisign`; Ubuntu's NTS pools.
