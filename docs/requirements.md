@@ -383,8 +383,15 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
 - A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
-- Traffic between two VMs on the same network doesn't cross OPNsense. Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. (OQ-9)
+- Traffic between two VMs on one subnet never reaches OPNsense. Enforced by OPNsense only (owner, 2026-12-08): no firewall rules inside VMs or Docker are generated from grants, and the images' static nftables baseline stays as it is. Protected and private get one VLAN per project (FR-6.7), so traffic between projects routes through OPNsense and grants decide it; VMs in the same project share a segment and reach each other freely. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
+
+### FR-6.7 A segment per project on protected and private (planned)
+
+- Each project with VMs on protected or private gets its own VLAN: an ESXi port group, an OPNsense VLAN interface and a subnet, from a VLAN ID range and address block set in `config/console.yml`. A network (protected, private) becomes a group of these segments with the same policy.
+- A VM joins its project's segment on its network. Moving a VM to another project gives it a new address; rules follow it by its DNS name (FR-6.4).
+- Grants between VMs of the same project add no rule: the segment already allows it, and the grant form says so. Grants across projects are pass rules on OPNsense like any other.
+- Public keeps its shared subnet.
 
 ### Access policy acceptance criteria
 
@@ -533,7 +540,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Answered.** 2026-12-06: `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. 2026-12-08: the firewall runs OPNsense 26.1 or later, so internet grants can manage port forwards through its destination NAT API. | ACCESS-POLICIES |
-| OQ-9 | **Answered 2026-12-08:** Same-network traffic on protected and private is denied by default too (owner, 2026-12-08); op-works' access policies are the only way to allow a flow. ACCESS-DEFAULT-DENY decides and builds the enforcement. | ACCESS-DEFAULT-DENY |
+| OQ-9 | **Answered 2026-12-08:** Enforced by OPNsense only (owner, 2026-12-08): no firewall rules inside VMs or Docker are generated from grants, and the images' static nftables baseline stays as it is. Protected and private get one VLAN per project (FR-6.7), so traffic between projects routes through OPNsense and grants decide it; VMs in the same project share a segment and reach each other freely. | ACCESS-SEGMENTS |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |

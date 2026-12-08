@@ -30,4 +30,4 @@ Rejected:
 - Access between VMs becomes reviewable in pull requests, and a VM's page can list what it exposes and who may reach it.
 - A retired VM's exposures and grants must be removed in the same change, or the network project's plan keeps aliases of a name that no longer resolves.
 - The OPNsense provider is pre-1.0; its schema may change on upgrade, so it is pinned and upgraded by hand.
-- Rules within one network never cross OPNsense, so OPNsense alone can't separate VMs on the same network. Amended 2026-12-08 (OQ-9): same-network traffic on protected and private is denied by default too, and access policies are the only allow; ACCESS-DEFAULT-DENY enforces it on each VM and records how here.
+- Rules within one subnet never cross OPNsense, so OPNsense alone can't separate VMs that share one. Amended 2026-12-08 (OQ-9): enforcement stays in OPNsense only, never firewall rules inside VMs or Docker driven by grants (the images' static nftables baseline is unchanged). Protected and private get one VLAN per project, so only VMs of the same project share a subnet and reach each other without a rule (FR-6.7, ACCESS-SEGMENTS).

@@ -14,7 +14,7 @@ Each step links to its section below or to its own runbook.
 6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
 7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the VM through the console, so it comes after the phases above are accepted. Until then lb keeps the `op-works-deploy` label.
 8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue and the volume mockups (#143) are approved.
-9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and denies same-network traffic too (OQ-9): access policies become the only allow. Your current rules keep working until then.
+9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and comes after one VLAN per project (ACCESS-SEGMENTS, OQ-9): OPNsense enforces everything, and access policies become the only allow between projects. Your current rules keep working until then.
 
 ## Services (Phase 4)
 
