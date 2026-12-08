@@ -1,34 +1,59 @@
-# ACCESS-SEGMENTS: one VLAN per project on protected and private
+# ACCESS-SEGMENTS: tenants, one VLAN and /28 per project
 
-Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-6.6, AC-6.5, OQ-9. Decision: [ADR 0016](../../decisions/0016-access-policies-in-opnsense.md), amended 2026-12-08. Builds on ACCESS-SEGMENTS-SPIKE (OQ-15).
-
-Owner's direction (2026-12-08): access is enforced by OPNsense only, never by firewall rules inside VMs or Docker. Traffic within one subnet never reaches OPNsense, and a standalone ESXi host's standard vSwitch can't isolate ports (private VLANs need vCenter's distributed switch), so protected and private are split into one VLAN per project. The images' static nftables baseline is left as it is.
+Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-6.6, AC-6.5, OQ-9. Decision: [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md). Builds on ACCESS-SEGMENTS-SPIKE.
 
 ## Scope
 
-- **Mockups first:** `access.html` (the "same network as fleet, no rule needed" row and the same-network warning become per-project), `request.html`'s Network hint (the project picks the segment), and a segment line on the instance page.
-- **`config/console.yml`** gains, per network, a VLAN ID range and an address block to carve subnets from (for example protected: VLANs 110–149, `/26`s of a block the owner sets). Public is unchanged.
-- **Adopt, don't move.** Today's "Protected Network" port group and subnet become the platform project's segment. Only `console` and `lb` are on protected and nothing is on private, so no VM changes address. The console never moves its own VM; a move, if ever needed, is done by hand with `bin/tf`.
-- **A segment** is a project on a network: a port group on the existing vSwitch with its VLAN ID, an OPNsense VLAN interface with the subnet's gateway, and addressing by the DHCP backend the spike names.
-  - **Port groups are an owner hand step.** Creating one needs `Host.Config.Network`, which the ESXi integration must not hold (P1-INTEGRATIONS, NFR-1). The change request lists the steps, and the worker verifies them by reading the vSwitch's port groups before anything else applies.
-  - **OPNsense parts** are Terraform in the network project where the provider can (the spike decides), and otherwise listed hand steps verified over the API.
-- **Segment creation is its own change kind** (`segment`), in the network project, applied in order: port group verified, then OPNsense's interface and addressing applied or verified, then the segment is marked ready. A VM request for a project with no segment on that network is refused until the segment is ready, with a link to create it. `modules/placement` and `InstanceFile` resolve the port group by the segment's name (`<network>-<project>`), not the network's.
-- **modules/access** takes a per-segment interface map (`segment_interfaces`) instead of one interface per network. An instance grant's rule goes on the source's segment interface. A network grant uses a generated alias (or OPNsense interface group) of all that network's segments and a rule on each segment's interface, regenerated when a segment is added.
-- **Grant wording:** `same_network?` stays for public (one shared subnet: can't be enforced, asks for a yes). A new `same_segment?` covers protected and private: no rule, "already allowed by the project's segment". Across projects, an OPNsense rule as usual.
-- **The runner.** `runner-vms.md` puts `runner` (which runs Deploy workflow code) in platform on protected, which would share a segment with the console and lb, so its "block RFC 1918" rule would not separate them. Proposed: the runner gets its own project (`ci`) on protected, hence its own segment; it is stateless, so it is requested fresh rather than moved.
+- **Mockups first.**
+  - A Tenants page (the projects list renamed), showing each tenant's posture, VLAN, /28 and VM count against 13, plus a "Legacy" badge.
+  - Create tenant (for a project already in `console.yml`): posture and the plan.
+  - A paused change request with the assignment step, for OPNsense below 26.7.6.
+  - "Move to tenant VLAN" on a legacy VM's page.
+  - Grant forms with tenant sources and the "already allowed inside this tenant" message.
+- **`config/console.yml`:** the three pools (`10.28.0.0/16`, `10.27.0.0/16`, `10.29.0.0/16`), the VLAN ID range trunked by the spike, and the uplink's parent interface on OPNsense.
+- **`Tenant`,** a new table keyed by project name (projects stay `console.yml` entries and Terraform roots): posture, VLAN ID, /28, OPNsense interface identifier, and state (`creating`, `awaiting_assignment`, `ready`). A project with no row is legacy. Allocation picks the next free /28 from `.1.0/24` onward and the next free VLAN ID, under a lock. Creating whole new projects from the console is out of scope (a later issue).
+- **The platform tenant (proposed)** is a row for protected's existing /24 and interface: no port group, VLAN device, assignment or DHCP is generated for it (it stays on ISC), only its alias and rules. Platform's temporary spike VMs on public stay legacy until removed.
+- **Two credentials:**
+  - A new ESXi integration ("ESXi host networking"), holding `Host.Config.Network`, is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
+  - The VM integration's check keeps refusing everything under `Host.Config.*` (`Integrations::Checks::Vsphere::FORBIDDEN`).
+  - The OPNsense key gains the assignment privilege.
+- **Change kind `tenant`:**
+  1. The port group `t_<tenant>` in the host root, with its VLAN ID and promiscuous mode, MAC changes and forged transmits set to reject; then the OPNsense VLAN device in the network project.
+  2. On 26.7.6 or later, the interface is assigned, described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform. Below that, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
+  3. The worker reads the interface's identifier (`optN`) and writes it into the generated interface map (`networks.auto.tfvars` gains tenants) that rules use.
+  4. Kea DHCPv4 for the /28, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
+
+  The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
+- **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
+- **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group, and the per-VM network picker shows only for legacy projects.
+- **Grants** (modules/access):
+  - Sources are a tenant alias, a legacy network or the internet; the target is a VM's host alias and ports.
+  - The rule goes on the source's interface.
+  - A posture refuses sources it doesn't accept (proposed, ADR 0021 section 2).
+  - `same_tenant?` adds no rule and shows the message; `same_network?` stays for legacy networks.
+  - Egress grants from a tenant's VMs are made per tenant (proposed). Existing instance-sourced grants from legacy VMs keep working until their VM moves.
+- **Move to tenant VLAN** on a legacy VM: a change request on the VM's project.
+  1. Change its port group in place and apply.
+  2. Reboot the guest and wait for its new DHCP address.
+  3. Run a second plan and apply to update its DNS record.
+  4. Wait out the record's time to live before marking the move done, so OPNsense's host alias has followed.
+
+  The request lists every place known to hold the old address: fleet-cmdb's host record, SSH known_hosts, Kamal hosts, and the GitHub variables `TRUSTED_PROXIES` and `IMAGE_BUILD_HTTP`. The console VM is refused.
+- **The runner** becomes a `ci` tenant on protected (proposed).
 
 ## Edge cases
 
-- **Topology** (from the spike): a tagged uplink to a separate OPNsense box, or, if OPNsense is a VM here, a VLAN 4095 trunk port group with VLAN devices on one vNIC (one vNIC per segment runs out at ten).
-- **Addresses held outside DNS** for new segments: fleet-cmdb's host records, SSH known_hosts, Kamal's `deploy.yml` hosts, and the GitHub variables `TRUSTED_PROXIES` (lb's LAN address) and `IMAGE_BUILD_HTTP` (the console's address). They don't change for platform, which is adopted in place.
-- **Running out.** A network whose VLAN range or address block is used up refuses new segments with the reason.
-- **Moving a VM to another project** means a new address on another segment; the change request says so.
-- **A project's last VM retired** leaves the segment until the owner removes it in a change request; never removed silently.
-- **DNS and the baseline** apply to each segment, so a new segment resolves names and reaches its package mirrors before any grant exists.
-- **Broadcast traffic** (mDNS, DHCP) stays inside a segment.
-- **Lock-out guard:** the plan refuses a change that would cut the console's segment from OPNsense's API, GitHub or the state bucket.
+- **Pools or VLAN IDs used up:** creating a tenant is refused with the reason. A pool grows by its next /24 automatically, up to its /16.
+- **A full tenant** (13 VMs): requests are refused, naming the limit.
+- **Below 26.7.6, the owner never assigns the interface:** the run stays paused. Cancelling it removes the port group and VLAN device by Terraform.
+- **Assignment done wrong** (another name or address): verification names what differs and stays paused.
+- **Deleting a tenant** needs it empty. The assignment is removed before the VLAN device (by API, or a paused hand step below 26.7.6), then the port group.
+- **A posture change** is a move of every VM to a new /28 in another pool, one change request per VM, after the new tenant VLAN is ready.
+- **Legacy VLANs and the platform tenant's interface** are never touched by Terraform. Retiring one is the owner's, once empty.
+- **The uplink isn't trunked** for a new VLAN ID: verification succeeds in OPNsense but the first VM gets no DHCP lease, and the run's page names the trunk as the likely cause.
+- **Lock-out guard:** no change may cut the platform tenant from OPNsense's API, GitHub or the state bucket.
 
 ## Test notes
 
-- Specs for VLAN and subnet allocation (next free, exhausted, config change), the change kind's order and verification, `same_segment?` versus `same_network?`, the network alias regeneration, and the generated files.
-- AC-6.5 recorded on the homelab: a scratch project's segment, two VMs in it reaching each other, a VM in another project refused until a grant is applied.
+- Specs: allocation (next free, exhausted, growing to the next /24), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.
+- AC-6.5 recorded on the homelab with two real tenants.
