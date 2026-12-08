@@ -63,7 +63,8 @@
     <table class="data-table table-fixed">
       <colgroup><col class="w-[30%]"><col></colgroup>
       <tbody>
-        <tr><th scope="row">Debian</th><td><%= @image.debian_version || "—" %></td></tr>
+        <tr><th scope="row">Family</th><td><%= @image.family_label %></td></tr>
+        <tr><th scope="row">OS version</th><td><%= @image.os_version || "—" %></td></tr>
         <tr><th scope="row">ISO</th><td class="font-mono text-xs break-all"><%= @image.iso_url || "—" %></td></tr>
         <tr><th scope="row">ISO SHA-256</th><td class="font-mono text-xs break-all"><%= @image.iso_sha256 || "—" %><% if @image.iso_sha256 %><div class="hint font-sans">From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</div><% end %></td></tr>
         <tr><th scope="row">Template commit</th><td class="font-mono text-xs break-all">

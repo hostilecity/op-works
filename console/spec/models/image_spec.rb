@@ -7,32 +7,58 @@ RSpec.describe Image do
 
   it "names each week's build after the week it starts, Sunday first, with -2, -3… for more in one week (R93-11)" do
     sunday = Time.utc(2026, 11, 22, 3) # the scheduled build: ISO week 48 starts the next day
-    expect(described_class.next_version(sunday)).to eq("debian13-2026-w48")
-    described_class.create!(version: "debian13-2026-w48", build_run: run)
+    expect(described_class.next_version("debian13", sunday)).to eq("debian13-2026-w48")
+    described_class.create!(family: "debian13", version: "debian13-2026-w48", build_run: run)
     wednesday = Time.utc(2026, 11, 25, 14) # a Build now in the same week
-    expect(described_class.next_version(wednesday)).to eq("debian13-2026-w48-2")
-    expect(described_class.next_version(Time.utc(2026, 11, 29, 3))).to eq("debian13-2026-w49") # the next Sunday: clean
-    described_class.create!(version: "debian13-2026-w48-2", build_run: run)
-    described_class.create!(version: "debian13-2026-w48-4", build_run: run)
-    expect(described_class.next_version(wednesday)).to eq("debian13-2026-w48-3")
-    expect(described_class.next_version(Time.utc(2027, 1, 1))).to eq("debian13-2026-w53") # ISO weeks cross the year
+    expect(described_class.next_version("debian13", wednesday)).to eq("debian13-2026-w48-2")
+    expect(described_class.next_version("debian13", Time.utc(2026, 11, 29, 3))).to eq("debian13-2026-w49") # the next Sunday: clean
+    described_class.create!(family: "debian13", version: "debian13-2026-w48-2", build_run: run)
+    described_class.create!(family: "debian13", version: "debian13-2026-w48-4", build_run: run)
+    expect(described_class.next_version("debian13", wednesday)).to eq("debian13-2026-w48-3")
+    expect(described_class.next_version("debian13", Time.utc(2027, 1, 1))).to eq("debian13-2026-w53") # ISO weeks cross the year
   end
 
   it "keeps a built image's facts, and knows only its states" do
-    expect { described_class.create!(version: "debian13-x", build_run: run, state: "built") }.to raise_error(ActiveRecord::StatementInvalid, /images_built_has_facts/)
+    expect { described_class.create!(family: "debian13", version: "debian13-x", build_run: run, state: "built") }.to raise_error(ActiveRecord::StatementInvalid, /images_built_has_facts/)
     expect(described_class.new(version: "debian13-x", build_run: run, state: "promoted")).not_to be_valid
     expect(described_class.new(version: "Bad Name", build_run: run)).not_to be_valid
   end
 
   it "starts a build unless one is queued or running" do
-    first = described_class.build!(actor: Audit::SYSTEM)
+    first = described_class.build!(family: "debian13", actor: Audit::SYSTEM)
     expect(first).to have_attributes(job_type: "image_build", state: "queued", started_by_label: "system")
-    expect(described_class.build!(actor: Audit::SYSTEM)).to be_nil
+    expect(described_class.build!(family: "debian13", actor: Audit::SYSTEM)).to be_nil
     first.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
-    expect(described_class.build!(actor: Audit::SYSTEM)).to be_a(Run)
+    expect(described_class.build!(family: "debian13", actor: Audit::SYSTEM)).to be_a(Run)
   end
 
-  it "is built every Sunday by the schedule" do
+  it "queues each family's build on its own, and refuses only a second of the same family (ADR 0020)" do
+    first = described_class.build!(family: "debian13", actor: Audit::SYSTEM)
+    expect(first.parameters).to eq("image" => "debian13")
+    expect(described_class.build!(family: "debian13", actor: Audit::SYSTEM)).to be_nil
+    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+    other = described_class.build!(family: "ubuntu2604", actor: Audit::SYSTEM)
+    expect(other.parameters).to eq("image" => "ubuntu2604")
+    expect { described_class.build!(family: "nope", actor: Audit::SYSTEM) }.to raise_error(ArgumentError, /unknown image family/)
+    expect(described_class.next_version("ubuntu2604", Time.utc(2026, 12, 6, 3))).to eq("ubuntu2604-2026-w50")
+  end
+
+  it "keeps each family's default, newest build and retention apart (AC-8.4)" do
+    built = ->(family, version, **more) { described_class.create!(family:, version:, build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: "/rails/storage/images/#{version}/#{version}.ova", built_at: 30.weeks.ago, **more) }
+    debian = built.("debian13", "debian13-2026-w01", promoted_at: 1.day.ago)
+    ubuntu_old = built.("ubuntu2604", "ubuntu2604-2026-w01")
+    ubuntu_new = built.("ubuntu2604", "ubuntu2604-2026-w02", promoted_at: 1.day.ago)
+    expect(described_class.default("debian13")).to eq(debian)
+    expect(described_class.default("ubuntu2604")).to eq(ubuntu_new)
+    expect([ debian.default?, ubuntu_old.default?, ubuntu_new.default? ]).to eq([ true, false, true ])
+    expect(described_class.retirable).to eq([ ubuntu_old ]) # each family keeps its default and newest
+    expect(described_class.last_built_at("ubuntu2604")).to be_within(1.second).of(30.weeks.ago)
+    expect(ubuntu_new.family_label).to eq("Ubuntu 26.04 LTS")
+    expect(described_class.new(family: "gone").family_label).to eq("gone")
+    expect(described_class.new(family: "gone")).not_to be_valid
+  end
+
+  it "is built every Sunday by the schedule, one per enabled family" do
     expect { ScheduledImageBuildJob.perform_now }.to change { Run.where(job_type: "image_build", started_by_type: "system").count }.by(1)
     schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "build_image")
     expect(schedule).to eq("class" => "ScheduledImageBuildJob", "schedule" => "0 3 * * 0 Etc/UTC")
@@ -43,7 +69,7 @@ RSpec.describe Image do
     let(:operator) { Operator.create!(email: "ops@example.com", google_uid: "ops-1") }
 
     def built(version, built_at:, **more)
-      described_class.create!(version:, build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
+      described_class.create!(family: "debian13", version:, build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
                               ova_path: "/rails/storage/images/#{version}/#{version}.ova", built_at:, **more)
     end
 
@@ -53,15 +79,15 @@ RSpec.describe Image do
 
     it "makes the last promoted build the default, a candidate only once, audited with the one it replaced" do
       old, new = built("debian13-2026-w40", built_at: 9.weeks.ago), built("debian13-2026-w48", built_at: 1.day.ago)
-      expect(described_class.default).to be_nil
+      expect(described_class.default("debian13")).to be_nil
       expect(old.promote!(actor: operator)).to be(true)
       expect(old.promote!(actor: operator)).to be(false)
       expect(new).to be_candidate
       expect(new.promote!(actor: operator)).to be(true)
-      expect(described_class.default).to eq(new)
+      expect(described_class.default("debian13")).to eq(new)
       expect(new.reload).to have_attributes(promoted_by_label: "ops@example.com", default?: true, candidate?: false)
       expect(AuditEvent.where(action: "image.promoted").order(:id).last.changeset).to eq("default" => [ "debian13-2026-w40", "debian13-2026-w48" ])
-      failed = described_class.create!(version: "debian13-2026-w49", build_run: run, state: "failed", failure: "x")
+      failed = described_class.create!(family: "debian13", version: "debian13-2026-w49", build_run: run, state: "failed", failure: "x")
       expect(failed.promote!(actor: operator)).to be(false)
       expect { failed.update_columns(promoted_at: Time.current) }.to raise_error(ActiveRecord::StatementInvalid, /images_promoted_is_built/)
     end

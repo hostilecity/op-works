@@ -1,5 +1,6 @@
-# An image the worker built (P3-BUILD, FR-3.1, ADR 0005): one row per build, with what it recorded. That covers the
-# Debian release and the ISO's SHA-256 (as Packer verified it), the commit of images/ it was built from, the OVA and
+# An image the worker built (P3-BUILD, FR-3.1, ADR 0005): one row per build, with what it recorded. Each belongs to a
+# family (ADR 0020, config/image_families.yml), with its own versions, default and retention. That covers the OS
+# release and the ISO's SHA-256 (as Packer verified it), the commit of images/ it was built from, the OVA and
 # its SHA-256, the package list, and the fleet agent release VMs from it install, and what each gate of its test boot
 # found (P3-GATES). Written by Runs::ImageBuildJob. Only an image that passed every gate is built: a candidate, until
 # an operator promotes it to the default that new requests use (P3-PROMOTE, FR-3.3). Builds no instance uses and older
@@ -19,39 +20,43 @@ class Image < ApplicationRecord
   after_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:images) }
 
   validates :version, format: { with: VERSION }, uniqueness: true
+  validates :family, inclusion: { in: ->(_) { ImageFamilies.keys } }
   validates :state, inclusion: { in: STATES }
 
   scope :newest_first, -> { order(created_at: :desc, id: :desc) }
   scope :built, -> { where(state: "built") }
   scope :current, -> { where(retired_at: nil) }
+  scope :of_family, ->(family) { where(family: family.to_s) }
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
-  # This week's name, debian13-2026-w48, with -2, -3… for more builds in one week (Build now). The weeks are ISO weeks
+  # This week's name in a family, debian13-2026-w48, with -2, -3… for more builds in one week (Build now). The weeks are ISO weeks
   # that start on Sunday, as the build does: Sunday's build names the week it starts, so the scheduled build is the
   # week's first and a weekday Build now is the one that takes a suffix (review R93-11).
-  def self.next_version(now = Time.current)
-    base = "debian13-#{(now.utc + 1.day).strftime('%G-w%V')}"
+  def self.next_version(family, now = Time.current)
+    base = "#{ImageFamilies.fetch(family).key}-#{(now.utc + 1.day).strftime('%G-w%V')}"
     taken = where(version: base).or(where("version LIKE ?", "#{sanitize_sql_like(base)}-%")).pluck(:version).to_set
     taken.include?(base) ? "#{base}-#{(2..).find { !taken.include?("#{base}-#{_1}") }}" : base
   end
 
-  # Starts a build unless one is queued or running (the weekly schedule and Build now). Returns the run, or nil.
-  # One caller at a time, so the schedule and a click can't both start one.
-  def self.build!(actor:)
+  # Queues a family's build unless that family's is already queued or running (the weekly schedule and Build now).
+  # Returns the run, or nil. Another family's build may be queued meanwhile: Runs::ImageBuildJob runs one at a time.
+  # One caller at a time, so the schedule and a click can't both queue one; the lock guards only the queueing.
+  def self.build!(family:, actor:)
+    family = ImageFamilies.fetch(family)
     Run.transaction do
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "images.build" ]))
-      next nil if Run.where(job_type: "image_build", state: %w[queued running]).exists?
+      next nil if Run.where(job_type: "image_build", state: %w[queued running]).where("parameters ->> 'image' = ?", family.key).exists?
 
-      Runs.start!(job_type: "image_build", parameters: { image: "debian13" }, actor:)
+      Runs.start!(job_type: "image_build", parameters: { image: family.key }, actor:)
     end
   end
 
-  # When the last image was built, or nil.
-  def self.last_built_at = built.maximum(:built_at)
+  # When the last image was built, in a family or any, or nil.
+  def self.last_built_at(family = nil) = (family ? built.of_family(family) : built).maximum(:built_at)
 
-  # The image Request a VM creates VMs from: the last promoted (FR-3.3), or nil before any is.
-  def self.default = built.current.where.not(promoted_at: nil).order(promoted_at: :desc, id: :desc).first
+  # The image Request a VM creates a family's VMs from: its last promoted (FR-3.3), or nil before any is.
+  def self.default(family) = built.current.of_family(family).where.not(promoted_at: nil).order(promoted_at: :desc, id: :desc).first
 
   # How long an unused build is kept (console.yml image_retention_weeks, default 8).
   def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
@@ -69,10 +74,10 @@ class Image < ApplicationRecord
     (named + instances + [ Rails.configuration.x.console[:default_image].to_h.symbolize_keys[:ovf_path] ]).compact.to_set
   end
 
-  # Built, current images to retire now: not the default, not the newest built, no longer in use, and older than the
-  # retention.
+  # Built, current images to retire now: not their family's default, not its newest built, no longer in use, and older
+  # than the retention.
   def self.retirable(now: Time.current)
-    keep = [ default&.id, built.current.order(built_at: :desc, id: :desc).first&.id ].compact
+    keep = built.current.distinct.pluck(:family).flat_map { [ default(_1)&.id, built.current.of_family(_1).order(built_at: :desc, id: :desc).first&.id ] }.compact
     in_use = paths_in_use
     built.current.where.not(id: keep).where(built_at: ..(now - retention)).reject { in_use.include?(_1.ova_path) }
   end
@@ -98,7 +103,9 @@ class Image < ApplicationRecord
   # How many current instances were created from this image.
   def instance_count = Instance.current.where(ovf_path: ova_path).count
 
-  def default? = self.class.default&.id == id
+  def default? = self.class.default(family)&.id == id
+
+  def family_label = ImageFamilies[family]&.label || family
 
   def retired? = retired_at.present?
 
@@ -113,7 +120,7 @@ class Image < ApplicationRecord
       lock!
       next false unless candidate?
 
-      before = self.class.default&.version
+      before = self.class.default(family)&.version
       update!(promoted_at: Time.current, promoted_by_label: actor.email)
       Audit.record(actor:, action: Audit::Actions::IMAGE_PROMOTED, target: self, changes: { "default" => [ before, version ] })
       true

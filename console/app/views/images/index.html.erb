@@ -3,19 +3,28 @@
 <% content_for :title, "Images" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :images %>
-<% content_for :actions do %>
-  <%= button_to images_path, class: "text-action", form_class: "inline", disabled: @building.present? do %>
-    <%= icon(:refresh, size: 18) %>Build now
+<p class="text-muted">Builds weekly, Sunday 03:00 UTC: each enabled family from its latest point release, one build at a time.</p>
+<div class="flex flex-wrap gap-4">
+  <% @families.each do |family| %>
+    <section class="card flex min-w-0 flex-[1_1_260px] flex-col gap-2" aria-labelledby="family_<%= family.key %>">
+      <div class="flex justify-between gap-2"><h2 id="family_<%= family.key %>" class="text-base font-medium"><%= family.label %></h2><span class="hint font-mono"><%= family.key %></span></div>
+      <% default = @defaults[family.key] %>
+      <div class="flex justify-between gap-2"><span>Default image</span><span class="font-mono"><%= default ? link_to(default.version, image_path(default), class: "text-primary") : "none yet" %></span></div>
+      <div class="flex justify-between gap-2"><span>Support ends</span><span><%= family.support_ends.iso8601 %><%= " (ended)" unless family.supported? %></span></div>
+      <% last = @last_built[family.key] %>
+      <div class="flex justify-between gap-2"><span>Last build</span><span><%= last ? "#{last.version}, #{last.state}" : "none yet" %></span></div>
+      <% if (built_at = Image.last_built_at(family.key)) %><div class="flex justify-between gap-2"><span>Last built</span><span><%= clock(built_at) %></span></div><% end %>
+      <% if (run = @building[family.key]) %>
+        <p><%= link_to(run.running? ? "Building now" : "Queued", run_path(run), class: "text-primary") %></p>
+      <% end %>
+      <% if family.enabled? %>
+        <%= button_to "Build now", images_path(family: family.key), class: "btn-secondary", disabled: run.present? %>
+      <% else %>
+        <p class="hint">Disabled in config/image_families.yml: no builds, and not offered for new VMs.</p>
+      <% end %>
+    </section>
   <% end %>
-<% end %>
-<p class="text-muted">
-  Builds weekly, Sunday 03:00 UTC, from the latest Debian 13 point release.
-  <% if @building %>
-    <%= link_to(@building.running? ? "Building now" : "A build is queued", run_path(@building), class: "text-primary") %>.
-  <% elsif @last_built_at %>
-    Last built <%= clock(@last_built_at) %>.
-  <% end %>
-</p>
+</div>
 <% if @images.empty? %>
   <section class="card flex flex-col gap-2">
     <h2 class="text-base font-medium">No images yet</h2>
@@ -25,14 +34,15 @@
   <section class="card overflow-x-auto" aria-labelledby="builds_heading">
     <h2 id="builds_heading" class="sr-only">Builds</h2>
     <table class="data-table">
-      <thead><tr><th scope="col">Image</th><th scope="col">Status</th><th scope="col">Used by</th><th scope="col">Debian</th><th scope="col">Packages</th><th scope="col">Built</th></tr></thead>
+      <thead><tr><th scope="col">Image</th><th scope="col">Family</th><th scope="col">Status</th><th scope="col">Used by</th><th scope="col">OS version</th><th scope="col">Packages</th><th scope="col">Built</th></tr></thead>
       <tbody>
         <% @images.each do |image| %>
           <tr>
             <td><%= link_to image.version, image_path(image), class: "font-mono text-primary" %></td>
-            <td><%= image_status(image, default: @default, used: @used[image.ova_path]) %><% if image.failed? %><div class="hint"><%= image.failure.to_s.truncate(120) %></div><% end %></td>
+            <td><%= image.family_label %></td>
+            <td><%= image_status(image, default: @defaults[image.family], used: @used[image.ova_path]) %><% if image.failed? %><div class="hint"><%= image.failure.to_s.truncate(120) %></div><% end %></td>
             <td><%= image.built? ? @used[image.ova_path].to_i : "—" %></td>
-            <td><%= image.debian_version || "—" %></td>
+            <td><%= image.os_version || "—" %></td>
             <td><%= image.package_count || "—" %></td>
             <td><%= image.built_at ? clock(image.built_at) : "—" %></td>
           </tr>
@@ -40,5 +50,5 @@
       </tbody>
     </table>
   </section>
-  <p class="hint">New requests use the default<%= ": #{@default.version}" if @default %>. A build passing every gate is a candidate until promoted on its page. Builds no instance uses are retired after <%= Image.retention.in_weeks.to_i %> weeks: their OVA is deleted.</p>
+  <p class="hint">New requests use their family's default. A build passing every gate is a candidate until promoted on its page. Builds no instance uses are retired after <%= Image.retention.in_weeks.to_i %> weeks: their OVA is deleted.</p>
 <% end %>

@@ -9,7 +9,8 @@ class VmRequest
   include SizeFields
 
   CUSTOM = SizeFields::CUSTOM
-  GUEST_ID = "debian11_64Guest".freeze # what this ESXi host accepts for Debian 13 (OQ-5)
+  # The family requests create VMs in until the OS choice arrives (UBI-REQUEST): Debian 13, the one that builds.
+  FAMILY = "debian13".freeze
 
   attribute :project, :string
   attribute :name, :string
@@ -29,9 +30,10 @@ class VmRequest
   validate :image_is_set
   validate :fits_capacity
 
-  # The promoted image (FR-3.3), else console.yml's default_image from before the first promotion.
-  def self.image
-    promoted = Image.default
+  # The family's promoted image (FR-3.3), else console.yml's default_image from before the first promotion, which is
+  # Debian 13's.
+  def self.image(family = FAMILY)
+    promoted = Image.default(family)
     return { label: promoted.version, ovf_path: promoted.ova_path } if promoted
 
     Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
@@ -55,7 +57,7 @@ class VmRequest
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => network, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => GUEST_ID, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
+                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
     end
   end

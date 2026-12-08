@@ -1,0 +1,78 @@
+require "rails_helper"
+
+# The image families (ADR 0020, UBI-FAMILIES): config/image_families.yml, checked at boot.
+RSpec.describe ImageFamilies do
+  after { described_class.reset! }
+
+  def with_families(families)
+    allow(Rails.configuration.x).to receive(:image_families).and_return({ families: })
+    described_class.reset!
+  end
+
+  let(:valid) do
+    { debian13: { label: "Debian 13", os: "debian", release: "13", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31),
+                  enabled: true, fleet_agent_since: "0.1.0" } }
+  end
+
+  it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates and the fleet agent" do
+    expect(described_class.keys).to eq(%w[debian13 ubuntu2604])
+    expect(described_class.enabled_keys).to eq(%w[debian13])
+    debian = described_class.fetch("debian13")
+    expect(debian).to have_attributes(label: "Debian 13", os: "debian", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31))
+    expect(debian.to_s).to eq("Debian 13")
+    ubuntu = described_class[:ubuntu2604]
+    expect(ubuntu).to have_attributes(enabled?: false, fleet_agent_since: nil, guest_id: "ubuntu64Guest")
+    expect(described_class["nope"]).to be_nil
+    expect { described_class.fetch("nope") }.to raise_error(ArgumentError, /unknown image family "nope"/)
+    expect(described_class.by_guest_id).to eq("debian11_64Guest" => "debian13", "ubuntu64Guest" => "ubuntu2604")
+  end
+
+  it "knows support ends and which fleet agent releases install on a family (FR-8.6)" do
+    debian = described_class.fetch("debian13")
+    expect(debian.supported?(on: Date.new(2028, 8, 31))).to be(true)
+    expect(debian.supported?(on: Date.new(2028, 9, 1))).to be(false)
+    expect(debian.fleet_agent?("0.4.2")).to be(true)
+    expect(debian.fleet_agent?("0.0.9")).to be(false)
+    expect(debian.fleet_agent?(nil)).to be(false)
+    expect(described_class.fetch("ubuntu2604").fleet_agent?("9.9.9")).to be(false)
+  end
+
+  it "leaves a guest ID two families share out of the lookup" do
+    with_families(valid.merge(debian14: valid[:debian13].merge(label: "Debian 14", release: "14", template: "debian14.pkr.hcl")))
+    expect(described_class.by_guest_id).to eq({})
+  end
+
+  it "refuses a malformed file, naming the family and what is wrong" do
+    {
+      { "Bad-Key" => valid[:debian13] } => "the key must be",
+      { debian13: valid[:debian13].merge(os: "arch") } => "os must be one of",
+      { debian13: valid[:debian13].merge(guest_id: "no spaces") } => "guest_id must be",
+      { debian13: valid[:debian13].merge(template: "../x.pkr.hcl") } => "template must be",
+      { debian13: valid[:debian13].merge(enabled: "yes") } => "enabled must be",
+      { debian13: valid[:debian13].merge(support_ends: "soon") } => "support_ends must be a date",
+      { debian13: valid[:debian13].merge(fleet_agent_since: "latest") } => "fleet_agent_since must be",
+      { debian13: valid[:debian13].merge(label: " ") } => "label and release are required"
+    }.each do |families, message|
+      with_families(families)
+      expect { described_class.all }.to raise_error(ArgumentError, /#{Regexp.escape(message)}/)
+    end
+    with_families({})
+    expect { described_class.all }.to raise_error(ArgumentError, "config/image_families.yml has no families")
+    with_families(valid.transform_values { _1.merge(support_ends: "2028-08-31") })
+    expect(described_class.fetch("debian13").support_ends).to eq(Date.new(2028, 8, 31))
+  end
+
+  it "checks at boot that each enabled family's template exists and that no family in use was removed" do
+    expect { described_class.check! }.not_to raise_error
+    Dir.mktmpdir do |dir|
+      expect { described_class.check!(images_dir: Pathname(dir)) }.to raise_error(ArgumentError, %r{debian13: images/debian13.pkr.hcl doesn't exist})
+    end
+    Instance.create!(project: "fleet", name: "old", address: "module.old", family: "debian12")
+    expect { described_class.check! }.to raise_error(ArgumentError, /no longer has debian12, which images or instances still use/)
+  end
+
+  it "checks only the file before the database exists" do
+    allow(Image).to receive(:distinct).and_raise(ActiveRecord::NoDatabaseError)
+    expect(described_class.check!).to be_nil
+  end
+end

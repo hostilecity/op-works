@@ -1,0 +1,83 @@
+# The image families in config/image_families.yml (ADR 0020, UBI-FAMILIES): Debian 13, Ubuntu 26.04 LTS. Each builds
+# weekly on its own version sequence, with its own default and retention. A family's key is its version prefix.
+module ImageFamilies
+  KEY = /\A[a-z][a-z0-9]{1,15}\z/
+  OSES = %w[debian ubuntu].freeze
+  VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
+
+  Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since) do
+    def enabled? = enabled
+
+    # Past its support end: not offered for new VMs, and its VMs are warned about.
+    def supported?(on: Date.current) = on <= support_ends
+
+    # Whether the fleet agent at this release installs on the family (FR-8.6): nil since means not yet.
+    def fleet_agent?(version)
+      since = fleet_agent_since
+      return false if since.nil? || !VERSION_NUMBER.match?(version.to_s)
+
+      Gem::Version.new(version) >= Gem::Version.new(since)
+    end
+
+    def to_s = label
+  end
+
+  module_function
+
+  # Every family, in the file's order, keyed by its key.
+  def all = (@all ||= parse(Rails.configuration.x.image_families.fetch(:families)))
+
+  def keys = all.keys
+
+  def fetch(key) = all.fetch(key.to_s) { raise ArgumentError, "unknown image family #{key.inspect}" }
+
+  def [](key) = all[key.to_s]
+
+  def enabled = all.values.select(&:enabled?)
+
+  # The keys Runs::ImageBuildJob accepts: the enabled families.
+  def enabled_keys = enabled.map(&:key)
+
+  # The families a guest ID can only mean one of, guest ID => key (a request or a plan never needs it; kept for the
+  # backfill of hand-built VMs, which leaves a shared ID unknown).
+  def by_guest_id = all.values.group_by(&:guest_id).filter_map { |id, families| [ id, families.first.key ] if families.one? }.to_h
+
+  # At boot (config/initializers/image_families.rb): the file parses, each template exists in images/, and no family
+  # that images or instances still name has been removed.
+  def check!(images_dir: Rails.root.join("../images"))
+    all.each_value do |family|
+      raise ArgumentError, "config/image_families.yml #{family.key}: images/#{family.template} doesn't exist" if family.enabled? && !images_dir.join(family.template).file?
+    end
+    used = (Image.distinct.pluck(:family) + Instance.where.not(family: nil).distinct.pluck(:family)).uniq - keys
+    raise ArgumentError, "config/image_families.yml no longer has #{used.sort.to_sentence}, which images or instances still use: retire them first" if used.any?
+  rescue ActiveRecord::NoDatabaseError, ActiveRecord::StatementInvalid, ActiveRecord::ConnectionNotEstablished
+    nil # before the database exists (db:create, db:schema:load), only the file is checked
+  end
+
+  def reset! = (@all = nil)
+
+  def parse(raw)
+    raise ArgumentError, "config/image_families.yml has no families" unless raw.is_a?(Hash) && raw.any?
+
+    raw.to_h { |key, values| [ key.to_s, family(key.to_s, values.to_h.symbolize_keys) ] }
+  end
+
+  def family(key, values)
+    bad = ->(why) { raise ArgumentError, "config/image_families.yml #{key}: #{why}" }
+    bad.("the key must be 2 to 16 lowercase letters and digits, starting with a letter") unless KEY.match?(key)
+    bad.("os must be one of #{OSES.join(', ')}") unless OSES.include?(values[:os].to_s)
+    bad.("guest_id must be a vSphere guest ID") unless Generated::InstanceFile::GUEST_ID.match?(values[:guest_id].to_s)
+    bad.("template must be a .pkr.hcl file in images/") unless values[:template].to_s.match?(/\A[a-z0-9_-]+\.pkr\.hcl\z/)
+    bad.("enabled must be true or false") unless [ true, false ].include?(values[:enabled])
+    support = values[:support_ends]
+    support = Date.iso8601(support.to_s) unless support.is_a?(Date)
+    since = values[:fleet_agent_since]
+    bad.("fleet_agent_since must be a release like 0.4.2, or empty") unless since.nil? || VERSION_NUMBER.match?(since.to_s)
+    bad.("label and release are required") if values[:label].to_s.strip.empty? || values[:release].to_s.strip.empty?
+
+    Family.new(key:, label: values[:label].to_s, os: values[:os].to_s, release: values[:release].to_s, guest_id: values[:guest_id].to_s,
+               template: values[:template].to_s, support_ends: support, enabled: values[:enabled], fleet_agent_since: since&.to_s)
+  rescue Date::Error
+    raise ArgumentError, "config/image_families.yml #{key}: support_ends must be a date (YYYY-MM-DD)"
+  end
+end

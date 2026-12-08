@@ -29,17 +29,26 @@ module Alerts
              body: "It was saved more than #{Integration::ROTATE_AFTER.in_days.to_i} days ago. Replace it in #{link}.")
     end
 
-    # The weekly build missed or failed: counted from the last image built, or, before the first, from the first build
-    # started. Nothing before any build has started, so deploying this doesn't alert before the first Sunday (R93-6).
+    # Per image family (ADR 0020): the weekly build missed or failed, counted from the family's last image built, or,
+    # before its first, from its first build started. Nothing before a family's first build has started, so enabling one
+    # doesn't alert before its first Sunday (R93-6). A disabled family's alerts resolve. The keys from before families
+    # resolve too.
     def check_images(now)
-      since = Image.last_built_at || Run.where(job_type: "image_build").minimum(:created_at)
-      last = Image.newest_first.first
-      gated = Image.newest_first.where.not(state: "building").where.not(gates: {}).first # the last build that reached its test boot (R108-8)
-      toggle("images.gate_failed", gated&.failed_gate.present?, now:,
-             subject: "Images: #{gated&.version} failed the #{gated&.failed_gate_label} gate",
-             body: "#{gated&.failure}\n\nIt didn't become an image to promote, and the default is unchanged (AC-3.2). See Images.")
-      toggle("images.overdue", since.present? && since < now - Image::OVERDUE_AFTER, now:,
-             subject: "Images: none built since #{since&.utc&.to_date&.iso8601}",
+      toggle("images.gate_failed", false, now:, subject: "Images: the gates", body: "")
+      toggle("images.overdue", false, now:, subject: "Images: the weekly build", body: "")
+      ImageFamilies.all.each_value { check_family(_1, now) }
+    end
+
+    def check_family(family, now)
+      images = Image.of_family(family.key).newest_first
+      since = Image.last_built_at(family.key) || Run.where(job_type: "image_build").where("parameters ->> 'image' = ?", family.key).minimum(:created_at)
+      last = images.first
+      gated = images.where.not(state: "building").where.not(gates: {}).first # the last build that reached its test boot (R108-8)
+      toggle("images.#{family.key}.gate_failed", family.enabled? && gated&.failed_gate.present?, now:,
+             subject: "Images: #{gated&.version || family.label} failed the #{gated&.failed_gate_label} gate",
+             body: "#{gated&.failure}\n\nIt didn't become an image to promote, and #{family.label}'s default is unchanged (AC-3.2). See Images.")
+      toggle("images.#{family.key}.overdue", family.enabled? && since.present? && since < now - Image::OVERDUE_AFTER, now:,
+             subject: "Images: no #{family.label} image built since #{since&.utc&.to_date&.iso8601}",
              body: "The weekly build is due every Sunday at 03:00 UTC. #{last ? "The last build, #{last.version}, #{last.failed? ? "failed: #{last.failure}" : last.state}." : 'No build has run yet.'}\n\nSee Images.")
     end
 

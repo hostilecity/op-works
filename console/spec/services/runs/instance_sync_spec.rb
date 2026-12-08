@@ -40,6 +40,16 @@ RSpec.describe Runs::InstanceSync do
     expect(Instance.find_by!(name: "newbox").removed_at).to be_nil
   end
 
+  it "records each instance's image family: the imported six as Debian 13, a console build's from its image, others unknown (ADR 0020)" do
+    sync
+    expect(Instance.order(:name).pluck(:name, :family)).to eq([ [ "fleet", "debian13" ], [ "newbox", nil ], [ "sandbox", "debian13" ] ])
+    build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(operator))
+    Image.create!(family: "debian13", version: "debian13-2026-w50", build_run: build, ova_path: "/rails/storage/images/x.ova")
+    newbox = Instance.find_by!(name: "newbox")
+    newbox.update_columns(ovf_path: "/rails/storage/images/x.ova")
+    described_class.new(run:, project: "fleet", plan:, now: Time.current).send(:family_of, newbox).then { expect(_1).to eq("debian13") }
+  end
+
   it "protects the console's own VM when it first sees it" do
     json = { "configuration" => { "root_module" => { "module_calls" => { "console" => { "source" => "../../modules/vm" }, "lb" => { "source" => "../../modules/vm" } } } } }
     sync(project: "platform", with: Runs::TerraformPlan.new(json))

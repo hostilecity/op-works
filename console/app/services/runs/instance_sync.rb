@@ -27,8 +27,18 @@ module Runs
       instance = Instance.find_or_initialize_by(project: @project, name: found.name)
       instance.assign_attributes(**found.to_h.except(:name), observed_at: @now, last_plan_run: @run, removed_at: nil)
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
+      instance.family ||= family_of(instance)
       instance.protected = true if instance.new_record? && @project == "platform" && found.name == "console" # its own VM (FR-1.2)
       instance.save!
+    end
+
+    # Its image family (ADR 0020): the console build its OVA came from, else for the six imported VMs the family whose
+    # label is console.yml's imported_os (OQ-5). Never guessed from a name or a guest ID: anything else stays unknown.
+    def family_of(instance)
+      from_image = instance.ovf_path && Image.where(ova_path: instance.ovf_path).pick(:family)
+      return from_image if from_image
+
+      ImageFamilies.all.values.find { _1.label == console[:imported_os] }&.key if imported?(instance.name)
     end
 
     def console = Rails.configuration.x.console

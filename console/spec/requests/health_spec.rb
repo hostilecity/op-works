@@ -44,7 +44,7 @@ RSpec.describe "Health", type: :request do
   it "reports the newest image's age (P3-BUILD)" do
     Heartbeat.beat!("worker")
     run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
-    Image.create!(version: "debian13-2026-w47", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64,
+    Image.create!(family: "debian13", version: "debian13-2026-w47", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64,
                   built_at: 9.days.ago - 1.hour)
     get health_path
     expect(body["newest_image"]).to eq("tracked" => true, "age_days" => 9)
