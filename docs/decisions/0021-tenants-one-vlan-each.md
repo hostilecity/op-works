@@ -1,6 +1,6 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege. Everything marked "(proposed)" awaits the owner's confirmation.
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
 - Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
@@ -10,7 +10,7 @@
 
 The owner wants every flow between VMs filtered by OPNsense and nothing else: no firewall rules inside VMs or Docker generated from grants, which the owner calls an antipattern. The images' static nftables baseline stays as it is. Traffic between two VMs on one subnet never reaches OPNsense, and a standalone ESXi host's standard vSwitch can't isolate ports (private VLANs need vCenter's distributed switch). Isolation therefore comes from giving groups of VMs their own VLANs.
 
-Today the homelab has three /24 interfaces on OPNsense: public `10.28.0.0/24`, protected `10.27.0.0/24` and private `10.29.0.0/24`. OPNsense is a separate box, reached over the ESXi host's uplink, and its interfaces use ISC DHCP (a plugin since 26.1). The owner confirmed (2026-12-08) that `10.27`, `10.28` and `10.29` are free everywhere from `.1.0` onward. The OPNsense version is known only to be 26.1 or later.
+Today the homelab has three /24 interfaces on OPNsense: public `10.28.0.0/24`, protected `10.27.0.0/24` and private `10.29.0.0/24`. OPNsense is a separate box, reached over the ESXi host's uplink, and its interfaces use ISC DHCP (a plugin since 26.1). The owner confirmed (2026-12-08) that `10.27`, `10.28` and `10.29` are free everywhere from `.1.0` onward. The firewall runs OPNsense 26.7.7 (owner, 2026-12-08).
 
 OPNsense 26.7 (July 2026) moved interface assignments to its MVC API (`interfaces/assignment`, with add, set, delete and reconfigure), and 26.7.6 (October 2026) added interface configuration settings to the same page. `browningluke/opnsense` 0.26.0 has VLAN devices and Kea DHCPv4 subnets, but no assignment resource yet.
 
@@ -78,7 +78,7 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 
 ### 5. Creating a tenant is one change request
 
-On OPNsense 26.7.6 or later, creating a tenant needs no hand step:
+The firewall runs 26.7.7, so creating a tenant needs no hand step:
 
 1. **Port group.** The ESXi port group with the tenant's VLAN ID. Promiscuous mode, MAC changes and forged transmits are all set to reject.
 2. **VLAN device.** The OPNsense VLAN device on the uplink's parent interface.
@@ -86,15 +86,15 @@ On OPNsense 26.7.6 or later, creating a tenant needs no hand step:
 4. **Record the identifier.** The worker reads the interface back and records its identifier (`optN`, chosen by OPNsense), which rules need, in a generated interface map in the network project.
 5. **The rest.** Kea DHCP for the /28, the tenant's alias, its posture rules and the baseline, then the first VM.
 
-**Before 26.7.6,** step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
+**Fallback, if the API refuses** (an older firewall or a missing privilege), step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
 
 **The OPNsense key** needs the assignment privilege. That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the platform tenant from OPNsense's API, GitHub or the state bucket.
 
 ### 6. One ESXi privilege, on its own account
 
-The owner chose (2026-12-08) to let the console create port groups, which needs `Host.Config.Network`. That privilege covers the whole host: it could change a legacy port group's VLAN or a vSwitch's security settings.
+The owner chose (2026-12-08) to let the console create port groups, which needs `Host.Config.Network`, and made a separate account for it the same day (`op-works-net`, role `op-works-network`, only that privilege, granted on the host). That privilege covers the whole host: it could change a legacy port group's VLAN or a vSwitch's security settings.
 
-**Its own account (proposed).** A second ESXi account and integration holds only what port groups need. Its credential is opened only for the host-level root's runs (`tf-config/projects/host/`, its own state, proposed), as the OPNsense key is opened only for the network project's. The VM account's check still refuses everything under `Host.Config.*`, so no VM project's run can touch networking. Terraform manages only port groups named `t_`; the legacy ones are never in its state.
+**Its own account.** The owner's `op-works-net` account holds only what port groups need. A new integration for it (proposed) is opened only for the host-level root's runs (`tf-config/projects/host/`, its own state, proposed), as the OPNsense key is opened only for the network project's. The VM account's check still refuses everything under `Host.Config.*`, so no VM project's run can touch networking. Terraform manages only port groups named `t_`; the legacy ones are never in its state.
 
 ### 7. DHCP
 
@@ -116,6 +116,6 @@ OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in b
 
 - At most 13 VMs per tenant. A larger tenant takes a second /28 later, by its own decision.
 - A posture change, or a move from legacy, gives VMs new addresses.
-- OPNsense below 26.7.6 means one manual minute per new tenant.
+- No manual step per tenant on the homelab's OPNsense (26.7.7); the hand-step fallback stays for an API refusal.
 - The rule list grows with tenants. Rules sit on the source tenant's interface, and posture rules use the pool aliases, which keeps it readable.
 - The runner becomes its own `ci` tenant on protected, walled off from the console and lb (proposed).

@@ -7,19 +7,19 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 - **Mockups first.**
   - A Tenants page (the projects list renamed), showing each tenant's posture, VLAN, /28 and VM count against 13, plus a "Legacy" badge.
   - Create tenant (for a project already in `console.yml`): posture and the plan.
-  - A paused change request with the assignment step, for OPNsense below 26.7.6.
+  - The fallback pause with the assignment step, shown only if OPNsense's API refuses.
   - "Move to tenant VLAN" on a legacy VM's page.
   - Grant forms with tenant sources and the "already allowed inside this tenant" message.
 - **`config/console.yml`:** the three pools (`10.28.0.0/16`, `10.27.0.0/16`, `10.29.0.0/16`), the VLAN ID range trunked by the spike, and the uplink's parent interface on OPNsense.
 - **`Tenant`,** a new table keyed by project name (projects stay `console.yml` entries and Terraform roots): posture, VLAN ID, /28, OPNsense interface identifier, and state (`creating`, `awaiting_assignment`, `ready`). A project with no row is legacy. Allocation picks the next free /28 from `.1.0/24` onward and the next free VLAN ID, under a lock. Creating whole new projects from the console is out of scope (a later issue).
 - **The platform tenant (proposed)** is a row for protected's existing /24 and interface: no port group, VLAN device, assignment or DHCP is generated for it (it stays on ISC), only its alias and rules. Platform's temporary spike VMs on public stay legacy until removed.
 - **Two credentials:**
-  - A new ESXi integration ("ESXi host networking"), holding `Host.Config.Network`, is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
+  - A new ESXi integration ("ESXi host networking") for the owner's `op-works-net` account (only `Host.Config.Network`), is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
   - The VM integration's check keeps refusing everything under `Host.Config.*` (`Integrations::Checks::Vsphere::FORBIDDEN`).
   - The OPNsense key gains the assignment privilege.
 - **Change kind `tenant`:**
   1. The port group `t_<tenant>` in the host root, with its VLAN ID and promiscuous mode, MAC changes and forged transmits set to reject; then the OPNsense VLAN device in the network project.
-  2. On 26.7.6 or later, the interface is assigned, described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform. Below that, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
+  2. The interface is assigned (the homelab runs OPNsense 26.7.7), described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform. If the API refuses, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
   3. The worker reads the interface's identifier (`optN`) and writes it into the generated interface map (`networks.auto.tfvars` gains tenants) that rules use.
   4. Kea DHCPv4 for the /28, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
 
@@ -45,9 +45,9 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 
 - **Pools or VLAN IDs used up:** creating a tenant is refused with the reason. A pool grows by its next /24 automatically, up to its /16.
 - **A full tenant** (13 VMs): requests are refused, naming the limit.
-- **Below 26.7.6, the owner never assigns the interface:** the run stays paused. Cancelling it removes the port group and VLAN device by Terraform.
+- **In the fallback, the owner never assigns the interface:** the run stays paused. Cancelling it removes the port group and VLAN device by Terraform.
 - **Assignment done wrong** (another name or address): verification names what differs and stays paused.
-- **Deleting a tenant** needs it empty. The assignment is removed before the VLAN device (by API, or a paused hand step below 26.7.6), then the port group.
+- **Deleting a tenant** needs it empty. The assignment is removed before the VLAN device (by API, or a paused hand step if the API refuses), then the port group.
 - **A posture change** is a move of every VM to a new /28 in another pool, one change request per VM, after the new tenant VLAN is ready.
 - **Legacy VLANs and the platform tenant's interface** are never touched by Terraform. Retiring one is the owner's, once empty.
 - **The uplink isn't trunked** for a new VLAN ID: verification succeeds in OPNsense but the first VM gets no DHCP lease, and the run's page names the trunk as the likely cause.
