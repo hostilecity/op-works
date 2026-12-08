@@ -52,7 +52,7 @@ module "vm" {
 
   name       = var.name
   placement  = module.placement.placement
-  network_id = module.placement.network_ids.public
+  network_id = module.placement.network_ids.protected # beside the console host, like the build VM (owner, 2026-12-08)
   num_cpus   = 1
   memory     = 2048
   disk_gb    = var.disk_gb
