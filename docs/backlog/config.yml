@@ -33,6 +33,8 @@ milestones:
     description: "OPNsense rules from the console through Terraform: exposures, access grants from VMs, networks or the internet (owner, 2026-12-06). Exit criteria: AC-6.1 to AC-6.3. No gate."
   - title: "Persistent volumes"
     description: "Virtual disks an instance owns, mounted at /srv/<name>, kept when its VM is rebuilt on a new image or retired (owner, 2026-12-06). Exit criteria: AC-7.1 to AC-7.3. No gate."
+  - title: "Ubuntu 26.04 LTS images"
+    description: "Images in families: Ubuntu 26.04 LTS beside Debian 13, built weekly to fleet-cmdb's baseline (its ADR 0036) and chosen per request (owner, 2026-12-07). Exit criteria: AC-8.1 to AC-8.5. No gate."
 
 labels:
   - { name: "area:console",   color: "1A73E8", description: "Rails console web app (console/)" }

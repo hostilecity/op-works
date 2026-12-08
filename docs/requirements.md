@@ -47,7 +47,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Console database | PostgreSQL | Instances' observed state, runs, approvals, images, services, backups, audit |
 | Worker | Same image as web, own container, Solid Queue | Runs plan, apply, image build, service check and apply, backup apply, restore test. Holds credentials |
 | Terraform | `tf-config/` with a shared `vm` module and one root per project, `tf-config/projects/<project>/`, each with its own state (DEC-10) | VMs and their DNS records |
-| Packer | `images/` | Weekly image build from the Debian ISO |
+| Packer | `images/` | Weekly image builds, one per family: Debian 13 from its netinst ISO, Ubuntu 26.04 LTS from its live-server ISO (DEC-20) |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
 | Backups | pg_dump or pgBackRest per instance, to a Google Cloud Storage bucket | Database backups, restores, restore tests, sizes (DEC-18) |
@@ -256,7 +256,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-3.1 Weekly build
 
 - A scheduled run builds a new image every week (default Sunday 03:00), and on demand. (DEC-05)
-- Each build records version (`debian13-YYYY-wNN`), ISO checksum, `images/` commit, package list, agent release pinned, and the log.
+- Each build records version (`<family>-YYYY-wNN`, such as `debian13-2026-w49`), ISO checksum, `images/` commit, package list, agent release pinned, and the log.
+- Images come in families, one per OS release (FR-8.1): each enabled family is built weekly, one build at a time.
 
 ### FR-3.2 Gates
 
@@ -267,8 +268,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-3.3 Promotion and retirement
 
-- A build that passes every gate is a candidate. Promoting it to default is an approval (FR-S.2).
-- New requests use the default image. Older builds are retired once no instance uses them and they are older than a set age; their OVA files are deleted.
+- A build that passes every gate is a candidate. Promoting it to its family's default is an approval (FR-S.2).
+- New requests use their family's default image. Older builds are retired once no instance uses them and they are older than a set age; their OVA files are deleted.
 - Each instance shows which image it was built from and how old that image is.
 
 ### FR-3.4 Hardening role
@@ -420,6 +421,76 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
 - [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
 
+## 10c. Ubuntu 26.04 LTS images
+
+The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 0020](decisions/0020-image-families-ubuntu-2604.md), and fleet-cmdb's [ADR 0036](https://github.com/hostilecity/fleet-cmdb/blob/main/docs/decisions/0036-ubuntu-2604-lts.md), which defines the baseline (B1 to B10) the Ubuntu image keeps to.
+
+### FR-8.1 Image families
+
+- **What a family is.** A family is an OS release that images are built for: `debian13` and `ubuntu2604` to start. Each is a row in `config/image_families.yml`, a reviewed file that sets:
+  - its label and vSphere guest ID;
+  - its Packer template and version prefix;
+  - where its ISO and checksums come from;
+  - its support end;
+  - whether it is enabled;
+  - the first fleet agent release that supports it.
+- **Per family.** Every image belongs to one family. Promotion, retention, the weekly build and the overdue alert all work per family.
+- **No guessing.** The family is stored, never inferred from an image's name or path. Existing images and instances are recorded as `debian13`.
+
+### FR-8.2 Ubuntu 26.04 LTS image
+
+- **Source and install.** Built from the latest 26.04 point release's live-server ISO. Its SHA-256 comes from `SHA256SUMS`, whose signature is checked against the Ubuntu CD image signing key. The install is unattended by autoinstall, served like the Debian preseed.
+- **Layout.** The same as Debian's: one ext4 root partition last on the disk, no swap partition, no LVM, BIOS firmware. Also the same first-boot behaviour: no identity, no accounts, cloud-init from guestinfo, and the root filesystem grown to the disk.
+- **fleet-cmdb's baseline.** It keeps to B1 to B10:
+  - the GA `linux-generic` kernel;
+  - apt sources `resolute`, `-updates` and `-security`, with `main restricted universe` only;
+  - no Ubuntu Pro or Livepatch;
+  - unattended security upgrades with no automatic reboot;
+  - needrestart in list mode;
+  - no snapd;
+  - AppArmor on.
+
+### FR-8.3 Hardening on both families
+
+- **One role.** The CIS-aligned role is one role on both families, with each distribution's differences in its variables. It does the same things on both: key-only SSH, unattended security updates, the default-deny nftables firewall, auditd and a minimal package set.
+- **Ubuntu.** Its references cite the CIS Ubuntu Linux 26.04 LTS benchmark. On Ubuntu it also:
+  - removes `ufw`, `snapd`, multipath and iSCSI;
+  - turns off Ubuntu's news and release-upgrade prompts;
+  - keeps chrony with NTS.
+
+### FR-8.4 Gates per family
+
+- **Same gates, both families.** Every family's builds pass the FR-3.2 gates.
+- **Baseline gate.** It checks the booted image against its family's baseline:
+  - **Ubuntu:** all of FR-8.2's.
+  - **Debian:** its package sources, against fleet-cmdb's `debian-13.yml`.
+
+  A build that fails it never becomes a candidate.
+
+### FR-8.5 Choosing the OS
+
+- **The request.** It starts with the OS. Each enabled family shows its default image, that image's age and the family's support end. A family with no promoted image, past its support end, or disabled can't be chosen, and the page says why.
+- **Fixed for life.** The instance's family is fixed. A resize keeps it; a rebuild (FR-7.2) stays within it.
+- **Where it shows.** The OS appears on the Instances list, which can filter by it, and on each instance's page.
+
+### FR-8.6 The fleet agent per family
+
+- **When it is offered.** Installing the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins. Until then the request page says the agent isn't available for that OS yet.
+- **The gate.** The test boot's agent gate runs on every family.
+
+### FR-8.7 Services per family
+
+- **Declared support.** A catalog role declares the families it supports (`platforms`). A services change refuses a role the instance's family isn't listed for.
+- **Vendor repositories.** The only vendor repositories are Docker's and PostgreSQL PGDG's, on both families (fleet-cmdb's decision 13).
+
+### Ubuntu 26.04 LTS images acceptance criteria
+
+- [ ] **AC-8.1** A scheduled Sunday builds a Debian 13 and an Ubuntu 26.04 image, one after the other, and each passes every gate, the baseline gate included.
+- [ ] **AC-8.2** A VM requested on Ubuntu 26.04 boots from its family's default image, with its root filesystem grown, its own machine ID and SSH host keys, the person's account from user data, and network on its first interface.
+- [ ] **AC-8.3** On that VM, every B1 to B10 check passes. Once fleet-cmdb's agent supports Ubuntu, the VM enrolls, and its Baseline panel in fleet-cmdb shows no deviation and no `baseline_unknown`.
+- [ ] **AC-8.4** Promoting an Ubuntu build leaves the Debian default unchanged, and the reverse. Retiring old builds keeps each family's current and previous image.
+- [ ] **AC-8.5** The Docker and PostgreSQL roles install and pass their checks on an Ubuntu VM. A role that doesn't list `ubuntu2604` is refused there with the reason.
+
 ## 11. Non-functional requirements
 
 ### NFR-1 Security
@@ -464,6 +535,10 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 | OQ-8 | **Partly answered 2026-12-06:** `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. Still open: which OPNsense version runs here. Port forwards (internet grants) need OPNsense 26.1 or later, for its destination NAT API. | ACCESS-POLICIES |
 | OQ-9 | Open: whether same-network traffic on protected and private should be enforced too (FR-6.6), by an nftables policy each VM's image applies from its grants, or by moving VMs onto their own segments. | ACCESS-DEFAULT-DENY |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
+| OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
+| OQ-12 | Open: whether to keep `minisign`, which first-boot enrollment needs, if UBI-SPIKE finds it only in universe on 26.04. Universe packages get security fixes only through Ubuntu Pro, so fleet-cmdb would show its flaws as Pro-only. The default is to keep it and accept that. | UBI-HARDEN |
+| OQ-13 | Open: chrony's NTS default needs egress to `ntp.ubuntu.com` on UDP 123 and TCP 4460. Should Ubuntu VMs use Ubuntu's pools, or a time source on the LAN (OPNsense)? Debian VMs use `systemd-timesyncd` with Debian's pool today. | UBI-HARDEN |
+| OQ-14 | Open: which family new requests default to. Debian 13 to start; the owner may switch it in `config/image_families.yml`. | UBI-REQUEST |
 
 ## 13. Build order and definition of done
 
@@ -490,3 +565,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |
 | DEC-18 | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes restic (DEC-07) | [0018](decisions/0018-database-backups.md) |
 | DEC-19 | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind | [0019](decisions/0019-sentry-error-reporting.md) |
+| DEC-20 | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's baseline | [0020](decisions/0020-image-families-ubuntu-2604.md) |

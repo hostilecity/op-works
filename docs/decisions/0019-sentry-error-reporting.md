@@ -1,7 +1,7 @@
 # ADR 0019: The console's errors go to Sentry, messages withheld, capped per kind
 
 - Status: Accepted (decided by the owner, 2026-12-06)
-- Decision issue: #112
+- Decision issue: DEC-19 (#112)
 - Requirements: `NFR-3`, `NFR-1`
 - Keeps: [ADR 0003](0003-web-and-worker-split.md) (provider credentials stay in the worker; nothing secret leaves it)
 

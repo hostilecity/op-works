@@ -686,3 +686,114 @@
   - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
+
+- key: UBI-SPIKE
+  title: "DEC-20: prove an Ubuntu 26.04 image on this ESXi host by hand"
+  milestone: 10
+  labels: ["area:images"]
+  covers: [FR-8.2]
+  goal: "A hand-built Ubuntu 26.04 image, installed by autoinstall on this ESXi host, yields a clone that boots with network, cloud-init from guestinfo and a grown root."
+  done:
+  - "The issue records the guest ID the host accepts, the working GRUB boot line, the installer's leftover files, the kernel metapackage, and the component minisign is in (answers OQ-11, OQ-12)."
+  - "base.sh, generalize.sh and check-clone.sh run unchanged or with named fixes under sudo-rs and uutils, and a clone passes check-clone.sh."
+  blocked_by: []
+
+- key: UBI-MOCKUPS
+  title: "FR-8.5: mockups for images and OS across the console"
+  milestone: 10
+  labels: ["area:console"]
+  covers: [FR-8.1, FR-8.5, FR-8.6, FR-8.7]
+  goal: "The Images page, Request a VM, Instances and an instance's page show Debian 13 and Ubuntu 26.04 side by side, approved as mockups with desktop and phone screenshots."
+  done:
+  - "images.html, request.html, instances.html and instance.html show both families, each family's default, the OS choice and why a family can't be chosen."
+  - "Screenshots at 1400 px and 390 px are on the pr-screenshots branch and linked from the pull request."
+  blocked_by: []
+
+- key: UBI-FAMILIES
+  title: "FR-8.1: image families in the console"
+  milestone: 10
+  labels: ["area:console", "area:worker"]
+  covers: [FR-8.1, FR-3.1, FR-3.3, AC-8.4]
+  goal: "Images, promotion, retention, the weekly build, the overdue alert and instances work per family from config/image_families.yml, with every existing image and instance recorded as debian13."
+  done:
+  - "Promoting a build changes only its family's default, and retention keeps each family's current and previous image (specs)."
+  - "The Sunday schedule queues one build per enabled family, one at a time; Build now is per family (specs)."
+  - "The migration records debian13 on existing images and instances with no change to any plan."
+  blocked_by: [UBI-MOCKUPS]
+
+- key: UBI-TEMPLATE
+  title: "FR-8.2: the Ubuntu 26.04 Packer template and its build"
+  milestone: 10
+  labels: ["area:images", "area:worker", "security"]
+  covers: [FR-8.2, FR-3.1]
+  goal: "The worker builds ubuntu2604-<year>-w<week> from the latest 26.04 point release's ISO, checked against a signed SHA256SUMS, installed by autoinstall from the preseed server, and generalized for clones."
+  done:
+  - "A build records the point release, the ISO and its SHA-256, and refuses an ISO whose SHA256SUMS signature or checksum doesn't verify (specs and a recorded run)."
+  - "The autoinstall pins linux-generic, a direct ext4 layout with no swap or LVM, and Ubuntu's archive only; the served files are removed when the build ends."
+  blocked_by: [UBI-SPIKE, UBI-FAMILIES]
+
+- key: UBI-HARDEN
+  title: "FR-8.3: one hardening role for Debian and Ubuntu, to fleet-cmdb's baseline"
+  milestone: 10
+  labels: ["area:images", "security"]
+  covers: [FR-8.3, FR-8.2, FR-8.7]
+  goal: "The CIS-aligned role hardens both families from per-distribution variables, and on Ubuntu sets B2 to B8 of fleet-cmdb's baseline."
+  done:
+  - "On Ubuntu the role writes the baseline's apt sources, needrestart list mode and unattended security upgrades, purges snapd, ufw and multipath, and leaves Pro unattached and AppArmor on."
+  - "The Debian image's packages and settings are unchanged except where the README says why, and ansible-lint passes."
+  blocked_by: [UBI-SPIKE]
+
+- key: UBI-GATES
+  title: "FR-8.4: gates per family, with a baseline gate"
+  milestone: 10
+  labels: ["area:images", "area:worker"]
+  covers: [FR-8.4, FR-3.2, AC-8.1]
+  goal: "Every family's builds are test-booted with the FR-3.2 gates plus a baseline gate that checks the booted image against its family's baseline."
+  done:
+  - "An Ubuntu build with snapd, an HWE kernel or a backports source fails the baseline gate, naming what it found (specs and a recorded run)."
+  - "A Debian build fails it for a package source outside fleet-cmdb's debian-13.yml."
+  blocked_by: [UBI-TEMPLATE, UBI-HARDEN]
+
+- key: UBI-REQUEST
+  title: "FR-8.5, FR-8.6: choose the OS when requesting, and show it everywhere"
+  milestone: 10
+  labels: ["area:console"]
+  covers: [FR-8.5, FR-8.6, AC-8.2]
+  goal: "Request a VM starts with the OS; the instance keeps its family for life; Instances and an instance's page show and filter by OS; the fleet agent is offered only where its release supports the family."
+  done:
+  - "A request on a family with no default, past its support end, or disabled is refused with the reason, and a resize can't change the family (specs)."
+  - "The fleet agent checkbox is unavailable on ubuntu2604, with the reason, until its first supporting release is set and pinned (specs)."
+  blocked_by: [UBI-FAMILIES, UBI-MOCKUPS]
+
+- key: UBI-ROLES
+  title: "FR-8.7: catalog roles declare their families; Docker and PostgreSQL on Ubuntu"
+  milestone: 10
+  labels: ["area:ansible"]
+  covers: [FR-8.7, FR-4.1, AC-8.5]
+  goal: "Each role's catalog entry lists its families, a services change refuses a role the instance's family isn't listed for, and the docker, postgres and backup_agent roles work on Ubuntu 26.04."
+  done:
+  - "The catalog and inventory.py refuse a role on a family it doesn't list, with the reason (specs and inventory tests)."
+  - "docker takes its repository from the distribution; docker, postgres and backup_agent pass their checks on an Ubuntu VM (recorded run)."
+  blocked_by: [UBI-FAMILIES]
+
+- key: UBI-FLEET
+  title: "DEC-20: keep op-works' images and fleet-cmdb's baselines in step"
+  milestone: 10
+  labels: ["area:fleet-cmdb", "area:ops"]
+  covers: [FR-8.2, FR-8.6]
+  goal: "Every op-works pull request that changes an image's baseline links its fleet-cmdb baseline pull request, and the families' fleet agent releases follow fleet-cmdb's."
+  done:
+  - "CI on pull requests that touch images/ asks for a fleet-cmdb baseline link or \"no baseline change\" in the description."
+  - "UBI-SPIKE's findings are posted on fleet-cmdb's UB-SPIKE (#379), and its UB-HANDOFF page (#404) matches the image op-works builds."
+  blocked_by: [UBI-SPIKE]
+
+- key: UBI-ACCEPT
+  title: "AC-8.1 to AC-8.5: Ubuntu 26.04 images accepted on the homelab"
+  milestone: 10
+  labels: ["area:ops"]
+  covers: [AC-8.1, AC-8.2, AC-8.3, AC-8.4, AC-8.5]
+  goal: "The owner records evidence for AC-8.1 to AC-8.5 from real builds and VMs, and fleet-cmdb's UB-ACCEPT (#393) runs on the same image."
+  done:
+  - "Each acceptance criterion links its run log, page or command output."
+  - "The Ubuntu VM enrolls once fleet-cmdb's agent supports it, and its Baseline panel shows no deviation."
+  blocked_by: [UBI-GATES, UBI-REQUEST, UBI-ROLES, UBI-FLEET]
