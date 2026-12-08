@@ -77,9 +77,9 @@ RSpec.describe "Overview", :signed_in, type: :request do
   it "shows the newest image built, with its age (P3-BUILD)" do
     run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
     facts = { build_run: run, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64 }
-    Image.create!(version: "debian13-2026-w46", state: "built", built_at: 10.days.ago, **facts)
-    newest = Image.create!(version: "debian13-2026-w47", state: "built", built_at: 3.days.ago, **facts)
-    Image.create!(version: "debian13-2026-w48", state: "failed", build_run: run)
+    Image.create!(family: "debian13", version: "debian13-2026-w46", state: "built", built_at: 10.days.ago, **facts)
+    newest = Image.create!(family: "debian13", version: "debian13-2026-w47", state: "built", built_at: 3.days.ago, **facts)
+    Image.create!(family: "debian13", version: "debian13-2026-w48", state: "failed", build_run: run)
     get root_path
     expect(tile("Newest image")).to include("3 days old", "debian13-2026-w47")
     expect(Nokogiri::HTML(response.body).at_css("a[href='#{image_path(newest)}']")).to be_present

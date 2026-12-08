@@ -124,30 +124,47 @@ RSpec.describe Alerts do
       run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
       run.update_columns(created_at: 9.days.ago)
       described_class.perform_now
-      expect(subjects.last).to eq("[Homelab Cloud] Images: none built since #{9.days.ago.utc.to_date.iso8601}")
+      expect(subjects.last).to eq("[Homelab Cloud] Images: no Debian 13 image built since #{9.days.ago.utc.to_date.iso8601}")
       expect(ActionMailer::Base.deliveries.last.body.to_s).to include("No build has run yet.")
 
-      Image.create!(version: "debian13-2026-w48", build_run: run, state: "failed", failure: "packer build exited with status 1")
+      Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run, state: "failed", failure: "packer build exited with status 1")
       travel 1.day + 1.second
       described_class.perform_now
       expect(ActionMailer::Base.deliveries.last.body.to_s).to include("The last build, debian13-2026-w48, failed: packer build exited with status 1.")
 
-      Image.create!(version: "debian13-2026-w49", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64,
+      Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64,
                     built_at: Time.current)
       described_class.perform_now
       expect(subjects.last).to include("Resolved: Images")
     end
 
+    it "watches each enabled family on its own, and resolves a disabled family's alerts (ADR 0020)" do
+      ubuntu_run = Run.create!(job_type: "image_build", parameters: { "image" => "ubuntu2604" }, **Run.starter_columns(Audit::SYSTEM))
+      ubuntu_run.update_columns(created_at: 9.days.ago)
+      debian_run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
+      Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: debian_run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova",
+                    ova_sha256: "c" * 64, built_at: 1.day.ago)
+      ubuntu = ImageFamilies.fetch("ubuntu2604")
+      allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
+      described_class.perform_now
+      expect(subjects.grep(/Images/)).to eq([ "[Homelab Cloud] Images: no Ubuntu 26.04 LTS image built since #{9.days.ago.utc.to_date.iso8601}" ])
+      expect(Alert.open.pluck(:key)).to eq([ "images.ubuntu2604.overdue" ])
+      allow(ImageFamilies).to receive(:all).and_call_original
+      described_class.perform_now
+      expect(subjects.last).to include("Resolved: Images")
+      expect(Alert.open.where("key LIKE 'images.%'")).to be_empty
+    end
+
     it "alerts when the last build failed a gate, naming it, and clears when a later build passes (P3-GATES, AC-3.2)" do
       run = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(Audit::SYSTEM))
-      Image.create!(version: "debian13-2026-w48", build_run: run, state: "failed", failed_gate: "disk", failure: "failed the Disk grows gate: the root filesystem is 9 GB.",
+      Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run, state: "failed", failed_gate: "disk", failure: "failed the Disk grows gate: the root filesystem is 9 GB.",
                     gates: { "boots" => "ok", "disk" => "the root filesystem is 9 GB" })
-      Image.create!(version: "debian13-2026-w49", build_run: run) # building: the last finished build decides
-      Image.create!(version: "debian13-2026-w47-2", build_run: run, state: "failed", failure: "packer build exited with status 1",
+      Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: run) # building: the last finished build decides
+      Image.create!(family: "debian13", version: "debian13-2026-w47-2", build_run: run, state: "failed", failure: "packer build exited with status 1",
                     created_at: 1.minute.from_now) # a later build that never reached its test boot doesn't clear it (R108-8)
       described_class.perform_now
       expect(subjects.last).to eq("[Homelab Cloud] Images: debian13-2026-w48 failed the Disk grows gate")
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("failed the Disk grows gate: the root filesystem is 9 GB.", "the default is unchanged")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("failed the Disk grows gate: the root filesystem is 9 GB.", "Debian 13's default is unchanged")
       Image.find_by!(version: "debian13-2026-w49").update!(state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova", ova_sha256: "c" * 64, built_at: Time.current,
                                                           gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, created_at: 2.minutes.from_now)
       described_class.perform_now

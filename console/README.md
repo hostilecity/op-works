@@ -18,6 +18,7 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 - The six areas, each with an empty state that names the phase that fills it.
 - A strict content security policy: same-origin only, no inline scripts or event handlers, no web fonts (NFR-1).
 - Projects are listed in `config/console.yml` and match `tf-config/projects/<name>/`.
+- Image families (Debian 13, Ubuntu 26.04) are in `config/image_families.yml` (ADR 0020). Enable a family only once its template is in `images/` and its builds pass their gates; the console refuses at boot to enable a family it can't build yet.
 
 ## Ready for Kamal (ADR 0011)
 

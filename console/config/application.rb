@@ -41,6 +41,8 @@ module Console
 
     # Console settings that are not secrets (config/console.yml), read once at boot.
     config.x.console = config_for(:console)
+    # The image families (ADR 0020): Debian 13, Ubuntu 26.04 LTS.
+    config.x.image_families = config_for(:image_families)
 
     # Configuration for the application, engines, and railties goes here.
     #

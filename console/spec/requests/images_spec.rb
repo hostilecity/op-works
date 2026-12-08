@@ -8,7 +8,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
   let(:run) { Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "succeeded", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM)) }
   let(:facts) do
-    { build_run: run, commit_sha: "a" * 40, debian_version: "13.2.0", iso_sha256: "b" * 64, ova_path: "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova",
+    { build_run: run, commit_sha: "a" * 40, os_version: "13.2.0", iso_sha256: "b" * 64, ova_path: "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova",
       iso_url: "https://cdimage.debian.org/cdimage/release/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso", ova_sha256: "c" * 64,
       packages: "auditd 1:4.0.2-2\nbase-files 13.8\ncloud-init 25.1-1\nnftables 1.1.3-1", package_count: 4, agent_version: "0.4.2" }
   end
@@ -21,9 +21,9 @@ RSpec.describe "Images", :signed_in, type: :request do
   end
 
   it "lists builds newest first with their state, and shows one image's recorded facts and log (FR-3.1)" do
-    built = Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, **facts)
-    failed = Image.create!(version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")
-    Image.create!(version: "debian13-2026-w49", build_run: run)
+    built = Image.create!(family: "debian13", version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, **facts)
+    failed = Image.create!(family: "debian13", version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")
+    Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: run)
     get images_path
     expect(page.css("tbody tr td:first-child").map { _1.text.strip }).to eq(%w[debian13-2026-w49 debian13-2026-w48 debian13-2026-w47])
     expect(page.text).to include("Building", "Failed", "didn't match Debian's SHA256SUMS", "Built", "13.2.0", "Last built")
@@ -54,15 +54,33 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).not_to include("Applied")
   end
 
-  it "builds now, once: a second press while one is queued is refused" do
-    expect { post images_path }.to change { Run.where(job_type: "image_build").count }.by(1)
-    expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "debian13" })
-    expect(flash[:notice]).to include("Building an image")
-    post images_path
-    expect(flash[:alert]).to eq("An image is already building: one at a time.")
+  it "shows a card per family, each with its own Build now and state, and both families' builds in one table (ADR 0020)" do
+    ubuntu = ImageFamilies.fetch("ubuntu2604")
+    allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
+    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+    post images_path(family: "ubuntu2604")
+    expect(flash[:notice]).to include("Queued a Ubuntu 26.04 LTS build")
     get images_path
-    expect(page.text).to include("A build is queued")
-    expect(page.at_css("form[action='#{images_path}'] button")["disabled"]).to be_present
+    debian = page.at_css("section[aria-labelledby=family_debian13]")
+    ubuntu_card = page.at_css("section[aria-labelledby=family_ubuntu2604]")
+    expect(ubuntu_card.text).to include("Queued", "none yet")
+    expect(ubuntu_card.at_css("button")["disabled"]).to be_present
+    expect(debian.text).not_to include("Queued")
+    expect(debian.at_css("button")["disabled"]).to be_nil
+  end
+
+  it "builds a family now, once: a second press while its build is queued is refused, and a family that doesn't build is (ADR 0020)" do
+    expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1)
+    expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "debian13" })
+    expect(flash[:notice]).to include("Queued a Debian 13 build")
+    post images_path(family: "debian13")
+    expect(flash[:alert]).to eq("A Debian 13 build is already queued or running.")
+    expect { post images_path(family: "ubuntu2604") }.not_to(change { Run.count })
+    expect(flash[:alert]).to eq("Choose an image family that builds.")
+    expect { post images_path }.not_to(change { Run.count })
+    get images_path
+    expect(page.text).to include("Queued", "Disabled in config/image_families.yml")
+    expect(page.at_css("form[action='#{images_path(family: 'debian13')}'] button")["disabled"]).to be_present
     Run.last.update_columns(state: "running", started_at: Time.current)
     get images_path
     expect(page.text).to include("Building now")
@@ -71,8 +89,8 @@ RSpec.describe "Images", :signed_in, type: :request do
   describe "promotion (P3-PROMOTE, FR-3.3)" do
     let!(:totp_secret) { enrol_second_factor(operator).first }
     let(:gates) { Runs::ImageBuildJob::GATES.keys.index_with { "ok" } }
-    let!(:old) { Image.create!(version: "debian13-2026-w46", state: "built", built_at: 3.weeks.ago, gates:, **facts, ova_path: "/rails/storage/images/debian13-2026-w46/debian13-2026-w46.ova") }
-    let!(:candidate) { Image.create!(version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates:, **facts) }
+    let!(:old) { Image.create!(family: "debian13", version: "debian13-2026-w46", state: "built", built_at: 3.weeks.ago, gates:, **facts, ova_path: "/rails/storage/images/debian13-2026-w46/debian13-2026-w46.ova") }
+    let!(:candidate) { Image.create!(family: "debian13", version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates:, **facts) }
 
     def promote(image, code: totp_code(totp_secret)) = post promote_image_path(image), params: { second_factor_code: code }
 
@@ -81,33 +99,34 @@ RSpec.describe "Images", :signed_in, type: :request do
       Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
       get images_path
       rows = page.css("tbody tr").to_h { |tr| [ tr.at_css("td").text.strip, tr.css("td").map { _1.text.squish } ] }
-      expect(rows["debian13-2026-w46"][1..2]).to eq([ "Default", "1" ])
-      expect(rows["debian13-2026-w47"][1..2]).to eq([ "Candidate", "0" ])
-      expect(page.text).to include("New requests use the default: debian13-2026-w46", "retired after 8 weeks")
+      expect(rows["debian13-2026-w46"][2..3]).to eq([ "Default", "1" ])
+      expect(rows["debian13-2026-w47"][2..3]).to eq([ "Candidate", "0" ])
+      expect(page.text).to include("New requests use their family's default", "retired after 8 weeks")
+      expect(page.at_css("section[aria-labelledby=family_debian13]").text.squish).to include("Default imagedebian13-2026-w46")
 
       get image_path(candidate)
       expect(page.at_css("#second_factor_code")).to be_present
       expect(page.text).to include("debian13-2026-w46 stays on the VMs made from it")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
-      expect(Image.default).to eq(old)
+      expect(Image.default("debian13")).to eq(old)
 
       promote(candidate, code: totp_code(totp_secret, offset: 1))
       expect(flash[:notice]).to include("debian13-2026-w47 is the default")
-      expect(Image.default).to eq(candidate)
+      expect(Image.default("debian13")).to eq(candidate)
       expect(VmRequest.image).to eq(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
       get image_path(candidate)
       expect(page.text.squish).to include("The default promoted", "by #{operator.email}")
       expect(page.at_css("#second_factor_code")).to be_nil
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "In use" ])
+      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "In use" ])
     end
 
     it "asks for a code even inside the step-up window: a promotion is always fresh (R114-4)" do
       promote(old)
       post promote_image_path(candidate)
       expect(response).to have_http_status(:forbidden)
-      expect(Image.default).to eq(old)
+      expect(Image.default("debian13")).to eq(old)
     end
 
     it "refuses an image that isn't a candidate, and says a retired one is retired" do
@@ -119,14 +138,14 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(page.text).to include("Retired", "its OVA was deleted")
       expect(page.at_css("#second_factor_code")).to be_nil
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "Retired" ])
+      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "Retired" ])
     end
 
     it "lists a promoted image no longer the default as built" do
       candidate.promote!(actor: operator)
       old.update_columns(promoted_at: 1.week.ago)
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[1].text.squish }).to eq([ "Default", "Built" ])
+      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "Built" ])
     end
   end
 end

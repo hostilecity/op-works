@@ -1,5 +1,6 @@
-# Images (P3-BUILD, FR-3.1; mockup images.html): the weekly builds, newest first, each with what it recorded and its
-# log. Build now starts one, as the Sunday schedule does, unless one is already queued or running. Images serve every
+# Images (P3-BUILD, FR-3.1, ADR 0020; mockup images.html): a card per image family, with its default and Build now, and
+# every family's builds, newest first, each with what it recorded and its log. Build now queues a family's build, as the
+# Sunday schedule does, unless that family's is already queued or running. Images serve every
 # project, so the project picker doesn't filter them.
 class ImagesController < ApplicationController
   # Promoting is an approval (FR-S.2, FR-3.3): a fresh code every time, even inside the step-up window (R114-4).
@@ -7,15 +8,17 @@ class ImagesController < ApplicationController
 
   def index
     @images = Image.newest_first.select(Image.column_names - %w[packages]).limit(50) # not each build's package list
-    @default = Image.default
+    @families = ImageFamilies.all.values
+    @defaults = @families.to_h { [ _1.key, Image.default(_1.key) ] }
     @used = Instance.current.where.not(ovf_path: nil).group(:ovf_path).count
-    @last_built_at = Image.last_built_at
-    @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).last
+    @last_built = @families.to_h { [ _1.key, Image.of_family(_1.key).newest_first.where.not(state: "building").first ] }
+    @last_built_at = Image.built.group(:family).maximum(:built_at)
+    @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).to_a.index_by { _1.parameters["image"] }
   end
 
   def show
     @image = Image.find(params[:id])
-    @default = Image.default
+    @default = Image.default(@image.family)
   end
 
   # New requests use it from now on; VMs already made keep the image they were created from.
@@ -29,11 +32,13 @@ class ImagesController < ApplicationController
   end
 
   def create
-    run = Image.build!(actor: Current.operator)
-    if run
-      redirect_to images_path, notice: "Building an image. Its log is on Activity; this page shows it when it ends."
+    family = ImageFamilies[params[:family]]
+    return redirect_to(images_path, alert: "Choose an image family that builds.") unless family&.enabled?
+
+    if Image.build!(family: family.key, actor: Current.operator)
+      redirect_to images_path, notice: "Queued a #{family.label} build. Builds run one at a time; its log is on Activity, and this page shows it when it ends."
     else
-      redirect_to images_path, alert: "An image is already building: one at a time."
+      redirect_to images_path, alert: "A #{family.label} build is already queued or running."
     end
   end
 end

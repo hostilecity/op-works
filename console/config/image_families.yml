@@ -1,0 +1,24 @@
+# Image families (ADR 0020, UBI-FAMILIES): one weekly build, default and retention per family. Keys are version prefixes
+# (debian13-2026-w50) and never change once images use them. No family is a default for requests: the requester always
+# picks the OS (OQ-14). Read once at boot; a malformed file, or one that drops a family images or instances still use,
+# stops the app with the reason (config/initializers/image_families.rb).
+shared:
+  families:
+    debian13:
+      label: Debian 13
+      os: debian
+      release: "13"
+      guest_id: debian11_64Guest # this ESXi host lists no newer Debian ID (OQ-5)
+      template: debian13.pkr.hcl
+      support_ends: 2028-08-31 # Debian 13's security support; LTS runs to 2030
+      enabled: true
+      fleet_agent_since: "0.1.0" # every fleet agent release supports Debian 13
+    ubuntu2604:
+      label: Ubuntu 26.04 LTS
+      os: ubuntu
+      release: "26.04"
+      guest_id: ubuntu64Guest # to confirm by UBI-SPIKE (OQ-11)
+      template: ubuntu2604.pkr.hcl
+      support_ends: 2031-05-31 # standard security maintenance, main only
+      enabled: false # until UBI-GATES passes on the homelab
+      fleet_agent_since: # set when fleet-cmdb releases its Ubuntu installer (#381)

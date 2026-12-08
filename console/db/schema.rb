@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_064000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -160,9 +160,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_064000) do
     t.datetime "promoted_at"
     t.string "promoted_by_label", limit: 255
     t.datetime "retired_at"
+    t.string "family", limit: 16, default: "debian13", null: false
+    t.string "os_version", limit: 16
     t.index ["build_run_id"], name: "index_images_on_build_run_id"
+    t.index ["family", "promoted_at"], name: "index_images_on_family_and_promoted_at"
     t.index ["promoted_at"], name: "index_images_on_promoted_at"
     t.index ["version"], name: "index_images_on_version", unique: true
+    t.check_constraint "family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "images_family_key"
     t.check_constraint "jsonb_typeof(gates) = 'object'::text", name: "images_gates_is_object"
     t.check_constraint "promoted_at IS NULL OR state::text = 'built'::text", name: "images_promoted_is_built"
     t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
@@ -219,8 +223,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_064000) do
     t.jsonb "drift", default: [], null: false
     t.boolean "fleet_agent"
     t.string "ovf_path", limit: 255
+    t.string "family", limit: 16
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
+    t.check_constraint "family IS NULL OR family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "instances_family_key"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
     t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
   end

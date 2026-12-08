@@ -11,7 +11,7 @@ RSpec.describe Runs::ImageBuildJob do
   let!(:sums_request) do
     stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 200, body: sums)
   end
-  let(:run) { Image.build!(actor: operator) }
+  let(:run) { Image.build!(family: "debian13", actor: operator) }
 
   before do
     stub_const("Runs::ImageBuildJob::WORKSPACES", -> { workspaces })
@@ -80,7 +80,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: main_sha, started_by_label: operator.email)
     ova = images.join("debian13-2026-w48/debian13-2026-w48.ova")
     expect(image).to have_attributes(
-      version: "debian13-2026-w48", state: "built", build_run: run, commit_sha: main_sha, debian_version: "13.2.0", iso_sha256:,
+      version: "debian13-2026-w48", state: "built", build_run: run, commit_sha: main_sha, os_version: "13.2.0", iso_sha256:,
       iso_url: "https://cdimage.debian.org/cdimage/release/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
       ova_path: ova.to_s, ova_sha256: Digest::SHA256.file(ova).hexdigest, agent_version: "0.4.2", package_count: 3, failure: nil
     )
@@ -124,7 +124,7 @@ RSpec.describe Runs::ImageBuildJob do
     old = %w[debian13-2026-w30 debian13-2026-w31 debian13-2026-w32].map do |version|
       FileUtils.mkdir_p(images.join(version))
       images.join(version, "#{version}.ova").write("an ova")
-      Image.create!(version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: images.join(version, "#{version}.ova").to_s)
+      Image.create!(family: "debian13", version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: images.join(version, "#{version}.ova").to_s)
     end
     old.first.promote!(actor: operator)
     Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.second.ova_path)
@@ -139,7 +139,7 @@ RSpec.describe Runs::ImageBuildJob do
   it "keeps a passed build when retiring fails, and logs a folder it couldn't delete (R114-5, R114-7)" do
     stale = %w[debian13-2026-w31 debian13-2026-w32].map do |version|
       FileUtils.mkdir_p(images.join(version))
-      Image.create!(version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
+      Image.create!(family: "debian13", version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
                     ova_path: images.join(version, "#{version}.ova").to_s)
     end
     allow(FileUtils).to receive(:rm_r).and_call_original
@@ -175,7 +175,7 @@ RSpec.describe Runs::ImageBuildJob do
       "other_manifest" => [ "error", "Packer's manifest doesn't name debian13-" ],
       "wrong_sha" => [ "check_failed", "SHA-256 isn't the one written beside it" ] }.each do |file, (reason, message)|
       FileUtils.touch(fake.join(file))
-      started = Image.build!(actor: operator)
+      started = Image.build!(family: "debian13", actor: operator)
       described_class.perform_now(started.id)
       expect(started.reload.failure_reason).to eq(reason), file
       expect(Image.find_by!(build_run: started)).to have_attributes(state: "failed", failure: include(message))
@@ -193,13 +193,13 @@ RSpec.describe Runs::ImageBuildJob do
     expect(Image.count).to eq(0)
 
     allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("192.168.1.10:80") # a privileged port
-    again = Image.build!(actor: operator)
+    again = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(again.id)
     expect(lines(again).last).to include("IMAGE_BUILD_HTTP isn't set")
 
     allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("192.168.1.10:8800")
     fake.join("files/images/x.auto.pkrvars.hcl").write(%(vsphere_server = "elsewhere"\n))
-    steered = Image.build!(actor: operator)
+    steered = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(steered.id)
     expect(steered.reload.failure_reason).to eq("error")
     expect(lines(steered).last).to include("images/x.auto.pkrvars.hcl would set build variables from git")
@@ -207,30 +207,51 @@ RSpec.describe Runs::ImageBuildJob do
     fake.join("files/images/x.auto.pkrvars.hcl").delete
 
     fake.join("files/images/debian13.pkr.hcl").delete
-    missing = Image.build!(actor: operator)
+    missing = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(missing.id)
     expect(lines(missing).last).to include("the repository has no images/debian13.pkr.hcl")
     fake.join("files/images/debian13.pkr.hcl").write("# the template\n")
 
-    busy = Image.build!(actor: operator)
+    busy = Image.build!(family: "debian13", actor: operator)
     other = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "running", started_at: Time.current, heartbeat_at: Time.current,
                         **Run.starter_columns(operator))
-    described_class.perform_now(busy.id)
-    expect(lines(busy).last).to include("another image build is running")
+    expect { described_class.perform_now(busy.id) }.to have_enqueued_job(described_class).with(busy.id) # waits, queued
+    expect(busy.reload.state).to eq("queued")
+    busy.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
     other.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
 
     stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 200, body: "#{'d' * 64}  debian-14.0.0-amd64-netinst.iso\n")
-    fourteen = Image.build!(actor: operator)
+    fourteen = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(fourteen.id)
     expect(lines(fourteen).last).to include("lists no Debian 13 netinst ISO")
     stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 404)
-    gone = Image.build!(actor: operator)
+    gone = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(gone.id)
     expect(lines(gone).last).to include("answered HTTP 404")
     stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_timeout
-    unreachable = Image.build!(actor: operator)
+    unreachable = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(unreachable.id)
     expect(lines(unreachable).last).to include("couldn't read Debian's SHA256SUMS")
+  end
+
+  it "builds one family's image at a time, and refuses a family whose builds haven't arrived yet (ADR 0020)" do
+    expect(described_class.parameter_schema.validate({ "image" => "ubuntu2604" }).last).to eq("image" => "must be one of debian13")
+    expect(described_class.new.concurrency_key).to eq("Runs::ImageBuildJob/image_build")
+    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+    ubuntu = Image.build!(family: "ubuntu2604", actor: operator)
+    described_class.perform_now(ubuntu.id)
+    expect(ubuntu.reload.failure_reason).to eq("refused")
+    expect(lines(ubuntu).last).to include("Ubuntu 26.04 LTS builds arrive with UBI-TEMPLATE")
+    expect(Image.count).to eq(0)
+  end
+
+  it "keeps a build queued, tried again later, while another family's build is running" do
+    run # queued first
+    other = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "running", started_at: Time.current, heartbeat_at: Time.current,
+                        **Run.starter_columns(operator))
+    expect { described_class.perform_now(run.id) }.to have_enqueued_job(described_class).with(run.id)
+    expect(run.reload.state).to eq("queued")
+    other.update_columns(state: "succeeded", finished_at: Time.current)
   end
 
   it "records a build that stops unexpectedly as failed" do
@@ -265,21 +286,21 @@ RSpec.describe Runs::ImageBuildJob do
 
     allow(ENV).to receive(:[]).with("IMAGE_BUILD_HTTP").and_return("10.1.2.3:8800")
     allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{3 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
-    full = Image.build!(actor: operator)
+    full = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(full.id)
     expect(lines(full).last).to include("the worker's volume has 3 GB free; a build needs 8 GB")
     allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "", instance_double(Process::Status, success?: false) ])
-    unknown = Image.build!(actor: operator)
+    unknown = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(unknown.id)
     expect(lines(unknown).last).to include("has 0 GB free")
     allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{20 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
 
     fake.join("files/images/http/preseed.cfg.pkrtpl").write("d-i passwd/user-password password ${build_password}\n")
-    other = Image.build!(actor: operator)
+    other = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(other.id)
     expect(lines(other).last).to include("takes only build_password_hash")
     fake.join("files/images/http/preseed.cfg.pkrtpl").delete
-    none = Image.build!(actor: operator)
+    none = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(none.id)
     expect(lines(none).last).to include("the repository has no images/http/preseed.cfg.pkrtpl")
     expect(workspaces.join("preseed").glob("*")).to be_empty
@@ -292,7 +313,7 @@ RSpec.describe Runs::ImageBuildJob do
     described_class.perform_now(run.id)
     expect(cache.join("old.iso")).not_to exist
     cache.join("current.iso").write("13.2")
-    again = Image.build!(actor: operator)
+    again = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(again.id)
     expect(cache.join("current.iso")).to exist
   end
@@ -309,13 +330,13 @@ RSpec.describe Runs::ImageBuildJob do
   describe "a build a stopped worker left (review R93-4)" do
     it "fails its image when its run is recovered" do
       run.update_columns(state: "running", started_at: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
-      left = Image.create!(version: "debian13-2026-w48", build_run: run)
+      left = Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run)
       Runs.recover_interrupted!
       expect(left.reload).to have_attributes(state: "failed", failure: include("Interrupted: the worker stopped"))
     end
 
     it "removes partial output and stray preseeds when the worker starts, keeping built images and a live build's" do
-      built = Image.create!(version: "debian13-2026-w46", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova",
+      built = Image.create!(family: "debian13", version: "debian13-2026-w46", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_path: "/x.ova",
                             ova_sha256: "c" * 64, built_at: Time.current)
       FileUtils.mkdir_p([ images.join(built.version), images.join("debian13-2026-w47"), workspaces.join("preseed") ])
       workspaces.join("preseed/#{'a' * 32}.cfg").write("x")
@@ -324,7 +345,7 @@ RSpec.describe Runs::ImageBuildJob do
       expect(workspaces.join("preseed").children).to be_empty
 
       run.update_columns(state: "running", started_at: Time.current)
-      Image.create!(version: "debian13-2026-w48", build_run: run)
+      Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run)
       FileUtils.mkdir_p(images.join("debian13-2026-w48"))
       workspaces.join("preseed/#{'b' * 32}.cfg").write("x")
       expect(described_class.sweep!).to eq(0) # the live build keeps its output and its preseed
@@ -366,7 +387,7 @@ RSpec.describe Runs::ImageBuildJob do
       described_class.perform_now(run.id)
       expect(image).to have_attributes(failed_gate: "cloud_init", failure: "failed the cloud-init completes gate: no report within 0 minutes: the checks never ran, or the host keeps guests from writing guestinfo.")
       Image.delete_all
-      second = Image.build!(actor: operator)
+      second = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"started":"ok"}) }))
       described_class.perform_now(second.id)
       expect(Image.sole.failure).to eq("failed the cloud-init completes gate: the checks started but didn't finish within 0 minutes: cloud-init or the agent check hung.")
@@ -384,12 +405,12 @@ RSpec.describe Runs::ImageBuildJob do
       expect(image).to have_attributes(state: "built")
       expect(lines(run).grep(/couldn't read test-/).size).to eq(4)
       Image.delete_all
-      second = Image.build!(actor: operator)
+      second = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(Integrations::Http::Unreachable, "busy")
       described_class.perform_now(second.id)
       expect(Image.sole.failure).to eq("failed the Boots gate: couldn't read the VM over the vSphere API: busy.")
       Image.delete_all
-      third = Image.build!(actor: operator)
+      third = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(VsphereGuestinfo::Refused, "the host refused the sign-in: HTTP 500")
       described_class.perform_now(third.id)
       expect(Image.sole.failure).to eq("failed the Boots gate: couldn't read the VM over the vSphere API: the host refused the sign-in: HTTP 500.")
@@ -415,17 +436,17 @@ RSpec.describe Runs::ImageBuildJob do
       described_class.perform_now(run.id)
       expect(image.reload).to have_attributes(failed_gate: "cloud_init", failure: "failed the cloud-init completes gate: the VM's report wasn't JSON.")
       Image.delete_all
-      second = Image.build!(actor: operator)
+      second = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"cloud_init":"ok","disk":"ok"}) }))
       described_class.perform_now(second.id)
       expect(Image.sole).to have_attributes(failed_gate: "agent", failure: "failed the Agent release verifies gate: not reported.")
       Image.delete_all
-      third = Image.build!(actor: operator)
+      third = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_raise(VsphereGuestinfo::Refused, "the host refused the sign-in: HTTP 500")
       described_class.perform_now(third.id)
       expect(Image.sole).to have_attributes(failed_gate: "boots", failure: "failed the Boots gate: couldn't read the VM over the vSphere API: the host refused the sign-in: HTTP 500.")
       Image.delete_all
-      fourth = Image.build!(actor: operator)
+      fourth = Image.build!(family: "debian13", actor: operator)
       allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => "[1]" }))
       described_class.perform_now(fourth.id)
       expect(Image.sole.failure).to eq("failed the cloud-init completes gate: the VM's report wasn't JSON.")
@@ -438,7 +459,7 @@ RSpec.describe Runs::ImageBuildJob do
                                        failure: "failed the Test VM removed gate: test-#{image.version} couldn't be removed: remove it in the ESXi host client.")
       expect(lines(run).join("\n")).to include("Test boot: test-#{image.version} couldn't be removed")
       Image.delete_all
-      second = Image.build!(actor: operator)
+      second = Image.build!(family: "debian13", actor: operator)
       FileUtils.touch(fake.join("apply_fails"))
       described_class.perform_now(second.id)
       expect(Image.sole.failure).to end_with("see the log above. And test-#{Image.sole.version} couldn't be removed: remove it in the ESXi host client.")

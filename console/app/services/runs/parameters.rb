@@ -57,7 +57,9 @@ module Runs
       when :name
         value.is_a?(String) && value.match?(NAME) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and hyphens, starting with a letter" ]
       when :choice
-        spec.options.fetch(:in).include?(value) ? [ value, nil ] : [ nil, "must be one of #{spec.options.fetch(:in).join(', ')}" ]
+        allowed = spec.options.fetch(:in)
+        allowed = allowed.call if allowed.respond_to?(:call) # a list read when the run is started, such as the enabled image families
+        allowed.include?(value) ? [ value, nil ] : [ nil, "must be one of #{allowed.join(', ')}" ]
       when :change_request then check_change_request(spec, value)
       when :identifier # a PostgreSQL name: a database (P5-RUNS)
         value.is_a?(String) && value.match?(IDENTIFIER) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and _, starting with a letter or _" ]

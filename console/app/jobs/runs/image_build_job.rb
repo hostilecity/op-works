@@ -1,6 +1,7 @@
 module Runs
-  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/ at main's current commit, from the latest
-  # Debian 13 point release. It records what was built on an Image.
+  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/ at main's current commit, for one image family
+  # (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
+  # holds the next family's until this one ends (limits_concurrency), whatever the runs queue's threads.
   #
   # - **The ISO.** Its SHA-256 is read from Debian's SHA256SUMS over HTTPS before the build and handed to Packer, which
   #   checks the downloaded ISO against it before uploading it. A mismatch stops the build before anything is installed.
@@ -24,11 +25,16 @@ module Runs
     include TerraformWork
 
     job_type "image_build"
-    parameter :image, :choice, in: %w[debian13]
+    parameter :image, :choice, in: -> { ImageFamilies.enabled_keys }
+
+    PACKER_TIMEOUT = 3.hours
+    # Solid Queue holds this from the moment a build is queued, so it covers time waiting in the queue too. Should one
+    # outlast it, perform still waits for the running build rather than failing (BUSY_RETRY).
+    limits_concurrency to: 1, key: ->(*) { "image_build" }, duration: 12.hours
+    BUSY_RETRY = 5.minutes
 
     # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
     NEEDED = %w[github vsphere cloudflare].freeze
-    PACKER_TIMEOUT = 3.hours
     IMAGES = -> { Rails.root.join("storage/images") }
     PACKER_PLUGINS = -> { Rails.root.join("storage/packer-plugins") }
     PACKER_CACHE = -> { Rails.root.join("storage/packer-cache") }
@@ -55,6 +61,13 @@ module Runs
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
               "cleanup" => "Test VM removed" }.freeze
 
+    # A family's build that reaches a thread while another build runs stays queued and is tried again, as during a deploy.
+    def perform(run_id)
+      return retry_job(wait: BUSY_RETRY) if Run.where(job_type: "image_build", state: "running").where.not(id: run_id).exists?
+
+      super
+    end
+
     def secrets_for(_run)
       open_integrations!
       @build_password = SecureRandom.alphanumeric(32)
@@ -65,20 +78,23 @@ module Runs
     def execute(run, log)
       raise Runs::Failure.new("refused", "another image build is running: one at a time") if Run.where(job_type: "image_build", state: "running").where.not(id: run.id).exists?
 
+      family = ImageFamilies.fetch(run.parameters.fetch("image"))
+      raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
+
       http = preseed_address
       enough_space!
-      image = Image.create!(version: Image.next_version, build_run: run)
+      image = Image.create!(version: Image.next_version(family.key), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
       recording_failure(image) do
         iso = latest_iso
-        image.update!(debian_version: iso[:version], iso_url: iso[:url], iso_sha256: iso[:sha256])
+        image.update!(os_version: iso[:version], iso_url: iso[:url], iso_sha256: iso[:sha256])
         log.console("Debian #{iso[:version]}: #{iso[:url]}, SHA-256 #{iso[:sha256]} (from Debian's SHA256SUMS).")
         prune_iso_cache(iso[:version])
         in_workspace(run) do |workspace|
           commit = clone(log, workspace)
           image.update!(commit_sha: commit)
           run.update_columns(commit_sha: commit)
-          dir = images_dir(workspace)
+          dir = images_dir(workspace, family)
           with_preseed(dir, http) { packer(log, workspace, dir, image, iso, _1) }
           record!(image, dir, workspace)
           log.console("Packed #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
@@ -167,9 +183,9 @@ module Runs
 
     # images/ at the commit, with nothing that would set Packer variables behind the worker's back: an auto-loaded
     # variable file outranks the environment the passwords are given in.
-    def images_dir(workspace)
+    def images_dir(workspace, family)
       dir = workspace.join("repo/images")
-      raise Runs::Failure.new("error", "the repository has no images/debian13.pkr.hcl") unless dir.join("debian13.pkr.hcl").file?
+      raise Runs::Failure.new("error", "the repository has no images/#{family.template}") unless dir.join(family.template).file?
 
       auto = dir.glob("*.auto.pkrvars.{hcl,json}").map { "images/#{_1.basename}" }
       raise Runs::Failure.new("error", "#{auto.to_sentence} would set build variables from git: values come from the worker (ADR 0012)") if auto.any?
