@@ -1,16 +1,20 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed (owner's direction of 2026-12-08)
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege. Everything marked "(proposed)" awaits the owner's confirmation.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
-- Requirements: `FR-6.7`, `FR-6.6`, `FR-6.3`, `FR-6.4`, `NFR-1`, `AC-6.5`
-- Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant sources and same-network grants); NFR-1 and P1-INTEGRATIONS' ESXi privilege check (one host-network privilege)
+- Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
+- Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
 - Supersedes: the "one segment per project on each network" amendment of ADR 0016 made earlier on 2026-12-08
 
 ## Context
 
-The owner wants every flow between VMs filtered by OPNsense and nothing else. No firewall rules inside VMs or Docker are generated from grants; the owner calls that an antipattern. The images' static nftables baseline stays as it is. Traffic between two VMs on one subnet never reaches OPNsense, and a standalone ESXi host's standard vSwitch can't isolate ports: private VLANs need vCenter's distributed switch. So isolation has to come from giving groups of VMs their own VLANs.
+The owner wants every flow between VMs filtered by OPNsense and nothing else: no firewall rules inside VMs or Docker generated from grants, which the owner calls an antipattern. The images' static nftables baseline stays as it is. Traffic between two VMs on one subnet never reaches OPNsense, and a standalone ESXi host's standard vSwitch can't isolate ports (private VLANs need vCenter's distributed switch). Isolation therefore comes from giving groups of VMs their own VLANs.
 
-Today the homelab has three /24 interfaces on OPNsense: public `10.28.0.0/24`, protected `10.27.0.0/24` and private `10.29.0.0/24`. OPNsense is a separate box, reached over the ESXi host's uplink. Its interfaces use the legacy ISC DHCP server. The owner confirmed (2026-12-08) that the rest of `10.27.0.0/16`, `10.28.0.0/16` and `10.29.0.0/16` is free everywhere.
+Today the homelab has three /24 interfaces on OPNsense: public `10.28.0.0/24`, protected `10.27.0.0/24` and private `10.29.0.0/24`. OPNsense is a separate box, reached over the ESXi host's uplink, and its interfaces use ISC DHCP (a plugin since 26.1). The owner confirmed (2026-12-08) that `10.27`, `10.28` and `10.29` are free everywhere from `.1.0` onward. The OPNsense version is known only to be 26.1 or later.
+
+OPNsense 26.7 (July 2026) moved interface assignments to its MVC API (`interfaces/assignment`, with add, set, delete and reconfigure), and 26.7.6 (October 2026) added interface configuration settings to the same page. `browningluke/opnsense` 0.26.0 has VLAN devices and Kea DHCPv4 subnets, but no assignment resource yet.
+
+Projects today are not database records. Each is a `projects:` entry in `config/console.yml`, read at boot, and a Terraform root with its own state, providers and DNS zone. A VM's network (public, protected, private) is chosen per VM.
 
 The owner proposed (2026-12-08): creating a project creates a VLAN; existing projects stay in a legacy VLAN until migrated by editing the VM; access rules apply to the VLAN, not the VM; and the VLAN-plus-project is called a tenant.
 
@@ -18,81 +22,100 @@ The owner proposed (2026-12-08): creating a project creates a VLAN; existing pro
 
 ### 1. A tenant is a project with one VLAN, one /28 and one posture
 
-The console calls a project a tenant. Terraform paths and code keep `projects/` and `project`, since renaming state folders only adds risk.
-
-Each tenant has:
+A tenant has:
 
 - **One VLAN:** an ESXi port group with its VLAN ID, and an OPNsense VLAN interface.
 - **One /28:** 16 addresses. OPNsense's gateway takes the first usable one, so 13 are left for VMs.
-- **One posture:** public, protected or private. Changing it means moving the tenant's VMs to a /28 in another pool.
+- **One posture:** public, protected or private.
 
 VMs in one tenant reach each other freely; the tenant is the trust boundary. Everything between tenants crosses OPNsense.
 
+The proposed parts:
+
+- **Naming (proposed).** The console says "tenant". Terraform paths and code keep `projects/` and `project`, since renaming state folders only adds risk.
+- **What creating a tenant means (proposed).** At first, it adds a VLAN to a project already listed in `console.yml`, recorded in a `Tenant` row keyed by project name. Creating whole new projects from the console (a root, a state prefix, a zone and a `console.yml` entry, which needs a restart) is a separate later issue.
+- **Network choice (proposed).** A tenant's VMs take its posture, so the per-VM network picker applies only to legacy projects.
+
 ### 2. Postures are address pools
 
-| Posture | Pool | Legacy VLAN | Tenant /28s from |
+| Posture | Pool | Today's /24 | Tenant /28s from |
 |---|---|---|---|
-| Public | `10.28.0.0/16` | `10.28.0.0/24` | `10.28.1.0/24`, then `.2.0/24`, … |
-| Protected | `10.27.0.0/16` | `10.27.0.0/24` | `10.27.1.0/24`, then `.2.0/24`, … |
-| Private | `10.29.0.0/16` | `10.29.0.0/24` | `10.29.1.0/24`, then `.2.0/24`, … |
+| Public | `10.28.0.0/16` | `10.28.0.0/24` (legacy) | `10.28.1.0/24`, then `.2.0/24`, … |
+| Protected | `10.27.0.0/16` | `10.27.0.0/24` (the platform tenant, section 4) | `10.27.1.0/24`, then `.2.0/24`, … |
+| Private | `10.29.0.0/16` | `10.29.0.0/24` (legacy) | `10.29.1.0/24`, then `.2.0/24`, … |
 
-Each /24 holds 16 tenants and each pool holds 4,080 beyond its legacy /24, so the scheme never needs renumbering. The pools and the VLAN ID range are set in `config/console.yml`; the console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
+Each /24 holds 16 tenants, and each pool holds 4,080 beyond its first /24, so the scheme never needs renumbering. The pools and the VLAN ID range are set in `config/console.yml`. The console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
 
-A posture decides which grant sources a tenant's exposures may accept:
+**Grant sources by posture (proposed):**
 
-- **Public:** other tenants, the legacy networks and the internet (port forwards). lb's tunnel reaches a public tenant by an ordinary grant from the platform tenant.
+- **Public:** other tenants, the legacy networks and the internet (port forwards).
 - **Protected:** other tenants and the legacy networks, never the internet.
-- **Private:** nothing inbound from other tenants; outbound grants and the baseline only.
+- **Private:** nothing inbound from other tenants.
+
+The baseline's management flows reach every tenant whatever its posture: SSH from the worker (Ansible for services, sizes and backups) and from the runner (Kamal).
 
 ### 3. Grants come from tenants and go to a VM's exposure
 
-- **Source:** a tenant (its /28), a legacy network (its /24) or the internet. A single VM as a source is dropped for tenants: inside a VLAN any VM can take another's address, so OPNsense can't tell them apart.
 - **Target:** a specific VM's exposure (`shadetree-db 5432/tcp`), by its host alias as today (FR-6.4). The target sits on another VLAN, so OPNsense can enforce the port.
-- **The rule** sits on the source tenant's interface.
-- **A grant inside one tenant** adds no rule; the form says the tenant already allows it. A grant between two VMs on one legacy network still can't be enforced, and still asks for a yes.
+- **Source:** a tenant (its /28), a legacy network (its /24) or the internet.
+- **Rule placement:** the rule sits on the source tenant's interface.
+- **Within one tenant:** a grant adds no rule, and the form says the tenant already allows it.
+- **Within one legacy network:** a grant still can't be enforced, and still asks for a yes.
+- **No single VM as a source, inside a tenant (proposed).** Inside a VLAN any VM can take another's address, so OPNsense can't tell them apart. For the same reason, an egress grant (FR-6.5) from a VM in a tenant becomes a grant from the tenant. Instance sources stay for VMs still on legacy networks.
 
 ### 4. Legacy VLANs, and migrating by editing the VM
 
-- **Legacy stays.** The three existing interfaces and port groups stay as the legacy VLANs. Existing projects are marked legacy and keep working unchanged.
-- **Platform keeps protected's /24 as its own VLAN.** The console and lb never move, and the console never re-networks itself. The protected legacy VLAN becomes the platform tenant's.
-- **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change on the VM's page: an in-place network change in Terraform, and a new address from the tenant's DHCP after a reboot. DNS and the OPNsense host alias follow the name. The change request lists everything that may hold the old address.
+- **Legacy stays.** The public and private interfaces and their port groups stay as legacy VLANs. Existing projects on them keep working unchanged.
+- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface and ISC DHCP, uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed.
+- **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change request on the VM's page, run in this order:
+  1. Apply the in-place network change.
+  2. Reboot the guest.
+  3. Wait for its new address from the tenant's DHCP.
+  4. Run a second plan and apply to update the DNS record. `modules/vm` writes the record from the VM's address at apply time, so the first apply still holds the old one.
+
+  OPNsense's host alias follows the DNS name, so the old address can linger for up to an hour (the record's time to live). The change request lists everything that may hold the old address.
 - **A legacy VLAN is retired** by the owner once it is empty. Private's is empty today.
 
-### 5. Creating a tenant is one change request with one hand step
+### 5. Creating a tenant is one change request
 
-OPNsense's API can create a VLAN device but has no endpoint to assign it as an interface. The tools that automate assignment do it over SSH or with a custom PHP module on the firewall. That would give the worker root-level access to OPNsense, so it is not done. The change request runs:
+On OPNsense 26.7.6 or later, creating a tenant needs no hand step:
 
-1. **Terraform:** the ESXi port group with the tenant's VLAN ID, and the OPNsense VLAN device on the uplink's parent interface.
-2. **Pause for the owner:** in Interfaces → Assignments, add the VLAN device as `t_<tenant>`, enable it, and set the gateway address on the /28. The plan shows the exact names and addresses.
-3. **Verify:** the worker reads the interface over the API and refuses to continue until it exists, is enabled and has the right address.
-4. **Terraform:** Kea DHCP for the /28, the tenant's alias, its posture rules and the baseline, then the first VM.
+1. **Port group.** The ESXi port group with the tenant's VLAN ID. Promiscuous mode, MAC changes and forged transmits are all set to reject.
+2. **VLAN device.** The OPNsense VLAN device on the uplink's parent interface.
+3. **Interface.** Assign it with its description `t_<tenant>`, enable it, and set the gateway address on the /28, through OPNsense's assignment API. The provider has no resource for this, so the generated Terraform calls the API with a generic REST resource, keeping it in the pull request like everything else (the spike decides between that and waiting for the provider).
+4. **Record the identifier.** The worker reads the interface back and records its identifier (`optN`, chosen by OPNsense), which rules need, in a generated interface map in the network project.
+5. **The rest.** Kea DHCP for the /28, the tenant's alias, its posture rules and the baseline, then the first VM.
 
-If OPNsense adds an assignment API later, step 2 becomes Terraform, and nothing else changes.
+**Before 26.7.6,** step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
 
-### 6. The console's ESXi role gains one privilege
+**The OPNsense key** needs the assignment privilege. That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the platform tenant from OPNsense's API, GitHub or the state bucket.
 
-Creating port groups needs `Host.Config.Network`. The owner chose (2026-12-08) to grant it rather than create port groups by hand. The ESXi integration's check then allows exactly that privilege under `Host.Config.*` and still refuses the rest. Terraform only touches port groups whose names start with `t_`; the legacy port groups are never in its state.
+### 6. One ESXi privilege, on its own account
 
-### 7. DHCP moves to Kea for tenants
+The owner chose (2026-12-08) to let the console create port groups, which needs `Host.Config.Network`. That privilege covers the whole host: it could change a legacy port group's VLAN or a vSwitch's security settings.
 
-The provider manages Kea DHCPv4 subnets and reservations, but not ISC, and ISC is OPNsense's legacy server. Tenant interfaces use Kea. The spike checks whether Kea on tenant interfaces can run beside ISC on the legacy ones. If not, the owner moves the legacy interfaces to Kea first, by a runbook.
+**Its own account (proposed).** A second ESXi account and integration holds only what port groups need. Its credential is opened only for the host-level root's runs (`tf-config/projects/host/`, its own state, proposed), as the OPNsense key is opened only for the network project's. The VM account's check still refuses everything under `Host.Config.*`, so no VM project's run can touch networking. Terraform manages only port groups named `t_`; the legacy ones are never in its state.
+
+### 7. DHCP
+
+The provider manages Kea DHCPv4 subnets and reservations, but not ISC, so tenant interfaces use Kea. Kea and ISC can serve different interfaces at once, so the legacy interfaces and the platform tenant can stay on ISC. Moving them to Kea later is optional (proposed); the spike confirms they coexist on this firewall.
 
 ### 8. Uplink tagging
 
-OPNsense is a separate box, so every tenant's VLAN ID must be carried on the ESXi host's uplink to it, through any switch in between. The VLAN ID range is trunked once, when the first tenant is made; the spike records the path.
+OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in between, must carry every tenant VLAN ID. The VLAN ID range is trunked once, when the first tenant is made, and the spike records the path.
 
 ## Rejected
 
-- **Firewall rules inside VMs or Docker** driven by grants: the owner's antipattern.
-- **One VLAN per project on each network:** a tenant mixing postures needs one VLAN per tier, and three interfaces per project for no benefit.
-- **Automating interface assignment over SSH or a custom API module:** root on the firewall for the worker.
-- **Port groups by hand:** the owner preferred granting one narrow privilege.
+- **Firewall rules inside VMs or Docker driven by grants:** the owner's antipattern.
+- **One VLAN per project on each network:** a tenant mixing postures needs a VLAN per tier, so three interfaces per project for no benefit.
+- **Automating assignment over SSH or a custom module on the firewall:** that gives the worker root-level access. 26.7's API makes it unnecessary.
+- **Port groups by hand:** the owner preferred granting the privilege.
 - **Widening the legacy interfaces to /16:** the /16 is a pool and an alias. Each tenant has its own /28 interface.
 
 ## Consequences
 
 - At most 13 VMs per tenant. A larger tenant takes a second /28 later, by its own decision.
 - A posture change, or a move from legacy, gives VMs new addresses.
-- One manual minute per new tenant until OPNsense has an assignment API.
-- Interface-per-tenant means OPNsense's rule list grows with tenants. Rules sit on the source tenant's interface, and posture rules use the pool aliases, which keeps it readable.
-- The runner (`runner-vms.md`) becomes its own `ci` tenant on protected, so it is walled off from the console and lb.
+- OPNsense below 26.7.6 means one manual minute per new tenant.
+- The rule list grows with tenants. Rules sit on the source tenant's interface, and posture rules use the pool aliases, which keeps it readable.
+- The runner becomes its own `ci` tenant on protected, walled off from the console and lb (proposed).

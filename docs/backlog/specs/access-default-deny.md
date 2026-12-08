@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 ## Scope
 
-- **Baseline.** Generated `tf-config/projects/network/baseline.tf`: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts on UDP 123 and TCP 4460, plus any bootstrap server, from UBI-SPIKE), the package mirrors, the fleet agent's API, and the console VM's route to OPNsense's API and GitHub. Shown read-only on each Access tab.
+- **Baseline.** Built by ACCESS-SEGMENTS (every tenant needs it from its first VM). This issue applies it to the legacy interfaces too before switching them over.
 - **Switch-over, per network.** A change request whose plan lists every flow the grants and baseline allow on that network, then a block rule last on its interface. The owner removes OPNsense's hand-made pass rules for that network; the console never touches them.
 - **Lock-out guard.** The plan refuses a switch that would cut the console VM from OPNsense's API, GitHub or the state bucket.
 - **Tenants.** Enforced by OPNsense only (OQ-9); each project is a tenant with its own VLAN (ADR 0021, ACCESS-SEGMENTS). The switch-over puts the block rule last on each legacy interface; tenant interfaces get theirs when created. The baseline applies to every tenant and legacy interface.

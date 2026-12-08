@@ -366,16 +366,17 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.3 Access grants
 
 - Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
+- With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed).
 - A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
 
 ### FR-6.4 Addresses
 
-- A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A network is its OPNsense interface net.
+- A VM is addressed in rules by its DNS name, as an OPNsense host alias, so a new address doesn't break a rule. A legacy network is its OPNsense interface net; a tenant is an alias of its /28, and its rules sit on its own interface (ADR 0021).
 
 ### FR-6.5 Egress to OPNsense aliases
 
-- An instance can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
+- An instance (with tenants, its tenant, ADR 0021) can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
 - Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
 - An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
 
@@ -388,11 +389,11 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-6.7 Tenants: one VLAN per project (planned)
 
-- A tenant is a project with one VLAN, one /28 and one posture (public, protected or private), per [ADR 0021](decisions/0021-tenants-one-vlan-each.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants.
-- Postures are address pools: public `10.28.0.0/16`, protected `10.27.0.0/16`, private `10.29.0.0/16`. Each pool's first /24 is its legacy VLAN (today's interface); tenant /28s are allocated from `.1.0/24` onward, with VLAN IDs from a range in `config/console.yml`.
-- Creating a tenant is a change request: Terraform makes the ESXi port group and OPNsense VLAN device, the owner assigns the interface in OPNsense (no API exists), the worker verifies it, then Terraform adds Kea DHCP, the tenant's alias, posture rules and the baseline.
-- Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. A posture limits sources: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound.
-- Existing projects stay on the legacy VLANs; a VM moves into its tenant by an edit on its page, which gives it a new address. The platform tenant keeps protected's legacy /24 as its VLAN, so the console and lb never move.
+- A tenant is a project with one VLAN, one /28 and one posture (public, protected or private), per [ADR 0021](decisions/0021-tenants-one-vlan-each.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants (owner, 2026-12-08).
+- Postures are address pools: public `10.28.0.0/16`, protected `10.27.0.0/16`, private `10.29.0.0/16`. Tenant /28s are allocated from `.1.0/24` onward, with VLAN IDs from a range in `config/console.yml`. Today's public and private /24s stay as legacy VLANs (owner, 2026-12-08); protected's becomes the platform tenant's, so the console and lb never move (proposed).
+- Creating a tenant is a change request: an ESXi port group, an OPNsense VLAN device and its interface assignment (through OPNsense's API on 26.7.6 or later, otherwise a verified hand step), then Kea DHCP, the tenant's alias, posture rules and the baseline.
+- Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources are proposed: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound, apart from the baseline's management flows.
+- A legacy VM moves into its tenant by an edit on its page, which gives it a new address (owner, 2026-12-08).
 
 ### Access policy acceptance criteria
 
@@ -504,7 +505,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 
 ### NFR-1 Security
 
-- Least privilege per provider: a vSphere role limited to one folder and resource pool, plus `Host.Config.Network` for tenant port groups (ADR 0021), a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
+- Least privilege per provider: a vSphere role limited to one folder and resource pool (with `Host.Config.Network` only on a separate ESXi account used for tenant port groups, ADR 0021), a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
 - Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker.
 - Standard Rails protections: CSRF, strict content security policy, secure cookies, Brakeman and bundler-audit in CI.
 
@@ -548,7 +549,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |
 | OQ-13 | **Answered 2026-12-08:** Ubuntu VMs keep chrony with Ubuntu's NTS pools. OPNsense allows UDP 123 and TCP 4460 to the hosts UBI-SPIKE records from `/etc/chrony/sources.d` (and any bootstrap server); the baseline grant includes them. Debian VMs keep `systemd-timesyncd`. | UBI-HARDEN |
 | OQ-14 | **Answered 2026-12-08:** no default. The request form preselects no OS, and a request (form or API) without one is refused with "Choose an operating system". | UBI-REQUEST |
-| OQ-15 | **Partly answered 2026-12-08:** OPNsense is a separate box; its interfaces use ISC DHCP; the console may create port groups (`Host.Config.Network` granted); `10.27`, `10.28` and `10.29.1.0` onward are free. Still open: whether Kea on tenant interfaces runs beside ISC on the legacy ones, and the uplink path that must carry the tenant VLAN IDs. | ACCESS-SEGMENTS-SPIKE |
+| OQ-15 | **Partly answered 2026-12-08:** OPNsense is a separate box; its interfaces use ISC DHCP; the console may create port groups (`Host.Config.Network`, granted); `10.27`, `10.28` and `10.29` are free from `.1.0` onward. Still open: the exact OPNsense version (26.7.6 or later can assign interfaces by API), whether Kea on tenant interfaces runs beside ISC here, and the uplink path that must carry the tenant VLAN IDs. | ACCESS-SEGMENTS-SPIKE |
 
 ## 13. Build order and definition of done
 
