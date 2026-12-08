@@ -9,34 +9,39 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.8,
   - `request.html`: under the Ubuntu card, "Attach Ubuntu Pro (ESM Infra, ESM Apps)", with its disabled reasons.
   - `instance.html`: a Pro line on the OS card (attached, services, last checked), and Attach or Detach.
 - **Integration `ubuntu_pro`:** token (sealed to the worker, never shown again) and `machines` (1 or more). The check verifies only the token's form and states that the token is validated at the first attach.
-- **`instances.pro`** (boolean) and `pro_status` (the services `pro status --format json` reported, and when). `VmRequest#pro`, valid only for the Ubuntu family.
-- **Role `ansible/roles/ubuntu_pro`** (platforms `[ubuntu2604]`), run by the worker after the first-boot services run, or on its own from the instance page:
+- **`instances.pro_state`:** `none`, `attaching`, `attached`, `detaching` or `orphaned`, plus `pro_status`: the services `pro status --format json` reported, and when. `VmRequest#pro` is valid only for the Ubuntu family.
+- **Seats:** an attach reserves its seat first, by a conditional update under the `ubuntu_pro.seats` advisory lock. The update moves the instance to `attaching` only if the count of instances not in `none` is below `machines`. Otherwise it is refused, naming both numbers. A seat is freed only after a verified detach or a confirmed retire.
+- **Playbook `ansible/pro.yml` with role `ansible/roles/ubuntu_pro`.** No `meta/console.yml`, so it is not a catalog service. The worker runs it through the `playbook(..., file: "pro.yml")` helper, after the first-boot services run or from the instance page, and refuses any VM whose family isn't `ubuntu2604`. No `--diff` and no `-v`.
+  - **Token:**
+    - The worker opens the integration's credential and calls `log.add_secret("ubuntu_pro_token", token)`.
+    - It passes the token only in the environment as `OP_WORKS_PRO_TOKEN`; the `OP_WORKS_` prefix is reserved, so no service secret can take the name.
+    - The role reads it with `lookup('env', 'OP_WORKS_PRO_TOKEN')`. It never goes on the worker's disk or on Ansible's command line.
   - **Attach:**
-    - Write `/run/op-works-pro.yaml` (mode 0600, root) with `token:` and `enable_services: [esm-infra, esm-apps]`.
-    - Run `pro attach --attach-config /run/op-works-pro.yaml`, then remove the file in an `always` block.
-    - Every task that sees the token sets `no_log: true`, and the token reaches Ansible as an extra var from the worker's memory, never on disk on the worker.
-  - **Verify:** `pro status --format json` shows attached, with `esm-infra` and `esm-apps` enabled and `livepatch` (and everything else) disabled; otherwise the run fails, naming the service.
-  - **Unattended upgrades:** a drop-in adds `origin=UbuntuESM,archive=${distro_codename}-infra-security` and `origin=UbuntuESMApps,archive=${distro_codename}-apps-security` to the allowed origins. These are the origins UBI-SPIKE or this issue records from `apt-cache policy` on an attached VM.
-  - **Detach:** `pro detach --assume-yes`, then remove the drop-in.
+    - Write `/run/op-works-pro.yaml` (mode 0600, root) with `token:` and `enable_services: [esm-infra, esm-apps]`. Listing the services keeps a personal subscription from turning on Livepatch.
+    - Run `pro attach --attach-config /run/op-works-pro.yaml --assume-yes --format json` with `no_log: true` and `register`, then remove the file in an `always` block.
+    - A separate task prints only `errors[].message_code` and `errors[].message` from the parsed JSON, which never hold the token.
+  - **Verify:** `pro status --format json` shows `attached: true`, and the services whose status is `enabled` or `warning` are exactly `esm-infra` and `esm-apps`. Others may be `disabled` or `n/a`. The images' snapd pin at -10 makes any attempt to enable Livepatch fail rather than install snapd.
+  - **Unattended upgrades:** `/etc/apt/apt.conf.d/53op-works-pro` adds `origin=UbuntuESM,archive=${distro_codename}-infra-security` and `origin=UbuntuESMApps,archive=${distro_codename}-apps-security` to `Unattended-Upgrade::Origins-Pattern`. It sorts after the harden role's `52homelab-unattended-upgrades`, which clears the lists. `unattended-upgrade --dry-run --debug` confirms the ESM origins are allowed.
+  - **Detach:** `pro detach --assume-yes`, then remove the drop-in, then verify `attached: false`.
 - **Runs:**
   - Requesting with Pro attaches after the services run.
   - The instance page's Attach and Detach are change requests with a fresh second factor, like a services change.
-  - Retiring detaches first, and goes on with a warning if the VM is unreachable.
+  - Retiring detaches first.
   - Rebuilding detaches the old VM and attaches the new one.
-- **Seats:** an attach is refused when the count of instances with `pro: true` reaches `machines`, naming both numbers.
-- **fleet-cmdb:** the pull request body links the fleet-cmdb pull request adding the "Pro attached" variant (UBI-FLEET's check enforces the line).
-- **Egress (proposed):** a generated `opw_pro_attached` alias of attached VMs' host aliases, with a baseline rule to `contracts.canonical.com` and `esm.ubuntu.com` on 443, once default deny is on.
+- **fleet-cmdb:** the pull request body links the fleet-cmdb pull request adding the "Pro attached" variant (UBI-FLEET's check enforces the line). fleet-cmdb's #381 and UB-PRO gate the host showing there without a deviation.
+- **Egress (proposed), generated by ACCESS-DEFAULT-DENY:** an `opw_pro_attached` alias of the tenants holding an attached VM, plus the host aliases of attached VMs still on legacy networks. The baseline rule from it allows `contracts.canonical.com` and `esm.ubuntu.com` on 443. Inside a tenant, every VM then reaches those hosts (ADR 0021).
 
 ## Edge cases
 
 - **No integration:** the checkbox is disabled with "Set up Ubuntu Pro in Settings → Integrations first".
 - **Seats used up:** disabled with "N of N machines attached".
 - **Debian VM:** not shown. The API refuses `pro` with a 422.
-- **A bad or expired token:** the attach fails with Pro's message; the token itself is never printed. The VM is left unattached and `pro: false`, and the run's page says to update the integration.
-- **The VM can't reach Canonical** (egress): the attach times out with the hosts it needed.
-- **Livepatch auto-enabled** by a future Pro client default: the verify step fails, and the role runs `pro disable livepatch` before failing, so no snapd is installed.
-- **Pro already attached by hand** on the VM: the role detects it, records the status, and refuses to re-attach; the owner detaches first.
-- **Retire while unreachable:** the seat stays used in Canonical's dashboard until the owner removes it; the console counts the instance as gone.
+- **Two attaches at once:** the conditional update lets only one take the last seat.
+- **A bad or expired token:** the attach fails with Pro's error code and message (the token is never printed). The seat is released (`none`), and the run's page says to update the integration.
+- **The run fails after Pro attached** (verify fails, the connection drops, the job is killed): the instance stays `attaching`, so the seat stays counted. A retry that finds the VM attached with the expected services takes it over to `attached`. One with other services enabled detaches and fails.
+- **Pro attached by hand** on a VM the console never started an attach for (`none`): the role refuses and the owner detaches first.
+- **The VM can't reach Canonical** (egress): the attach times out, naming the hosts it needed.
+- **Retired while unreachable:** the instance moves to `orphaned`, and its seat stays counted until the owner confirms on the retired instance's page that they removed the machine in the Pro dashboard.
 - **Token rotated in the integration:** existing attachments keep working; only new attaches use the new token.
 - **Clones and rebuilds:** images are never attached, so no clone shares a machine token. The Baseline gate still checks "not attached".
 
@@ -44,8 +49,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.8,
 
 - Specs:
   - the integration (token sealed, form check);
-  - the request and instance toggles and every disabled reason;
-  - the seat count;
+  - the toggles and every disabled reason;
+  - seat reservation, including two at once, failure, takeover and orphaned;
   - the retire and rebuild ordering;
-  - a check that no token appears in generated files, run logs or Terraform variables, by a test that greps them for a fake token.
-- ansible-lint on the role. A molecule-style or recorded run on an Ubuntu test VM for attach, verify, unattended origins and detach.
+  - the token passed only by environment and masked: a test greps generated files, run logs, the Ansible command line and Terraform variables for a fake token.
+- ansible-lint on the role. A recorded run on an Ubuntu test VM for attach, verify, `unattended-upgrade --dry-run --debug`, and detach.

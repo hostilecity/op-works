@@ -507,7 +507,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 - [ ] **AC-8.3** On that VM, every B1 to B10 check passes. Once fleet-cmdb's agent supports Ubuntu, the VM enrolls, and its Baseline panel in fleet-cmdb shows no deviation and no `baseline_unknown`.
 - [ ] **AC-8.4** Promoting an Ubuntu build leaves the Debian default unchanged, and the reverse. Retention applies per family: each family's default, newest build, images in use and images younger than the retention period are kept.
 - [ ] **AC-8.5** The Docker and PostgreSQL roles install and pass their checks on an Ubuntu VM. A role that doesn't list `ubuntu2604` is refused there with the reason.
-- [ ] **AC-8.6** An Ubuntu VM requested with Ubuntu Pro shows ESM Infra and ESM Apps enabled and Livepatch disabled, installs an ESM update unattended, and appears in fleet-cmdb as "Pro attached" with no deviation; retiring it frees its seat, and no token appears in the repository, the pull request, Terraform state or the run's log.
+- [ ] **AC-8.6** An Ubuntu VM requested with Ubuntu Pro shows ESM Infra and ESM Apps enabled and nothing else, lists `esm.ubuntu.com` in `apt-cache policy`, and `unattended-upgrade --dry-run --debug` allows the ESM origins (an ESM update installed unattended counts when one is published). Retiring it frees its seat, and no token appears in the repository, the pull request, Terraform state or the run's log. Once fleet-cmdb's agent supports Ubuntu (#381) and its UB-PRO work lands, the host appears there as "Pro attached" with no deviation.
 
 ## 11. Non-functional requirements
 
