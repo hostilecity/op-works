@@ -763,7 +763,7 @@
   done:
   - "A request on a family with no default, past its support end, or disabled is refused with the reason, and a resize can't change the family (specs)."
   - "The fleet agent checkbox is unavailable on ubuntu2604, with the reason, until its first supporting release is set and pinned (specs)."
-  blocked_by: [UBI-FAMILIES, UBI-MOCKUPS]
+  blocked_by: [UBI-FAMILIES, UBI-MOCKUPS, UBI-ROLES]
 
 - key: UBI-ROLES
   title: "FR-8.7: catalog roles declare their families; Docker and PostgreSQL on Ubuntu"
@@ -774,7 +774,7 @@
   done:
   - "The catalog and inventory.py refuse a role on a family it doesn't list, with the reason (specs and inventory tests)."
   - "docker takes its repository from the distribution; docker, postgres and backup_agent pass their checks on an Ubuntu VM (recorded run)."
-  blocked_by: [UBI-FAMILIES]
+  blocked_by: [UBI-FAMILIES, UBI-GATES]
 
 - key: UBI-FLEET
   title: "DEC-20: keep op-works' images and fleet-cmdb's baselines in step"

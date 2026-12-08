@@ -435,7 +435,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
   - whether it is enabled;
   - the first fleet agent release that supports it.
 - **Per family.** Every image belongs to one family. Promotion, retention, the weekly build and the overdue alert all work per family.
-- **No guessing.** The family is stored, never inferred from an image's name or path. Existing images and instances are recorded as `debian13`.
+- **No guessing.** The family is stored, never inferred from an image's name, path or guest ID. Existing images and the six existing instances are recorded as `debian13`; an instance imported later by hand shows "Unknown" until the owner sets it.
 
 ### FR-8.2 Ubuntu 26.04 LTS image
 
@@ -488,7 +488,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 - [ ] **AC-8.1** A scheduled Sunday builds a Debian 13 and an Ubuntu 26.04 image, one after the other, and each passes every gate, the baseline gate included.
 - [ ] **AC-8.2** A VM requested on Ubuntu 26.04 boots from its family's default image, with its root filesystem grown, its own machine ID and SSH host keys, the person's account from user data, and network on its first interface.
 - [ ] **AC-8.3** On that VM, every B1 to B10 check passes. Once fleet-cmdb's agent supports Ubuntu, the VM enrolls, and its Baseline panel in fleet-cmdb shows no deviation and no `baseline_unknown`.
-- [ ] **AC-8.4** Promoting an Ubuntu build leaves the Debian default unchanged, and the reverse. Retiring old builds keeps each family's current and previous image.
+- [ ] **AC-8.4** Promoting an Ubuntu build leaves the Debian default unchanged, and the reverse. Retention applies per family: each family's default, newest build, images in use and images younger than the retention period are kept.
 - [ ] **AC-8.5** The Docker and PostgreSQL roles install and pass their checks on an Ubuntu VM. A role that doesn't list `ubuntu2604` is refused there with the reason.
 
 ## 11. Non-functional requirements
@@ -537,7 +537,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
 | OQ-12 | Open: whether to keep `minisign`, which first-boot enrollment needs, if UBI-SPIKE finds it only in universe on 26.04. Universe packages get security fixes only through Ubuntu Pro, so fleet-cmdb would show its flaws as Pro-only. The default is to keep it and accept that. | UBI-HARDEN |
-| OQ-13 | Open: chrony's NTS default needs egress to `ntp.ubuntu.com` on UDP 123 and TCP 4460. Should Ubuntu VMs use Ubuntu's pools, or a time source on the LAN (OPNsense)? Debian VMs use `systemd-timesyncd` with Debian's pool today. | UBI-HARDEN |
+| OQ-13 | Open: chrony's NTS default needs egress on UDP 123 and TCP 4460 to the servers Ubuntu's `/etc/chrony/sources.d` names (UBI-SPIKE records the full list, including any bootstrap server). Should Ubuntu VMs use Ubuntu's pools, or a time source on the LAN (OPNsense)? Debian VMs use `systemd-timesyncd` with Debian's pool today. | UBI-HARDEN |
 | OQ-14 | Open: which family new requests default to. Debian 13 to start; the owner may switch it in `config/image_families.yml`. | UBI-REQUEST |
 
 ## 13. Build order and definition of done

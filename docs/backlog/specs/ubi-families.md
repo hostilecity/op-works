@@ -29,13 +29,13 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
   ```
   Each key must match `^[a-z][a-z0-9]{1,15}$`, and its template must exist in `images/`. Version prefixes are the keys.
 - **`images.family` column**, not null, with a check constraint against the known keys. The migration sets `debian13` on every existing row. `debian_version` becomes `os_version` (the point release: `13.2.0` or `26.04.1`), kept in place under a rename migration.
-- **`instances.family` column**, nullable. A request sets it. A plan sets it from the instance file's image (the image row's family). Otherwise it is set from the guest ID when exactly one family uses that ID, and left null ("Unknown") when not.
+- **`instances.family` column**, nullable. The migration sets `debian13` on the six existing instances (OQ-5). A request sets it; a plan sets it from the instance file's image (the image row's family). Nothing guesses it: an instance imported later by hand with no image row stays null ("Unknown") until the owner sets its family on the instance page.
 - **`Image` per family:**
   - `next_version(family)`;
   - `default(family)`;
-  - `build!(family:)`, under the global `images.build` lock: one build at a time, and a second family's build is queued, not refused;
+  - `build!(family:)`, under the `images.build` advisory lock (which only guards queueing): it refuses a second build of the same family and queues one for another family. One build at a time comes from `limits_concurrency to: 1, key: "image_build"` on `Runs::ImageBuildJob`, with a duration longer than a build plus its test boot, because the `runs` queue has three threads;
   - `last_built_at(family)`;
-  - retention per family: each family's current default, the one before it, and anything in use are kept.
+  - `retirable` per family, with today's rule: a family's default, its newest build, anything in use and anything younger than `image_retention_weeks` are kept.
 - **`ImageBuildJob`** takes `image: <family>` (a choice from the enabled families). Its per-distribution parts (the ISO lookup, the Packer variables, the facts) go through a small strategy per `os`; UBI-TEMPLATE adds Ubuntu's.
 - **The Sunday schedule** runs `ImageBuildsJob`, which queues a build for each enabled family in the file's order. A family that is still building from last week waits for that build; it never gets two builds queued.
 - **Alerts:** `image_overdue.<family>`, and a build failure names its family.

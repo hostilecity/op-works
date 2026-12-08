@@ -1,6 +1,6 @@
 # UBI-ROLES: service roles say which operating systems they support
 
-Implementation details for the GitHub issue with this key. Requirements: FR-8.7, AC-8.5. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md).
+Implementation details for the GitHub issue with this key. Requirements: FR-8.7, FR-4.1, AC-8.5. Needs an Ubuntu image that passes its gates (UBI-GATES) for its recorded runs. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md).
 
 ## Scope
 

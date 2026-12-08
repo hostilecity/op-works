@@ -55,10 +55,10 @@ A **family** is an OS and release that images are built for: `debian13` and `ubu
 Each image belongs to one family. Within a family:
 
 - **Promotion:** there is one default.
-- **Retention:** the current and previous builds are kept.
+- **Retention:** today's rule, applied per family: the default, the newest build, anything in use, and anything younger than the retention period are kept.
 - **Overdue alert:** raised per family.
 
-A request picks a family; the instance keeps it for its life. A family is never inferred from an image's name.
+A request picks a family; the instance keeps it for its life. A family is never inferred from an image's name. The six VMs that exist today are recorded as `debian13` (OQ-5 confirmed it); a VM imported later by hand stays "Unknown" until the owner sets its family.
 
 Future releases (Debian 14, Ubuntu 28.04) are new families, added the same way. Interim Ubuntu releases are never families, since fleet-cmdb supports LTS only.
 
@@ -66,16 +66,16 @@ Future releases (Debian 14, Ubuntu 28.04) are new families, added the same way. 
 
 The weekly schedule queues one build per enabled family, Debian first. "Build now" is per family.
 
-The `images.build` lock stays global, so the worker and the ESXi host build one image at a time. A family's next build waits in the queue; it is never skipped. Each family keeps its own version sequence (`ubuntu2604-2026-w49`).
+Builds run one at a time because `Runs::ImageBuildJob` gets a concurrency limit of one (Solid Queue's `limits_concurrency`, keyed `image_build`, lasting longer than a build and its test boot), not because of the `images.build` advisory lock: that lock only guards queueing. `Image.build!` refuses a second build for the same family, and queues one for another family, which waits; it is never skipped. Each family keeps its own version sequence (`ubuntu2604-2026-w49`).
 
 ### 3. Ubuntu is installed by autoinstall, served like the preseed
 
-`images/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends. Hand builds use Packer's HTTP server, as for Debian.
+`images/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.
 
 The autoinstall pins the parts that make the image what fleet-cmdb assumes:
 
 - **Kernel:** `kernel: package: linux-generic`, the GA kernel, never HWE (B2).
-- **Storage:** a direct layout with no LVM and no swap, its single ext4 root last on the disk. This is the same layout as Debian's, so growing the disk still works.
+- **Storage:** a direct layout with no LVM and no swap (`swap: {size: 0}`, since Subiquity otherwise makes `/swap.img`), its single ext4 root last on the disk. This is the same layout as Debian's, so growing the disk still works.
 - **Packages:** packages and security updates from the Ubuntu archive only (B3).
 - **Installer:** no installer self-refresh, no geoip, and an identity whose password is a hash of the one-time build password.
 
@@ -99,7 +99,7 @@ The ISO's SHA-256 is read from `SHA256SUMS`. Its signature (`SHA256SUMS.gpg`) is
 - **Firewall.** Purges `ufw`, so nftables is the one firewall, as on Debian.
 - **Unneeded services.** Purges `multipath-tools`, `open-iscsi` and the installer's leftovers.
 - **Release upgrades.** Sets `Prompt=never` for release upgrades, because a VM upgraded in place leaves fleet-cmdb's profile (its decision 16).
-- **Time.** Keeps chrony with NTS, Ubuntu's default, rather than adding `systemd-timesyncd`. Its egress (UDP 123 and TCP 4460 to `ntp.ubuntu.com`) is written down for the OPNsense allowances.
+- **Time.** Keeps chrony with NTS, Ubuntu's default, rather than adding `systemd-timesyncd`. Its egress (UDP 123 and TCP 4460 to the NTS servers Ubuntu's `/etc/chrony/sources.d` names, plus any bootstrap server it uses when the clock is too far off for TLS) is recorded by UBI-SPIKE and written down for the OPNsense allowances (OQ-13).
 
 The role's README maps each task to the CIS Ubuntu Linux 26.04 LTS benchmark (v1.0.0, published) as well as Debian's, as references, in our own words: "CIS-aligned", never "compliant".
 
@@ -123,8 +123,8 @@ A build that drifts from fleet-cmdb's baseline then fails before promotion, inst
 
 ### 7. The fleet agent per family, and fleet-cmdb's baseline file follows each image change
 
-- **Enrollment waits for the agent.** Opting into the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins (`tf-config/shared.tfvars`). Until fleet-cmdb ships its Ubuntu installer (its UB-AGENT-INSTALL, #381), Ubuntu VMs are requested without the agent, and the request page says why. The test boot's agent gate (the release downloads and its signature verifies) runs on every family regardless, since it installs nothing.
-- **Baseline changes are paired.** fleet-cmdb's baseline files (`cmdb/config/baselines/ubuntu-26.04.yml`, `debian-13.yml`) are its own. A pull request here that changes what an image's baseline covers links the matching fleet-cmdb pull request (fleet-cmdb's decision 14). CI asks for the link, or for "no baseline change", on pull requests that touch `images/`.
+- **Enrollment waits for the agent.** Opting into the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins (`tf-config/generated/fleet_agent.tfvars`, ADR 0013). Until fleet-cmdb ships its Ubuntu installer (its UB-AGENT-INSTALL, #381), Ubuntu VMs are requested without the agent, and the request page says why. The test boot's agent gate (the release downloads and its signature verifies) runs on every family regardless, since it installs nothing.
+- **Baseline changes are paired.** fleet-cmdb's baseline files (`cmdb/config/baselines/ubuntu-26.04.yml`, `debian-13.yml`) are its own. A pull request here that changes what an image's baseline covers links the matching fleet-cmdb pull request (fleet-cmdb's decision 14). CI asks for the link, or for "no baseline change", on pull requests that touch `images/`, `ansible/roles/` or `config/image_families.yml`.
 - **Vendor repositories.** Docker's and PostgreSQL PGDG's are the only vendor repositories, on both families (fleet-cmdb's decision 13). Catalog roles keep to that list.
 
 ### 8. Services declare the families they support

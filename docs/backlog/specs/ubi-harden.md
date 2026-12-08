@@ -16,7 +16,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 |---|---|---|
 | apt sources | `/etc/apt/sources.list.d/ubuntu.sources` (deb822): `resolute resolute-updates resolute-security`, `main restricted universe`, `archive.ubuntu.com` and `security.ubuntu.com`. Remove `/etc/apt/sources.list` if it has entries. No `-backports`, `-proposed` or multiverse | B3 |
 | Kernel | Check that `linux-generic` is installed and no `-hwe-` metapackage is; fail otherwise | B2 |
-| Unattended upgrades | Origins `${distro_id}:${distro_codename}-security` only; `Automatic-Reboot "false"`; `APT::Periodic` on | B5 |
+| Unattended upgrades | Ubuntu's `50unattended-upgrades` uses `Allowed-Origins` (release, `-security`, ESM), and these lists add up, so the drop-in starts with `#clear Unattended-Upgrade::Allowed-Origins;` as well as `#clear Unattended-Upgrade::Origins-Pattern;`, then one pattern from vars: `origin=Ubuntu,archive=resolute-security,label=Ubuntu`. `Automatic-Reboot "false"`; `APT::Periodic` on. The template's Debian pattern moves to `vars/Debian.yml` | B5 |
 | needrestart | `/etc/needrestart/conf.d/90-homelab.conf`: `$nrconf{restart} = 'l';` | B6 |
 | snapd | Purge `snapd` and `lxd-installer`; `/etc/apt/preferences.d/90-homelab-no-snapd` with `Pin-Priority: -10`; remove `/snap`, `/var/snap` and `/var/lib/snapd` | B7 |
 | Ubuntu Pro | Keep `ubuntu-pro-client` unattached (its status is fleet-cmdb's evidence); `pro config set apt_news=false`; disable `motd-news.timer` | B4 |

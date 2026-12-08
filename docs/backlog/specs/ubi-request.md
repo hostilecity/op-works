@@ -1,6 +1,6 @@
 # UBI-REQUEST: choose the operating system when creating a VM
 
-Implementation details for the GitHub issue with this key. Requirements: FR-8.5, FR-8.6, FR-8.7, AC-8.2, AC-8.5. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md). Screens: UBI-MOCKUPS (`request.html`, `instances.html`, `instance.html`).
+Implementation details for the GitHub issue with this key. Requirements: FR-8.5, FR-8.6. Uses UBI-ROLES' `platforms`. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md). Screens: UBI-MOCKUPS (`request.html`, `instances.html`, `instance.html`).
 
 ## Scope
 
@@ -21,7 +21,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.5,
 - **An image retired while the VM exists.** The instance keeps showing the version it came from, marked retired.
 - **Past support end.** The family can't be chosen for new VMs; existing instances show a red warning. The family isn't removed (see UBI-FAMILIES).
 - **The API and the form agree.** A request through the API with an unknown, disabled or imageless family gets a 422 with the same messages; a request with no family uses the default.
-- **Old requests** (made before families) show Debian 13, backfilled by UBI-FAMILIES.
+- **Old requests and instances** (made before families) show Debian 13, backfilled by UBI-FAMILIES. An instance imported later by hand shows "Unknown" and offers the owner a family choice on its page.
 - **Name rules don't depend on the OS.** Hostnames are validated the same way for both.
 
 ## Test notes

@@ -13,17 +13,18 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
   - `refresh-installer: update: no`;
   - `apt: geoip: false`, with mirrors `archive.ubuntu.com` and `security.ubuntu.com` only, and `fallback: abort`;
   - `kernel: package: linux-generic`;
-  - `storage`: a direct GPT layout with `bios_grub`, then one ext4 root on the rest of the disk, no swap, no LVM;
+  - `storage`: a direct GPT layout with `bios_grub`, then one ext4 root on the rest of the disk, no LVM, and `swap: {size: 0}` (Subiquity's direct layout otherwise creates `/swap.img`);
   - `identity`: user `packer`, hostname `ubuntu2604`, the build password's crypt hash (the form UBI-SPIKE found accepted);
   - `ssh: install-server: true, allow-pw: true` (the build only; `base.sh` turns password logins off);
   - `updates: security`;
   - `late-commands` from UBI-SPIKE.
 - **The boot command** from UBI-SPIKE: GRUB's console, `autoinstall`, and `ds=nocloud;s=<url>/`.
-- **The preseed server serves a folder for Ubuntu.** The worker writes `<32 hex>/user-data` and `<32 hex>/meta-data` into the `console_preseed` volume and passes `preseed_url = http://<IMAGE_BUILD_HTTP>/<32 hex>/`. The template's validation accepts a folder URL ending in `/` for Ubuntu and the `.cfg` file for Debian. Both are removed when the build ends, whatever happened (the same `ensure` as Debian's file).
+- **The preseed server serves a folder for Ubuntu.** The worker writes `<32 hex>/user-data` and `<32 hex>/meta-data` into the `console_preseed` volume and passes `preseed_url = http://<IMAGE_BUILD_HTTP>/<32 hex>/`. The template's validation accepts a folder URL ending in `/` for Ubuntu and the `.cfg` file for Debian. Both are removed when the build ends, whatever happened (the same `ensure` as Debian's file). `ImageBuildJob.sweep!`, which runs at worker start, also removes any `[0-9a-f]{32}/` folder when no build is running, since `user-data` holds the build password's hash and a killed worker skips `ensure`.
 - **`ImageBuildJob`'s Ubuntu strategy:**
   - **ISO lookup.** Reads `https://releases.ubuntu.com/26.04/SHA256SUMS` and `SHA256SUMS.gpg`, and verifies the signature with `gpgv` against `images/keys/ubuntu-cdimage.gpg`. That keyring is committed, with its fingerprint in the README, and is checked against Ubuntu's published fingerprint when it is added. Takes the highest `ubuntu-26.04(.N)?-live-server-amd64.iso` line, refuses any other release, and records the point release (`26.04.1`).
   - **Packer variables.** Passes `os_version`, `iso_checksum` and the ISO URL.
-  - **ISO cache.** The ISO is cached under `storage/images/iso/ubuntu2604/`, keyed by point release and SHA-256. A new point release replaces the cached ISO after its build succeeds.
+  - **ISO cache, per family.** Packer's cache moves to `storage/packer-cache/<family>/`, each with its own version marker (today one `.debian-version` file). `prune_iso_cache` empties only that family's folder when its version changes, so alternating builds never delete each other's ISO. (Not under `storage/images/`: `sweep!` deletes every folder there that isn't a built image.)
+  - **Free space per family.** `FREE_NEEDED_GB` (8 GB, sized for Debian's netinst) becomes a per-family value in `config/image_families.yml`: about 12 GB for Ubuntu, for a 2.7 GB ISO, the build's disk and two OVAs.
 - **`base.sh` and `generalize.sh`** become shared scripts that branch on `/etc/os-release` (`ID=debian` or `ubuntu`):
   - **On Ubuntu, `base.sh`** doesn't install `systemd-timesyncd` (chrony stays; OQ-13), and doesn't add `minisign` from universe without OQ-12's answer.
   - **On Ubuntu, `generalize.sh`** also:
@@ -40,7 +41,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
 - **SHA256SUMS lists several point releases** (26.04 and 26.04.1 side by side). Take the highest. A file with no 26.04 server ISO stops the build with "no Ubuntu 26.04 live-server ISO in SHA256SUMS".
 - **A signature that fails to verify** stops the build before downloading the ISO, with the key's fingerprint and gpgv's message in the log. A keyring that is missing or expired does too.
 - **An old point release's ISO moves** off `releases.ubuntu.com`. Cached ISOs aren't re-downloaded; a missing one is fetched again only when it is the newest.
-- **Size.** The ISO is about 2.7 GB, against Debian's netinst of about 700 MB. Before downloading, the worker checks its volume has room for the ISO and two OVAs, and refuses with the free space it found. The datastore copy Packer uploads is removed by Packer.
+- **Size.** The ISO is about 2.7 GB, against Debian's netinst of about 700 MB. Before downloading, the worker checks its volume against the family's free-space value and refuses with the free space it found. The datastore copy Packer uploads is removed by Packer.
 - **Packer reaching the live session.** Its SSH must not reach the installer's SSH. UBI-SPIKE's answer (a different installer user, or `early-commands` stopping ssh) is in the template, with a comment.
 - **Archive reachability.** The build VM reaches the archive. If OPNsense blocks `archive.ubuntu.com`, the install fails with `fallback: abort`, and the run says to check egress.
 - **No Pro token, ever.** The template and the job refuse a `pro attach` anywhere (a test greps for it).
@@ -48,6 +49,6 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
 
 ## Test notes
 
-- Specs: the SHA256SUMS parser (several point releases, none, other releases, a bad signature, an expired key), the cleanup of the preseed folder, and the per-family Packer arguments.
+- Specs: the SHA256SUMS parser (several point releases, none, other releases, a bad signature, an expired key), the cleanup of the preseed folder (normal end, and `sweep!` after a killed build), per-family cache pruning that leaves the other family's ISO, and the per-family Packer arguments.
 - Infra CI runs `packer validate` on both templates.
 - A recorded homelab build in the pull request.

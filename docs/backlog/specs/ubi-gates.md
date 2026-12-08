@@ -12,9 +12,11 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.4,
     - `apt-get indextargets` and the sources files list only the three suites and three components;
     - no snapd;
     - needrestart's effective mode is `l`, read the way fleet-cmdb reads it: explicit settings first, then the apt hook;
-    - `pro status --format json` says not attached;
+    - the Pro client's status file says not attached (the same file fleet-cmdb reads; `pro status` may call Canonical's contract server);
+    - unattended-upgrades' effective origins, from `apt-config dump`, are the security pocket only;
+    - there is no swap file or swap partition;
     - AppArmor is enabled;
-    - unattended-upgrades is enabled for `-security`.
+    - unattended-upgrades is enabled.
   - **Debian:** its package sources match fleet-cmdb's `debian-13.yml` (the suites, the components, and the hosts Debian's archive and the two vendor repositories use).
 
   Each failure names the check and what it found: "snapd installed", or "source resolute-backports".
