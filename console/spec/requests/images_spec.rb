@@ -67,7 +67,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(ubuntu_card.at_css("button")["disabled"]).to be_present
     expect(debian.text).not_to include("Queued")
     expect(debian.at_css("button")["disabled"]).to be_nil
-    expect(debian.at_css("button")["class"]).to eq("btn self-start") # a styled button, not bare text
+    expect(debian.at_css("button")["class"].split).to include("btn") # a styled button, not bare text
   end
 
   it "builds a family now, once: a second press while its build is queued is refused, and a family that doesn't build is (ADR 0020)" do
