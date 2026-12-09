@@ -18,7 +18,9 @@
         <p><%= link_to(run.running? ? "Building now" : "Queued", run_path(run), class: "text-primary") %></p>
       <% end %>
       <% if family.enabled? %>
-        <%= button_to "Build now", images_path(family: family.key), class: "btn-secondary", disabled: run.present? %>
+        <%= button_to images_path(family: family.key), class: "btn self-start", disabled: run.present? do %>
+          <%= icon(:refresh, size: 18) %>Build now
+        <% end %>
       <% else %>
         <p class="hint">Disabled in config/image_families.yml: no builds, and not offered for new VMs.</p>
       <% end %>
