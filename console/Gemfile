@@ -80,4 +80,4 @@ gem "fx", "~> 0.11"
 gem "rqrcode_core", "~> 2.1"
 
 # The difference shown when a generated file was edited by hand (P2-GENERATED, FR-2.4).
-gem "diff-lcs", "~> 1.6"
+gem "diff-lcs", "~> 2.1"
