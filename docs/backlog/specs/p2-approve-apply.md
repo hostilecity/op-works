@@ -40,3 +40,4 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **Pull request link.** It's built from the configured repository and the number, never from a URL GitHub sent back.
 - **GitHub token** needs contents and pull requests (read and write) and actions (read): Infra CI's result is read from its workflow runs, since fine-grained tokens can't have Checks. There's no branch protection on this plan, so the merge is the console's own gate.
 - **Overview's "Waiting for you"** lists the changes waiting for approval.
+- **Latest run (owner, 2026-12-11).** The change page links the newest run started for the change (found by its `change_request` parameter, so a plan still running counts), and shows the apply run in its own card unless that run is the plan now waiting.

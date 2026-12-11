@@ -255,6 +255,11 @@ class ChangeRequest < ApplicationRecord
     update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { project:, change_request: id }, actor:))
   end
 
+  # The newest run started for this change (a plan, an apply or a fleet-cmdb step), which the page links first. Found by
+  # its parameters, not the plan_run and apply_run columns: a plan is attached only when it finishes, so while Plan
+  # again runs the newest run is the new plan, not the failed apply.
+  def latest_run = Run.where("parameters->>'change_request' = ?", id.to_s).order(:id).last
+
   def self.requested_by(actor)
     Run.starter_columns(actor).transform_keys { _1.to_s.sub("started_by", "requested_by").to_sym }
   end

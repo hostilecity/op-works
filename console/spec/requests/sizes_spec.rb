@@ -57,10 +57,12 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     set_totals(vcpus: 10, memory_gb: 20, disk_gb: 200)
     get sizes_path
     meters = page.css("[role=meter]").to_h { [ _1["aria-label"], [ _1["aria-valuenow"], _1["aria-valuetext"] ] ] }
-    expect(meters).to eq("vCPU reserved" => [ "80", "8 of 10" ], "Memory reserved" => [ "80", "16 of 20 GB" ], "Disk reserved" => [ "80", "160 of 200 GB" ])
+    expect(meters).to eq("vCPU reserved" => [ "80", "8 of 10, 80%" ], "Memory reserved" => [ "80", "16 of 20 GB, 80%" ], "Disk reserved" => [ "80", "160 of 200 GB, 80%" ])
     expect(page.text).to include("Reserved by 3 instances", "set by #{operator.email}")
+    instance("d", num_cpus: 1, memory_mb: 1024, disk_gb: 10) # past 80% of vCPU: said in words, not only in amber
     get root_path
     expect(page.css("[role=meter]").size).to eq(3)
+    expect(page.at_css("[aria-label='vCPU reserved']")["aria-valuetext"]).to eq("9 of 10, 90%, past the 80% warning")
     expect(page.at_css("a[href='#{sizes_path}']").text).to eq("Sizes and capacity →")
   end
 

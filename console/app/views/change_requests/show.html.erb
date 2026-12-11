@@ -17,6 +17,7 @@
     <span class="hint">Project <span class="chip"><%= @change.project %></span></span>
   <% end %>
   <% if @change.failure %><span><%= @change.failure %></span><% end %>
+  <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
 </section>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
@@ -32,6 +33,17 @@
         <p class="hint">The plan appears here when the worker has made it.</p>
       <% end %>
     </section>
+    <%# Not when the apply's own plan is the one now waiting (main moved): the Plan card shows that run. %>
+    <% if (apply = @change.apply_run) && apply != @change.plan_run && !@change.waiting_for_approval? %>
+      <section class="card flex flex-col gap-2" aria-labelledby="apply_heading">
+        <div class="flex flex-wrap justify-between gap-2">
+          <h2 id="apply_heading" class="text-base font-medium">Apply</h2>
+          <%= link_to "Its full log →", run_path(apply), class: "text-primary" %>
+        </div>
+        <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><%= run_state(apply) %><span class="hint"><%= apply.title %></span></p>
+        <% if apply.summary.present? && apply.summary != @change.plan_run&.summary %><pre class="whitespace-pre-wrap font-mono text-xs"><%= apply.summary %></pre><% end %>
+      </section>
+    <% end %>
     <section class="card flex flex-col gap-2" aria-labelledby="files_heading">
       <h2 id="files_heading" class="text-base font-medium">Changed files</h2>
       <ul class="flex flex-col gap-1">
@@ -79,7 +91,7 @@
     <% else %>
       <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
     <% end %>
-    <p class="hint">Requested by <%= @change.requested_by_label %>.<% if @change.apply_run %> Apply: <%= link_to "##{@change.apply_run_id}", run_path(@change.apply_run), class: "text-primary" %>.<% end %></p>
+    <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
   </section>
   <% if @change.fleet_state %>
     <%= render "fleet_cmdb", change: @change %>

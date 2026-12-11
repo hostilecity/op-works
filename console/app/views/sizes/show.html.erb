@@ -10,7 +10,7 @@
   </div>
   <% if @capacity.host_set? %>
     <%= render "shared/capacity_meters", capacity: @capacity %>
-    <p class="hint">Reserved by <%= pluralize(@capacity.instance_count, "instance") %>, running or stopped, as vSphere last reported them; one not created yet counts what its instance file declares. A request that would pass a total is refused; one that would pass 80% shows a warning.</p>
+    <p class="hint">Reserved by <%= pluralize(@capacity.instance_count, "instance") %>, running or stopped, as vSphere last reported them; one not created yet counts what its instance file declares. A request that would pass a total is refused; one that would pass 80% (the tick on each meter) shows a warning.</p>
   <% else %>
     <p><%= status(:warn, "No host totals yet") %> <span class="text-ink-soft">: requests are refused until they are set.</span></p>
   <% end %>
