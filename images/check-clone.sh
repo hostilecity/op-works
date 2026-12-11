@@ -27,6 +27,9 @@ ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null 2>&1 && ok "SSH host keys genera
 id packer >/dev/null 2>&1 && bad "build user 'packer' still exists" || ok "no build user"
 sshd -T 2>/dev/null | grep -qx 'passwordauthentication no' && ok "SSH passwords off" || bad "SSH password auth not off (run as root to check)"
 
+# The admin user (this one) has passwordless sudo, which the console's worker needs for Ansible.
+sudo -n true 2>/dev/null && ok "passwordless sudo for $(id -un)" || bad "sudo asks $(id -un) for a password"
+
 # cloud-init finished without errors.
 status=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p')
 [ "$status" = "done" ] && ok "cloud-init done" || bad "cloud-init status: ${status:-unknown}"

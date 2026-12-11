@@ -138,6 +138,17 @@ variable "preseed_url" {
   }
 }
 
+variable "admin_user" {
+  description = "The admin user cloud-init creates on each VM (admin_user in tf-config/shared.tfvars), as which the console's worker signs in. The image gives it passwordless sudo, so the worker's Ansible runs on any VM made from it. The console's worker passes the VM access user from Settings."
+  type        = string
+  default     = "engineer"
+
+  validation {
+    condition     = can(regex("^[a-z_][a-z0-9_-]{0,31}$", var.admin_user))
+    error_message = "The admin_user must be a Linux user name: lowercase letters, digits, _ and -."
+  }
+}
+
 variable "build_password" {
   description = "Temporary password for the build user, removed at the end of the build."
   type        = string
@@ -236,7 +247,7 @@ build {
     use_proxy     = true
     # images/ansible.cfg alone: roles from roles/, pipelining, no host key prompt for Packer's proxy (review R94-1).
     ansible_env_vars = ["ANSIBLE_CONFIG=${local.root}/ansible.cfg"]
-    extra_arguments = ["--scp-extra-args", "'-O'"]
+    extra_arguments = ["--scp-extra-args", "'-O'", "--extra-vars", "harden_admin_user=${var.admin_user}"]
   }
 
   # The package list the build recorded (P3-BUILD), taken after the hardening role and before generalize.sh cleans up: installed packages only (not

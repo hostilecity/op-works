@@ -18,5 +18,9 @@ harden_unwanted_packages:
   - cups
   - cups-daemon
 
+# The admin user cloud-init creates on each VM, as which the console's worker runs Ansible. It gets passwordless sudo
+# (tasks/sudo.yml); Packer passes the VM access user from the console's Settings.
+harden_admin_user: engineer
+
 # Security updates install on their own; the VM is never rebooted by them (the owner decides when, ADR 0005).
 harden_automatic_reboot: false
