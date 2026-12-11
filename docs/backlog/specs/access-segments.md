@@ -24,7 +24,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   4. Kea DHCPv4 for the /28, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
 
   The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
-- **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The platform tenant's also covers image build and test-boot VMs: Debian's and Ubuntu's archives on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
+- **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The platform tenant's also covers image build and test-boot VMs: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
 - **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group, and the per-VM network picker shows only for legacy projects.
 - **Grants** (modules/access):
   - Sources are a tenant alias, a legacy network or the internet; the target is a VM's host alias and ports.
