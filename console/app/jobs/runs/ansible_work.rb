@@ -14,6 +14,9 @@ module Runs
     include TerraformWork
 
     ANSIBLE_TIMEOUT = 45.minutes
+    # The collections ansible/requirements.yml pins, installed in the image (Dockerfile). Only these: no user or system
+    # path, and not Python's (ANSIBLE_COLLECTIONS_SCAN_SYS_PATH).
+    COLLECTIONS_PATH = "/opt/ansible/collections"
     KNOWN_HOSTS = -> { Rails.root.join("storage/ssh/known_hosts") }
     # Environment names a service secret may not take: they would steer Ansible, ssh, git or the interpreters.
     RESERVED_ENV = /\A(?:PATH|HOME|LANG|LC_\w*|TERM|SHELL|USER|TMPDIR|ANSIBLE_\w*|GIT_\w*|SSH_\w*|LD_\w*|PYTHON\w*|DYLD_\w*|OP_WORKS_\w*)\z/
@@ -172,6 +175,8 @@ module Runs
       FileUtils.touch(known)
       base_env(workspace).merge(
         "ANSIBLE_CONFIG" => workspace.join("repo/ansible/ansible.cfg").to_s,
+        "ANSIBLE_COLLECTIONS_PATH" => COLLECTIONS_PATH,
+        "ANSIBLE_COLLECTIONS_SCAN_SYS_PATH" => "False",
         "ANSIBLE_REMOTE_USER" => @ssh_user,
         "ANSIBLE_PRIVATE_KEY_FILE" => key.to_s,
         "ANSIBLE_HOST_KEY_CHECKING" => "True",

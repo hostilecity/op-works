@@ -20,6 +20,9 @@ RUN apt-get update -qq && \
 # Ansible in its own virtualenv by hash, and age (ADR 0018) at trixie's version, unpinned like the base packages. Both
 # roles share the image; only the worker runs them. A version change is a reviewed edit here (and in
 # config/ansible-requirements.txt).
+#   - The Ansible collections ansible/requirements.yml pins come from their GitHub repositories at the exact commit of
+#     the release tag, checked here, so neither Galaxy nor a moved tag changes what is installed. community.docker's one
+#     dependency is used only by its inventory plugins, which the playbooks don't use, so it isn't installed.
 #   - The HashiCorp keyring must hold exactly one key, whose primary fingerprint is the one HashiCorp published after the
 #     10 September 2026 rotation; any other or extra key stops the build (review R71-7).
 #   - That repository is trusted for terraform and packer only (apt preferences), never for another package name.
@@ -27,6 +30,8 @@ RUN apt-get update -qq && \
 ARG TERRAFORM_VERSION=1.17.3
 ARG PACKER_VERSION=1.16.3
 ARG HASHICORP_FINGERPRINT=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+ARG COMMUNITY_DOCKER_VERSION=5.4.1
+ARG COMMUNITY_DOCKER_COMMIT=0d98c821a838b721716fb5de47096df11a92534c
 COPY config/ansible-requirements.txt /tmp/ansible-requirements.txt
 RUN set -eux; \
     . /etc/os-release; test "$VERSION_CODENAME" = trixie; \
@@ -44,11 +49,16 @@ RUN set -eux; \
     apt-get install --no-install-recommends -y age; \
     python3 -m venv /opt/ansible; \
     /opt/ansible/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/ansible-requirements.txt; \
-    ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-inventory /opt/ansible/bin/ansible-galaxy /usr/local/bin/; \
+    ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-inventory /opt/ansible/bin/ansible-galaxy /opt/ansible/bin/ansible-doc /usr/local/bin/; \
+    git clone --quiet --depth 1 --branch "$COMMUNITY_DOCKER_VERSION" https://github.com/ansible-collections/community.docker /tmp/community.docker; \
+    test "$(git -C /tmp/community.docker rev-parse HEAD)" = "$COMMUNITY_DOCKER_COMMIT"; \
+    HOME=/tmp ansible-galaxy collection install --no-deps -p /opt/ansible/collections /tmp/community.docker; \
+    rm -rf /tmp/community.docker /tmp/.ansible; \
     apt-get purge -y gnupg curl; apt-get autoremove -y; \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives /tmp/hashicorp.asc /tmp/ansible-requirements.txt; \
     terraform version | grep -q "Terraform v${TERRAFORM_VERSION}"; packer version | grep -q "v${PACKER_VERSION}"; \
-    age --version; age-keygen --version; HOME=/tmp ansible --version | grep -q "core 2.22.1"
+    age --version; age-keygen --version; HOME=/tmp ansible --version | grep -q "core 2.22.1"; \
+    HOME=/tmp ANSIBLE_COLLECTIONS_PATH=/opt/ansible/collections ansible-doc -t module community.docker.docker_network_info > /dev/null
 
 # The bootsnap cache lives outside tmp/, which the deployment mounts as an in-memory tmpfs: precompiled here, read-only
 # at runtime, so containers don't recompile at boot or spend the tmpfs and memory limit on it.
