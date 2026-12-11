@@ -42,6 +42,8 @@ jobs:
               # The catalog and the services files the console's specs check (P4-ROLES).
               - 'ansible/roles/*/meta/console.yml'
               - 'tf-config/projects/*/instance_*.services.yml'
+              # The collections the worker image must install at the same versions (spec/config/worker_ansible_collections_spec.rb).
+              - 'ansible/requirements.yml'
               # Every workflow: spec/config/workflows_spec.rb checks which runner each job uses and that none has a secret.
               - '.github/workflows/**'
 
