@@ -107,6 +107,21 @@ jobs:
       - name: Install the worker's ansible-core
         run: |
           pip install --quiet --no-cache-dir --require-hashes --only-binary=:all: -r console/config/ansible-requirements.txt
+      # The vsphere plugin is below 2.2.0 (images/debian13.pkr.hcl), which isn't on releases.hashicorp.com, so packer init
+      # resolves it through the GitHub API, which rate limited CI even with the run's token (owner, 2026-12-11).
+      # Installing the release asset first, checked against its pinned SHA-256, means init has nothing to look up.
+      # 2.1.2 is the newest release below 2.2.0: change VSPHERE_PLUGIN_VERSION and VSPHERE_PLUGIN_SHA256 together. CI
+      # checks 2.1.2; a hand build or the console's worker installs the newest release in the template's range.
+      - name: Install the vsphere plugin
+        env:
+          VSPHERE_PLUGIN_VERSION: "2.1.2"
+          VSPHERE_PLUGIN_SHA256: 35b33c566b7585fd97f517c1d383d202b1ac647caaf1bc987df587c8fdc96ef3
+        run: |
+          zip="packer-plugin-vsphere_v${VSPHERE_PLUGIN_VERSION}_x5.0_linux_amd64.zip"
+          curl -fsSL --retry 3 -o "/tmp/$zip" "https://github.com/hashicorp/packer-plugin-vsphere/releases/download/v${VSPHERE_PLUGIN_VERSION}/$zip"
+          echo "$VSPHERE_PLUGIN_SHA256  /tmp/$zip" | sha256sum -c -
+          unzip -o -q "/tmp/$zip" -d /tmp/vsphere-plugin
+          packer plugins install --path "/tmp/vsphere-plugin/packer-plugin-vsphere_v${VSPHERE_PLUGIN_VERSION}_x5.0_linux_amd64" github.com/hashicorp/vsphere
       - name: packer init and validate
         working-directory: images
         env:
