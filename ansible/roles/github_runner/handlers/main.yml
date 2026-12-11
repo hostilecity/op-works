@@ -1,0 +1,7 @@
+---
+- name: Restart the clean-up timer
+  become: true
+  ansible.builtin.systemd_service:
+    name: op-works-runner-cleanup.timer
+    state: restarted
+    daemon_reload: true

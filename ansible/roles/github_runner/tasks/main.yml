@@ -25,6 +25,7 @@
           - git
           - openssh-client
           - openssl
+          - procps
           - ruby
           - ruby-dev
         state: present
@@ -148,19 +149,34 @@
       no_log: true
 
     # After every job: nothing a job started outlives it, so a pull request's containers, volumes and networks can't
-    # wait for the next job (R118-10). Images and the build cache stay as cache, pruned by age; when the disk passes
-    # github_runner_disk_limit they all go. The build cache was never pruned and filled lb's disk, stopping the runner
-    # (owner, 2026-12-11). The same script runs daily, so a runner that stopped mid-job is cleaned too.
+    # wait for the next job (R118-10). Images stay a week as cache, and the default builder's cache three days (Deploy's
+    # own builder is per job and removed with it). Past github_runner_disk_limit every unused image and all build cache
+    # go. A daily timer runs the same script, so a host whose runner stopped mid-job is still cleaned, but never while a
+    # job runs, and the two never overlap (a lock). Added after lb's disk filled and its runner stopped (2026-12-11).
+    - name: Make the clean-up's lock file
+      ansible.builtin.file:
+        path: "{{ github_runner_home }}/.cleanup.lock"
+        state: touch
+        owner: "{{ github_runner_user }}"
+        mode: '0664'
+        modification_time: preserve
+        access_time: preserve
+
     - name: Install the job-completed clean-up
       ansible.builtin.copy:
         content: |
           #!/bin/sh
-          # After each job (ACTIONS_RUNNER_HOOK_JOB_COMPLETED) and daily (op-works-runner-cleanup.timer): remove what
-          # jobs left in Docker, and old images and build cache; everything unused when the disk is past {{ github_runner_disk_limit }}%.
+          # After each job (ACTIONS_RUNNER_HOOK_JOB_COMPLETED), and with "daily" from op-works-runner-cleanup.timer:
+          # remove what jobs left in Docker, and old images and build cache; past {{ github_runner_disk_limit }}% of
+          # the disk, everything unused.
+          exec 9>>"{{ github_runner_home }}/.cleanup.lock"
+          flock -n 9 || exit 0
+          # The hook runs inside the finishing job; the timer must not remove a running job's containers.
+          if [ "${1:-}" = daily ] && pgrep -f 'bin/Runner.Worker' > /dev/null; then exit 0; fi
           docker ps -aq | xargs -r docker rm -f > /dev/null 2>&1
           docker volume prune -af > /dev/null 2>&1
           docker network prune -f > /dev/null 2>&1
-          docker image prune -af --filter until=72h > /dev/null 2>&1
+          docker image prune -af --filter until=168h > /dev/null 2>&1
           docker builder prune -af --filter until=72h > /dev/null 2>&1
           used=$(df --output=pcent / | tail -n 1 | tr -dc 0-9)
           if [ "${used:-0}" -ge {{ github_runner_disk_limit }} ]; then
@@ -186,7 +202,7 @@
 
             [Service]
             Type=oneshot
-            ExecStart={{ github_runner_home }}/job-completed.sh
+            ExecStart={{ github_runner_home }}/job-completed.sh daily
         - name: op-works-runner-cleanup.timer
           content: |
             [Unit]
@@ -201,14 +217,16 @@
             WantedBy=timers.target
       loop_control:
         label: "{{ item.name }}"
+      notify: Restart the clean-up timer
 
+    # In --check on a new host the unit isn't there yet; on an installed one, a stopped or disabled timer shows as drift.
     - name: Start the daily clean-up's timer
       ansible.builtin.systemd_service:
         name: op-works-runner-cleanup.timer
         state: started
         enabled: true
         daemon_reload: true
-      when: not ansible_check_mode
+      ignore_errors: "{{ ansible_check_mode }}"
 
     - name: Run the clean-up after every job
       ansible.builtin.lineinfile:
