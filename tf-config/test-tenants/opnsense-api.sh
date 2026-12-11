@@ -20,9 +20,11 @@ mkdir -p "$out"
 
 api() { # method path [json]
   local method=$1 path=$2 body=${3:-}
-  local args=(-sS --fail-with-body -X "$method" -H 'Content-Type: application/json')
+  local args=(-sS --fail-with-body -X "$method")
   [ -n "${OPNSENSE_CA:-}" ] && args+=(--cacert "$OPNSENSE_CA")
-  [ -n "$body" ] && args+=(--data "$body")
+  # Only a request with a body says it's JSON: OPNsense answers 400 "Invalid JSON syntax" to a GET that claims JSON
+  # with nothing in it.
+  [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data "$body")
   # The key and secret go to curl on stdin, so they never appear in the process list.
   curl -K - "${args[@]}" "$OPNSENSE_URL/api/$path" <<< "user = \"$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET\""
 }
