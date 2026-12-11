@@ -39,4 +39,16 @@
   .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
+  /* The instance page's health rail and tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). */
+  .signal-rail { @apply grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-5; }
+  .signal-rail > li:last-child:nth-child(odd) { @apply col-span-2 lg:col-span-1; }
+  .signal { @apply relative flex h-full flex-col gap-0.5 bg-white py-3 pr-4 pl-5 text-ink no-underline hover:bg-row focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
+  .signal::before { content: ""; @apply absolute top-3 bottom-3 left-0 w-1 rounded-r bg-line; }
+  .signal-ok::before { @apply bg-ok; }
+  .signal-warn::before { @apply bg-warn; }
+  .signal-fail::before { @apply bg-fail; }
+  .signal-warn .signal-value { @apply text-warn-text; }
+  .signal-fail .signal-value { @apply text-fail; }
+  .tab-link { @apply -mb-px border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink; }
+  .tab-link[aria-current] { @apply border-primary text-primary; }
 }
