@@ -7,6 +7,9 @@ set -eu
 # shutdown command, and the user itself is removed on each clone's first boot (below).
 rm -f /etc/sudoers.d/90-packer-build
 
+# apt over IPv4 was for the build alone (base.sh): VMs follow their network.
+rm -f /etc/apt/apt.conf.d/99-build-ipv4
+
 apt-get -y autoremove --purge
 apt-get clean
 rm -rf /var/lib/apt/lists/*

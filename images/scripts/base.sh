@@ -4,6 +4,10 @@
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 
+# apt over IPv4 for the rest of the build (this script and the hardening role): Protected Network hands out IPv6
+# addresses with no route out, and apt tries IPv6 first (owner, 2026-12-11). generalize.sh removes it.
+echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99-build-ipv4
+
 apt-get update
 apt-get -y full-upgrade
 apt-get -y install --no-install-recommends \

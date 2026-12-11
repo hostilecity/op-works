@@ -203,6 +203,9 @@ source "vsphere-iso" "debian13" {
     "auto url=${var.preseed_url != "" ? var.preseed_url : "http://{{ .HTTPIP }}:{{ .HTTPPort }}/preseed.cfg"} ",
     "hostname=debian13 domain= ",
     "priority=critical ",
+    # IPv4 only for the installer: Protected Network hands out IPv6 addresses with no route out, so the installer's
+    # fetches from deb.debian.org (IPv6 first) hang (owner, 2026-12-11). Before any "---", so not copied to the image.
+    "ipv6.disable=1 ",
     "<enter>"
   ]
 
