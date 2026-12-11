@@ -4,10 +4,12 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7.
 
 Known (owner, 2026-12-08): OPNsense is a separate box running 26.7.7; its interfaces use ISC DHCP; a separate ESXi account `op-works-net` (role `op-works-network`, only `Host.Config.Network`) exists for port groups; `10.27`, `10.28` and `10.29` from `.1.0` onward are free.
 
+The kit for these steps is `tf-config/test-tenants/`, run by [`docs/runbooks/tenant-spike.md`](../../runbooks/tenant-spike.md).
+
 ## Steps
 
 1. **OPNsense's assignment API** (26.7.7). Record which privilege a key needs for `interfaces/assignment` and the interface settings.
-2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it.
+2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it. Known (owner, 2026-12-11): vSwitch0's only uplink, vmnic0, is cabled straight to OPNsense's igb1 (Protected Network), with no switch; public and private have their own vSwitch, NIC and OPNsense port.
 3. **Port group by Terraform.** As `op-works-net` (the VM account stays without the privilege), create `t_scratch1` and `t_scratch2` with `vsphere_host_port_group` from a workstation. Set promiscuous mode, MAC changes and forged transmits to reject. Confirm the legacy port groups are untouched and the VM account's check still passes.
 4. **VLAN devices by Terraform.** Create the two VLAN devices with the pinned `browningluke/opnsense` (`opnsense_interfaces_vlan`) on the uplink's parent.
 5. **Assign.** Assign `t_scratch1` through the API (`interfaces/assignment/add_item`, then its settings and `reconfigure`) with a generic Terraform REST resource, gateway `10.27.1.1/28`, and record the identifier (`optN`) OPNsense chose. Assign `t_scratch2` (gateway `10.27.1.17/28`) by hand in Interfaces → Assignments, time it, and check the API shows it with its address, which is the fallback the worker verifies.

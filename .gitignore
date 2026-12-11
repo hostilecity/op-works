@@ -9,6 +9,8 @@ tf-config/terraform.tfvars
 *.tfstate
 *.tfstate.*
 tf-config/test-volumes/*.auto.tfvars
+tf-config/test-tenants/*/*.auto.tfvars
+tf-config/test-tenants/spike-out/
 ansible/.secrets
 # Packer templates are committed; variable files (which may hold credentials) are not.
 !images/*.pkr.hcl
