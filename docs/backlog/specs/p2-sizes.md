@@ -33,4 +33,5 @@ OQ-1 must be answered first: the sizes and the host totals.
 
   Request a VM (P2-REQUEST) wires it into the form.
 - **Overview's Capacity card** shows the same meters for the whole host, whichever project is picked.
+- **The meters** are SVG with the fill's width as an attribute, because the CSP drops inline style attributes (`spec/views/inline_styles_spec.rb` fails on any). Each shows the percent, the amounts, and a tick at 80%; past it the fill turns amber and the meter's text says so (owner, 2026-12-11).
 - **Settings' tabs** now sit beside the page heading. This also removes the doubled "Settings" heading Integrations had.

@@ -9,11 +9,11 @@
     <li class="flex min-w-0 flex-col gap-1.5">
       <div class="flex items-baseline justify-between gap-3">
         <span class="font-medium text-ink"><%= use.label %></span>
-        <span class="tabular-nums"><span class="font-medium <%= use.warn? ? 'text-[#b06000]' : 'text-ink' %>"><%= use.percent %>%</span>
-          <span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{" #{use.unit.strip}" if use.unit.present?}" %></span></span>
+        <span class="tabular-nums"><span class="font-medium <%= use.warn? ? 'text-warn-text' : 'text-ink' %>"><%= use.percent %>%</span>
+          <span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{use.unit}" %></span></span>
       </div>
       <svg role="meter" aria-label="<%= use.label %> reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= [ use.percent, 100 ].min %>"
-           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}" %>" class="block h-1.5 w-full overflow-visible" width="100%" height="6">
+           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}, #{use.percent}%#{', past the 80% warning' if use.warn?}" %>" class="block h-1.5 w-full overflow-visible" width="100%" height="6">
         <rect x="0" y="0" width="100%" height="6" rx="3" class="fill-line-soft"/>
         <% if fill.positive? %><rect x="0" y="0" width="<%= fill %>%" height="6" rx="3" class="<%= use.warn? ? 'fill-warn' : 'fill-primary' %>"/><% end %>
         <line x1="80%" x2="80%" y1="-2" y2="8" class="stroke-muted" stroke-width="1" opacity="0.45"/>

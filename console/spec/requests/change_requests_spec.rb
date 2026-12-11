@@ -20,6 +20,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   def approve(code: totp_code(totp_secret), plan_hash: change.plan_hash) = post approve_change_request_path(change), params: { second_factor_code: code, plan_hash: }
 
   it "shows the plan, the generated file, the pull request and the approval form with its code box" do
+    plan_run.update!(parameters: { "project" => "fleet", "change_request" => change.id }) # as propose! starts it
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
     expect(page.text).to include("Waiting for your approval", "2 to add, 0 to change, 0 to destroy.", "tf-config/projects/fleet/instance_stg-fleet.tf", "generated",
@@ -56,19 +57,36 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "links the newest run first: a second apply, not the first plan (the change page kept pointing at the plan)" do
     first_apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "failed",
                               failure_reason: "exit_status", summary: "Apply failed.", **Run.starter_columns(operator))
-    second_apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "running",
-                               **Run.starter_columns(operator))
     change.update!(state: "applying", apply_run: first_apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_base_sha: "a" * 40,
                    approved_by_label: operator.email, approved_at: Time.current)
     get change_request_path(change)
     expect(page.text).to include("Apply failed.")
     expect(page.at_css("a[href='#{run_path(first_apply)}']").text).to start_with("Latest run:")
 
+    second_apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "running",
+                               **Run.starter_columns(operator))
     change.update!(apply_run: second_apply)
     get change_request_path(change)
     expect(page.at_css("a[href='#{run_path(second_apply)}']").text).to eq("Latest run: #{second_apply.title} →")
     expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Its full log →" ])
     expect(change.latest_run).to eq(second_apply)
+
+    replan = Run.create!(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "running",
+                         **Run.starter_columns(operator)) # Plan again: attached to the change only when it finishes
+    get change_request_path(change)
+    expect(page.at_css("a[href='#{run_path(replan)}']").text).to eq("Latest run: #{replan.title} →")
+    Run.create!(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id + 1 }, project: "fleet", state: "running",
+                **Run.starter_columns(operator)) # another change's
+    expect(change.latest_run).to eq(replan)
+  end
+
+  it "shows no Apply card when the apply's own plan waits for approval again (main moved)" do
+    apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "waiting_for_approval",
+                        summary: "1 to change.", **Run.starter_columns(operator))
+    change.update!(apply_run: apply, plan_run: apply)
+    get change_request_path(change)
+    expect(page.at_css("#apply_heading")).to be_nil
+    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "Latest run: #{apply.title} →", "Its full log →" ])
   end
 
   it "asks for a code even inside the step-up window: an approval is always fresh" do

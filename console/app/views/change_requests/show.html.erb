@@ -33,14 +33,15 @@
         <p class="hint">The plan appears here when the worker has made it.</p>
       <% end %>
     </section>
-    <% if (apply = @change.apply_run) %>
+    <%# Not when the apply's own plan is the one now waiting (main moved): the Plan card shows that run. %>
+    <% if (apply = @change.apply_run) && apply != @change.plan_run && !@change.waiting_for_approval? %>
       <section class="card flex flex-col gap-2" aria-labelledby="apply_heading">
         <div class="flex flex-wrap justify-between gap-2">
           <h2 id="apply_heading" class="text-base font-medium">Apply</h2>
           <%= link_to "Its full log →", run_path(apply), class: "text-primary" %>
         </div>
         <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><%= run_state(apply) %><span class="hint"><%= apply.title %></span></p>
-        <% if apply.summary.present? %><pre class="whitespace-pre-wrap font-mono text-xs"><%= apply.summary %></pre><% end %>
+        <% if apply.summary.present? && apply.summary != @change.plan_run&.summary %><pre class="whitespace-pre-wrap font-mono text-xs"><%= apply.summary %></pre><% end %>
       </section>
     <% end %>
     <section class="card flex flex-col gap-2" aria-labelledby="files_heading">
