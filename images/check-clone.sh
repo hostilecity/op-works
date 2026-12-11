@@ -38,6 +38,9 @@ else
   bad "sudo asks $admin for a password"
 fi
 
+# IPv6 is on: the build's ipv6.disable=1 was for the installer alone (generalize.sh).
+grep -qw 'ipv6.disable=1' /proc/cmdline && bad "booted with ipv6.disable=1" || ok "IPv6 not disabled at boot"
+
 # cloud-init finished without errors.
 status=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p')
 [ "$status" = "done" ] && ok "cloud-init done" || bad "cloud-init status: ${status:-unknown}"
