@@ -7,7 +7,7 @@ Packer builds the Debian 13 image that new VMs are deployed from (P0-IMAGE-LAYOU
 - Debian 13 netinst, installed unattended from `http/preseed.cfg.pkrtpl`. The ISO is checked against Debian's `SHA256SUMS` before use.
 - **Disk:** one ext4 root partition, last on the disk, no swap partition. cloud-init grows the partition and filesystem to whatever size Terraform gives the clone, so growing a disk is one number in `tf-config/instance_<name>.tf`. First boot makes a swap file (#13).
 - **No identity:** empty `/etc/machine-id`, no SSH host keys, cloud-init state cleaned. Each VM generates its own on first boot.
-- **No accounts:** root is locked. The Packer build user is deleted on each VM's first boot. People's accounts and keys come from cloud-init user data (#13).
+- **No accounts:** root is locked. The Packer build user is deleted on each VM's first boot. People's accounts and keys come from cloud-init user data (#13). The image holds one sudoers rule, passwordless sudo for the admin user by name (`admin_user`), which exists once cloud-init creates it.
 - **cloud-init:** reads metadata and user data from VMware guestinfo (`files/99-homelab.cfg`); network config is left to the installer's DHCP setup.
 - **Hardened** by the CIS-aligned role in `roles/harden` (P3-HARDEN, FR-3.4), which Packer runs through its Ansible provisioner: key-only SSH with no root login, daily security updates, a default-deny nftables firewall that opens only SSH and the ports services declare, auditd, and a minimal package set. Its README maps each task to a CIS benchmark area, as a reference only.
 
@@ -41,6 +41,7 @@ The console's worker runs this template every Sunday at 03:00 UTC, and on demand
 
 - `debian_version` and `iso_checksum`: the latest Debian 13 point release and its netinst ISO's SHA-256, read from Debian's `SHA256SUMS` over HTTPS. Packer checks the downloaded ISO against it before uploading it, so a mismatch stops the build before anything is installed.
 - `insecure_connection = false`: the ESXi host's certificate is checked against the vSphere integration's pin (or the system's CAs).
+- `admin_user`: the VM access user from Settings, given passwordless sudo in the image (`roles/harden/tasks/sudo.yml`). Unset, `engineer`.
 - `preseed_url`: the build VM fetches its preseed from the console host's preseed server (the `preseed` Kamal accessory at `IMAGE_BUILD_HTTP`) instead of Packer's own HTTP server, so the worker publishes no port. The preseed holds only a crypt hash of the build user's password, on hand builds too (`bcrypt` in the template).
 - `output_root`: the worker's volume, `/rails/storage/images`, so the OVA is `/rails/storage/images/<version>/<version>.ova`.
 - `image_version`: `debian13-<ISO year>-w<ISO week>`, with `-2`, `-3`… for more builds in one week.

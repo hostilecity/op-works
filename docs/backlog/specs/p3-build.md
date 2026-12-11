@@ -53,7 +53,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **The OVA's SHA-256** is computed in 64 MB chunks, with a heartbeat between them, so a slow disk doesn't get the run ended as interrupted (R93-8).
 - **Infra CI** also runs a full `packer validate` with dummy values, as a hand build and as the worker sets it (R93-12).
 - **Elsewhere.** Overview's "Newest image" tile shows the newest built image and its age, and `/health` reports `newest_image.age_days`.
-- **Template changes** (`images/debian13.pkr.hcl`) are all optional variables, so a hand build with `build.sh` works as before: `iso_checksum`, `output_root`, `insecure_connection` and `preseed_url`. Also:
+- **Template changes** (`images/debian13.pkr.hcl`) are all optional variables, so a hand build with `build.sh` works as before: `iso_checksum`, `output_root`, `insecure_connection`, `preseed_url` and (added later, for passwordless sudo) `admin_user`. Also:
   - paths that shell steps use are absolute (`abspath(path.root)`), because `path.root` is `.` and the post-processor changes directory (R93-2);
   - the package list is taken before `generalize.sh`;
   - `sha256sum` is used where `shasum` is missing (the worker's image).

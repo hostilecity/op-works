@@ -25,7 +25,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 | Unneeded services | Purge `multipath-tools`, `open-iscsi`, `apport`, `popularity-contest`, `landscape-common` and `ubuntu-release-upgrader-core`'s prompt (`Prompt=never`) | |
 | SSH | The same drop-in in `sshd_config.d` (`sshd -t` still validates). `ssh` is socket-activated on 26.04, so nothing may rely on sshd's `ListenAddress` or `Port` | |
 | Time | Keep chrony with NTS (Ubuntu's default). Don't install `systemd-timesyncd`. Ubuntu's NTS pools (OQ-13, answered); the hosts UBI-SPIKE records go into the network baseline grant | |
-| sudo | `sudo-rs`: the role writes no sudoers rules. `base.sh`'s build-only rule is validated with `visudo -cf`, which is `visudo-rs` | |
+| sudo | `sudo-rs`: the role writes one rule, `/etc/sudoers.d/90-op-works` (passwordless sudo for the admin user the worker signs in as, `tasks/sudo.yml`), validated with `visudo -cf` (`visudo-rs`); UBI-GATES adds a check that `sudo -n true` works for that user on the clone. `base.sh`'s build-only rule is validated with `visudo -cf`, which is `visudo-rs` | |
 
 - **The README's table** gains a column of CIS Ubuntu Linux 26.04 LTS v1.0.0 section references next to Debian's, as references only, in our own words ("CIS-aligned").
 
