@@ -16,18 +16,35 @@
   ansible.builtin.copy:
     dest: /etc/op-works-backup/image/Dockerfile
     mode: '0600'
-    content: |
+    content: "{{ backup_agent_dockerfile_text }}"
+  register: backup_agent_dockerfile
+  vars:
+    backup_agent_dockerfile_text: &backup_agent_dockerfile |
       FROM postgres:17
       RUN apt-get update && apt-get install -y --no-install-recommends pgbackrest ca-certificates && rm -rf /var/lib/apt/lists/*
-  register: backup_agent_dockerfile
+
+# The image records the Dockerfile it was built from, so a build that failed after the Dockerfile was written is
+# retried on the next run instead of leaving the old image in place.
+- name: Look at the pgBackRest image
+  community.docker.docker_image_info:
+    name: op-works/postgres-pgbackrest:17
+  register: backup_agent_image_info
 
 - name: Build the postgres image with pgBackRest
   community.docker.docker_image_build:
     name: op-works/postgres-pgbackrest
     tag: "17"
     path: /etc/op-works-backup/image
-    rebuild: "{{ 'always' if backup_agent_dockerfile.changed else 'never' }}"
+    labels:
+      op-works.dockerfile: "{{ backup_agent_dockerfile_hash }}"
+    rebuild: "{{ 'always' if backup_agent_built_hash != backup_agent_dockerfile_hash else 'never' }}"
   register: backup_agent_image
+  vars:
+    backup_agent_dockerfile_hash: "{{ backup_agent_dockerfile_text | hash('sha256') }}"
+    backup_agent_dockerfile_text: *backup_agent_dockerfile
+    backup_agent_built_hash: >-
+      {{ (backup_agent_image_info.images | first | default({})).get('Config', {}).get('Labels', {}) | default({}, true)
+         | dict2items | selectattr('key', 'equalto', 'op-works.dockerfile') | map(attribute='value') | first | default('') }}
 
 - name: Make pgBackRest's folder
   ansible.builtin.file:
@@ -96,6 +113,13 @@
   changed_when: false
   failed_when: false
   check_mode: false
+
+# An unreachable or unreadable repository (pgBackRest's status 99) stops here with pgBackRest's own message, rather
+# than skipping the stanza and failing later at the check.
+- name: Stop if the repository can't be read
+  ansible.builtin.fail:
+    msg: "pgBackRest can't read the repository: {{ (backup_agent_info.stdout | from_json | first).status.message | default('see the log above') }}"
+  when: backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
 
 # docker_container_exec has no check mode, so --check reports the write instead of running it (as the postgres role).
 - name: Create the stanza
