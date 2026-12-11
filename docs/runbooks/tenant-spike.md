@@ -2,7 +2,7 @@
 
 This runbook answers what is left of OQ-15 before ACCESS-SEGMENTS (#177) is built: can this ESXi host and OPNsense give each project its own VLAN and /28, made by Terraform and OPNsense's API, with Kea beside ISC, isolated by OPNsense? The steps follow `docs/backlog/specs/access-segments-spike.md`. Each step says what to record; the findings go on #176, then into ADR 0021 and the ACCESS-SEGMENTS spec.
 
-The kit is `tf-config/test-tenants/`: three throwaway roots with local state on your machine, never the state bucket and never run by the console.
+The kit is `tf-config/test-tenants/`: three throwaway roots with local state on your machine, never the state bucket and never run by the console. There is no vCenter: Terraform's `vsphere` provider talks to the standalone ESXi host directly, as every project root already does, with the host's built-in datacenter (`dc-01` in `modules/placement`).
 
 | Root | Makes | Runs as |
 |---|---|---|
@@ -157,7 +157,7 @@ Reboot `spike-m1` if its address doesn't change on its own.
 - Whether the plan was an in-place update.
 - Whether the new address (in `10.27.1.0/28`) arrives without a reboot, or only after one.
 
-The scratch VMs have no DNS records. In the build, the record follows on a second apply, once vSphere reports the new address (ADR 0021).
+The scratch VMs have no DNS records. In the build, the record follows on a second apply, once ESXi reports the new address (ADR 0021).
 
 ## 8. Isolation
 
