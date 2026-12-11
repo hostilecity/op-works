@@ -57,53 +57,59 @@ module InstancesHelper
 
   def instance_tab = INSTANCE_TABS.key?(params[:tab]) ? params[:tab] : ACTION_TABS.fetch(action_name, "overview")
 
-  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on.
-  Signal = Data.define(:label, :value, :detail, :level, :tab)
+  def instance_tabs = INSTANCE_TABS.keys
 
-  def instance_signals(instance)
-    [ configuration_signal(instance), backups_signal(instance), services_signal(instance), agent_signal(instance), disk_signal(instance) ]
+  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on.
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor) do
+    def initialize(anchor: nil, **rest) = super
+  end
+
+  def instance_signals(instance, planning: false)
+    row = InstanceService.for(instance)
+    [ configuration_signal(instance, planning), backups_signal(instance, row), services_signal(instance, row), agent_signal(instance), disk_signal(instance) ]
   end
 
   private
 
-  def configuration_signal(instance)
-    checked = instance.observed_at ? "Checked #{clock(instance.observed_at)}" : "Not checked yet"
+  def configuration_signal(instance, planning)
+    checked = if planning then "Planning now"
+    elsif instance.observed_at then "Checked #{clock(instance.observed_at)}"
+    else "Not checked yet"
+    end
     value, level, detail =
       if !instance.in_state then [ "Not created yet", :warn, "In git, created at the next apply" ]
       elsif !instance.in_git then [ "No longer in git", :warn, instance.protected ? "Protected: never destroyed" : "Applying main would destroy it" ]
       elsif instance.drift.empty? then [ "In step", :ok, checked ]
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end
-    Signal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
+    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
   end
 
-  def backups_signal(instance)
-    policy = InstanceService.for(instance)&.services&.dig("backup_agent")
-    return Signal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "backups") unless policy.is_a?(Hash)
+  def backups_signal(instance, row)
+    return InstanceSignal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "backups") unless row&.backup_policy?
 
     check = BackupCheck.latest(instance.project, instance.name, "status")
-    return Signal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "backups") unless check
+    return InstanceSignal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "backups") unless check
 
     value = { "ok" => "Up to date", "waiting" => "Waiting", "problem" => "Problem", "failed" => "Check failed" }.fetch(check.state)
-    Signal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "backups")
+    InstanceSignal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "backups")
   end
 
-  def services_signal(instance)
-    row = InstanceService.for(instance)
-    return Signal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
-    return Signal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
-    return Signal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
+  def services_signal(instance, row)
+    return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
+    return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
+    return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
     count = pluralize(row.services.size, "service")
     check = ServiceCheck.latest_for(instance)
-    return Signal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
+    return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
     value, level = case check.state
     when "in_sync" then [ "#{count}, in sync", :ok ]
     when "drifted" then [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn ]
     else [ "Check failed", :fail ]
     end
-    Signal.new(label: "Services", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level:, tab: "services")
+    InstanceSignal.new(label: "Services", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level:, tab: "services")
   end
 
   def agent_signal(instance)
@@ -112,21 +118,28 @@ module InstancesHelper
     when false then [ "No agent", :none, "Provisioned without it" ]
     else [ "Unknown", :none, "Not declared in its file" ]
     end
-    Signal.new(label: "Fleet agent", value:, detail:, level:, tab: "overview")
+    InstanceSignal.new(label: "Fleet agent", value:, detail:, level:, tab: "overview", anchor: "agent_heading")
   end
 
+  # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
   def disk_signal(instance)
     disks = SizeSample.series_for(instance.project, instance.name).select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
-    disk = disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
-    return Signal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "services") unless disk
+    filling = disks.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN }
+    disk = filling.min_by(&:full_at) || disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
+    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "services") unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round
-    detail = "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    level = if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN then :fail
+    name = disk.subject == "/" ? "" : " of #{disk.subject}"
+    if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
+      return InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
+                                tab: "services", anchor: "sizes_heading")
+    end
+
+    level = if filling.include?(disk) then :fail
     elsif percent >= 80 then :warn
     else :ok
     end
-    detail = "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" if level == :fail
-    Signal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "services")
+    detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: "services", anchor: "sizes_heading")
   end
 end

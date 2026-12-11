@@ -15,6 +15,10 @@ class InstanceService < ApplicationRecord
 
   def any? = services.any?
 
+  # Whether main has a backup policy here: backup_agent in the console's own services file, as the Backups card, the
+  # health rail and the backup runs all read it (an edited file's entry isn't one the console can change or rely on).
+  def backup_policy? = state == "generated" && services.key?("backup_agent")
+
   # The environment variables its secret inputs name, which a run sets from ServiceSecret.
   def secret_names = services.values.flat_map { |inputs| inputs.values.filter_map { _1["secret"] if _1.is_a?(Hash) } }.uniq.sort
 end

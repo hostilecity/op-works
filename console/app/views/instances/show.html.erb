@@ -15,8 +15,8 @@
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
   <%= link_to "Resize", instance_path(@instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline" %>
-  <%= link_to "Change services", instance_path(@instance, tab: "services", anchor: "services_heading"), class: "btn-outline" %>
-  <%= button_to refresh_instances_path(project: @instance.project, instance_id: @instance.id), class: "text-action", form_class: "inline" do %>
+  <%= link_to "Change services", instance_path(@instance, tab: "services", anchor: "change_services_heading"), class: "btn-outline" %>
+  <%= button_to refresh_instances_path(project: @instance.project, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
 <% end %>
@@ -24,22 +24,22 @@
 <dl class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
   <div class="flex flex-col"><dt class="hint text-xs">Project</dt><dd><%= @instance.project %></dd></div>
   <div class="flex min-w-0 flex-col"><dt class="hint text-xs">Address</dt><dd class="font-mono text-xs break-all leading-5"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(", ").presence || "None yet" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Size<%= ", as vSphere reports" if @instance.in_state %></dt><dd><%= @instance.size || "Not known" %></dd></div>
+  <div class="flex flex-col"><dt class="hint text-xs">Size, <%= @instance.in_state ? "as vSphere reports" : "as the plan declares" %></dt><dd><%= @instance.size || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= values ? values.fetch("network", "public").capitalize : "Not recorded" %></dd></div>
+  <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= values ? values.fetch("network", "public").capitalize : safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ]) %></dd></div>
 </dl>
 <ul class="signal-rail" aria-label="Health">
-  <% instance_signals(@instance).each do |signal| %>
+  <% instance_signals(@instance, planning: @planning).each do |signal| %>
     <li>
-      <%= link_to instance_path(@instance, tab: signal.tab), class: "signal signal-#{signal.level}" do %>
+      <%= link_to instance_path(@instance, tab: signal.tab, anchor: signal.anchor), class: "signal signal-#{signal.level}" do %>
         <span class="text-xs text-muted"><%= signal.label %></span>
-        <span class="signal-value font-medium"><%= signal.value %><% if signal.level.in?(%i[warn fail]) %><span class="sr-only"> (needs attention)</span><% end %></span>
+        <span class="signal-value font-medium"><% if signal.level.in?(%i[warn fail]) %><%= status(signal.level, signal.value) %><span class="sr-only"> (needs attention)</span><% else %><%= signal.value %><% end %></span>
         <span class="text-xs text-muted"><%= signal.detail %></span>
       <% end %>
     </li>
   <% end %>
 </ul>
-<nav class="flex flex-wrap gap-x-1 border-b border-line" aria-label="<%= @instance.name %>">
+<nav class="flex gap-x-1 overflow-x-auto border-b border-line" aria-label="<%= @instance.name %>">
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
   <% end %>

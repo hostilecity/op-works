@@ -25,9 +25,9 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.text).to include("Running", "Protected")
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
-      .to eq([ "Project fleet", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded" ])
+      .to eq([ "Project fleet", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
     expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(fleet, tab: "services", anchor: "services_heading") ] ])
+      .to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(fleet, tab: "services", anchor: "change_services_heading") ] ])
     expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Backups", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
@@ -104,9 +104,48 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(rail.map(&:last)[2]).to eq("Services | None | No services on main")
   end
 
+  it "warns of whichever filesystem fills first, not only the root, and doesn't call a stale reading current" do
+    SizeSample.create!(project: "fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
+    SizeSample.create!(project: "fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 20.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
+    now = Time.current
+    SizeSample.create!(project: "fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: now)
+    SizeSample.create!(project: "fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 36.gigabytes, capacity: 40.gigabytes, taken_at: now)
+    get instance_path(fleet)
+    level, text = rail.last
+    expect([ level, text ]).to eq([ "fail", "Disk | 90% used of /var (needs attention) | Fills by #{SizeSample.series_for('fleet', 'fleet').find { _1.subject == '/var' }.full_at.utc.to_date.to_fs(:long)}" ])
+    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "services", anchor: "sizes_heading"))
+
+    SizeSample.delete_all
+    disk(36.gigabytes, 40.gigabytes, days_ago: 5)
+    get instance_path(fleet)
+    expect(rail.last).to eq([ "none", "Disk | 90% used | Last read 5 days ago" ])
+    disk(20.gigabytes, 40.gigabytes)
+    get instance_path(fleet)
+    expect(rail.last).to eq([ "ok", "Disk | 50% used | 20 GB of 40 GB" ])
+  end
+
+  it "says when a plan is running, and Refresh keeps the tab" do
+    Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
+    get instance_path(fleet, tab: "backups")
+    expect(rail.first.last).to eq("Configuration | In step | Planning now")
+    expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=backups']")).to be_present
+    post refresh_instances_path(project: "fleet", instance_id: fleet.id, tab: "backups")
+    expect(response).to redirect_to(instance_path(fleet, tab: "backups"))
+    post refresh_instances_path(project: "fleet", instance_id: fleet.id, tab: "bogus")
+    expect(response).to redirect_to(instance_path(fleet))
+  end
+
   it "answers a refused form on its own tab, and sends redirects back to the tab they came from" do
     post retire_instance_path(fleet), params: { confirm_name: "wrong" }
     expect(tabs.to_h.key("page")).to eq("Settings")
+    post resize_instance_path(fleet), params: { check: "1", resize: { size: "custom" } }
+    expect(tabs.to_h.key("page")).to eq("Settings")
+    post change_services_instance_path(fleet), params: { services_request: { selected: { "nope" => "1" } } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(tabs.to_h.key("page")).to eq("Services")
+    post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "none" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(tabs.to_h.key("page")).to eq("Backups")
     post check_services_instance_path(fleet)
     expect(response).to redirect_to(instance_path(fleet, tab: "services"))
     post check_backups_instance_path(fleet)

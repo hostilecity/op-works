@@ -19,7 +19,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
   it "shows nothing exposed, asks for an unknown network, and opens an exposure's change" do
     get instance_path(fleet, tab: "access")
     expect(card.text).to include("Network: not known", "Nothing. Exposing ports allows no traffic until access is granted.")
-    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Not recorded")
+    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Not recorded: created before the console")
     expect(card.at_css("select#access_request_network")).to be_present
 
     post change_access_instance_path(fleet), params: { access_request: { operation: "expose", name: "postgres", ports: "5432", protocol: "TCP", network: "protected" } }

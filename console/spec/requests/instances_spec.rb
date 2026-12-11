@@ -103,7 +103,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.css("table").size).to eq(1)
       get instance_path(instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil))
       expect(page.text).to include("Not created yet : in git, not in vSphere")
-      expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size Not known", "Address None yet", "Operating system Not known")
+      expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size, as the plan declares Not known", "Address None yet", "Operating system Not known")
       get instance_path(instance(name: "orphan", address: "module.orphan[\"a\"]", in_git: false, protected: true))
       expect(page.text).to include("No longer in git : in vSphere, not in git", "A protected instance never is", "module.orphan[\"a\"]")
     end

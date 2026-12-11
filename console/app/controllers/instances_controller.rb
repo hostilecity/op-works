@@ -53,7 +53,8 @@ class InstancesController < ApplicationController
                    time: form["time"].to_s.strip.presence }.compact
     return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
-    policy = InstanceService.for(@instance)&.services&.dig("backup_agent")
+    row = InstanceService.for(@instance)
+    policy = row&.services&.dig("backup_agent") if row&.backup_policy?
     return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
     unless Array(policy["databases"]).include?(parameters[:database])
       return redirect_to(instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
@@ -141,7 +142,7 @@ class InstancesController < ApplicationController
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
     # Back where Refresh was pressed: an instance's page, Overview, or Instances.
     back = params[:from] == "overview" ? root_path(project: helpers.current_project) : instances_path(project: helpers.current_project)
-    redirect_to instance || back,
+    redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
                 notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
   end
 
@@ -151,7 +152,7 @@ class InstancesController < ApplicationController
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
       return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
     end
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.services&.key?("backup_agent")
+    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
     run = Runs.public_send(starter, project: @instance.project, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
