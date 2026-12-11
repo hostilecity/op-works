@@ -46,6 +46,12 @@ d-i partman/confirm_nooverwrite boolean true
 
 d-i apt-setup/non-free-firmware boolean false
 d-i apt-setup/services-select multiselect security, updates
+# Security updates from deb.debian.org's debian-security, not security.debian.org: the build then needs one Debian host,
+# the one the mirror already uses. On Protected Network the installer stalled at "Configuring apt" (33%), the step that
+# reaches the security archive (owner, 2026-12-11). The image's sources use deb.debian.org/debian-security too (the
+# same Debian CDN); unattended-upgrades matches by origin and label, so it is unaffected.
+d-i apt-setup/security_host string deb.debian.org
+d-i apt-setup/security_path string /debian-security
 tasksel tasksel/first multiselect standard, ssh-server
 d-i pkgsel/include string sudo cloud-init cloud-guest-utils open-vm-tools curl ca-certificates
 d-i pkgsel/upgrade select full-upgrade
