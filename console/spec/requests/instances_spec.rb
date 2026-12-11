@@ -92,7 +92,8 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(tables[1]).to eq([ [ "Setting", "In vSphere", "In git" ], [ "CPUsmodule.fleet.vsphere_virtual_machine.this", "2", "4" ] ])
       expect(page.text).to include("Drifted : 4 differences", "Changed in vSphere, outside Terraform", "In git, not applied yet",
                                    "Checked 4 Dec 14:02 UTC by plan ##{run.id}", "tf-config/projects/fleet/instance_fleet.tf",
-                                   "(declared to vSphere as other5xLinux64Guest)", "2 vCPU, 4 GB, 40 GB (as vSphere reports)")
+                                   "vSphere guest ID", "other5xLinux64Guest")
+      expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size, as vSphere reports 2 vCPU, 4 GB, 40 GB")
       expect(page.at_css("a[href='#{run_path(run)}']")).to be_present
     end
 
@@ -102,7 +103,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.css("table").size).to eq(1)
       get instance_path(instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil))
       expect(page.text).to include("Not created yet : in git, not in vSphere")
-      expect(page.css("table tr").map { _1.text.squish }).to include("Size—", "Address—", "OS—")
+      expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size, as the plan declares Not known", "Address None yet", "Operating system Not known")
       get instance_path(instance(name: "orphan", address: "module.orphan[\"a\"]", in_git: false, protected: true))
       expect(page.text).to include("No longer in git : in vSphere, not in git", "A protected instance never is", "module.orphan[\"a\"]")
     end

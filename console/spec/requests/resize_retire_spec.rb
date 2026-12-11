@@ -23,7 +23,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   before { HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com") }
 
   it "shows both cards with the size it has picked, the disk floor and the name to type" do
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
     expect(page.at_css("input#resize_request_disk_gb")).to have_attributes(attributes: include("value" => have_attributes(value: "40"), "min" => have_attributes(value: "40")))
@@ -69,7 +69,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   end
 
   it "listens for live refreshes on the page, not on a refused form's answer, whose address takes only POST (R154-1)" do
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.at_css("turbo-cable-stream-source")).to be_present
     resize(disk_gb: "30")
     expect(response).to have_http_status(:unprocessable_content)
@@ -99,7 +99,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   it "says why it can't resize or retire: hand-written, not created, size unknown, an open change, protected" do
     requested.update!(merge_sha: nil, merged_at: nil) # never merged: main's file isn't the console's
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("Its file is hand-written: convert it", "Its file is hand-written: retire it in a pull request")
     expect(page.at_css("input[name='resize_request[size]']")).to be_nil
     resize
@@ -107,29 +107,29 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     requested.update!(merge_sha: "c" * 40, merged_at: 1.day.ago)
 
     open = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("already has a change waiting (##{open.id}): finish it first.")
     open.update!(state: "rejected")
 
     instance.update!(memory_mb: nil)
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("Its size isn't known yet")
     instance.update!(in_state: false, memory_mb: 2048)
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("sandbox isn't created yet")
     instance.update!(in_state: true, protected: true)
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("sandbox is protected: it can't be retired")
     post retire_instance_path(instance), params: { confirm_name: "sandbox" }
     expect(response).to have_http_status(:unprocessable_content)
     instance.update!(in_git: false, protected: false)
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("sandbox is no longer in git")
   end
 
   it "says when its image doesn't grow the disk by itself" do
     requested.update!(guest_grows_disk: false) # created before the grow-root timer (review R91-4)
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("follow the README's disk-resize runbook")
   end
 
@@ -149,14 +149,14 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "says a retired file is no longer the console's, even if one by that name is back" do
     ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
                           merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("Its file is hand-written: convert it")
   end
 
   it "counts a change merged but not applied as waiting, and its values as main's (review R91-3)" do
     merged = ChangeRequest.create!(project: "fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("disk_gb" => 50) } ],
                                    merge_sha: "e" * 40, merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    get instance_path(instance)
+    get instance_path(instance, tab: "settings")
     expect(page.text).to include("already has a change waiting (##{merged.id})")
     merged.update!(state: "applied")
     resize(disk_gb: "60")

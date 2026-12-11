@@ -15,7 +15,7 @@ RSpec.describe "Instance sizes", :signed_in, type: :request do
   end
 
   it "says when nothing is measured yet" do
-    get instance_path(instance)
+    get instance_path(instance, tab: "services")
     expect(card.text).to include("Not measured yet")
     expect(card.at_css("a[href$='sizes.csv']")).to be_nil
   end
@@ -29,7 +29,7 @@ RSpec.describe "Instance sizes", :signed_in, type: :request do
     sample("filesystem", "/", 9_000_000_000, 60, capacity: 20_000_000_000)
     sample("filesystem", "/", 8_000_000_000, 0, capacity: 20_000_000_000)
     sample("filesystem", "/boot", 1, 0, capacity: 2)
-    get instance_path(instance)
+    get instance_path(instance, tab: "services")
     expect(card.at_css("svg[role=img]")["aria-label"]).to start_with("shadetree_production, size over the last 90 days")
     expect(card.css("svg circle title").map(&:text).last).to end_with("82 GB")
     expect(card.text).to include("/srv/pgdata is expected to fill by", "(UTC)", "+26.1 GB", "Not growing", "Needs a week of samples", "about 20 days from now")
@@ -56,7 +56,7 @@ RSpec.describe "Instance sizes", :signed_in, type: :request do
     sample("filesystem", "/slow", 2_000, 0, capacity: 10**15)
     sample("database", "flat", 5, 30)
     sample("database", "flat", 5, 0)
-    get instance_path(instance)
+    get instance_path(instance, tab: "services")
     expect(card.text).to include("Full now", "More than a year from now", "No change")
   end
 end

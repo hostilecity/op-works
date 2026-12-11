@@ -31,3 +31,14 @@ Drift is the console's main read-only value in Phase 1.
 - **A refresh changes nothing.** Plans run `terraform plan -lock=false -detailed-exitcode -out=plan.tfplan` and read it with `terraform show -json`: plan mode refreshes in memory, a plan file never writes state, and the console has no apply in Phase 1. That meets the second criterion without `-refresh-only`, which would hide the unapplied kind.
 - **Schedule.** `RefreshPlansJob` runs hourly at minute 7 (`config/recurring.yml`), as the system, skipping a project already planning. Refresh on Instances or on an instance's page starts the same plans (`Runs.refresh_plans!`).
 - **Overview count.** `Instance.drifted` is the scope P1-OVERVIEW counts.
+
+## The instance page's layout (owner, 2026-12-11)
+
+The instance page follows the redesign mockups (`docs/mockups/console/instance-v2-*.html`, PR #194): a header with the instance's state, protection, facts (project, address, size, operating system, network) and actions (Resize, Change services, Refresh); a health rail of five signals (configuration, backups, services, fleet agent, disk), each a link to the tab where it is acted on; and tabs by task, carried in `?tab=` so links, redirects and a refused form's answer land on the right one:
+
+- **Overview:** Configuration (this spec's drift card), About (where it is in git, its image, its vSphere guest ID) and Fleet agent.
+- **Services:** services and their check, Change services, Sizes.
+- **Access**, **Backups**: their cards as before.
+- **Settings:** Resize and Retire.
+
+The fleet agent signal says only that the agent was provisioned; liveness stays fleet-cmdb's (FR-1.3, FLEET-STATE).

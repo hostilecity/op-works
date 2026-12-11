@@ -51,18 +51,19 @@ class InstancesController < ApplicationController
     form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
     parameters = { project: @instance.project, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
                    time: form["time"].to_s.strip.presence }.compact
-    return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+    return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
-    policy = InstanceService.for(@instance)&.services&.dig("backup_agent")
-    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    row = InstanceService.for(@instance)
+    policy = row&.services&.dig("backup_agent") if row&.backup_policy?
+    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
     unless Array(policy["databases"]).include?(parameters[:database])
-      return redirect_to(@instance, alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
     end
 
     run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
     redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."
   rescue Runs::Refused => e
-    redirect_to @instance, alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
+    redirect_to instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
 
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
@@ -94,7 +95,7 @@ class InstancesController < ApplicationController
 
   # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
   def sync_aliases
-    back = Instance.current.find_by(id: params[:instance_id]) || instances_path
+    back = Instance.current.find_by(id: params[:instance_id])&.then { instance_path(_1, tab: "access") } || instances_path
     return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
 
     run = Runs.sync_aliases!(actor: Current.operator)
@@ -103,11 +104,11 @@ class InstancesController < ApplicationController
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
-    return redirect_to(@instance, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
-    return redirect_to(@instance, alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
 
     run = Runs.check_services!(project: @instance.project, name: @instance.name, actor: Current.operator)
-    redirect_to @instance, notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+    redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
   end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
@@ -141,7 +142,7 @@ class InstancesController < ApplicationController
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
     # Back where Refresh was pressed: an instance's page, Overview, or Instances.
     back = params[:from] == "overview" ? root_path(project: helpers.current_project) : instances_path(project: helpers.current_project)
-    redirect_to instance || back,
+    redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
                 notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
   end
 
@@ -149,12 +150,12 @@ class InstancesController < ApplicationController
 
   def start_backup_run(starter, started, busy)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
-      return redirect_to(@instance, alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
     end
-    return redirect_to(@instance, alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.services&.key?("backup_agent")
+    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
     run = Runs.public_send(starter, project: @instance.project, name: @instance.name, actor: Current.operator)
-    redirect_to @instance, notice: run ? started : busy
+    redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
   end
 
   def load_instance

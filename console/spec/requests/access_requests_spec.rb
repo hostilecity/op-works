@@ -17,9 +17,9 @@ RSpec.describe "Instance access", :signed_in, type: :request do
   end
 
   it "shows nothing exposed, asks for an unknown network, and opens an exposure's change" do
-    get instance_path(fleet)
+    get instance_path(fleet, tab: "access")
     expect(card.text).to include("Network: not known", "Nothing. Exposing ports allows no traffic until access is granted.")
-    expect(page.text).to include("Not recorded: created before the console")
+    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Not recorded: created before the console")
     expect(card.at_css("select#access_request_network")).to be_present
 
     post change_access_instance_path(fleet), params: { access_request: { operation: "expose", name: "postgres", ports: "5432", protocol: "TCP", network: "protected" } }
@@ -32,7 +32,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     merged({ "network" => "protected", "host" => "fleet-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
              "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "network", "source" => "protected", "reason" => "same lan" },
                            { "id" => "g000002", "exposure" => "postgres", "from" => "internet", "wan_port" => 15_432 } ], "egress" => [] })
-    get instance_path(fleet)
+    get instance_path(fleet, tab: "access")
     expect(card.text).to include("Network: protected", "postgres", "5432/tcp", "Network: protected", "Same network: not enforced", "same lan", "Internet, WAN port 15432")
     expect(card.css("button").map(&:text)).to include("Revoke", "Stop exposing")
     expect(card.at_css("select#access_request_exposure")).to be_present
@@ -48,10 +48,10 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     ChangeRequest.create!(project: "fleet", title: "x", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: Time.current,
                           files: [ { "write" => { "name" => "fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
                                                   "image_ovf" => "/rails/storage/images/d.ova", "network" => "private" } } ], **ChangeRequest.requested_by(operator))
-    get instance_path(fleet)
+    get instance_path(fleet, tab: "access")
     expect(card.text).to include("Change ##{open.id} for fleet's access is still open.")
     expect(card.css("form").map { _1["action"] }).to eq([ sync_aliases_path ]) # nothing to change while it's open; Sync now still reads
-    expect(page.at_css("table").text).to include("Network", "private")
+    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Private")
   end
 
   describe "egress to OPNsense's aliases (ACCESS-EGRESS)" do
@@ -62,7 +62,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
       OpnsenseAlias.create!(name: "fastly_public", alias_type: "urljson", description: "Fastly", seen_at: 1.hour.ago)
       OpnsenseAlias.create!(name: "gone_alias", alias_type: "host", seen_at: 2.days.ago, missing_since: 1.hour.ago)
       merged(state)
-      get instance_path(fleet)
+      get instance_path(fleet, tab: "access")
       expect(card.text).to include("gone_alias", "Not in OPNsense at the last sync", "Aliases read from OPNsense about 1 hour ago.")
       expect(card.at_css("select#access_request_alias").css("option").map { _1["value"] }).to eq([ "fastly_public" ])
 
@@ -72,10 +72,10 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     end
 
     it "says the aliases haven't been read, and starts a read with Sync now once OPNsense is set up" do
-      get instance_path(fleet)
+      get instance_path(fleet, tab: "access")
       expect(card.text).to include("OPNsense's aliases haven't been read yet.")
       post sync_aliases_path, params: { instance_id: fleet.id }
-      expect(response).to redirect_to(instance_path(fleet))
+      expect(response).to redirect_to(instance_path(fleet, tab: "access"))
       expect(flash[:alert]).to eq("Set up OPNsense in Settings, Integrations first.")
 
       Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
