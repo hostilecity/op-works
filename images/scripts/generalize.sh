@@ -7,8 +7,14 @@ set -eu
 # shutdown command, and the user itself is removed on each clone's first boot (below).
 rm -f /etc/sudoers.d/90-packer-build
 
-# apt over IPv4 was for the build alone (base.sh): VMs follow their network.
+# IPv4 only was for the build alone (base.sh, the installer's ipv6.disable=1): VMs follow their network. The installer
+# can carry a boot parameter into GRUB or into module options, so both are cleared if it did.
 rm -f /etc/apt/apt.conf.d/99-build-ipv4
+if grep -q 'ipv6\.disable=1' /etc/default/grub 2>/dev/null; then
+  sed -i 's/ *ipv6\.disable=1//g' /etc/default/grub
+  update-grub
+fi
+find /etc/modprobe.d -type f -exec sed -i '/^options ipv6 disable=1/d' {} +
 
 apt-get -y autoremove --purge
 apt-get clean

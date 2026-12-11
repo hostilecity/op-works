@@ -204,7 +204,8 @@ source "vsphere-iso" "debian13" {
     "hostname=debian13 domain= ",
     "priority=critical ",
     # IPv4 only for the installer: Protected Network hands out IPv6 addresses with no route out, so the installer's
-    # fetches from deb.debian.org (IPv6 first) hang (owner, 2026-12-11). Before any "---", so not copied to the image.
+    # fetches from deb.debian.org (IPv6 first) hang (owner, 2026-12-11). It lands after the auto label's "---", where
+    # the installer may carry it into the image; generalize.sh removes it there, and check-clone.sh checks.
     "ipv6.disable=1 ",
     "<enter>"
   ]
