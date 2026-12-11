@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sandbox, Overview · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+</head>
+<body>
+<div style="display:flex;flex-direction:column;min-height:820px">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;min-height:56px;padding:8px 12px;border-bottom:1px solid #dadce0;box-sizing:border-box">
+<button class="ib" aria-label="Main menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<a href="index.html" style="font-size:18px;color:#5f6368;padding-right:8px;text-decoration:none">Homelab Cloud</a>
+<button style="display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid #dadce0;border-radius:4px;background:#fff;color:#202124;font:inherit;cursor:pointer" aria-label="Choose project">hostilecity<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+<label style="flex:1 1 260px;max-width:720px;display:flex;align-items:center;gap:10px;height:40px;padding:0 14px;background:#f1f3f4;border-radius:8px;color:#5f6368"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span style="position:absolute;left:-9999px">Search</span><input placeholder="Search instances, images and services (/)" style="flex:1;border:0;background:none;font:inherit;color:#202124;outline:none;min-width:0"></label>
+<div style="margin-left:auto;display:flex;align-items:center;gap:4px"><button class="ib" aria-label="Help"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg></button><button class="ib" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg></button><span aria-label="Account" role="img" style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:#1967d2;color:#fff;font-weight:500;margin-left:6px">R</span></div>
+</header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / <a href="instances.html">fleet</a></nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>sandbox</h1><span class="state">Running</span><span class="tag">Protected</span></div>
+  <dl class="facts">
+   <div><dt>Address</dt><dd><span class="mono">sandbox-vm.hostilecity.net</span> <a href="#" aria-label="Copy address"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg></a></dd></div>
+   <div><dt>Size, as vSphere reports</dt><dd>2 vCPU, 6 GB memory, 40 GB disk</dd></div>
+   <div><dt>Operating system</dt><dd>Debian 13</dd></div>
+   <div><dt>Network</dt><dd>Protected</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><a class="btn2" href="instance-v2-services.html">Change services</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+</div>
+<ul class="rail" aria-label="Health">
+ <li><a class="sig warn" href="instance-v2-overview.html"><span class="k">Configuration</span><span class="v">2 differences</span><span class="s">Checked 14:02 by plan #1284</span></a></li>
+ <li><a class="sig" href="instance-v2-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">Last dump today 03:00</span></a></li>
+ <li><a class="sig" href="instance-v2-services.html"><span class="k">Services</span><span class="v">3 healthy</span><span class="s">Checked today 13:40</span></a></li>
+ <li><a class="sig" href="instance-v2-overview.html#fleet-cmdb"><span class="k">Fleet agent</span><span class="v">Provisioned with agent</span><span class="s">Liveness is in fleet-cmdb</span></a></li>
+ <li><a class="sig warn" href="instance-v2-services.html"><span class="k">Disk</span><span class="v">80% used</span><span class="s">32 of 40 GB</span></a></li>
+</ul>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html" aria-current="page">Overview<span class=n aria-hidden=true>2</span><span class=sr> (2 need attention)</span></a><a class="tab" href="instance-v2-services.html">Services</a><a class="tab" href="instance-v2-access.html">Access</a><a class="tab" href="instance-v2-backups.html">Backups</a><a class="tab" href="instance-v2-settings.html">Settings</a></nav>
+<p class="note note" style="margin:0">INSTANCE-REDESIGN: one instance on one page, organised by task. The header and health rail answer "is it OK, and what is it?" without scrolling; each signal links to where you act on it. Tabs split the work: Overview (what needs attention), Services, Access, Backups, and Settings, which holds resize and retire. States drawn elsewhere in the old mockups (in step, not created, no longer in git) take the same place in the Configuration section. States not redrawn here keep their old mockups: no fleet agent (instance.html), refused resizes and the capacity check (sizes.html), the backup policy form and pgBackRest point-in-time restore (instance-backups.html), and retiring an unprotected instance with its type-the-name confirmation (instance.html). Fleet agent liveness on the rail comes later with FLEET-STATE; for the MVP the rail says only that the agent was provisioned.</p>
+<div class="cols">
+<div class="panel">
+ <section class="sec" aria-labelledby="att">
+  <div class="sec-h"><h2 id="att">Configuration</h2><span class="aside">2 differences from plan #1284, 14:02 · <a href="#">Refresh</a></span></div>
+  <div class="callout"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L22.5 20.5H1.5z" fill="#d29b00"/><path d="M12 9.5v5M12 17.3v.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><div><h3>Memory was changed in vSphere, outside Terraform</h3><p class="small" style="margin-top:4px">Someone set 6 GB by hand; the last apply set 4 GB. The next apply puts it back to 4 GB unless git changes to match.</p>
+   <table class="d" style="margin-top:10px"><thead><tr><th>Setting</th><th>Last applied</th><th>In vSphere now</th></tr></thead><tbody><tr><td>Memory</td><td class="mono">4 GB</td><td class="mono">6 GB</td></tr></tbody></table>
+   <div class="btnrow" style="margin-top:10px"><a class="btn2" href="#">Keep 6 GB in git</a><a class="btn2" href="#">Review the plan</a></div></div></div>
+  <div class="callout" style="margin-top:12px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L22.5 20.5H1.5z" fill="#d29b00"/><path d="M12 9.5v5M12 17.3v.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><div><h3>In git, not applied yet</h3><p class="small" style="margin-top:4px">Change #31 raised CPUs to 4. Main's next apply makes it so, powering the VM off briefly.</p>
+   <table class="d" style="margin-top:10px"><thead><tr><th>Setting</th><th>In vSphere now</th><th>In git</th></tr></thead><tbody><tr><td>CPUs</td><td class="mono">2</td><td class="mono">4</td></tr></tbody></table>
+   <div class="btnrow" style="margin-top:10px"><a class="btn2" href="#">Open change #31</a></div></div></div>
+ </section>
+ <section class="sec" aria-labelledby="act">
+  <div class="sec-h"><h2 id="act">Recent activity</h2><a class="aside" href="activity.html">All activity</a></div>
+  <div class="row"><span class="dot warn"></span><div style="flex:1">Plan found 2 differences <span class="muted small">plan #1284</span></div><span class="muted small">Today 14:02</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Services checked: all healthy</div><span class="muted small">Today 13:40</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Backup of <span class="mono">fleet_production</span> uploaded, 412 MB</div><span class="muted small">Today 03:00</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Restore test passed: 18 tables, 1.2 M rows</div><span class="muted small">Mon 06:40</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Merged change #31: 4 vCPU <span class="muted small">by you</span></div><span class="muted small">Sun 19:12</span></div>
+ </section>
+</div>
+<div class="panel">
+ <section class="sec" aria-labelledby="about">
+  <div class="sec-h"><h2 id="about">About</h2></div>
+  <dl class="kv">
+   <dt>Project</dt><dd>fleet</dd>
+   <dt>Image</dt><dd><a href="images.html" class="mono">debian13-2026-w38</a><br><span class="muted small">12 weeks old; newest is w44</span></dd>
+   <dt>OS support</dt><dd>Until Aug 2028</dd>
+   <dt>IP address</dt><dd class="mono">192.0.2.22</dd>
+   <dt>Defined in</dt><dd><a href="#" class="mono">fleet/instance_sandbox.tf</a></dd>
+   <dt>Created</dt><dd>3 Nov 2026</dd>
+  </dl>
+ </section>
+ <section class="sec" aria-labelledby="agent">
+  <div class="sec-h"><h2 id="agent">Fleet agent</h2></div>
+  <p>Installed at first boot. Enrollment and liveness are fleet-cmdb's to show.</p>
+  <p style="margin-top:8px"><a id="fleet-cmdb" href="#">Open sandbox in fleet-cmdb <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></p>
+ </section>
+</div>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>
