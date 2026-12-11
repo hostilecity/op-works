@@ -5,3 +5,6 @@ github_runner_version: "2.338.0"
 github_runner_sha256: af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
 github_runner_home: /opt/actions-runner
 github_runner_user: runner
+# Past this percentage of the root disk, the clean-up after each job (and daily) removes every unused image and all
+# build cache, not only those over three days old.
+github_runner_disk_limit: 80
