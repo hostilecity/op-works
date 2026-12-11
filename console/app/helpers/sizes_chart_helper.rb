@@ -26,7 +26,7 @@ module SizesChartHelper
     label = "#{series.subject}, size over the last #{SizeSample::WINDOW.in_days.to_i} days, up to #{number_to_human_size(top)}"
     tag.figure(class: "flex flex-col gap-1") do
       safe_join([
-        tag.svg(viewBox: "0 0 #{WIDTH} #{HEIGHT}", role: "img", "aria-label": label, class: "w-full", preserveAspectRatio: "none", style: "height: 160px") do
+        tag.svg(viewBox: "0 0 #{WIDTH} #{HEIGHT}", role: "img", "aria-label": label, class: "h-40 w-full", preserveAspectRatio: "none") do
           safe_join([
             tag.line(x1: PAD, y1: HEIGHT - PAD, x2: WIDTH - PAD, y2: HEIGHT - PAD, stroke: "var(--color-line)", "stroke-width": 1),
             tag.polyline(points: xy.map { |x, y| "#{x.round(1)},#{y.round(1)}" }.join(" "), fill: "none", stroke: "var(--color-primary)", "stroke-width": 2,
