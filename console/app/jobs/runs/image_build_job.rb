@@ -202,13 +202,19 @@ module Runs
       status = tool.run([ "packer", "build", "-color=false", "-on-error=cleanup", "-var=image_version=#{image.version}", "-var=debian_version=#{iso[:version]}",
                           "-var=iso_checksum=#{iso[:sha256]}", "-var=output_root=#{self.class::IMAGES.()}", "-var=insecure_connection=false",
                           "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}",
-                          "-var=preseed_url=#{preseed_url}", "." ], env:, chdir: dir.to_s, allow_failure: true)
+                          "-var=preseed_url=#{preseed_url}", *admin_user_var, "." ], env:, chdir: dir.to_s, allow_failure: true)
       return if status.zero?
 
       if checksum_mismatch?(started_after)
         raise Runs::Failure.new("check_failed", "the ISO's SHA-256 didn't match Debian's SHA256SUMS: the build stopped before installing anything", exit_status: status)
       end
       raise Runs::Failure.new("exit_status", "packer build exited with status #{status}", exit_status: status)
+    end
+
+    # The VM access user, whom the image gives passwordless sudo (tasks/sudo.yml). Unset: the template's default.
+    def admin_user_var
+      user = Integration.for("vm_access").settings["user"]
+      user.present? ? [ "-var=admin_user=#{user}" ] : []
     end
 
     # Packer's own ISO check failed, and nothing was provisioned: the OS was never installed (review R93-5).

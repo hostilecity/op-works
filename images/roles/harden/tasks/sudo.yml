@@ -1,0 +1,19 @@
+---
+# Passwordless sudo for the admin user cloud-init creates, as which the console's worker runs Ansible over SSH with a
+# key (owner, 2026-12-11). The account has no password (cloud-init locks it) and sshd takes keys only, so a sudo
+# password could only be one the worker holds, which it must not. cloud-init grants the same on first boot; having it
+# in the image as well means the grant doesn't depend on the user data. auditd records changes to sudoers.d.
+- name: Check the admin user's name
+  ansible.builtin.assert:
+    that: harden_admin_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+    fail_msg: "harden_admin_user must be a Linux user name: lowercase letters, digits, _ and -"
+    quiet: true
+
+- name: Give the admin user passwordless sudo
+  ansible.builtin.copy:
+    content: "{{ harden_admin_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    dest: /etc/sudoers.d/90-op-works
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s

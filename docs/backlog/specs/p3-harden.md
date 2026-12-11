@@ -21,6 +21,7 @@ fleet-cmdb ADR 0010 sets the wording rule.
 - **Where it runs.** `images/harden.yml` runs the role `images/roles/harden` through Packer's Ansible provisioner (plugin `github.com/hashicorp/ansible`, pinned below 2.0). It runs after `base.sh`, and before the package list and `generalize.sh`, so the recorded list shows what the role installed and removed (review R94-4). Ansible reads `images/ansible.cfg` alone (roles path, pipelining, no host key prompt), because `ANSIBLE_CONFIG` must name a real `.cfg` file (R94-1).
   - It connects through Packer's own SSH session (`use_proxy`), so no password goes to Ansible.
   - The build user has passwordless sudo only for the build: `base.sh` adds it, `generalize.sh` removes it, and the user itself is removed on each VM's first boot.
+  - The admin user cloud-init creates (Packer's `admin_user`, the VM access user in Settings) keeps passwordless sudo from the image (`tasks/sudo.yml`, owner 2026-12-11), a deliberate departure from the privilege-escalation area's usual password prompt: the console's worker signs in with a key and holds no sudo password. cloud-init grants the same on first boot.
   - The worker image already has Ansible (`/opt/ansible`, hash-pinned).
 - **What it applies** (FR-3.4's starting set), all in the owner's words:
   - **Packages:** purges old clear-text clients and servers (telnet, rsh, talk, NIS, TFTP, xinetd, rpcbind) and desktop discovery and printing (avahi, CUPS), if present, then autoremoves.

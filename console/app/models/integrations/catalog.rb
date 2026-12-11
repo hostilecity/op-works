@@ -105,7 +105,7 @@ module Integrations
       ),
       Provider.new(
         key: "vm_access", label: "VM access (SSH)", checker_name: "Integrations::Checks::VmAccess",
-        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every VM (admin_user in tf-config/shared.tfvars)") ],
+        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every VM (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
                            hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
                                  "Its public key goes in admin_ssh_public_keys and in authorized_keys on the VMs that were created before it."),

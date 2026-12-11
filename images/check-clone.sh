@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks a VM cloned from the Packer template (FR-0.1, FR-0.2; AC-0.1, AC-0.2).
-# Run on the VM as the admin user:  sh check-clone.sh [expected_root_gb]
+# Run on the VM as the admin user, through sudo:  sudo sh check-clone.sh [expected_root_gb]
 # Prints one line per check and exits non-zero if any check fails.
 set -u
 want_gb="${1:-60}"
@@ -26,6 +26,17 @@ mid=$(cat /etc/machine-id 2>/dev/null)
 ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null 2>&1 && ok "SSH host keys generated" || bad "no SSH host keys"
 id packer >/dev/null 2>&1 && bad "build user 'packer' still exists" || ok "no build user"
 sshd -T 2>/dev/null | grep -qx 'passwordauthentication no' && ok "SSH passwords off" || bad "SSH password auth not off (run as root to check)"
+
+# The admin user (whoever ran sudo) has passwordless sudo, which the console's worker needs for Ansible. Checked as
+# that user: as root, sudo never asks.
+admin="${SUDO_USER:-$(id -un)}"
+if [ "$admin" = root ]; then
+  printf 'skip  passwordless sudo: run through sudo as the admin user to check it\n'
+elif runuser -u "$admin" -- sudo -n true 2>/dev/null; then
+  ok "passwordless sudo for $admin"
+else
+  bad "sudo asks $admin for a password"
+fi
 
 # cloud-init finished without errors.
 status=$(cloud-init status 2>/dev/null | sed -n 's/^status: //p')

@@ -120,6 +120,15 @@ RSpec.describe Runs::ImageBuildJob do
     expect(workspaces.children.map { _1.basename.to_s }).not_to include(run.id.to_s) # the workspace is gone
   end
 
+  it "gives the VM access user passwordless sudo in the image, and leaves the template's default when it isn't set" do
+    described_class.perform_now(run.id)
+    expect(tool_calls("packer", "build").sole["args"].grep(/admin_user/)).to be_empty
+
+    Integration.for("vm_access").update!(settings: { "user" => "ops" })
+    described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+    expect(tool_calls("packer", "build").last["args"]).to include("-var=admin_user=ops")
+  end
+
   it "retires old builds no instance uses after a build, deleting their OVA, and keeps the default and those in use (FR-3.3)" do
     old = %w[debian13-2026-w30 debian13-2026-w31 debian13-2026-w32].map do |version|
       FileUtils.mkdir_p(images.join(version))

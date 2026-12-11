@@ -22,13 +22,14 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 
 1. **Make the worker a key.** On any machine, run `ssh-keygen -t ed25519 -N '' -C homelab-console-worker -f console-worker`. Keep the private key only long enough to paste it in step 2, then delete both files.
 2. **Settings → Integrations → VM access (SSH).**
-   - **User:** the admin user cloud-init creates (`admin_user` in `tf-config/shared.tfvars`, `engineer` today).
+   - **User:** the admin user cloud-init creates (`admin_user` in `tf-config/shared.tfvars`, `engineer` today). Images are built with passwordless sudo for this name (`/etc/sudoers.d/90-op-works`). If it ever changes, build a new image, and on existing VMs correct or remove that file.
    - **Private key:** the contents of `console-worker`.
 
    Save, and the test shows the public key.
 3. **Put the public key on the VMs.**
    - **New VMs:** add the key to `admin_ssh_public_keys` in `tf-config/shared.tfvars` through a pull request.
    - **VMs that exist already:** append the key to `~engineer/.ssh/authorized_keys` on each one, for example with `ssh-copy-id -f -i console-worker.pub engineer@<vm>`.
+   - **VMs not made by the console** (imported, such as `shadetree`): the user also needs passwordless sudo, or Ansible stops with "Missing sudo password". On the VM: `echo 'engineer ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-op-works >/dev/null && sudo chmod 0440 /etc/sudoers.d/90-op-works && sudo visudo -cf /etc/sudoers.d/90-op-works`.
 4. **Settings → Service secrets.** Set each name the page lists as "Not set", such as `SHADETREE_DB_PASSWORD`, to the value the service uses today. Values must be 8 characters or more, on one line. They're sealed to the worker and never shown again.
 5. **Check.** On an instance with services, press **Check now**. The run should end "In sync" or "Drifted". "Drifted" means Ansible would change something, and nothing was changed.
 

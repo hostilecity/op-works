@@ -11,5 +11,8 @@
 - name: Deny inbound traffic by default
   ansible.builtin.import_tasks: firewall.yml
 
+- name: Let the admin user run sudo without a password
+  ansible.builtin.import_tasks: sudo.yml
+
 - name: Record security-relevant events
   ansible.builtin.import_tasks: auditd.yml
