@@ -50,8 +50,10 @@ RSpec.describe Generated::ServicesFile do
       expect(path).to match(described_class::PATH)
       expect(repo.join(path.sub(".services.yml", ".tf"))).to exist
     end
-    # lb runs Docker for the GitHub Actions runner until #50 moves it (owner, 2026-12-06).
-    expect(files.transform_values(&:keys)).to all(satisfy { |path, keys| keys == (path.end_with?("instance_lb.services.yml") ? %w[docker] : %w[docker postgres]) })
+    # What each VM ran when it was imported stays (lb runs Docker for the GitHub Actions runner until #50 moves it, owner
+    # 2026-12-06). Services the console adds since, such as backup_agent (change #2, PR #191), are fine: read above
+    # already checked each against the catalog and its inputs.
+    expect(files.transform_values(&:keys)).to all(satisfy { |path, keys| (keys & %w[docker postgres]) == (path.end_with?("instance_lb.services.yml") ? %w[docker] : %w[docker postgres]) })
     expect(files["tf-config/projects/shadetree/instance_stg-shadetree.services.yml"]["postgres"]).to eq(
       "app_user" => "shadetree", "app_databases" => %w[shadetree_staging shadetree_staging_cache shadetree_staging_queue shadetree_staging_cable],
       "app_password" => { "secret" => "SHADETREE_STAGING_DB_PASSWORD" }, "kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/24"
