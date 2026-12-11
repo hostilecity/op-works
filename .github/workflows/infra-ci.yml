@@ -108,9 +108,10 @@ jobs:
         run: |
           pip install --quiet --no-cache-dir --require-hashes --only-binary=:all: -r console/config/ansible-requirements.txt
       # The vsphere plugin is below 2.2.0 (images/debian13.pkr.hcl), which isn't on releases.hashicorp.com, so packer init
-      # resolves it through the GitHub API, and that lookup went out unauthenticated and was rate limited (owner,
-      # 2026-12-11). Installing the release asset first, checked against its pinned SHA-256, means init has nothing to
-      # look up. 2.1.2 is the newest release below 2.2.0; change both together.
+      # resolves it through the GitHub API, which rate limited CI even with the run's token (owner, 2026-12-11).
+      # Installing the release asset first, checked against its pinned SHA-256, means init has nothing to look up.
+      # 2.1.2 is the newest release below 2.2.0: change VSPHERE_PLUGIN_VERSION and VSPHERE_PLUGIN_SHA256 together. CI
+      # checks 2.1.2; a hand build or the console's worker installs the newest release in the template's range.
       - name: Install the vsphere plugin
         env:
           VSPHERE_PLUGIN_VERSION: "2.1.2"
