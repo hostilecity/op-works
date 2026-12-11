@@ -1,5 +1,5 @@
-# ACCESS-SEGMENTS-SPIKE (ADR 0021, OQ-15), steps 7 and 8: three scratch VMs from the current image's OVA, as the VM
-# account. a1 sits on t_scratch1 and b1 on t_scratch2; m1 starts on Protected Network and step 8 moves it into
+# ACCESS-SEGMENTS-SPIKE (ADR 0021, OQ-15), runbook steps 7 and 8: three scratch VMs from the current image's OVA, as the VM
+# account. a1 sits on t_scratch1 and b1 on t_scratch2; m1 starts on Protected Network and step 7 moves it into
 # t_scratch1 by changing var.m1_network, to see whether vSphere changes the network in place. No DNS records, no fleet
 # agent. A throwaway root with local state (docs/runbooks/tenant-spike.md).
 
@@ -56,7 +56,7 @@ resource "vsphere_virtual_machine" "vm" {
   memory           = 1024
   guest_id         = "debian11_64Guest" # what this ESXi accepts for Debian 13 (modules/vm)
 
-  # Step 8 changes this for m1 and records whether the plan is an update in place or a replacement.
+  # Step 7 changes this for m1 and records whether the plan is an update in place or a replacement.
   network_interface {
     network_id = data.vsphere_network.net[each.value].id
   }

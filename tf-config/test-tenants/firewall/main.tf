@@ -1,4 +1,4 @@
-# ACCESS-SEGMENTS-SPIKE (ADR 0021, OQ-15), steps 4, 6 and 7 on OPNsense: the scratch tenants' VLAN devices on igb1,
+# ACCESS-SEGMENTS-SPIKE (ADR 0021, OQ-15), runbook steps 4, 6 and 8 on OPNsense: the scratch tenants' VLAN devices on igb1,
 # then, once each is assigned (step 5 gives its identifier, optN), Kea DHCPv4 for its /28 and the spike's rules. A
 # throwaway root with local state (docs/runbooks/tenant-spike.md), with the spike's own API key; never the network
 # project's state, and everything named or described "spike".
@@ -54,11 +54,13 @@ resource "opnsense_kea_subnet" "tenant" {
   description = "spike ${each.key}"
 }
 
-# Step 7's rules, on each scratch interface, in this order:
+# Step 8's rules, on each scratch interface, in this order:
 #   1. DNS to OPNsense itself.
 #   2. Only when var.grant_b_to_a: SSH from t_scratch2 to t_scratch1's first VM, the pass rule the isolation check adds.
 #   3. Block the other scratch tenant.
-#   4. HTTP and HTTPS out, for the package mirrors.
+#   4. Block every private range: the rest of the homelab (Protected Network, the ESXi host client, OPNsense's GUI on
+#      its other addresses, lb, the console) and the home LAN. The web rule below passes the internet only.
+#   5. HTTP and HTTPS out, for the package mirrors.
 # Anything else hits OPNsense's default deny. Traffic inside one tenant never reaches OPNsense.
 resource "opnsense_firewall_filter" "dns" {
   for_each = local.assigned
@@ -105,6 +107,22 @@ resource "opnsense_firewall_filter" "isolate" {
     protocol    = "any"
     source      = { net = each.value.net }
     destination = { net = local.tenants[local.other[each.key]].net }
+  }
+}
+
+resource "opnsense_firewall_filter" "internal" {
+  for_each = { for pair in setproduct(keys(local.assigned), ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) : "${pair[0]} ${pair[1]}" => { tenant = pair[0], net = pair[1] } }
+
+  description = "spike ${each.value.tenant} block ${each.value.net}"
+  sequence    = 35
+  interface   = { interface = [local.assigned[each.value.tenant].interface] }
+  filter = {
+    quick       = true
+    action      = "block"
+    direction   = "in"
+    protocol    = "any"
+    source      = { net = local.assigned[each.value.tenant].net }
+    destination = { net = each.value.net }
   }
 }
 

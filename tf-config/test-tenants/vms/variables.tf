@@ -34,7 +34,7 @@ variable "image_ovf" {
 }
 
 variable "m1_network" {
-  description = "Step 8: starts on Protected Network, then t_scratch1."
+  description = "Step 7: starts on Protected Network, then t_scratch1."
   type        = string
   default     = "Protected Network"
 

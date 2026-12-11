@@ -43,7 +43,7 @@ variable "assigned" {
 }
 
 variable "grant_b_to_a" {
-  description = "Step 7: add the pass rule from t_scratch2 to var.grant_target on 22."
+  description = "Step 8: add the pass rule from t_scratch2 to var.grant_target on 22."
   type        = bool
   default     = false
 }

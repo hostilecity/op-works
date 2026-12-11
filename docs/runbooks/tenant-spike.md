@@ -10,7 +10,7 @@ The kit is `tf-config/test-tenants/`: three throwaway roots with local state on 
 | `firewall/` | VLAN devices on `igb1`, then Kea subnets and the spike's rules | The spike's OPNsense API key |
 | `vms/` | Scratch VMs `spike-a1`, `spike-b1` and `spike-m1` | The VM account the projects use |
 
-Two scripts sit beside the roots. `opnsense-api.sh` makes the calls the pinned provider doesn't cover: interface assignment and Kea's own settings. It saves every answer under `spike-out/` (ignored by git). `check.sh` runs step 7's reachability checks.
+Two scripts sit beside the roots. `opnsense-api.sh` makes the calls the pinned provider doesn't cover: interface assignment and Kea's own settings. It saves every answer under `spike-out/` (ignored by git), and passes the key to curl on stdin, so it never shows in the process list. `check.sh` runs step 8's reachability checks.
 
 The scratch tenants take `10.27.1.0/28` (gateway `.1`) and `10.27.1.16/28` (gateway `.17`), the first two /28s of protected's tenant pool (ADR 0021).
 
@@ -38,6 +38,8 @@ The scratch tenants take `10.27.1.0/28` (gateway `.1`) and `10.27.1.16/28` (gate
   ```
   `OPNSENSE_CA=/path/to/ca.pem` points curl at OPNsense's CA if the system doesn't trust it.
 - **A config backup first:** System → Configuration → Backups → Download, so any step can be undone.
+- **A quiet window, and console access:** run steps 4, 5 and 9 when a short drop on Protected Network won't matter, with OPNsense's own console (VGA or serial) at hand. Adding a VLAN to `igb1` or removing one can reset the NIC for a few seconds. `vmnic0` is vSwitch0's only uplink, so the console VM, the ESXi host client and lb's tunnel would blip with it. And nobody has yet checked whether the assignment API's `reconfigure` re-applies every interface, WAN and the VPN included.
+- **One shell per root, with its variables in a file.** Each root reads its settings from a `spike.auto.tfvars` beside it (ignored by git) and its credentials from `TF_VAR_*` exported in that root's own shell, so a later apply or destroy never quietly drops a variable. A firewall apply without `assigned`, for one, would delete every Kea subnet and rule mid-spike.
 - **Image and keys:** a local copy of the current image's OVA, and your SSH public key, for the scratch VMs.
 
 ## 1. The assignment API's privilege
@@ -55,9 +57,12 @@ Already known (above). **Record:** the VLAN IDs used (101, 102), and that vSwitc
 
 ## 3. Port groups, as `op-works-net`
 
+In its own shell:
+
 ```sh
-cd host
-TF_VAR_vsphere_server=… TF_VAR_vsphere_user=op-works-net TF_VAR_vsphere_password=… terraform init && terraform apply
+cd tf-config/test-tenants/host
+export TF_VAR_vsphere_server=… TF_VAR_vsphere_user=op-works-net TF_VAR_vsphere_password=…
+terraform init && terraform apply
 ```
 
 **Record:**
@@ -67,12 +72,15 @@ TF_VAR_vsphere_server=… TF_VAR_vsphere_user=op-works-net TF_VAR_vsphere_passwo
 
 ## 4. VLAN devices
 
-```sh
-cd ../firewall
-terraform init && terraform apply -var protected_interface=<Protected Network's identifier, e.g. lan>
-```
+In a shell with the `TF_VAR_opnsense_*` exports from "Before you start":
 
-Protected Network's identifier is the Identifier column in Interfaces → Assignments. **Record:** the devices made (output `vlan_devices`, e.g. `vlan0.101`), and that Interfaces → Devices → VLAN shows them on `igb1`.
+```sh
+cd tf-config/test-tenants/firewall
+echo 'protected_interface = "lan"' > spike.auto.tfvars   # Protected Network's Identifier in Interfaces → Assignments
+terraform init && terraform apply
+``` **Record:**
+- The devices made (output `vlan_devices`, e.g. `vlan0.101`), and that Interfaces → Devices → VLAN shows them on `igb1`.
+- Whether `igb1` reset when they were added (`dmesg | grep igb1` on OPNsense), and whether the console VM noticed.
 
 ## 5. Assign: one by the API, one by hand
 
@@ -94,16 +102,20 @@ Protected Network's identifier is the Identifier column in Interfaces → Assign
 - The request and answer (`spike-out/assign-t_scratch1*`).
 - How long the hand assignment took.
 - That the API shows the hand-made one with its address.
+- Whether `reconfigure` touched other interfaces: in particular, whether the VPN or WAN dropped.
 
 ## 6. Kea beside ISC
 
+Add the identifiers step 5 found to `firewall/spike.auto.tfvars`, so every later apply keeps them:
+
 ```sh
-cd firewall
-terraform apply -var protected_interface=<…> -var 'assigned={t_scratch1="optA",t_scratch2="optB"}'
+cd tf-config/test-tenants/firewall
+echo 'assigned = { t_scratch1 = "optA", t_scratch2 = "optB" }' >> spike.auto.tfvars
+terraform apply
 cd .. && ./opnsense-api.sh kea-enable optA optB
 ```
 
-This adds Kea's subnets and the spike's rules (step 7). Then it turns Kea on for the two scratch interfaces only; ISC keeps serving the legacy ones.
+This adds Kea's subnets and the spike's rules (step 8). Then it turns Kea on for the two scratch interfaces only; ISC keeps serving the legacy ones.
 
 If NAT is set to manual under Firewall → NAT → Outbound, add an outbound rule for `10.27.1.0/27`. Automatic and hybrid cover the new interfaces themselves.
 
@@ -111,28 +123,59 @@ If NAT is set to manual under Firewall → NAT → Outbound, add an outbound rul
 - Kea's status after the change (`spike-out/kea-status.json`).
 - That both services run: Lobby → Dashboard → Services shows both ISC DHCPv4 and Kea DHCPv4.
 - That a legacy VM still renews its lease. On the console VM: `sudo networkctl renew ens192` (or `sudo dhclient -r ens192 && sudo dhclient ens192`), then check its address is unchanged.
+- Kea's "add firewall rules automatically" setting (on by default): the kit adds no DHCP rule, so the scratch VMs get leases only through it.
+- Unbound's listen interfaces (All, or including optA and optB) and its access control: the DNS rule needs Unbound to answer on the scratch gateways.
 
 If ISC and Kea can't run side by side, write down the steps to move the legacy interfaces to Kea instead, and stop here.
 
-## 7. Isolation, with the scratch VMs
+## 7. Scratch VMs, and moving one by editing it
+
+In a third shell, with the VM account's credentials:
 
 ```sh
-cd vms
-TF_VAR_vsphere_server=… TF_VAR_vsphere_user=<VM account> TF_VAR_vsphere_password=… \
-  terraform init && terraform apply -var image_ovf=/path/to/image.ova -var 'admin_ssh_public_keys=["ssh-ed25519 …"]'
+cd tf-config/test-tenants/vms
+export TF_VAR_vsphere_server=… TF_VAR_vsphere_user=<VM account> TF_VAR_vsphere_password=…
+cat > spike.auto.tfvars <<'TFVARS'
+image_ovf             = "/path/to/image.ova"
+admin_ssh_public_keys = ["ssh-ed25519 …"]
+TFVARS
+terraform init && terraform apply
 ```
 
-`spike-a1` lands on `t_scratch1` and `spike-b1` on `t_scratch2`. `spike-m1` starts on Protected Network. Do step 8 first, so that `m1` is in `t_scratch1` too. Then:
+`spike-a1` lands on `t_scratch1` and `spike-b1` on `t_scratch2`. `spike-m1` starts on Protected Network. Now move it, as a project's VM would move into its tenant:
 
 ```sh
-cd ..
+echo 'm1_network = "t_scratch1"' >> spike.auto.tfvars
+terraform plan    # record: update in place, or replace?
+terraform apply
+terraform output addresses
+```
+
+Reboot `spike-m1` if its address doesn't change on its own.
+
+**Record:**
+- Whether the plan was an in-place update.
+- Whether the new address (in `10.27.1.0/28`) arrives without a reboot, or only after one.
+
+The scratch VMs have no DNS records. In the build, the record follows on a second apply, once vSphere reports the new address (ADR 0021).
+
+## 8. Isolation
+
+From `tf-config/test-tenants`, with the addresses `terraform output addresses` gave:
+
+```sh
 JUMP=engineer@console-vm.hostilecity.net ./check.sh <a1> <m1> <b1>
-cd firewall && terraform apply … -var grant_b_to_a=true -var grant_target=<a1> && cd ..
+```
+
+Then add the grant (`grant_target` defaults to `10.27.1.2`; set it to a1's address if a1 got another) and check again:
+
+```sh
+cd firewall && echo 'grant_b_to_a = true' >> spike.auto.tfvars && terraform apply && cd ..
 JUMP=engineer@console-vm.hostilecity.net ./check.sh <a1> <m1> <b1> granted
 ./opnsense-api.sh leases
 ```
 
-`check.sh` expects:
+`check.sh` first checks that every VM answers over SSH, and stops if one doesn't: otherwise every "can't reach" would pass for the wrong reason. It expects:
 - `a1` and `m1` reach each other: they're in the same tenant, so the traffic never touches OPNsense.
 - `b1` can't reach `a1` until the grant, and then reaches only `a1`.
 - `a1` can't reach `b1`.
@@ -146,37 +189,20 @@ JUMP=engineer@console-vm.hostilecity.net ./check.sh <a1> <m1> <b1> granted
 
 **The /28 limit:** each /28 has 13 usable addresses besides the gateway, and the pools hand out 12 of them (`.2–.14`, `.18–.30`). Record whether Kea refuses a 13th client, or say if you'd rather widen the pool to the full 13.
 
-## 8. Move a VM by editing it
-
-```sh
-cd vms && terraform plan -var m1_network=t_scratch1 …   # record: update in place, or replace?
-terraform apply -var m1_network=t_scratch1 …
-```
-
-Reboot `spike-m1` if its address doesn't change on its own.
-
-**Record:**
-- Whether the plan was an in-place update.
-- Whether the new address (in `10.27.1.0/28`) arrives without a reboot, or only after one.
-- How long OPNsense takes to follow, if a host alias names the VM.
-
-The scratch VMs have no DNS records. In the build, the record follows on a second apply, once vSphere reports the new address (ADR 0021).
-
 ## 9. Remove, in this order
 
-Order matters: OPNsense refuses to delete a VLAN device that's still assigned.
+Order matters: OPNsense refuses to delete a VLAN device that's still assigned, and an interface Kea or a rule still uses may refuse to be unassigned.
 
-```sh
-cd vms && terraform destroy …
-cd .. && ./opnsense-api.sh unassign optA        # and unassign optB the same way, or by hand in Interfaces → Assignments
-./opnsense-api.sh kea-enable …                  # or turn Kea off by hand, if nothing else uses it
-cd firewall && terraform destroy -var protected_interface=<…>     # Kea subnets and rules first, then the VLAN devices
-cd ../host && terraform destroy
-```
+1. **The scratch VMs:** in the `vms` shell, `terraform destroy`.
+2. **Kea's subnets and the rules, keeping the VLAN devices:** in the `firewall` shell, `terraform apply -var 'assigned={}'`.
+3. **Kea off:** from `tf-config/test-tenants`, `./opnsense-api.sh kea-disable`. This sets Kea back to disabled and listening nowhere, as before the spike (`spike-out/kea-before.json` shows what it was).
+4. **The assignments:** `./opnsense-api.sh unassign <id>` for each, with the id as `spike-out/assignments.json` names the item. Or remove them by hand in Interfaces → Assignments.
+5. **The VLAN devices:** in the `firewall` shell, `terraform destroy`.
+6. **The port groups:** in the `host` shell, `terraform destroy`.
 
-Then delete the `op-works-spike` API key, and check that Interfaces → Assignments, Interfaces → Devices → VLAN and ESXi's port groups are back to what they were.
+Then delete the `op-works-spike` API key and each root's `spike.auto.tfvars`. Check that Interfaces → Assignments, Interfaces → Devices → VLAN and ESXi's port groups are back to what they were.
 
-**Record:** the removal order that worked, and any step OPNsense refused.
+**Record:** the removal order that worked, the id form `del_item` takes (an identifier like `optA`, or a UUID), and any step OPNsense refused.
 
 ## Edge cases to note
 

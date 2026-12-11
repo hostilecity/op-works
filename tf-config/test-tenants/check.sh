@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ACCESS-SEGMENTS-SPIKE step 7 (docs/runbooks/tenant-spike.md): what the scratch VMs can and can't reach, through the
+# ACCESS-SEGMENTS-SPIKE, runbook step 8 (docs/runbooks/tenant-spike.md): what the scratch VMs can and can't reach, via the
 # console VM as the jump host. Prints PASS or FAIL per check and exits 1 if any check didn't come out as expected.
 #
 #   JUMP=engineer@console-vm.hostilecity.net ./check.sh <a1 address> <m1 address> <b1 address> [granted]
@@ -17,9 +17,17 @@ reach() { on "$1" "timeout 5 bash -c '</dev/tcp/$2/$3'"; }
 
 expect() { # want(yes|no) description command…
   local want=$1 what=$2; shift 2
-  if "$@"; then got=yes; else got=no; fi
+  "$@"
+  local status=$?
+  # 255 is ssh's own failure (jump host, rule, address, host key): no answer at all, never a "no".
+  if [ "$status" -eq 255 ]; then echo "ERROR $what (ssh failed: check JUMP, the address and the SSH rule)"; failed=1; return; fi
+  if [ "$status" -eq 0 ]; then got=yes; else got=no; fi
   if [ "$got" = "$want" ]; then echo "PASS  $what"; else echo "FAIL  $what (expected $want, got $got)"; failed=1; fi
 }
+
+# Every VM must answer over ssh first, or every "can't reach" below would pass for the wrong reason.
+for vm in "$a1" "$m1" "$b1"; do expect yes "$vm answers over ssh" on "$vm" true; done
+[ "$failed" -eq 0 ] || { echo "Stopping: fix ssh to the scratch VMs first."; exit 1; }
 
 expect yes "a1 reaches m1 on 22 (same tenant, never through OPNsense)" reach "$a1" "$m1" 22
 expect yes "m1 reaches a1 on 22" reach "$m1" "$a1" 22

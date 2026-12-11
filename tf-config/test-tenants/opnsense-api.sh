@@ -8,7 +8,8 @@
 #   ./opnsense-api.sh assignments                 # every assignment, to find the optN it got
 #   ./opnsense-api.sh kea-enable <optN> [optN…]   # step 6: Kea DHCPv4 on these interfaces only, then reconfigure
 #   ./opnsense-api.sh leases                      # step 6: Kea's leases
-#   ./opnsense-api.sh unassign <optN>             # step 9
+#   ./opnsense-api.sh kea-disable                 # step 9: Kea off, listening nowhere, as before the spike
+#   ./opnsense-api.sh unassign <id>               # step 9: the id as spike-out/assignments.json names the item
 set -euo pipefail
 
 : "${OPNSENSE_URL:?set OPNSENSE_URL, e.g. https://10.27.0.1}"
@@ -19,10 +20,11 @@ mkdir -p "$out"
 
 api() { # method path [json]
   local method=$1 path=$2 body=${3:-}
-  local args=(-sS --fail-with-body -X "$method" -u "$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET" -H 'Content-Type: application/json')
+  local args=(-sS --fail-with-body -X "$method" -H 'Content-Type: application/json')
   [ -n "${OPNSENSE_CA:-}" ] && args+=(--cacert "$OPNSENSE_CA")
   [ -n "$body" ] && args+=(--data "$body")
-  curl "${args[@]}" "$OPNSENSE_URL/api/$path"
+  # The key and secret go to curl on stdin, so they never appear in the process list.
+  curl -K - "${args[@]}" "$OPNSENSE_URL/api/$path" <<< "user = \"$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET\""
 }
 
 save() { # name, reads stdin
@@ -55,13 +57,17 @@ case "${1:-}" in
     api POST kea/dhcpv4/set "{\"dhcpv4\":{\"general\":{\"enabled\":\"1\",\"interfaces\":\"$list\"}}}" | save kea-set
     api POST kea/service/reconfigure '{}' | save kea-reconfigure
     api GET kea/service/status | save kea-status ;;
+  kea-disable)
+    api POST kea/dhcpv4/set '{"dhcpv4":{"general":{"enabled":"0","interfaces":""}}}' | save kea-disable
+    api POST kea/service/reconfigure '{}' | save kea-disable-reconfigure
+    api GET kea/service/status | save kea-status-after ;;
   leases)
     api GET kea/leases4/search | save kea-leases ;;
   unassign)
-    ifname=${2:?optN}
-    [[ $ifname =~ ^opt[0-9]+$ ]] || { echo "$ifname isn't optN" >&2; exit 2; }
+    ifname=${2:?the id spike-out/assignments.json names the item by}
+    [[ $ifname =~ ^[A-Za-z0-9-]+$ ]] || { echo "$ifname isn't an id" >&2; exit 2; }
     api POST "interfaces/assignment/del_item/$ifname" '{}' | save "unassign-$ifname"
     api POST interfaces/assignment/reconfigure '{}' | save "unassign-$ifname-reconfigure" ;;
   *)
-    sed -n '2,13p' "$0"; exit 2 ;;
+    sed -n '2,14p' "$0"; exit 2 ;;
 esac
