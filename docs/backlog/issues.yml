@@ -853,3 +853,14 @@
   - "Each acceptance criterion links its run log, page or command output."
   - "The Ubuntu VM enrolls once fleet-cmdb's agent supports it, and its Baseline panel shows no deviation."
   blocked_by: [UBI-GATES, UBI-REQUEST, UBI-ROLES, UBI-FLEET]
+
+- key: INSTANCE-PAGE
+  title: "FR-1.2: build the instance page redesign"
+  milestone: 1
+  labels: ["area:console"]
+  covers: [FR-1.2]
+  goal: "An instance's page has a header with its state, facts and actions, a health rail whose signals link to where each is acted on, and tabs by task, as the instance-v2 mockups show once the owner approves them."
+  done:
+  - "The owner has approved the instance-v2 mockups (docs/mockups/console/instance-v2-*.html) and the built page's screenshots."
+  - "Every rail signal state, every tab and the redirects back to a tab are covered by specs."
+  blocked_by: []
