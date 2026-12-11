@@ -11,7 +11,7 @@ CI (Console CI, Infra CI) runs on GitHub's hosted runners, free since the reposi
 - **Fork pull requests wait for approval.** Settings → Actions → General → "Require approval for all external contributors". Approve a fork's run only after reading its workflow changes.
 - **The runner's group allows only Deploy on main.** In the organization's Settings → Actions → Runner groups, put the runner in a group with "Allow public repositories" on (a group refuses public repositories by default, and Deploy would then wait forever), selected repositories `op-works`, and "Selected workflows" `hostilecity/op-works/.github/workflows/deploy.yml@refs/heads/main`. A pull request's edited workflow is then never given this runner.
 - **Who can push.** Add a ruleset on `.github/workflows/**` so workflow changes land only through reviewed pull requests.
-- **What persists.** After every job, a clean-up hook removes the containers, volumes and networks the job started (R118-10).
+- **What persists.** After every job, a clean-up hook removes the containers, volumes and networks the job started (R118-10). It also prunes images over a week old and the default builder's cache over three days old, and everything unused once the root disk is past 80% (`github_runner_disk_limit`). A daily timer (`op-works-runner-cleanup.timer`) runs the same script, skipping while a job runs, so a runner that stopped mid-job is cleaned too. This is the `github_runner` role's, so it reaches the runner VM, not lb's hand-installed runner (added after lb's disk filled, 2026-12-11).
 
 The runner is the `github_runner` Ansible role (`ansible/roles/github_runner`) on top of `docker`. It holds no vSphere, Cloudflare, state-bucket or tunnel credentials.
 
