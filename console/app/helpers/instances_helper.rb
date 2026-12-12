@@ -17,14 +17,16 @@ module InstancesHelper
     nil
   end
 
-  # The Agent cell on Instances: provisioned with the agent (with a link to find the host), not, or not declared.
+  # The Agent cell on Instances (INSTANCES-TABLE): as the instance file declares, with a link to find the host in
+  # fleet-cmdb or to its install guide; nothing when undeclared. Live enrollment is FLEET-STATE's.
   def instance_agent(instance)
     case instance.fleet_agent
     when true
       url = fleet_cmdb_host_url(instance)
-      safe_join([ status(:ok, "With agent"), (tag.div(fleet_cmdb_link("Find in fleet-cmdb", url), class: "text-xs whitespace-nowrap") if url) ].compact)
-    when false then "No agent"
-    else "—"
+      safe_join([ tag.span("Provisioned", class: "dot-status dot-ok"), (tag.span(fleet_cmdb_link("Open in fleet-cmdb", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
+    when false
+      url = fleet_cmdb_install_url
+      safe_join([ tag.span("No agent", class: "dot-status dot-off"), (tag.span(fleet_cmdb_link("Install guide", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
     end
   end
 
@@ -35,6 +37,74 @@ module InstancesHelper
     end
   end
   def instance_state(instance) = status(*instance_state_of(instance))
+
+  # One row of Instances (INSTANCES-TABLE): the instance, its state, and its signals at warning or failure, which show
+  # as chips. It needs attention for a chip or a state at warning or failure; red when any is a failure.
+  InstanceRow = Data.define(:instance, :state, :chips) do
+    def level
+      levels = [ state.first, *chips.map(&:level) ]
+      return :fail if levels.include?(:fail)
+
+      :warn if levels.include?(:warn)
+    end
+
+    def attention? = level.present?
+
+    def stopped? = state.last == "Stopped"
+  end
+
+  # Every instance's row, its signals read for all of them at once.
+  def instance_rows(instances, planning: [])
+    sources = instance_signal_sources(instances)
+    instances.map do |instance|
+      chips = instance_signals(instance, planning: planning.include?(instance.project), sources:).select { _1.level.in?(%i[warn fail]) }
+      InstanceRow.new(instance:, state: instance_state_of(instance), chips:)
+    end
+  end
+
+  # A Needs attention chip: the rail's label and value, linking to the tab that explains it, its level said in words.
+  def instance_chip(instance, signal)
+    link_to instance_path(instance, tab: signal.tab, anchor: signal.anchor), class: "attention-chip attention-#{signal.level}" do
+      safe_join([ tag.span(signal.level == :fail ? "Failure: " : "Warning: ", class: "sr-only"), "#{signal.label}: #{signal.value}" ])
+    end
+  end
+
+  # The Status cell: a dot and the state's words.
+  def instance_status_dot(row) = tag.span(row.state.last, class: "dot-status dot-#{row.state.first}")
+
+  # Instances with these filters and changes, in the chosen project.
+  def instances_list_path(filters, **changes) = instances_path({ project: current_project }.merge(filters, changes).compact)
+
+  # A header that sorts: ascending first, then descending; aria-sort only on the header chosen.
+  def instances_sort_header(filters, key, label, css: nil)
+    chosen = filters[:sort] == key
+    descending = chosen && filters[:dir] == "desc"
+    tag.th(scope: "col", class: css, "aria-sort": (descending ? "descending" : "ascending" if chosen)) do
+      link_to instances_list_path(filters, sort: key, dir: ("desc" if chosen && !descending)) do
+        safe_join([ label, (tag.span(descending ? " ↓" : " ↑", "aria-hidden": "true") if chosen) ].compact)
+      end
+    end
+  end
+
+  # The OS select's choices: each image family, and Unknown for an instance without one.
+  def instance_os_options = ImageFamilies.all.values.map { [ _1.label, _1.key ] } + [ %w[Unknown unknown] ]
+
+  # The OS and image cell: the family (or Unknown) and the week of the console image it was created from, with a
+  # Support ended chip past the family's support end (UBI-MOCKUPS).
+  def instance_os(instance, images)
+    family = ImageFamilies[instance.family]
+    week = images[instance.ovf_path]&.version.to_s[/-(w\d+(?:-\d+)?)\z/, 1]
+    safe_join([ family&.label || "Unknown", (tag.span("Support ended", class: "attention-chip attention-fail ml-1.5") if family && !family.supported?),
+                (tag.span("Image #{week}", class: "inst-sub") if week) ].compact, " ")
+  end
+
+  # The Address cell: DNS name, the IP beneath, or why there is none.
+  def instance_address(instance)
+    ip = if instance.ipv4 then tag.span(instance.ipv4, class: "inst-sub font-mono")
+    elsif instance.power_state == "off" then tag.span("No IP while stopped", class: "inst-sub")
+    end
+    safe_join([ (tag.span(instance.dns_name, class: "font-mono text-xs") if instance.dns_name), ip ].compact, " ").presence || "—"
+  end
 
   # [status kind, words] for an instance's state, as Instances shows it and Overview counts it.
   def instance_state_of(instance)
@@ -64,9 +134,24 @@ module InstancesHelper
     def initialize(anchor: nil, **rest) = super
   end
 
-  def instance_signals(instance, planning: false)
-    row = InstanceService.for(instance)
-    [ configuration_signal(instance, planning), backups_signal(instance, row), services_signal(instance, row), agent_signal(instance), disk_signal(instance) ]
+  # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
+  # (INSTANCES-TABLE), keyed by [project, name].
+  SignalSources = Data.define(:services, :backup_checks, :service_checks, :sizes)
+
+  def instance_signal_sources(instances)
+    projects = instances.map(&:project).uniq
+    names = instances.map(&:name).uniq
+    SignalSources.new(services: InstanceService.where(project: projects, name: names).index_by { [ _1.project, _1.name ] },
+                      backup_checks: BackupCheck.latest_by_instance("status", projects:, names:),
+                      service_checks: ServiceCheck.latest_by_instance(projects:, names:),
+                      sizes: SizeSample.series_by_instance(projects:, names:))
+  end
+
+  def instance_signals(instance, planning: false, sources: instance_signal_sources([ instance ]))
+    key = [ instance.project, instance.name ]
+    row = sources.services[key]
+    [ configuration_signal(instance, planning), backups_signal(row, sources.backup_checks[key]), services_signal(row, sources.service_checks[key]),
+      agent_signal(instance), disk_signal(sources.sizes.fetch(key, [])) ]
   end
 
   private
@@ -85,23 +170,20 @@ module InstancesHelper
     InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
   end
 
-  def backups_signal(instance, row)
+  def backups_signal(row, check)
     return InstanceSignal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "backups") unless row&.backup_policy?
-
-    check = BackupCheck.latest(instance.project, instance.name, "status")
     return InstanceSignal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "backups") unless check
 
     value = { "ok" => "Up to date", "waiting" => "Waiting", "problem" => "Problem", "failed" => "Check failed" }.fetch(check.state)
     InstanceSignal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "backups")
   end
 
-  def services_signal(instance, row)
+  def services_signal(row, check)
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
     count = pluralize(row.services.size, "service")
-    check = ServiceCheck.latest_for(instance)
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
     value, level = case check.state
@@ -122,8 +204,8 @@ module InstancesHelper
   end
 
   # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
-  def disk_signal(instance)
-    disks = SizeSample.series_for(instance.project, instance.name).select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
+  def disk_signal(series)
+    disks = series.select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
     filling = disks.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN }
     disk = filling.min_by(&:full_at) || disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
     return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "services") unless disk

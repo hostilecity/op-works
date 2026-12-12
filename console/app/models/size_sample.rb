@@ -39,8 +39,17 @@ class SizeSample < ApplicationRecord
 
   # Each subject's series for one instance over the window, databases first, then filesystems, by name: only the
   # subjects the latest check measured, so a dropped database or an unmounted filesystem leaves the card (R157-4).
-  def self.series_for(project, name, now: Time.current)
-    rows = for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at).to_a
+  def self.series_for(project, name, now: Time.current) = series_from(for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at).to_a)
+
+  # series_for of each instance among these, by [project, name], in one query (INSTANCES-TABLE); one without samples
+  # is left out.
+  def self.series_by_instance(projects:, names:, now: Time.current)
+    where(project: projects, name: names, taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a
+      .group_by { [ _1.project, _1.name ] }.transform_values { series_from(_1) }
+  end
+
+  # Rows of one instance, oldest first, as series: each kind and subject the latest reading still measured.
+  def self.series_from(rows)
     latest = rows.last&.taken_at
     rows.group_by { [ _1.kind, _1.subject ] }
         .select { |_, samples| samples.last.taken_at == latest }

@@ -1,51 +1,104 @@
-<%# Instances (P1-IMPORT, mockup instances.html). Image, services, backup and agent arrive with their phases. %>
+<%# Instances (INSTANCES-TABLE, FR-1.2, FR-1.3; mockup instances-v2.html with instances-table.css): attention first, then
+    name. Needs attention shows the instance page's rail signals at warning or failure; services and backups have no
+    columns of their own. On a phone each row is a card. %>
 <% content_for :title, "Instances" %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
-  <%= link_to new_vm_request_path(project: current_project), class: "text-action" do %><%= icon(:plus, size: 18) %>Request VM<% end %>
-  <%= button_to refresh_instances_path(project: current_project), class: "text-action", form_class: "inline" do %>
-    <%= icon(:refresh, size: 18) %>Refresh
+  <span class="text-muted"><%= pluralize(@total, "instance") %><%= ", #{@needing_attention} #{@needing_attention == 1 ? 'needs' : 'need'} attention" if @needing_attention.positive? %></span>
+  <span class="grow"></span>
+  <%= button_to refresh_instances_path(project: current_project), class: "btn-outline gap-2", form_class: "inline" do %>
+    <%= icon(:refresh, size: 16) %>Refresh
   <% end %>
+  <%= link_to "Request VM", new_vm_request_path(project: current_project), class: "btn" %>
 <% end %>
-<% if current_project %>
-  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
-<% end %>
-<% if @instances.empty? %>
+<% if @total.zero? %>
   <%= render "shared/empty", what: "Every VM in each project's Terraform root, with its state, size and address. Refresh starts a plan for each project, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
 <% else %>
-  <section class="card flex flex-col gap-3" aria-labelledby="instances_heading">
-    <div class="flex flex-wrap justify-between gap-2">
-      <h2 id="instances_heading" class="text-base font-medium"><%= pluralize(@instances.size, "instance") %><%= " · #{@drifted} drifted" if @drifted.positive? %></h2>
-      <span class="hint"><%= @observed_at ? "Observed from vSphere by each project's last plan, #{@observed_at.utc.strftime('%-d %b %H:%M UTC')}" : "Not observed yet" %><%= " · planning #{@planning.to_sentence}" if @planning.any? %></span>
-    </div>
-    <div class="overflow-x-auto">
-      <table class="data-table min-w-[960px]">
-        <thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Size</th><th scope="col">Address</th><th scope="col">Image</th><th scope="col">Services</th><th scope="col">Backup</th><th scope="col">Agent</th></tr></thead>
-        <tbody>
-          <% @instances.each do |instance| %>
-            <tr>
-              <td>
-                <%= link_to instance.name, instance_path(instance), class: "font-medium text-primary" %>
-                <% if instance.protected %><span class="chip ml-1">protected</span><% end %>
-                <div class="hint text-xs"><%= [ instance.os, (instance.project unless current_project) ].compact.join(" · ") %></div>
-              </td>
-              <td>
-                <%= instance_state(instance) %>
-                <% if instance.in_git && instance.in_state && instance.drift.any? %><div><span class="chip chip-warn mt-1">drifted</span></div><% end %>
-              </td>
-              <td><%= instance.size || "—" %></td>
-              <td>
-                <span class="font-mono text-xs"><%= instance.dns_name || "—" %></span>
-                <% if instance.ipv4 %><div class="hint font-mono text-xs"><%= instance.ipv4 %></div><% end %>
-              </td>
-              <td>—</td><td>—</td><td>—</td><td><%= instance_agent(instance) %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  </section>
-  <p class="hint">Image, services and backup fill in with their phases (P3, P4, P5). Agent is what each instance file declares; live enrollment is fleet-cmdb's to show.</p>
+  <%= form_with url: instances_path, method: :get, id: "instance_filters", class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
+    <% @filters.slice(:show, :sort, :dir).merge(project: current_project).compact.each do |name, value| %>
+      <%= hidden_field_tag name, value, id: nil %>
+    <% end %>
+    <label class="list-search">
+      <%= icon(:search, size: 16) %>
+      <span class="sr-only">Filter instances</span>
+      <%= search_field_tag :q, @filters[:q], placeholder: "Filter by name, address or project", id: "instance_filter" %>
+    </label>
+    <nav class="segmented" aria-label="Show">
+      <% [ [ nil, "All" ], [ "attention", "Needs attention" ], [ "stopped", "Stopped" ] ].each do |show, label| %>
+        <%= link_to instances_list_path(@filters, show:), "aria-current": ("page" if @filters[:show] == show) do %><%= label %> <span class="segmented-count"><%= @counts[show] %></span><% end %>
+      <% end %>
+    </nav>
+    <label>
+      <span class="sr-only">Operating system</span>
+      <%= select_tag :os, options_for_select([ [ "All systems", "" ] ] + instance_os_options, @filters[:os].to_s), id: "instance_os", class: "list-select",
+                     data: { action: "change->autosubmit#submit" } %>
+    </label>
+    <noscript><%= submit_tag "Filter", name: nil, class: "btn-outline" %></noscript>
+  <% end %>
+  <div class="inst-grid">
+    <table class="inst-table">
+      <caption class="sr-only">Instances<%= ", #{current_project}" if current_project %></caption>
+      <thead>
+        <tr>
+          <%= instances_sort_header(@filters, "name", "Name") %>
+          <%= instances_sort_header(@filters, "status", "Status") %>
+          <th scope="col">Needs attention</th>
+          <%= instances_sort_header(@filters, "size", "Size") %>
+          <th scope="col">Address</th>
+          <th scope="col">OS and image</th>
+          <th scope="col">Agent</th>
+          <th scope="col"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @rows.each do |row| %>
+          <% instance = row.instance %>
+          <tr class="<%= "row-#{row.level}" if row.attention? %>">
+            <td class="c-name">
+              <%= link_to instance.name, instance_path(instance), class: "font-medium text-primary" %>
+              <% if instance.protected %>
+                <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span>
+              <% end %>
+              <% unless current_project %><span class="inst-sub"><%= instance.project %></span><% end %>
+            </td>
+            <td class="c-status"><%= instance_status_dot(row) %></td>
+            <td class="c-issues<%= " c-empty" if row.chips.empty? %>">
+              <% if row.chips.any? %>
+                <div class="flex flex-wrap gap-1"><% row.chips.each do |signal| %><%= instance_chip(instance, signal) %><% end %></div>
+              <% else %>
+                <span class="hint">None</span>
+              <% end %>
+            </td>
+            <td class="c-size"><%= instance.size || "—" %></td>
+            <td class="c-addr"><%= instance_address(instance) %></td>
+            <td class="c-os"><%= instance_os(instance, @images) %></td>
+            <td class="c-agent"><%= instance_agent(instance) %></td>
+            <td class="c-act">
+              <div class="row-menu" data-controller="disclosure">
+                <button type="button" class="row-menu-button" aria-label="Actions for <%= instance.name %>" aria-expanded="false" aria-controls="actions_<%= instance.id %>"
+                        data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
+                <ul id="actions_<%= instance.id %>" class="row-menu-list" hidden data-disclosure-target="menu">
+                  <li><%= link_to(instance.protected ? "Resize (grow only)" : "Resize", instance_path(instance, tab: "settings", anchor: "resize_heading")) %></li>
+                  <li><%= link_to "Change services", instance_path(instance, tab: "services", anchor: "change_services_heading") %></li>
+                  <% if instance.in_git && !instance.protected %>
+                    <li><%= link_to "Retire", instance_path(instance, tab: "settings", anchor: "retire_heading"), class: "text-fail" %></li>
+                  <% end %>
+                </ul>
+              </div>
+            </td>
+          </tr>
+        <% end %>
+        <% if @rows.empty? %>
+          <tr><td colspan="8" class="hint">No instances match. <%= link_to "Show all", instances_path(project: current_project), class: "text-primary" %></td></tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+  <div class="flex flex-wrap justify-between gap-2 text-xs text-muted">
+    <span><%= @filters[:sort] ? "Sorted by #{@filters[:sort]}, #{@filters[:dir] == 'desc' ? 'descending' : 'ascending'}." : "Sorted by attention, then name." %>
+      <%= @observed_at ? "Observed from vSphere by each project's last plan, #{clock(@observed_at)}." : "Not observed yet." %><%= " Planning #{@planning.to_sentence}." if @planning.any? %></span>
+    <span>Health from the last checks: configuration (plan), services, backups, disk.</span>
+  </div>
 <% end %>
