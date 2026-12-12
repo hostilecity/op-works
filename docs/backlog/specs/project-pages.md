@@ -60,6 +60,7 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
 | `views/shared/_top_bar.html.erb:3` | Logo links to `root_path(project:)` | `root_path` |
 | `views/shared/_top_bar.html.erb:7-12` | The project select and its autosubmit form | Removed |
 | `views/shared/_nav.html.erb:3` | Every nav link carries `project:` | Plain paths; Projects added to `NAV` |
+| `controllers/instances_controller.rb:12` | Comment: "the header's project chooser scopes it" | "the Project select in the filter row scopes it" |
 | `controllers/instances_controller.rb:22` | `in_project(current_project)` | `in_project(@filters[:project])` |
 | `controllers/instances_controller.rb:164` | Refresh returns to Overview or Instances with the project | Returns with the list's own `project` filter |
 | `controllers/instances_controller.rb:221` | `projects` for Refresh: the chosen one or all | The filter's project, or all |
@@ -68,21 +69,24 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
 | `views/instances/index.html.erb:11, 14, 20` | Refresh, Request VM and the hidden filter fields carry the project | Carry the filter; a Project select joins the filter row |
 | `views/instances/index.html.erb:42, 64, 94, 101` | Caption, project under each name, "Show all" and "Sort by attention" links | Same, from the filter |
 | `controllers/vm_requests_controller.rb:8` | Defaults to the chosen project or the first | Takes the project from the project's page (or the form's select), refused unless its tenant is ready |
+| `views/vm_requests/new.html.erb:22` | The form's Project select lists every project | Lists only projects whose tenant is ready; each other project named with why it can't take a VM. Fixed (no select) when reached from a project's page |
 | `controllers/services_controller.rb:6`, `views/services/index.html.erb:3-4` | Scoped by the chooser, with a "Project:" chip | A Project select in the page's filter |
 | `controllers/pages_controller.rb:13`, `views/pages/overview.html.erb:8, 9, 13, 14, 28, 59, 83` | Overview scoped by the chooser; its links carry it | A Project select at the top; links carry the filter |
 | `views/pages/area.html.erb:2-3` | The Backups placeholder's "Project:" chip | Removed; Backups gets its select when built |
-| `models/run_list.rb`, `views/runs/index.html.erb:11, 16, 21` | `project` from the chooser, kept by a hidden field and Clear | A Project select in the filter card; Clear clears it too |
+| `models/run_list.rb`, `views/runs/index.html.erb:11, 16, 21` | `project` from the chooser, kept by a hidden field and Clear; `filtered?` ignores `project` (`filter_params.except(:project)`) | A Project select in the filter card; Clear clears it too; `filtered?` counts `project`, since it's now one of the card's own filters |
 | `javascript/controllers/autosubmit_controller.js` | Comment names the chooser | Comment updated; still used by Instances' filters |
 | Comments naming "the picker" (`pages_controller.rb:11`, `images_controller.rb:4`, `run_list.rb:2`, `overview.html.erb:1`) | Describe the chooser | Describe the page's own filter |
 
-`docs/requirements.md` changes with the build: FR-S.6's top bar loses "the project picker and search", and FR-S.7's "every page can filter by it" becomes "every list filters by it, and each project has its own page". Specs `spec/requests/pages_spec.rb` and `spec/requests/instances_list_spec.rb` assert the chooser today.
+`docs/requirements.md` changes with the build: FR-S.6's top bar loses "the project picker (FR-S.7)" (TOPBAR-BELL already took out search and added the bell), and FR-S.7's "every page can filter by it" becomes "every list filters by it, and each project has its own page". Specs `spec/requests/pages_spec.rb` and `spec/requests/instances_list_spec.rb` assert the chooser today.
 
 ## Edge cases
 
 - **A project in `config/console.yml` with no root yet:** listed, with no VMs; its page says so.
 - **The network and host roots** (`Projects::NETWORK`, `Projects::HOST`) aren't projects here: they have no VMs and no page. Their changes stay on Activity.
 - **A tenant being deleted:** state Deleting; Request VM is refused like Creating.
-- **The console and lb** (project platform, legacy): the VMs tab shows them on the legacy protected /24, the console marked to move last (ADR 0021 section 4).
+- **The console and lb** (project platform, legacy): the VMs tab shows them on the legacy protected /24, the console marked to move last, from its Settings tab (ADR 0021 section 4). Mockup `project-legacy.html`.
+- **A VM on a legacy /24 in a project whose tenant is creating** (security, in homealert): the VMs tab lists it with "Legacy public /24, moves once the tenant is ready". Mockup `project-creating.html`.
+- **The rail with no tenant or no VMs:** the rail is left out when the project has no tenant, or has a tenant and no VMs; the header's facts and the callout say what there is. Its signals would all read none or not applicable. Mockups `project-legacy.html` and `project-creating.html`.
 - **An old link with `?project=` to a page that no longer filters** (Images, Settings): ignored.
 
 ## Test notes
