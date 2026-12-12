@@ -54,4 +54,61 @@
   .tab-bar { @apply flex gap-x-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
   .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
   .tab-link[aria-current] { @apply border-primary text-primary; }
+  /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
+  .list-filters { @apply flex flex-wrap items-center gap-2; }
+  .list-search { @apply flex h-9 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-md border border-line bg-white px-3 text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary; }
+  .list-search input { @apply min-w-0 flex-1 border-0 bg-transparent text-ink outline-none; }
+  .list-select { @apply h-9 rounded-md border border-line bg-white px-2 text-ink; }
+  .segmented { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
+  .segmented a { @apply border-l border-line px-3 py-2 text-ink no-underline first:border-l-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
+  .segmented a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
+  .segmented-count { @apply font-normal text-muted; }
+  .segmented a[aria-current] .segmented-count { @apply text-primary; }
+  .inst-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
+  .inst-table { @apply w-full min-w-[980px] border-separate border-spacing-0; }
+  .inst-table thead th { @apply border-b border-line bg-row px-2.5 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
+  .inst-table th a { @apply text-muted no-underline hover:text-ink; }
+  .inst-table th[aria-sort] a { @apply text-ink; }
+  .inst-table td { @apply border-b border-line-soft px-2.5 py-3 align-middle text-ink; }
+  .inst-table tbody tr:last-child td { @apply border-b-0; }
+  .inst-table tbody tr:hover td { @apply bg-row; }
+  .inst-table tr.row-warn td:first-child { @apply shadow-[inset_3px_0_0_var(--color-warn)]; }
+  .inst-table tr.row-fail td:first-child { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
+  .inst-table .c-name, .inst-table .c-size, .inst-table .c-addr, .inst-table .c-os { @apply whitespace-nowrap; }
+  .inst-table .c-size { @apply text-right tabular-nums; }
+  .inst-sub { @apply mt-0.5 block text-xs text-muted; }
+  .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
+  .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .dot-status::before { content: ""; @apply size-2 shrink-0 rounded-full bg-ok; }
+  .dot-warn { @apply text-warn-text; }
+  .dot-warn::before { @apply bg-warn; }
+  .dot-fail { @apply text-fail; }
+  .dot-fail::before { @apply bg-fail; }
+  .dot-off { @apply text-muted; }
+  .dot-off::before { @apply bg-[#b7c0c9]; }
+  .attention-chip { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap no-underline; }
+  a.attention-chip { @apply hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary; }
+  .attention-warn { @apply bg-[#fef7e0] text-warn-text; }
+  .attention-fail { @apply bg-[#fce8e6] text-[#a50e0e]; }
+  .row-menu-button { @apply inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-expanded:bg-hover; }
+  .row-menu-list { @apply fixed z-20 min-w-44 rounded-lg border border-line bg-white py-1.5 shadow-md; }
+  .row-menu-list a { @apply block px-4 py-2 whitespace-nowrap text-ink no-underline hover:bg-hover focus-visible:bg-hover focus-visible:outline-none; }
+  .row-menu-list a.text-fail { @apply text-fail; }
+  @media (width < 760px) {
+    .inst-grid { @apply overflow-visible border-0 bg-transparent; }
+    .inst-table { @apply block min-w-0; }
+    .inst-table thead, .inst-table .c-os, .inst-table .c-agent, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
+    .inst-table tbody { @apply block; }
+    .inst-table tbody tr { @apply mb-2.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
+    .inst-table tbody tr:hover td { @apply bg-transparent; }
+    .inst-table td { @apply border-0 p-0; }
+    .inst-table tr.row-warn { @apply shadow-[inset_4px_0_0_var(--color-warn)]; }
+    .inst-table tr.row-fail { @apply shadow-[inset_4px_0_0_var(--color-fail)]; }
+    .inst-table tr.row-warn td:first-child, .inst-table tr.row-fail td:first-child { @apply shadow-none; }
+    .inst-table .c-name, .inst-table .c-addr { @apply whitespace-normal; }
+    .inst-table .c-status { @apply justify-self-end; }
+    .inst-table .c-issues, .inst-table .c-size, .inst-table .c-addr { @apply col-span-2; }
+    .inst-table .c-size { @apply text-left text-muted; }
+    .inst-table .c-addr { @apply break-all; }
+  }
 }

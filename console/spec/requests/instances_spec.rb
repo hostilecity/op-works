@@ -12,10 +12,10 @@ RSpec.describe "Instances", :signed_in, type: :request do
                      observed_at: Time.utc(2026, 12, 4, 14, 2), **attributes)
   end
 
-  it "lists each project's instances with state, size, address, OS and protection, and when they were observed" do
-    instance
+  it "lists each project's instances with status, size, address, OS and protection, and when they were observed" do
+    instance(family: "debian13")
     instance(project: "platform", name: "lb", address: "module.lb", num_cpus: 1, memory_mb: 1024, disk_gb: 20, protected: true, dns_name: "lb.example.net")
-    instance(name: "sandbox", address: "module.sandbox", power_state: "off", memory_mb: 1536)
+    instance(name: "sandbox", address: "module.sandbox", power_state: "off", memory_mb: 1536, ipv4: nil)
     instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil)
     instance(name: "orphan", address: "module.orphan", in_git: false, power_state: "suspended")
     instance(name: "unknown", address: "module.unknown", power_state: nil)
@@ -23,22 +23,26 @@ RSpec.describe "Instances", :signed_in, type: :request do
     instance(name: "gone", address: "module.gone", removed_at: Time.current)
     get instances_path
     expect(response).to have_http_status(:ok)
-    expect(rows.map(&:first)).to eq([ "fleet Debian 13 · fleet", "newbox fleet", "orphan Debian 13 · fleet", "paused Debian 13 · fleet",
-                                      "sandbox Debian 13 · fleet", "unknown Debian 13 · fleet", "lb protected Debian 13 · platform" ])
-    expect(rows.first).to eq([ "fleet Debian 13 · fleet", "Running", "2 vCPU, 4 GB, 40 GB", "fleet-vm.example.net 192.0.2.21", "—", "—", "—", "—" ])
-    expect(rows.map(&:second)).to eq([ "Running", "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running" ])
-    expect(rows[4][2]).to eq("2 vCPU, 1.5 GB, 40 GB")
-    expect(rows[1][2..3]).to eq([ "—", "—" ])
-    expect(page.text).to include("7 instances · 2 drifted", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC")
+    expect(rows.map(&:first)).to eq([ "newbox fleet", "orphan fleet", "paused fleet", "sandbox fleet", "unknown fleet", "fleet fleet",
+                                      "lb Protected: can't be retired or shrunk platform" ])
+    expect(rows[5]).to eq([ "fleet fleet", "Running", "None", "2 vCPU, 4 GB, 40 GB", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Change services Retire" ])
+    expect(rows.map(&:second)).to eq([ "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running", "Running" ])
+    expect(page.css("tbody .c-status span").map { _1["class"] }).to eq(%w[warn warn warn fail warn ok ok].map { "dot-status dot-#{_1}" })
+    expect(rows[3][3..4]).to eq([ "2 vCPU, 1.5 GB, 40 GB", "fleet-vm.example.net No IP while stopped" ])
+    expect(rows[0][3..5]).to eq([ "—", "—", "Unknown" ])
+    expect(page.at_css("tbody tr:last-child .inst-lock svg[aria-hidden='true']")).to be_present
+    expect(page.text).to include("7 instances, 5 need attention", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC.")
   end
 
-  it "filters by the chosen project, and says when a project is planning" do
+  it "scopes the list to the chosen project, and says when a project is planning" do
     instance
     instance(project: "platform", name: "lb", address: "module.lb")
     Run.create!(job_type: "plan", parameters: { "project" => "platform" }, project: "platform", **Run.starter_columns(operator))
     get instances_path(project: "platform")
-    expect(rows.map(&:first)).to eq([ "lb Debian 13" ])
-    expect(page.text).to include("Project: platform", "planning platform")
+    expect(rows.map(&:first)).to eq([ "lb" ])
+    expect(page.text).to include("1 instance", "Planning platform.")
+    expect(page.at_css("caption").text).to eq("Instances, platform")
+    expect(page.at_css("#instance_filters input[name=project]")["value"]).to eq("platform")
   end
 
   it "refuses a project that doesn't exist instead of meaning every project, and follows plan ends live (R76-10)" do
@@ -69,13 +73,13 @@ RSpec.describe "Instances", :signed_in, type: :request do
     let(:memory) { { "kind" => "outside", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } }
     let(:cpus) { { "kind" => "unapplied", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "CPUs", "from" => "2", "to" => "4" } }
 
-    it "marks a drifted instance on the list, links each name to its page, and counts them" do
+    it "shows drift on the list as a Configuration chip, linking to its page" do
       drifted = instance(drift: [ memory ])
       instance(name: "calm", address: "module.calm")
       get instances_path
-      expect(page.text).to include("2 instances · 1 drifted")
-      expect(rows.map(&:second)).to eq([ "Running", "Running drifted" ])
-      expect(page.css("tbody a").pluck("href")).to include(instance_path(drifted))
+      expect(page.text).to include("2 instances, 1 needs attention")
+      expect(rows.map { _1[2] }).to eq([ "Warning: Configuration: 1 difference", "None" ])
+      expect(page.css("tbody a").pluck("href")).to include(instance_path(drifted), instance_path(drifted, tab: "overview"))
     end
 
     it "tells a hand change in vSphere apart from a merged change not applied yet, with the plan that saw them" do
@@ -151,8 +155,9 @@ RSpec.describe "Instances", :signed_in, type: :request do
       instance(name: "bare", address: "module.bare", fleet_agent: false)
       instance(name: "unsaid", address: "module.unsaid", fleet_agent: nil)
       get instances_path
-      expect(rows.map(&:last)).to eq([ "No agent", "With agentFind in fleet-cmdb ↗ (opens in a new tab)", "—" ])
-      link = page.at_css("tbody a[target='_blank']")
+      expect(rows.map { _1[6] }).to eq([ "No agent Install guide ↗ (opens in a new tab)", "Provisioned Open in fleet-cmdb ↗ (opens in a new tab)", "" ])
+      expect(page.at_css("tbody a[href='https://fleet.example.net/agents/install']")).to be_present
+      link = page.at_css("tbody a[href^='https://fleet.example.net/?']")
       expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=fleet", "rel" => "noopener noreferrer")
       expect(link.at_css("span[aria-hidden='true']").text).to eq("↗")
       expect(link.at_css("span.sr-only").text).to eq(" (opens in a new tab)")
@@ -177,7 +182,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = nil
       shown = instance(fleet_agent: true)
       get instances_path
-      expect(rows.first.last).to eq("With agent")
+      expect(rows.first[6]).to eq("Provisioned")
       expect(page.css("tbody a[target='_blank']")).to be_empty
       get instance_path(shown)
       expect(page.text).to include("fleet_cmdb_dashboard_url is set in config/console.yml")

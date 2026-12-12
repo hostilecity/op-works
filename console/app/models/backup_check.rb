@@ -12,5 +12,11 @@ class BackupCheck < ApplicationRecord
 
   def self.latest(project, name, kind) = where(project:, name:, kind:).order(:checked_at, :id).last
 
+  # The latest check of a kind for each instance among these, by [project, name], in one query (INSTANCES-TABLE).
+  def self.latest_by_instance(kind, projects:, names:)
+    select("DISTINCT ON (project, name) backup_checks.*").where(kind:, project: projects, name: names)
+      .order(:project, :name, checked_at: :desc, id: :desc).index_by { [ _1.project, _1.name ] }
+  end
+
   def ok? = state == "ok"
 end
