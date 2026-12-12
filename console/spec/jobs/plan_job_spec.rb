@@ -108,6 +108,7 @@ RSpec.describe Runs::PlanJob do
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
       %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
+      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by network and host alone (ADR 0021)
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
     run = plan
     described_class.perform_now(run.id)
@@ -158,6 +159,7 @@ RSpec.describe Runs::PlanJob do
 
     it "plans with OPNsense's key and secret apart, its address after the var files, no vSphere at all, and records no instances" do
       opnsense
+      fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& mkdir -p "$8/tf-config/generated" && echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" && echo "Cloning)))
       run = plan("network")
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "succeeded", project: "network", summary: "2 to add, 1 to change, 0 to destroy.")
@@ -165,6 +167,7 @@ RSpec.describe Runs::PlanJob do
       terraform_plan = calls.find { _1["args"].first == "plan" }
       expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/network")
       expect(terraform_plan["args"].last).to eq("-var=opnsense_url=https://opnsense.lan")
+      expect(terraform_plan["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to include("tf-config/generated/tenants.tfvars") # ADR 0021
       expect(terraform_plan["args"].grep(/vsphere/)).to be_empty # an undeclared -var is an error (R128-8)
       expect(terraform_plan["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key, "TF_VAR_opnsense_api_secret" => opnsense_secret)
       expect(terraform_plan["env"].keys.grep(/vsphere|cloudflare/i)).to be_empty

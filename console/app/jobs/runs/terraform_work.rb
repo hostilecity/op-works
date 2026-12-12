@@ -116,7 +116,7 @@ module Runs
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
-      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), *root.glob("*.tfvars"),
+      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"),
                 *root.glob("*.tfvars.json") ].select(&:file?)
       pattern = /^\s*"?(#{self.class::BOUND_VARIABLES.join('|')})"?\s*[=:]/
       found = files.filter_map { |file| (name = file.read[pattern, 1]) && "#{name} in #{file.relative_path_from(workspace.join('repo'))}" }
@@ -181,11 +181,12 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace), chdir: root.to_s)
     end
 
-    # Shared values first, then the fleet agent version the console sets (ADR 0013), then the project's own again so they
-    # win (review R76-2). The worker's -var flags come after all three.
+    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the two roots
+    # that read it (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
-      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), root.join("terraform.auto.tfvars") ]
-        .select(&:file?).map { "-var-file=#{_1}" }
+      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Projects.reads_tenants?(root.basename.to_s)
+      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
+        .compact.select(&:file?).map { "-var-file=#{_1}" }
     end
 
     # The ESXi host's certificate, checked before Terraform sends it the password (review R76-1). With a pin, the

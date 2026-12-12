@@ -10,5 +10,9 @@ RSpec.describe Projects do
     allow(Rails.configuration.x.console).to receive(:fetch).with(:projects).and_return(%w[fleet network])
     expect(described_class.terraform).to eq(%w[fleet network])
     expect { described_class.check! }.to raise_error(ArgumentError, /network is the network project/)
+    allow(Rails.configuration.x.console).to receive(:fetch).with(:projects).and_return(%w[fleet host])
+    expect { described_class.check! }.to raise_error(ArgumentError, /host is the host root/)
+    expect(described_class.reads_tenants?("host")).to be(true)
+    expect(described_class.reads_tenants?("fleet")).to be(false)
   end
 end
