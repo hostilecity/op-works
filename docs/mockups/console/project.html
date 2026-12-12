@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fleet, VMs · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="instances-table.css">
+<link rel="stylesheet" href="projects.css">
+<link rel="stylesheet" href="topbar.css">
+</head>
+<body>
+<div style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="projects.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Projects</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">PROJECT-PAGES (owner, 2026-12-12): one page per project, replacing the global project chooser. The header says what the tenant is (name, posture, VLAN and /28, state) and the rail sums up each tab, each signal linking to it, as on the instance page. Tabs, in the instance page's style: <strong>VMs</strong>, <strong>Access</strong> (grants in and out), <strong>Activity</strong> (changes and runs) and <strong>Backups</strong>. <strong>Request VM</strong> starts here, with the project fixed; it's refused with the reason while the tenant isn't ready (<a href="project-creating.html">creating</a>) or doesn't exist (<a href="project-legacy.html">legacy</a>). The VMs tab reuses the Instances list's rows (<a href="instances-v2.html">instances-v2.html</a>), with Network in place of Agent: in the tenant, or on a legacy /24 with the way to move.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="projects.html">Projects</a> / fleet</nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>fleet</h1><span class="state">Ready</span><span class="tag">Protected</span></div>
+  <dl class="facts">
+   <div><dt>Tenant</dt><dd>VLAN <span class="mono">2701</span>, <span class="mono">10.27.192.0/28</span></dd></div>
+   <div><dt>Gateway</dt><dd class="mono">10.27.192.1</dd></div>
+   <div><dt>Since</dt><dd><a href="tenant-change.html">Change #38</a>, 9 Dec</dd></div>
+   <div><dt>Terraform root</dt><dd class="mono">tf-config/projects/fleet</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2 primary" href="request.html">Request VM</a></div>
+</div>
+<ul class="rail" aria-label="Project health">
+ <li><a class="sig" href="project.html"><span class="k">VMs</span><span class="v">2 of 13</span><span class="s">1 still on the legacy /24</span></a></li>
+ <li><a class="sig bad" href="project.html"><span class="k">Needs attention</span><span class="v">1 instance</span><span class="s">sandbox: services check failed</span></a></li>
+ <li><a class="sig warn" href="project-activity.html"><span class="k">Changes</span><span class="v">1 waiting</span><span class="s">Change #47, plan ready 13:52</span></a></li>
+ <li><a class="sig" href="project-access.html"><span class="k">Access</span><span class="v">2 grants in, 1 out</span><span class="s">Enforced by OPNsense</span></a></li>
+ <li><a class="sig" href="project-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">1 of 2 VMs has a policy</span></a></li>
+</ul>
+<nav class="tabs" aria-label="Project"><a class="tab" href="project.html" aria-current=page>VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html">Access</a><a class="tab" href="project-activity.html">Activity<span class=n aria-hidden=true>1</span><span class=sr> (1 waiting for approval)</span></a><a class="tab" href="project-backups.html">Backups</a></nav>
+
+<div class="grid"><table class="it"><thead><tr><th scope="col"><a href="#">Name</a></th><th scope="col"><a href="#">Status</a></th><th scope="col">Needs attention</th><th scope="col" class="num"><a href="#">Size</a></th><th scope="col">Address</th><th scope="col">OS and image</th><th scope="col">Network</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody><tr class="fail"><td class="c-name"><a class="nm" href="instance-v2-overview.html">sandbox</a></td><td class="c-status"><span class="st ">Running</span></td><td class="c-issues"><div class="issues"><a class="pill warn" href="instance-v2-overview.html"><span class=sr>Warning: </span>Configuration: 2 differences</a><a class="pill bad" href="instance-v2-overview.html"><span class=sr>Failure: </span>Services: check failed</a></div></td><td class="c-size num">2 vCPU, 6 GB, 40 GB</td><td class="c-addr"><span class="addr">sandbox-vm.hostilecity.net</span><span class="sub addr">10.27.0.22</span></td><td class="c-os">Debian 13<span class="sub">Image w38</span></td><td class="c-net">Legacy protected /24<span class="sub"><a href="instance-v2-settings.html">Move from Settings</a></span></td><td class="c-act"><button class="kebab" aria-label="Actions for sandbox" aria-haspopup="true" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button></td></tr><tr class=""><td class="c-name"><a class="nm" href="instance-v2-overview.html">fleet</a></td><td class="c-status"><span class="st ">Running</span></td><td class="c-issues empty"><div class="issues"><span class="none">None</span></div></td><td class="c-size num">2 vCPU, 4 GB, 40 GB</td><td class="c-addr"><span class="addr">fleet-vm.hostilecity.net</span><span class="sub addr">10.27.192.2</span></td><td class="c-os">Debian 13<span class="sub">Image w44</span></td><td class="c-net">Tenant fleet<span class="sub">In since 9 Dec</span></td><td class="c-act"><button class="kebab" aria-label="Actions for fleet" aria-haspopup="true" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button></td></tr></tbody></table></div>
+<div class="callout"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L22.5 20.5H1.5z" fill="#d29b00"/><path d="M12 9.5v5M12 17.3v.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><div><h3>sandbox is still on the legacy protected /24</h3><p class="small" style="margin-top:4px">Until it moves, OPNsense can't filter traffic between sandbox and the other VMs on that /24. Move it from <a href="instance-v2-settings.html">its Settings tab</a>; it gets a new address in <span class="mono">10.27.192.0/28</span>.</p></div></div>
+<div class="foot"><span>Sorted by attention, then name. Observed from vSphere by fleet's last plan, today 14:02.</span><a href="instances-project.html">Open in Instances</a></div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>
