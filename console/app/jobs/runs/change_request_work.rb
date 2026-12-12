@@ -37,6 +37,22 @@ module Runs
 
     def change_request(run) = ChangeRequest.find(run.parameters.fetch("change_request"))
 
+    # The roots the change plans and applies, in order: two for a tenant's first change (ADR 0021 section 5).
+    def roots_for(run) = change_request(run).roots
+
+    # Plans every root of the change from the checkout, each with its own credentials (TerraformWork), after refusing a
+    # committed credential-bound value in any of them. One root's plan, or a CombinedPlan of them all, whose fingerprint
+    # binds the approval to every root at once.
+    def plan_change(log, workspace, change, lock: false)
+      roots = change.roots.to_h { [ _1, project_root(workspace, _1) ] }
+      roots.each_value { refuse_bound_values!(workspace, _1) }
+      plans = roots.transform_values { terraform_plan(log, workspace, _1, lock:) }
+      plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
+      refuse_protected!(plan, change.project)
+      refuse_unexpected_plan!(plan, change)
+      plan
+    end
+
     def extra_terraform_env = @token_env || {}
 
     # Fails the change too, when the run fails while the change is still in from.
@@ -63,12 +79,24 @@ module Runs
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
       return if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
+      return refuse_tenant_removal!(plan) if change.kind == "tenant"
 
       address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
       action = plan.instances.find { _1.address == address }&.planned_action
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the
+    # tenant, never by creating one: a plan that would delete or replace any is refused, whatever on main asks for it.
+    TENANT_OBJECTS = /\A(?:vsphere_host_port_group\.tenant|module\.tenant)\[/
+
+    def refuse_tenant_removal!(plan)
+      removed = plan.removing(TENANT_OBJECTS)
+      return if removed.empty?
+
+      raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which creating a tenant never does: nothing was changed")
     end
 
     def committer_env(workspace)

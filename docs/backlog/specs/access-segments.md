@@ -54,6 +54,21 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 - **Lock-out guard:** no change may cut the console's network from OPNsense's API, GitHub or the state bucket.
 - **The console's own move** ends the run that starts it (the VM reboots): it's done last, from a runbook with `tf-config/bin/tf`, unless the move is made resumable (ADR 0021 section 4).
 
+## As built
+
+Built in parts, one pull request each (#177).
+
+**Part 1: the `tenant` change kind** (console models and worker, no screens yet).
+
+- **`TenantRequest`** (project and posture) allocates the posture's next VLAN ID and /28 (`Tenant.allocate!`) and proposes change 1 in one transaction under the request lock. Only one tenant is created at a time: every tenant change writes the one tenants file, which a change holds while it is pending, so a second tenant is refused, with the reason, until the first is ready.
+- **A tenant change** is the network project's change of `tf-config/generated/tenants.tfvars`: `files` is `[{ "tenants" => { "project", "step", "entries" } }]`, the entries being every tenant's as the file holds them. Step `create` (change 1) has two roots, the host root then the network project; step `assign` (change 2) the network project alone (`ChangeRequest#roots`).
+- **Multi-root runs.** The propose and apply runs open the integrations of every root of the change, but each root's Terraform gets only its own credential, environment and `-var` destinations: the host root the ESXi host networking account, the network project OPNsense's key. Each root is planned in its own folder; the change's fingerprint is one HMAC over each root's fingerprint in order (`Runs::CombinedPlan`), and its summary names each root. The apply plans both roots on the merged commit, applies only if main didn't move and the combined fingerprint is the approved one, and then applies the host root before the network project, holding both roots' `TerraformLock` throughout. The run is the network project's, so Solid Queue's `apply:network` limit queues it with access changes; only tenant changes apply the host root. A tenant change's plan that would delete or replace a tenant's port group or anything in `module.tenant` is refused.
+- **The assignment** is a run of its own (`tenant_assign`, one at a time across tenants, concurrency key `opnsense_assign`), started when change 1 is applied, with OPNsense's key only. It finds the VLAN device by the posture's parent and the tenant's VLAN ID, assigns it (`assign!`), adds it to Kea's interfaces (`kea_serve!`), records `vlan_device` and `interface_identifier` on the tenant and proposes change 2 itself, as the run's starter. A retry converges: an assignment already made as asked is kept, and change 2 is proposed once (again only if the last was closed unmerged).
+- **The fallback.** If OPNsense refuses (`Integrations::Opnsense::Refused`, such as HTTP 403 for a key without Interfaces: Assignments), the tenant goes to `awaiting_assignment` with OPNsense's reason as its note, and the run fails as refused. The tenant's page (part 2) shows the hand steps; "I've assigned it" starts the run with step `verify`, which checks the assignment over the API (`verify`), keeps what differs as the note if it isn't as asked, and otherwise carries on as above. An error that may pass (HTTP 5xx, unreachable) or a missing VLAN device fails the run and leaves the tenant as it was, to try again.
+- **States:** `creating` from the request until change 2 is applied (with the interface recorded once assigned), `awaiting_assignment` while the owner's hand step is awaited, then `ready`.
+- **Release:** a tenant whose change 1 is rejected, or fails without being merged and can't be planned again, is removed, freeing its VLAN ID and /28. One whose change 1 merged stays, as does one whose interface was assigned.
+- **Not yet:** cancelling a tenant stuck in the fallback (removing its port group and VLAN device) comes with deleting tenants (part 5).
+
 ## Test notes
 
 - Specs: allocation (next free, VLAN range exhausted), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.

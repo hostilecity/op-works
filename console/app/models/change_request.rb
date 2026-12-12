@@ -14,6 +14,9 @@
 # agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). A
 # services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
+# A tenant change writes [{ "tenants" => { "project" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
+# generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
+# network project, under one approval of both plans; step assign, the network project alone.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -26,7 +29,10 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services access].freeze
+  KINDS = %w[request resize retire agent_version services access tenant].freeze
+  # The kinds that change the network project's file, never a VM project's.
+  NETWORK_KINDS = %w[access tenant].freeze
+  TENANT_STEPS = %w[create assign].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
@@ -44,8 +50,8 @@ class ChangeRequest < ApplicationRecord
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
-  # An access change is the network project's (ADR 0016); every other kind is a VM project's.
-  validates :project, inclusion: { in: ->(change) { change.kind == "access" ? [ Projects::NETWORK ] : Rails.configuration.x.console.fetch(:projects) } }
+  # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a VM project's.
+  validates :project, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Projects::NETWORK ] : Rails.configuration.x.console.fetch(:projects) } }
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
@@ -83,6 +89,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
+      elsif file.key?("tenants")
+        [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
@@ -100,6 +108,17 @@ class ChangeRequest < ApplicationRecord
   end
 
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
+
+  # The Terraform roots the change plans and applies, in order (ADR 0021 section 5): a tenant's first change is the host
+  # root's port group and then the network project's VLAN device; every other change is its project's alone.
+  def roots = kind == "tenant" && tenant_step == "create" ? [ Projects::HOST, Projects::NETWORK ] : [ project ]
+
+  # A tenant change's project, and its step: create (change 1) or assign (change 2, the interface set).
+  def tenant_project = kind == "tenant" ? files.first.dig("tenants", "project") : nil
+
+  def tenant_step = kind == "tenant" ? files.first.dig("tenants", "step") : nil
+
+  def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
@@ -291,6 +310,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval?
 
       update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil, token_expires_at: nil)
+      Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true
     end
@@ -367,7 +387,10 @@ class ChangeRequest < ApplicationRecord
   # Its token goes too, unless Plan again could still use it (review R89-5).
   def failed!(from:, message:)
     failed = self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current).positive?
-    forget_token! if failed && !reload.plan_again?
+    if failed && !reload.plan_again?
+      forget_token!
+      Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
+    end
     failed
   end
 
@@ -405,11 +428,18 @@ class ChangeRequest < ApplicationRecord
 
     shape = files.map(&:keys)
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
-               "services" => [ [ "services" ] ] }[kind]
-    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
+               "services" => [ [ "services" ] ], "tenant" => [ [ "tenants" ] ] }[kind]
+    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+    tenant_file_matches if kind == "tenant"
+  end
+
+  # A tenant change names its tenant, in the file, and its step.
+  def tenant_file_matches
+    errors.add(:files, "must say which step of a tenant's creation this is") unless TENANT_STEPS.include?(tenant_step)
+    errors.add(:files, "must hold the tenant it's for") unless files.first.dig("tenants", "entries").any? { _1["project"] == tenant_project }
   end
 
   # An image retirement deleted (P3-PROMOTE): its OVA is gone, so a plan of the file would fail. propose! holds the image

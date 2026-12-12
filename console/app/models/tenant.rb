@@ -1,10 +1,18 @@
 # A tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021): a project with its own VLAN, /28 and posture. VMs in it reach each
-# other; everything else crosses OPNsense. The row is made when the tenant's change request opens, holding its VLAN
-# and /28 (state creating), and is removed if that change is closed unmerged. A project with no row is legacy.
+# other; everything else crosses OPNsense. A project with no row is legacy.
+#
+# Made by TenantRequest with its first change (change_request), holding its VLAN and /28 (state creating), and removed
+# if that change is closed unmerged (release!). Once change 1 is applied (the port group, then the VLAN device), the
+# worker assigns its interface in OPNsense (Runs::TenantAssignJob), records the device and identifier, and proposes
+# change 2 (assign_change_request), the tenants file with its interface set. If OPNsense refuses the assignment, the
+# tenant waits for the owner to make it by hand (awaiting_assignment, with note saying why) and for the worker to verify
+# it. Change 2 applied, the tenant is ready.
 class Tenant < ApplicationRecord
   STATES = %w[creating awaiting_assignment ready deleting].freeze
+  ASSIGN_STEPS = %w[assign verify].freeze
 
   belongs_to :change_request, optional: true
+  belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
 
   validates :project, inclusion: { in: -> { Projects.vm } }, uniqueness: true
   validates :posture, inclusion: { in: Tenants::POSTURES }
@@ -29,6 +37,18 @@ class Tenant < ApplicationRecord
     end
   end
 
+  # The tenants file's entries for every tenant held now: the ones on main, and the one being created. Only one tenant is
+  # created at a time (TenantRequest), so no other change's tenant is in them.
+  def self.file_entries = Generated::TenantsFile.for(ordered).entries.map(&:stringify_keys)
+
+  # A tenant change closed unmerged (rejected, or failed for good): a tenant it was creating holds nothing on main, so
+  # its row goes and its VLAN ID and /28 are free again. A tenant whose interface was assigned stays: OPNsense has it.
+  def self.release!(change)
+    return 0 unless change.kind == "tenant" && change.tenant_step == "create" && !change.merged?
+
+    where(change_request_id: change.id, state: "creating", interface_identifier: nil).destroy_all.size
+  end
+
   # Free VLAN IDs left in each posture's range.
   def self.room
     Tenants.postures.transform_values { |s| s.vlans.count - where(vlan_id: s.vlans).count }
@@ -48,4 +68,52 @@ class Tenant < ApplicationRecord
   def interface_name = "t_#{project.tr('-', '_')}"
 
   def ready? = state == "ready"
+
+  # The address OPNsense takes on the tenant's VLAN, with the prefix, as the assignment sets it.
+  def gateway_cidr = "#{gateway}/#{Tenants::SUBNET_PREFIX}"
+
+  # The assignment run, its first try or another (after an error, or once the owner has fixed OPNsense), or its check of
+  # an assignment the owner made by hand (verify). Only after change 1 is applied, for a tenant not ready, and one at a
+  # time. Returns the run, or nil when it can't start now.
+  def start_assignment!(actor:, step: "assign")
+    raise ArgumentError, "#{step} isn't an assignment step" unless ASSIGN_STEPS.include?(step)
+
+    self.class.transaction do
+      lock!
+      next nil unless assignable?(step)
+
+      Runs.start!(job_type: "tenant_assign", parameters: { project:, step: }, actor:)
+    end
+  end
+
+  def assignable?(step = "assign")
+    return false unless change_request&.applied? && !assigning?
+
+    step == "verify" ? state == "awaiting_assignment" : %w[creating awaiting_assignment].include?(state)
+  end
+
+  def assigning? = Run.where(job_type: "tenant_assign", project:, state: %w[queued running]).exists?
+
+  # OPNsense refused the assignment: the owner makes it by hand, as the tenant's page shows, and the worker verifies it.
+  def await_assignment!(note) = update!(state: "awaiting_assignment", note: note.to_s.first(1000))
+
+  # The worker assigned the interface, or verified the owner's: what OPNsense named it.
+  def assigned!(device:, identifier:) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note: nil)
+
+  # Change 2 (ADR 0021 section 5): the tenants file with this tenant's interface set, which adds its Kea subnet, alias
+  # and rules. Proposed once: again only when the last one was closed unmerged. Returns the change.
+  def propose_assigned!(actor:)
+    raise ArgumentError, "#{project}'s interface isn't assigned yet" if interface_identifier.blank?
+
+    self.class.transaction do
+      lock!
+      next assign_change_request if assign_change_request&.then { _1.pending? || _1.applied? }
+
+      change = ChangeRequest.propose!(project: Projects::NETWORK, kind: "tenant", title: "Tenant #{project}: rules on #{interface_identifier}", actor:,
+                                      files: [ { "tenants" => { "project" => project, "step" => "assign", "entries" => self.class.file_entries } } ],
+                                      audit: { "tenant" => project, "interface" => interface_identifier })
+      update!(assign_change_request: change)
+      change
+    end
+  end
 end
