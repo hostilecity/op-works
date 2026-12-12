@@ -63,6 +63,20 @@ module Integrations
       pull["merged"] == true && pull.dig("head", "sha") == head && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
     end
 
+    # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's). :closed, :already_closed, or :merged,
+    # which is left alone: a merged pull request's change is on main.
+    def close_pull(number)
+      response = call(:get, "/repos/#{@repository}/pulls/#{number}")
+      refuse(response, "read pull request ##{number}") unless response.ok?
+      pull = response.json
+      return :merged if pull["merged"] == true
+      return :already_closed if pull["state"] == "closed"
+
+      closed = call(:patch, "/repos/#{@repository}/pulls/#{number}", { state: "closed" })
+      refuse(closed, "close pull request ##{number}") unless closed.ok?
+      :closed
+    end
+
     # Merges the pull request if its head is still sha, so nothing pushed after the approval is merged. Returns the merge
     # commit's id.
     def merge(number, sha:, title:)
