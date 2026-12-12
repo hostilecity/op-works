@@ -488,6 +488,38 @@ RSpec.describe Integrations::Check do
     end
   end
 
+  describe Integrations::Checks::VsphereNetwork do
+    let(:provider) { "vsphere_network" }
+    let(:settings) { { "server" => "esxi.lan", "user" => "op-works-net", "certificate_sha256" => nil } }
+    let(:credential) { "net-pass-1234" }
+    let(:sdk) { "https://esxi.lan/sdk" }
+
+    def envelope(body) = %(<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>#{body}</soapenv:Body></soapenv:Envelope>)
+
+    def soap(action, body: envelope(""), headers: {})
+      stub_request(:post, sdk).with(body: /<vim25:#{action}>/).to_return(status: 200, body:, headers: { "Content-Type" => "text/xml" }.merge(headers))
+    end
+
+    def privileges(*names) = envelope(%(<FetchUserPrivilegeOnEntitiesResponse xmlns="urn:vim25"><returnval><entity type="Folder">ha-folder-root</entity>#{names.map { "<privileges>#{_1}</privileges>" }.join}</returnval></FetchUserPrivilegeOnEntitiesResponse>))
+
+    before do
+      soap("RetrieveServiceContent", body: envelope(%(<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><rootFolder type="Folder">ha-folder-root</rootFolder><sessionManager type="SessionManager">ha-sessionmgr</sessionManager><authorizationManager type="AuthorizationManager">ha-authmgr</authorizationManager></returnval></RetrieveServiceContentResponse>)))
+      soap("Login", body: envelope("<LoginResponse/>"), headers: { "Set-Cookie" => 'vmware_soap_session="52a1"; Path=/; HttpOnly' })
+      soap("Logout")
+    end
+
+    it "passes op-works-net with Host.Config.Network alone, the other way round from the VM account (ADR 0021)" do
+      soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Network", "System.Read"))
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+    end
+
+    it "fails an account that lacks it, or can also manage VMs or other host configuration" do
+      soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Storage", "VirtualMachine.Inventory.Create", "System.Read"))
+      expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Host.Config.Network" ],
+                                      [ false, "Has more access than it needs: Host.Config.Storage, VirtualMachine.Inventory.Create (NFR-1)" ] ])
+    end
+  end
+
   describe "what every test shares" do
     before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }

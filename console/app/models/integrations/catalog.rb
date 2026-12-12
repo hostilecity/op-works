@@ -52,6 +52,17 @@ module Integrations
         checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions" ]
       ),
       Provider.new(
+        key: "vsphere_network", label: "ESXi host networking", checker_name: "Integrations::Checks::VsphereNetwork",
+        fields: [
+          Field.new(name: "server", label: "Server", kind: :host, hint: "The same host as the ESXi host integration", destination: true),
+          Field.new(name: "user", label: "User", kind: :username, hint: "op-works-net: a role with Host.Config.Network alone (ADR 0021)"),
+          Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
+                    hint: "For a self-signed host certificate: only this certificate is accepted.")
+        ],
+        secret: Secret.new(name: "password", label: "Password"),
+        checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and nothing that manages VMs or permissions" ]
+      ),
+      Provider.new(
         key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
         fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
         secret: Secret.new(name: "token", label: "Fine-grained token",
