@@ -26,7 +26,7 @@
   <div class="flex min-w-0 flex-col"><dt class="hint text-xs">Address</dt><dd class="font-mono text-xs break-all leading-5"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(", ").presence || "None yet" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Size, <%= @instance.in_state ? "as vSphere reports" : "as the plan declares" %></dt><dd><%= @instance.size || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= values ? values.fetch("network", "public").capitalize : safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ]) %></dd></div>
+  <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
 <ul class="signal-rail" aria-label="Health">
   <% instance_signals(@instance, planning: @planning).each do |signal| %>
@@ -156,6 +156,7 @@
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">
     <%= render "resize", instance: @instance, resize: @resize %>
+    <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
 <% end %>

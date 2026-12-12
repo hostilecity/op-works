@@ -94,14 +94,15 @@ module Runs
     # What a change of each kind must do to its own instance, as the plan shows it (review R91-2): a request creates it,
     # a resize changes it in place (or finds it already so), a retire destroys it. A replace, which destroys the VM and
     # its disk, is never one of them. Other instances' actions come from main and are the operator's to review.
-    ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
+    # A move changes the VM's network card in place: never a replace, which would destroy its disk.
+    ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete], "move" => %w[update] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
       return if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
 
-      address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
+      address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 

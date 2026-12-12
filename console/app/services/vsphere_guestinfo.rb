@@ -1,5 +1,7 @@
 # Reads what a VM reports through VMware guestinfo, over the ESXi host's vSphere SOAP API (/sdk), for the image test
-# boot (P3-GATES, ADR 0014): whether its guest tools run (it booted) and the gates it wrote with vmware-rpctool. Worker
+# boot (P3-GATES, ADR 0014): whether its guest tools run (it booted) and the gates it wrote with vmware-rpctool. And,
+# for a VM moving into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4), the address its guest tools report
+# and a restart of its guest, so it asks the tenant's DHCP for a new one. Worker
 # only: it signs in with the vSphere integration's credential, over the pinned or CA-checked certificate, and signs out.
 # Raises Integrations::Http::Unreachable or VsphereGuestinfo::Error.
 class VsphereGuestinfo
@@ -22,23 +24,51 @@ class VsphereGuestinfo
 
   # The VM's guest tools state and its guestinfo.<prefix>* values, or nil when no VM has that name.
   def read(vm_name, prefix:)
-    @cookie = nil # every read signs in afresh (review R108-7)
+    session(vm_name) do |content, vm|
+      properties = properties(content, vm, "guest.toolsRunningStatus", "config.extraConfig")
+      tools = properties.at_xpath("//vim25:propSet[vim25:name='guest.toolsRunningStatus']/vim25:val", NS)&.text
+      values = properties.xpath("//vim25:propSet[vim25:name='config.extraConfig']//vim25:OptionValue", NS).to_h { [ _1.at_xpath("vim25:key", NS)&.text.to_s, _1.at_xpath("vim25:value", NS)&.text.to_s ] }
+      Reading.new(tools_running: tools == "guestToolsRunning", values: values.select { |key, _| key.start_with?("guestinfo.#{prefix}") })
+    end
+  end
+
+  # The IPv4 address the VM's guest tools report now, or nil (no VM by that name, tools not running, no address yet).
+  def ipv4(vm_name)
+    session(vm_name) do |content, vm|
+      address = properties(content, vm, "guest.ipAddress").at_xpath("//vim25:propSet[vim25:name='guest.ipAddress']/vim25:val", NS)&.text.to_s
+      address if address.match?(/\A\d{1,3}(?:\.\d{1,3}){3}\z/)
+    end
+  end
+
+  # Asks the VM's guest tools to restart the guest (RebootGuest, which needs VirtualMachine.Interact.Reset). Returns
+  # false when no VM has that name; raises Error when the host refuses.
+  def reboot(vm_name)
+    session(vm_name) do |_content, vm|
+      soap("<vim25:RebootGuest><vim25:_this type=\"VirtualMachine\">#{x(vm)}</vim25:_this></vim25:RebootGuest>")
+      true
+    end || false
+  end
+
+  private
+
+  # Signs in afresh (review R108-7), finds the VM, yields the service content and the VM, and signs out. nil when no VM
+  # has that name.
+  def session(vm_name)
+    @cookie = nil
     content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")
     session_manager = text(content, "sessionManager")
     login(session_manager)
     vm = find(text(content, "searchIndex"), vm_name) or return nil
-    properties = soap("<vim25:RetrievePropertiesEx><vim25:_this type=\"PropertyCollector\">#{x(text(content, 'propertyCollector'))}</vim25:_this>" \
-                      "<vim25:specSet><vim25:propSet><vim25:type>VirtualMachine</vim25:type><vim25:pathSet>guest.toolsRunningStatus</vim25:pathSet>" \
-                      "<vim25:pathSet>config.extraConfig</vim25:pathSet></vim25:propSet><vim25:objectSet><vim25:obj type=\"VirtualMachine\">#{x(vm)}</vim25:obj>" \
-                      "</vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>")
-    tools = properties.at_xpath("//vim25:propSet[vim25:name='guest.toolsRunningStatus']/vim25:val", NS)&.text
-    values = properties.xpath("//vim25:propSet[vim25:name='config.extraConfig']//vim25:OptionValue", NS).to_h { [ _1.at_xpath("vim25:key", NS)&.text.to_s, _1.at_xpath("vim25:value", NS)&.text.to_s ] }
-    Reading.new(tools_running: tools == "guestToolsRunning", values: values.select { |key, _| key.start_with?("guestinfo.#{prefix}") })
+    yield content, vm
   ensure
     logout(session_manager) if @cookie
   end
 
-  private
+  def properties(content, vm, *paths)
+    soap("<vim25:RetrievePropertiesEx><vim25:_this type=\"PropertyCollector\">#{x(text(content, 'propertyCollector'))}</vim25:_this>" \
+         "<vim25:specSet><vim25:propSet><vim25:type>VirtualMachine</vim25:type>#{paths.map { "<vim25:pathSet>#{x(_1)}</vim25:pathSet>" }.join}</vim25:propSet>" \
+         "<vim25:objectSet><vim25:obj type=\"VirtualMachine\">#{x(vm)}</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>")
+  end
 
   def find(search_index, vm_name)
     found = soap("<vim25:FindByInventoryPath><vim25:_this type=\"SearchIndex\">#{x(search_index)}</vim25:_this>" \

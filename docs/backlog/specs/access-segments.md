@@ -73,6 +73,19 @@ Built in parts, one pull request each (#177).
   - Clearing a tenant row stuck in `creating`: its change 1 failed after merging and was never planned again, or a change 1 failed unmerged in a way release didn't cover. Deleting must work from any of these states, not only from `ready`.
   - Closing a released change's pull request on GitHub: a change 1 rejected, or one whose propose run failed after opening its pull request, leaves it open today. Only the worker holds GitHub's token, so a worker run closes it.
 
+**Part 3: VMs in tenants.**
+
+- **Every root reads the tenants file.** A VM project declares `tenants` (name and interface only) and gives `modules/placement` its tenant's port group name (`tenant_port_group`) once the tenant's `interface` is set, so the port group exists before any VM root looks it up; `modules/placement` then outputs `tenant_network_id` (null before). `tf-config/bin/tf` passes the file to every root.
+- **Requests** go into the project's tenant: `InstanceFile` network `tenant` (`module.placement.tenant_network_id`), and the per-VM network picker is gone. The form's Project select lists every project, with those that can't take a VM disabled and the reason beside them (no tenant, not ready, full); reached by its address with such a project (`?project=`), the form says why before it is filled. It never reads the top bar's chooser. A tenant's VMs are counted from main (`Tenant.placed?`) plus requests and moves not applied yet, against 13.
+- **Move to tenant** is a card on the instance's Settings tab and a change of kind `move` on the VM's project:
+  - A VM whose file the console generated has the file written again with network `tenant`.
+  - A VM with a hand-written file (all six from before the console) gets `instance_<name>_override.tf` beside it (`Generated::MoveFile`), a Terraform override file that sets only the module's `network_id`. The console still never edits a hand-written file (ADR 0004); removing such a VM by hand removes the override too.
+  - The plan must change the VM in place (`update`), never replace it.
+  - The apply, in the same run: the in-place change, then a restart of the guest (`RebootGuest` over the vSphere API, which needs `VirtualMachine.Interact.Reset` on the VM account; without it the run asks the owner to restart it by hand and waits all the same), then up to 15 minutes for an address on the tenant's /28 (from guest tools), then a second plan of the project, which may change only the VM's DNS record, and its apply. Anything else in that plan, no address, or vSphere unreadable stops the run with the change merged, for Plan again.
+  - The card and the run name what may still hold the old address (fleet-cmdb's host record, SSH known_hosts, Kamal hosts, `TRUSTED_PROXIES`, `IMAGE_BUILD_HTTP`). The run doesn't wait out the record's hour: it logs when OPNsense's host alias will have followed.
+  - Refused: no tenant or not ready, a VM not created yet, an open change on its file or override, a full tenant, and **the console's own VM** (`console_vm` in `config/console.yml`, platform's console). Its in-place change would cut the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of the apply, before Terraform can save state, so a resumable move isn't built: the owner is asked (ADR 0021 section 4's fallback).
+- **Access** for a VM already in its tenant is refused on its Access card until grants from tenants arrive (part 4).
+
 ## Test notes
 
 - Specs: allocation (next free, VLAN range exhausted), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.

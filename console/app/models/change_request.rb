@@ -16,7 +16,9 @@
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
 # A tenant change writes [{ "tenants" => { "project" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
-# network project, under one approval of both plans; step assign, the network project alone.
+# network project, under one approval of both plans; step assign, the network project alone. A move puts a VM into its
+# project's tenant (ADR 0021 section 4): its generated file written again with network tenant ([{ "write" => ... }]),
+# or, beside a hand-written one, [{ "move" => { "name" => ... } }], the override (Generated::MoveFile).
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -29,7 +31,7 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant].freeze
+  KINDS = %w[request resize retire agent_version services access tenant move].freeze
   # The kinds that change the network project's file, never a VM project's.
   NETWORK_KINDS = %w[access tenant].freeze
   TENANT_STEPS = %w[create assign].freeze
@@ -89,6 +91,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
+      elsif file.key?("move")
+        [ :write, Generated::MoveFile.new(project:, name: file.fetch("move").fetch("name")) ]
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("access")
@@ -121,7 +125,7 @@ class ChangeRequest < ApplicationRecord
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|_override\.tf|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a project")
@@ -431,6 +435,8 @@ class ChangeRequest < ApplicationRecord
                "services" => [ [ "services" ] ], "tenant" => [ [ "tenants" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must be one instance file, or one move override, for a move") if kind == "move" && ![ [ [ "write" ] ], [ [ "move" ] ] ].include?(shape)
+    return errors.add(:files, "must put the VM in its project's tenant for a move") if kind == "move" && shape == [ [ "write" ] ] && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"

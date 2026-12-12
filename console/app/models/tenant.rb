@@ -49,6 +49,16 @@ class Tenant < ApplicationRecord
     where(change_request_id: change.id, state: "creating", interface_identifier: nil).destroy_all.size
   end
 
+  # Whether instance's network card is on its project's tenant, as main has it (ADR 0021 section 4): its generated file
+  # says network tenant (requested there, or moved by writing it again), or a move put an override beside its
+  # hand-written file (Generated::MoveFile).
+  def self.placed?(instance)
+    values = ChangeRequest.generated_values(instance)
+    return values["network"] == Generated::InstanceFile::TENANT if values
+
+    ChangeRequest.merged_newest_first.where(kind: "move").exists?(target_path: Generated::MoveFile.path_for(instance.project, instance.name))
+  end
+
   # Free VLAN IDs left in each posture's range.
   def self.room
     Tenants.postures.transform_values { |s| s.vlans.count - where(vlan_id: s.vlans).count }
@@ -68,6 +78,14 @@ class Tenant < ApplicationRecord
   def interface_name = "t_#{project.tr('-', '_')}"
 
   def ready? = state == "ready"
+
+  # Its VMs, as main has them, and those on their way: requests and moves not applied yet. At most
+  # Tenants::VM_ADDRESSES, the /28's addresses left for VMs.
+  def vm_count
+    Instance.current.where(project:).count { self.class.placed?(_1) } + ChangeRequest.pending.where(project:, kind: %w[request move]).count
+  end
+
+  def full? = vm_count >= Tenants::VM_ADDRESSES
 
   # The address OPNsense takes on the tenant's VLAN, with the prefix, as the assignment sets it.
   def gateway_cidr = "#{gateway}/#{Tenants::SUBNET_PREFIX}"

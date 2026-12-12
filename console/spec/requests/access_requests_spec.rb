@@ -51,7 +51,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     get instance_path(fleet, tab: "access")
     expect(card.text).to include("Change ##{open.id} for fleet's access is still open.")
     expect(card.css("form").map { _1["action"] }).to eq([ sync_aliases_path ]) # nothing to change while it's open; Sync now still reads
-    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Private")
+    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Legacy private /24")
   end
 
   describe "egress to OPNsense's aliases (ACCESS-EGRESS)" do

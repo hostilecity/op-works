@@ -80,9 +80,11 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
+    # A move writes a generated file again (it's on main), or adds an override beside a hand-written one (it isn't).
+    MOVE_EXPECTED = { Generated::InstanceFile => [ :updated ], Generated::MoveFile => [ :created ] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
-      return if EXPECTED.fetch(change.kind).include?(result)
+      return if (change.kind == "move" ? MOVE_EXPECTED.fetch(target.class) : EXPECTED.fetch(change.kind)).include?(result)
 
       path = operation == :write ? target.path : target
       name = change.instance_name
@@ -93,9 +95,12 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
-        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
+        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
+        "move" => target.is_a?(Generated::MoveFile) ? "#{path} is already on main: #{name} was moved before" : move_refusal(path, name, result)
       }.fetch(change.kind))
     end
+
+    def move_refusal(path, name, result) = result == :unchanged ? "#{path} already puts #{name} in its tenant on main: nothing to move" : "#{path} isn't on main: #{name} was retired"
 
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).

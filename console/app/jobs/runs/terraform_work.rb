@@ -220,8 +220,8 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root.basename.to_s), chdir: root.to_s)
     end
 
-    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the two roots
-    # that read it (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
+    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the roots the
+    # console runs (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
       tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Projects.reads_tenants?(root.basename.to_s)
       [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]

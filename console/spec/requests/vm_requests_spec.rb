@@ -20,6 +20,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
     allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
+    # A VM is made only in its project's ready tenant (ADR 0021).
+    Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9")
+    Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10")
   end
 
   it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
@@ -47,20 +50,37 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
 
-  it "places the VM on the network chosen, public by default, and refuses one console.yml doesn't offer (#50)" do
+  it "makes the VM in its project's tenant, offering only projects whose tenant is ready, and says why the others can't (ACCESS-SEGMENTS)" do
+    Tenant.create!(project: "homealert", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "creating")
     get new_vm_request_path
-    options = page.css("select#vm_request_network option")
-    expect(options.pluck("value")).to eq(%w[public protected private])
-    expect(options.find { _1["selected"] }&.attr("value") || options.first["value"]).to eq("public")
-    expect(page.at_css("#vm_request_network")["aria-describedby"]).to eq("vm_request_network_hint")
-    ask(network: "lan")
+    expect(page.at_css("select#vm_request_network")).to be_nil # no network to choose
+    options = page.css("select#vm_request_project option").to_h { [ _1["value"], [ _1.text, _1["disabled"].present? ] ] }
+    expect(options).to eq("homealert" => [ "homealert (tenant creating)", true ], "fleet" => [ "fleet", false ],
+                          "shadetree" => [ "shadetree", false ], "platform" => [ "platform (no tenant yet)", true ])
+    expect(page.at_css("select#vm_request_project option[selected]").text).to eq("fleet") # the first that can take a VM
+    expect(page.at_css("#vm_request_project_hint").text).to include("joins the project's tenant")
+
+    get new_vm_request_path(project: "platform") # by its address, for a project that can't take one: says why at once
+    expect(page.at_css("#vm_request_project_error").text).to include("has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page")
+    expect(page.css("[id$=_error]").map { _1["id"] }).to eq([ "vm_request_project_error" ]) # nothing else yet
+    ask(project: "homealert", name: "ci")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#vm_request_network_error").text).to include("isn't a network")
+    expect(page.at_css("#vm_request_project_error").text).to include("has a tenant that isn't ready yet (creating)")
     expect(ChangeRequest.count).to eq(0)
-    ask(network: "private", name: "ci")
+
+    ask(name: "ci")
     change = ChangeRequest.sole
-    expect(change.files.first.dig("write", "network")).to eq("private")
-    expect(change.file_operations.sole.last.content).to include("network_id  = module.placement.network_ids.private")
+    expect(change.files.first.dig("write", "network")).to eq("tenant")
+    expect(change.file_operations.sole.last.content).to include("network_id  = module.placement.tenant_network_id")
+  end
+
+  it "refuses a request once the tenant's /28 is full, counting VMs on their way" do
+    allow_any_instance_of(Tenant).to receive(:vm_count).and_return(13)
+    get new_vm_request_path
+    expect(page.at_css("select#vm_request_project option[value=fleet]").text).to eq("fleet (tenant full)")
+    ask
+    expect(page.at_css("#vm_request_project_error").text).to include("has a full tenant: its /28 has room for 13 VMs")
+    expect(ChangeRequest.count).to eq(0)
   end
 
   it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0015)" do

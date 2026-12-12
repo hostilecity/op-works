@@ -54,6 +54,8 @@ class AccessRequest
   def refusal
     return "#{instance.name} has no DNS record yet: change its access once main is applied." if instance.dns_name.blank? || !instance.in_state
     return "Change ##{pending_change.id} for #{instance.name}'s access is still open." if pending_change
+    # Grants for a VM in its project's tenant come from tenants (ADR 0021 section 3), which the access file doesn't hold yet.
+    return "#{instance.name} is in tenant #{instance.project}: grants for VMs in a tenant aren't built yet, so change its access in a pull request for now." if Tenant.placed?(instance)
 
     nil
   end
