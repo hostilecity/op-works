@@ -39,6 +39,9 @@ case "${1:-}" in
     api GET interfaces/assignment/get | save assignment-model ;;
   assign)
     device=${2:?device, e.g. vlan02} name=${3:?name, e.g. t_scratch1} cidr=${4:?gateway/prefix, e.g. 10.27.192.1/28}
+    [[ $device =~ ^vlan[0-9]+(\.[0-9]+)?$ ]] || { echo "$device isn't a VLAN device" >&2; exit 2; }
+    [[ $name =~ ^[a-z][a-z0-9_]*$ ]] || { echo "$name: use lower case letters, digits and _" >&2; exit 2; }
+    [[ $cidr =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || { echo "$cidr isn't a.b.c.d/nn" >&2; exit 2; }
     # The 26.7 model's own field names (spike-out/assignments.json, 2026-12-11): the device is "if", a static address
     # is type4 "staticv4" with ipaddr as address/prefix. config.xml's names (device, ipaddr + subnet) were refused.
     body=$(printf '{"interface":{"if":"%s","descr":"%s","enable":"1","type4":"staticv4","ipaddr":"%s"}}' "$device" "$name" "$cidr")
