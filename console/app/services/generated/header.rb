@@ -29,5 +29,8 @@ module Generated
     end
 
     def digest(body) = Digest::SHA256.hexdigest(body)
+
+    # Whether text is exactly body under the header, the current one or the one instance files were first written with.
+    def wraps?(text, body) = [ LINES, FORMER_LINES ].any? { text == "#{_1.join("\n")}\n# checksum: sha256:#{digest(body)}\n\n#{body}" }
   end
 end

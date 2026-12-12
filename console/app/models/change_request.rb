@@ -17,8 +17,8 @@
 # A tenant change writes [{ "tenants" => { "project" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
 # network project, under one approval of both plans; step assign, the network project alone. A move puts a VM into its
-# project's tenant (ADR 0021 section 4): its generated file written again with network tenant ([{ "write" => ... }]),
-# or, beside a hand-written one, [{ "move" => { "name" => ... } }], the override (Generated::MoveFile).
+# project's tenant (ADR 0021 section 4): its generated file written again with network tenant ([{ "write" => ... }]).
+# A hand-written file is converted to the generated form first, in a pull request of its own.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -91,8 +91,6 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
-      elsif file.key?("move")
-        [ :write, Generated::MoveFile.new(project:, name: file.fetch("move").fetch("name")) ]
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("access")
@@ -125,7 +123,7 @@ class ChangeRequest < ApplicationRecord
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|_override\.tf|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a project")
@@ -321,9 +319,17 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
-  # when it merged, or nil when there is none or it was a retire (a file by that name since then is hand-written). The
-  # six VMs from before the console have none. Resize writes them again with the new size (P2-RESIZE-RETIRE, R91-3).
-  def self.generated_values(instance) = last_merged(instance)&.then { _1.kind == "retire" ? nil : _1.files.first["write"] }
+  # when it merged. Without one, what the project's last plan found in main's file, when it is in the generated form
+  # (Instance#file_values): a hand-written file converted in a pull request whose plan shows no changes. nil for a
+  # hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
+  # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
+  def self.generated_values(instance)
+    last = last_merged(instance)
+    return last.files.first["write"] if last && last.kind != "retire"
+    return nil if last && !(instance.observed_at && instance.observed_at > last.merged_at)
+
+    instance.instance_file && instance.file_values
+  end
 
   # The request that created the instance's VM, when the console did: whether its image grows a disk by itself
   # (guest_grows_disk, review R91-4).
@@ -435,8 +441,8 @@ class ChangeRequest < ApplicationRecord
                "services" => [ [ "services" ] ], "tenant" => [ [ "tenants" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
-    return errors.add(:files, "must be one instance file, or one move override, for a move") if kind == "move" && ![ [ [ "write" ] ], [ [ "move" ] ] ].include?(shape)
-    return errors.add(:files, "must put the VM in its project's tenant for a move") if kind == "move" && shape == [ [ "write" ] ] && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
+    return errors.add(:files, "must be one instance file for a move") if kind == "move" && shape != [ [ "write" ] ]
+    return errors.add(:files, "must put the VM in its project's tenant for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"

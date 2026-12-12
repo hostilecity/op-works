@@ -85,7 +85,8 @@ module Runs
     end
 
     # Restarts the moved VM's guest, waits for its tenant address and applies its DNS record. Raises Runs::Failure, with
-    # the change merged and applied in part, so Plan again picks it up.
+    # the change merged and applied in part, so Plan again picks it up. Either way a plan then refreshes the instances,
+    # since the VM's network card has moved.
     def finish_move(change, workspace, log)
       name = change.instance_name
       tenant = Tenant.find_by(project: change.project)
@@ -104,14 +105,21 @@ module Runs
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "#{name}'s network card moved, but the worker couldn't read it over the vSphere API (#{log.mask(e.message)}): Plan again once it can")
+    ensure
+      refresh(change, log)
     end
 
-    def moved_address(guest, name, tenant) = guest.ipv4(name)&.then { tenant.network.include?(IPAddr.new(_1)) ? _1 : nil }
+    # An address Kea hands out on the tenant's /28: never its network, gateway or broadcast address.
+    def moved_address(guest, name, tenant)
+      first, last = tenant.pool_range
+      guest.ipv4(name)&.then { (first.to_i..last.to_i).cover?(IPAddr.new(_1).to_i) ? _1 : nil }
+    end
 
-    # Restarting needs VirtualMachine.Interact.Reset, which the VM account may lack: then the owner restarts it by hand,
-    # and the worker waits all the same.
+    # Restarting needs VirtualMachine.Interact.Reset (owner, 2026-12-12), which the VM account may still lack: then the
+    # owner restarts it by hand, and the worker waits all the same. A VM vSphere doesn't find by name can't come back.
     def restart(guest, name, log)
-      guest.reboot(name)
+      raise Runs::Failure.new("error", "vSphere has no VM named #{name} to restart: its network card moved; find it, then Plan again") unless guest.reboot(name)
+
       log.console("Restarting #{name} so it asks the tenant's DHCP for an address.")
     rescue VsphereGuestinfo::Error => e
       log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
@@ -124,24 +132,27 @@ module Runs
         found = moved_address(guest, name, tenant) and return found
         next if monotonic < deadline
 
-        raise Runs::Failure.new("error", "#{name} has no address on #{tenant.cidr} after #{self.class::MOVE_TIMEOUT.in_minutes.to_i} minutes: check that the uplink carries " \
-                                         "VLAN #{tenant.vlan_id} and that Kea serves #{tenant.interface_name}, then Plan again")
+        raise Runs::Failure.new("error", "#{name} has no address on #{tenant.cidr} after #{self.class::MOVE_TIMEOUT.in_minutes.to_i} minutes: check that its network uses " \
+                                         "DHCP, not a static address, that the uplink carries VLAN #{tenant.vlan_id} and that Kea serves #{tenant.interface_name}, then Plan again")
       end
     end
 
-    # The second plan (ADR 0021 section 4): only the VM's own record may change, as its address did.
+    # The second plan (ADR 0021 section 4), targeted at the VM's record and under the root's lock like any apply: only
+    # that record may change, as its address did.
     def dns(change, workspace, log, name)
       root = project_root(workspace, change.project)
-      plan = terraform_plan(log, workspace, root, lock: true)
-      record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
-      other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
-      if other.any?
-        raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; Plan again to review it")
-      end
-      return log.console("#{name}'s DNS record already has its new address.") if plan.resource_actions.empty?
+      Runs::TerraformLock.hold(change.project) do
+        plan = terraform_plan(log, workspace, root, lock: true, target: "module.#{name}.cloudflare_record.this")
+        record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
+        other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
+        if other.any?
+          raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; Plan again to review it")
+        end
+        next log.console("#{name}'s DNS record already has its new address.") if plan.resource_actions.empty?
 
-      terraform_apply(log, workspace, root)
-      log.console("Applied #{name}'s DNS record.")
+        terraform_apply(log, workspace, root)
+        log.console("Applied #{name}'s DNS record.")
+      end
     end
 
     # A moved VM's access file follows it into its tenant (AccessRequest.follow_move!), in a change of its own. A failure

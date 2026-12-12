@@ -19,6 +19,8 @@ module Runs
         recover_merge(change) if !change.merged? && change.pr_number
         next plan_main(change, run, log) if change.merged?
 
+        refuse_static!(change, log) if change.kind == "move"
+
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
@@ -62,6 +64,21 @@ module Runs
       end
     end
 
+    # A moving VM must take its address from DHCP (review of ACCESS-SEGMENTS part 3): a static one keeps its old /24
+    # address on the tenant's VLAN, and the move stops waiting for a tenant address. Refused when its guest tools say
+    # it's static; only a warning when they don't say, or vSphere can't be read (the plan reads it next).
+    def refuse_static!(change, log)
+      name = change.instance_name
+      guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+      case guest.dhcp(name)
+      when false
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report a static IPv4 address: set its network to DHCP first, or it keeps its legacy address after the move")
+      when nil then log.console("#{name}'s guest tools don't say whether it uses DHCP: make sure it does, or the move stops waiting for its tenant address.")
+      end
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
+    end
+
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
@@ -79,12 +96,10 @@ module Runs
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
-    # A move writes a generated file again (it's on main), or adds an override beside a hand-written one (it isn't).
-    MOVE_EXPECTED = { Generated::InstanceFile => [ :updated ], Generated::MoveFile => [ :created ] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ], "move" => [ :updated ] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
-      return if (change.kind == "move" ? MOVE_EXPECTED.fetch(target.class) : EXPECTED.fetch(change.kind)).include?(result)
+      return if EXPECTED.fetch(change.kind).include?(result)
 
       path = operation == :write ? target.path : target
       name = change.instance_name
@@ -96,11 +111,9 @@ module Runs
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
-        "move" => target.is_a?(Generated::MoveFile) ? "#{path} is already on main: #{name} was moved before" : move_refusal(path, name, result)
+        "move" => result == :unchanged ? "#{path} already puts #{name} in its tenant on main: nothing to move" : "#{path} isn't on main: #{name} was retired"
       }.fetch(change.kind))
     end
-
-    def move_refusal(path, name, result) = result == :unchanged ? "#{path} already puts #{name} in its tenant on main: nothing to move" : "#{path} isn't on main: #{name} was retired"
 
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).

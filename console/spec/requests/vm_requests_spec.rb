@@ -58,14 +58,18 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(options).to eq("homealert" => [ "homealert (tenant creating)", true ], "fleet" => [ "fleet", false ],
                           "shadetree" => [ "shadetree", false ], "platform" => [ "platform (no tenant yet)", true ])
     expect(page.at_css("select#vm_request_project option[selected]").text).to eq("fleet") # the first that can take a VM
+    expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_nil
     expect(page.at_css("#vm_request_project_hint").text).to include("joins the project's tenant")
 
-    get new_vm_request_path(project: "platform") # by its address, for a project that can't take one: says why at once
-    expect(page.at_css("#vm_request_project_error").text).to include("has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page")
+    get new_vm_request_path(project: "platform") # by its address, for a project that can't take one: says why at once, chosen for nobody
+    expect(page.at_css("#vm_request_project_error").text).to include("Project platform has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page.")
+    expect(page.at_css("select#vm_request_project option[selected]")).to be_nil # the browser shows the first: the blank one
+    expect(page.at_css("select#vm_request_project option").then { [ _1["value"], _1.text ] }).to eq([ "", "Choose a project" ])
+    expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_present # until a project that can take a VM is chosen
     expect(page.css("[id$=_error]").map { _1["id"] }).to eq([ "vm_request_project_error" ]) # nothing else yet
     ask(project: "homealert", name: "ci")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#vm_request_project_error").text).to include("has a tenant that isn't ready yet (creating)")
+    expect(page.at_css("#vm_request_project_error").text).to include("Project homealert has a tenant that isn't ready yet (creating): request the VM once it is.")
     expect(ChangeRequest.count).to eq(0)
 
     ask(name: "ci")
@@ -79,7 +83,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     get new_vm_request_path
     expect(page.at_css("select#vm_request_project option[value=fleet]").text).to eq("fleet (tenant full)")
     ask
-    expect(page.at_css("#vm_request_project_error").text).to include("has a full tenant: its /28 has room for 13 VMs")
+    expect(page.at_css("#vm_request_project_error").text).to include("Project fleet has a full tenant: its /28 has room for 13 VMs.")
     expect(ChangeRequest.count).to eq(0)
   end
 

@@ -221,5 +221,19 @@ RSpec.describe AccessRequest do
       expect(described_class.follow_move!(fleet, actor: operator)).to be_nil # one is open
       expect(described_class.follow_move!(ci, actor: operator)).to be_nil # no access file, and on a legacy network
     end
+
+  it "refuses a change while the instance is moving into its tenant, and a grant from an instance that is (review of ACCESS-SEGMENTS part 3)" do
+    generated(fleet, "protected")
+    generated(ci, "public")
+    move = ChangeRequest.create!(project: "fleet", title: "Move fleet", kind: "move", state: "waiting_for_approval", files: [ { "write" => ChangeRequest.generated_values(fleet).merge("network" => "tenant") } ],
+                                 **ChangeRequest.requested_by(operator))
+    expect(request("expose", name: "postgres", ports: "5432", protocol: "TCP").refusal).to eq("Change ##{move.id} moves fleet into its tenant: change its access once it's applied.")
+    move.update!(state: "rejected")
+    moving = ChangeRequest.create!(project: "platform", title: "Move ci", kind: "move", state: "waiting_for_approval", files: [ { "write" => ChangeRequest.generated_values(ci).merge("network" => "tenant") } ],
+                                   **ChangeRequest.requested_by(operator))
+    merged(base)
+    form = request("grant", exposure: "postgres", from: "instance", source: "ci")
+    expect(form.submit!(actor: operator)).to be_nil
+    expect(form.errors[:base]).to eq([ "Ci is moving into its tenant (change ##{moving.id}), which leaves its legacy address: grant from it once it's applied" ])
   end
 end

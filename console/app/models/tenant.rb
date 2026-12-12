@@ -49,14 +49,11 @@ class Tenant < ApplicationRecord
     where(change_request_id: change.id, state: "creating", interface_identifier: nil).destroy_all.size
   end
 
-  # Whether instance's network card is on its project's tenant, as main has it (ADR 0021 section 4): its generated file
-  # says network tenant (requested there, or moved by writing it again), or a move put an override beside its
-  # hand-written file (Generated::MoveFile).
+  # Whether instance's network card is on its project's tenant, as main has it (ADR 0021 section 4): main's instance file
+  # names the tenant's port group, as the project's last plan read it (Instance#network), or the change merged since then
+  # says so (requested there, or moved by writing the generated file again).
   def self.placed?(instance)
-    values = ChangeRequest.generated_values(instance)
-    return values["network"] == Generated::InstanceFile::TENANT if values
-
-    ChangeRequest.merged_newest_first.where(kind: "move").exists?(target_path: Generated::MoveFile.path_for(instance.project, instance.name))
+    instance.network == Generated::InstanceFile::TENANT || ChangeRequest.generated_values(instance)&.fetch("network", nil) == Generated::InstanceFile::TENANT
   end
 
   # Free VLAN IDs left in each posture's range.
@@ -79,10 +76,11 @@ class Tenant < ApplicationRecord
 
   def ready? = state == "ready"
 
-  # Its VMs, as main has them, and those on their way: requests and moves not applied yet. At most
-  # Tenants::VM_ADDRESSES, the /28's addresses left for VMs.
+  # Its VMs, as main has them, and those on their way: requests and moves not applied yet, each VM counted once (a
+  # change merged but not applied is already on main). At most Tenants::VM_ADDRESSES, the /28's addresses left for VMs.
   def vm_count
-    Instance.current.where(project:).count { self.class.placed?(_1) } + ChangeRequest.pending.where(project:, kind: %w[request move]).count
+    placed = Instance.current.where(project:).select { self.class.placed?(_1) }.map(&:name)
+    (placed | ChangeRequest.pending.where(project:, kind: %w[request move]).map(&:instance_name)).size
   end
 
   def full? = vm_count >= Tenants::VM_ADDRESSES

@@ -3,7 +3,11 @@
 <% errors = @request.errors %>
 <% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "vm_request_#{field}_error", class: "block text-xs") : nil } %>
 <% invalid = ->(field, hint: nil) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": [ "vm_request_#{field}_error", hint ].compact.join(" ") } : (hint ? { "aria-describedby": hint } : {}) } %>
-<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false } do |f| %>
+<% choices = VmRequest.project_choices %>
+<% refused = choices.select(&:last).map(&:first) %>
+<%# A project that can't take a VM is never shown chosen, and Open pull request stays off until one that can is (project-choice). %>
+<% chosen = @request.project unless refused.include?(@request.project) %>
+<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "project-choice" } do |f| %>
   <% if errors[:base].any? %>
     <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
   <% end %>
@@ -19,9 +23,9 @@
         </div>
         <div class="flex flex-col gap-1">
           <%= f.label :project, "Project" %>
-          <% choices = VmRequest.project_choices %>
-          <%= f.select :project, choices.map { |project, reason| [ reason ? "#{project} (#{reason})" : project, project ] }, { disabled: choices.select(&:last).map(&:first) },
-                       class: "field-input w-72", **invalid.(:project, hint: "vm_request_project_hint") %>
+          <%= f.select :project, choices.map { |project, reason| [ reason ? "#{project} (#{reason})" : project, project ] },
+                       { disabled: refused, selected: chosen.to_s, include_blank: (chosen ? false : "Choose a project") },
+                       class: "field-input w-72", data: { project_choice_target: "select", action: "project-choice#check" }, **invalid.(:project, hint: "vm_request_project_hint") %>
           <%= field_error.(:project) %>
           <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint", id: "vm_request_project_hint") %>
         </div>
@@ -91,7 +95,7 @@
           <% end %>
         <% end %>
       </section>
-      <button type="submit" class="btn">Open pull request</button>
+      <button type="submit" class="btn" data-project-choice-target="submit"<%= " disabled" unless chosen %>>Open pull request</button>
       <button type="submit" name="check" value="1" class="text-action self-start" formnovalidate>Check</button>
     </div>
   </div>
