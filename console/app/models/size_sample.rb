@@ -48,6 +48,22 @@ class SizeSample < ApplicationRecord
       .group_by { [ _1.project, _1.name ] }.transform_values { series_from(_1) }
   end
 
+  # What the Disk signal needs of each instance among these, by [project, name], in two queries however many samples
+  # (TOPBAR-BELL): each filesystem the latest check measured, as a series of only its first sample in the window and its
+  # latest, which give the same rate and full_at as the whole window. The bell reads this on every page, where 90 days of
+  # samples would be too many.
+  def self.disks_by_instance(projects:, names:, now: Time.current)
+    window = where(project: projects, name: names, taken_at: (now - WINDOW)..)
+    latest = window.select("DISTINCT ON (project, name, kind, subject) size_samples.*").order(:project, :name, :kind, :subject, taken_at: :desc, id: :desc).to_a
+    first = window.where(kind: "filesystem").select("DISTINCT ON (project, name, subject) size_samples.*").order(:project, :name, :subject, :taken_at, :id)
+                  .index_by { [ _1.project, _1.name, _1.subject ] }
+    latest.group_by { [ _1.project, _1.name ] }.transform_values do |rows|
+      measured = rows.map(&:taken_at).max
+      rows.select { _1.kind == "filesystem" && _1.taken_at == measured }.sort_by(&:subject)
+          .map { Series.new(kind: "filesystem", subject: _1.subject, samples: [ first.fetch([ _1.project, _1.name, _1.subject ]), _1 ].uniq) }
+    end
+  end
+
   # Rows of one instance, oldest first, as series: each kind and subject the latest reading still measured.
   def self.series_from(rows)
     latest = rows.last&.taken_at
