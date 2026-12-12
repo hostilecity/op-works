@@ -72,6 +72,7 @@ Built in parts, one pull request each (#177).
   - Cancelling a tenant stuck in the fallback, removing its port group and VLAN device.
   - Clearing a tenant row stuck in `creating`: its change 1 failed after merging and was never planned again, or a change 1 failed unmerged in a way release didn't cover. Deleting must work from any of these states, not only from `ready`.
   - Closing a released change's pull request on GitHub: a change 1 rejected, or one whose propose run failed after opening its pull request, leaves it open today. Only the worker holds GitHub's token, so a worker run closes it.
+  - Refusing a tenant's delete while any access file names it (a grant from it, or a VM in it): `local.tenant_access` is built from `module.tenant`'s outputs (part 4's review), so those files would fail the network project's plan once its objects go.
 
 **Part 3: VMs in tenants.**
 
@@ -99,6 +100,12 @@ Built in parts, one pull request each (#177).
 - **Egress is per tenant.** It stays in each VM's access file, but for a VM in a tenant the rule is the tenant's. The card lists the egress the tenant's other VMs hold, each with the VM to stop it on, and refuses a duplicate.
 - **A moved VM's access file follows it.** Once a move is applied, the worker opens a change writing its access file as its tenant's (`AccessRequest.follow_move!`), so its egress becomes the tenant's rule; the Access card does the same with the VM's next change if that couldn't open. So part 3's refusal of a VM with egress is lifted, and the Move card says its egress follows it.
 - **Grants from a VM on other VMs** sit in those VMs' files, which no move rewrites, so a move is still refused while any names it as a source: grant from its tenant on each, revoke them, then move it (review of #229).
+- **Review of #230:**
+  - **Posture is enforced three times:** by the form, by `Generated::AccessFile` (given the tenant's posture), and by `modules/access`, whose `tenants` now carry `posture` (a protected tenant's VM takes no internet grant, a private one's none). `local.tenant_access` is built from `modules/tenant`'s `interface` and `alias` outputs, so access rules depend on the tenant's objects. `modules/access/tests/plan.tftest.hcl` covers tenant grants, tenant egress and the validations.
+  - **A move into a tenant** is refused while the VM holds a grant the tenant's posture refuses, naming what to revoke; `follow_move!` never copies such a grant, nor egress another VM of the tenant already holds. It logs when an open access change makes it wait.
+  - **An access change's plan** may change only `module.access_*`: anything else in the network project is main's to apply first, and a tenant object's removal is refused.
+  - **Tenant egress** is de-duplicated against open access changes too. Retiring a VM that holds some of its tenant's egress is a warning, on the card and in the run, not a refusal: the same egress can't be added on another VM while it holds it, so it's added again once the removal applies.
+  - A grant from the VM's own tenant, made before it moved there, is flagged: "Already allowed inside this tenant: revoke this".
 - **Not here:** the project's Access tab (in, out and inside the tenant) is PROJECT-PAGES (part 2).
 
 ## Test notes
