@@ -1,8 +1,9 @@
 <%# The bell (TOPBAR-BELL, FR-1.4; mockups topbar-bell.html, topbar-bell-empty.html): what needs the owner now, built on
-    this page load. A disclosure, like the account menu, so it needs no script; keep-open holds it open across a live
-    refresh's morph. On a phone the panel is a full-width sheet under the top bar. %>
+    this page load. A disclosure, like the account menu, so it opens without script; top-menu (Stimulus) closes the other
+    menu when it opens, closes it on Escape or a click outside, and keeps it open across a live refresh's morph. On a
+    phone the panel is a full-width sheet under the top bar. %>
 <% needs = needs_you %>
-<details class="bell" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep">
+<details class="bell" data-controller="top-menu" data-action="toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep">
   <summary aria-label="Needs you: <%= needs.empty? ? "nothing" : needs_you_count(needs.count) %>">
     <%= icon(:bell) %>
     <% unless needs.empty? %><span class="bell-badge" aria-hidden="true"><%= needs.count %></span><% end %>
@@ -17,7 +18,7 @@
       <div class="bell-empty">
         <svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><%= status_mark(:ok) %></svg>
         <h3>Nothing needs you</h3>
-        <p>No change waits for approval or needs planning again, no run has failed since its last success, backups are fine and every instance is healthy.</p>
+        <p>No change waits for approval or needs planning again, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
       </div>
     <% else %>
       <% needs.groups.each do |group| %>

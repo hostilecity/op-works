@@ -47,8 +47,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
     header = page.at_css("header")
     expect(header.css("input[type=search]")).to be_empty
     expect(header.css("[aria-label=Help], [aria-label=Notifications]")).to be_empty
-    expect(header.css("details").map { _1["data-controller"] }).to eq(%w[keep-open keep-open])
-    expect(header.css("details").map { _1["data-action"] }.uniq).to eq([ "turbo:before-morph-attribute->keep-open#keep" ])
+    expect(header.css("details").map { _1["data-controller"] }).to eq(%w[top-menu top-menu])
+    expect(header.css("details").map { _1["data-action"] }.uniq).to eq([ "toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep" ])
     expect(ApplicationHelper::ICONS).not_to have_key(:help)
   end
 
@@ -58,8 +58,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(bell.at_css("summary")["aria-label"]).to eq("Needs you: nothing")
     expect(bell.at_css(".bell-badge")).to be_nil
     expect(bell.at_css(".bell-head").text.squish).to eq("Needs you Nothing")
-    expect(bell.at_css(".bell-empty").text.squish).to eq("Nothing needs you No change waits for approval or needs planning again, no run has failed since its last success, " \
-                                                         "backups are fine and every instance is healthy.")
+    expect(bell.at_css(".bell-empty").text.squish).to eq("Nothing needs you No change waits for approval or needs planning again, no failed run is waiting to be run again, " \
+                                                         "no backup has a problem and no instance needs attention.")
     expect(bell.at_css(".bell-foot a")["href"]).to eq(activity_path)
     expect(bell.css("section")).to be_empty
   end
@@ -70,7 +70,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(page.at_css("details.bell")).to be_nil
   end
 
-  it "lists changes waiting for approval, oldest first, then those whose token window closes within 4 hours, and an expired token as a failure" do
+  it "lists changes waiting for approval, oldest plan first, then those whose token window closes within 4 hours, and an expired token as a failure" do
     plan = run(state: "succeeded", finished_at: Time.utc(2026, 12, 12, 13, 52))
     later = change("later", project: "shadetree")
     first = change("first", plan_run: plan)
@@ -85,8 +85,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
       "Warning: Change ##{soon.id}: Add soon fleet · approve by 12 Dec 15:10 UTC, in about 1 hour, after which the token must be requested again Review →"
     ])
     expect(groups["Waiting for your approval (3)"]).to eq([
-      "Change ##{later.id}: Add later shadetree · plan ready since 12 Dec 14:20 UTC Review →",
       "Change ##{first.id}: Add first fleet · plan ready since 12 Dec 13:52 UTC Review →",
+      "Change ##{later.id}: Add later shadetree · plan ready since 12 Dec 14:20 UTC Review →",
       "Change ##{calm.id}: Add calm fleet · plan ready since 12 Dec 14:20 UTC Review →"
     ])
     expect(item("Add soon")["href"]).to eq(change_request_path(soon))
@@ -110,13 +110,30 @@ RSpec.describe "The bell", :signed_in, type: :request do
     failed.update!(apply_run: apply)
     ended = change("dropped", state: "failed", failure: "fleet-cmdb: refused") # never merged: ended, nothing to act on
     run(job_type: "fleet_preregister", parameters: { "project" => "fleet", "change_request" => ended.id })
+    # Approved with a pull request, then stopped around the merge: not pending, but Plan again asks GitHub and goes on.
+    stopped = change("stopped", state: "failed", approved_at: now - 3.hours, failure: "The worker stopped while it was running", updated_at: Time.utc(2026, 12, 12, 13, 0))
+    run(job_type: "apply", parameters: { "project" => "fleet", "change_request" => stopped.id }, failure_reason: "interrupted")
     load
-    expect(groups).to eq("Apply failed: plan again (1)" => [ "Failure: Change ##{failed.id}: Add broken fleet · apply failed 12 Dec 12:05 UTC: Terraform exited 1 Plan again →" ])
+    expect(groups).to eq("Apply failed: plan again (2)" => [
+      "Failure: Change ##{failed.id}: Add broken fleet · apply failed 12 Dec 12:05 UTC: Terraform exited 1 Plan again →",
+      "Failure: Change ##{stopped.id}: Add stopped fleet · apply failed 12 Dec 13:00 UTC: The worker stopped while it was running Plan again →"
+    ])
     expect(item("Add broken")["href"]).to eq(change_request_path(failed))
+    expect(ChangeRequest.plan_again.to_a).to eq(ChangeRequest.where(state: "failed").select(&:plan_again?))
 
     failed.plan_again!(actor: operator)
+    stopped.plan_again!(actor: operator)
     load
     expect(groups).to be_empty
+  end
+
+  it "escapes what changes and runs say" do
+    waiting = change("escaped").tap { _1.update!(title: "<script>alert(1)</script>") }
+    change("failing", state: "failed", merge_sha: "c" * 40, failure: "<script>alert(2)</script><b>bold</b>")
+    load
+    expect(bell.css("script, .bell-text span b")).to be_empty
+    expect(bell.text).to include("Change ##{waiting.id}: <script>alert(1)</script>", "<script>alert(2)</script><b>bold</b>")
+    expect(response.body).not_to include("<script>alert(")
   end
 
   it "lists failed runs not yet superseded, newest first, leaving out checks, integration checks, image builds and runs of a change" do
@@ -143,6 +160,21 @@ RSpec.describe "The bell", :signed_in, type: :request do
     run(state: "succeeded")
     load
     expect(groups["Failed runs (2)"].size).to eq(2)
+  end
+
+  it "takes a failed restore as superseded by any later restore of the instance, and drops runs of a gone instance or project" do
+    instance("web")
+    instance("old", removed_at: now - 1.day)
+    restore = ->(name, database, **attributes) { run(job_type: "restore", parameters: { "project" => "fleet", "instance" => name, "database" => database }, **attributes) }
+    superseded = restore.("web", "app", created_at: now - 2.hours)
+    kept = restore.("web", "billing", created_at: now - 1.hour) # another database: a later restore of the instance
+    restore.("old", "app") # gone from main
+    run(parameters: { "project" => "retired-project" }) # no longer configured
+    network = run(parameters: { "project" => "network" })
+    load
+    expect(bell.css("a.bell-item").pluck("href")).to eq([ run_path(network), run_path(kept) ])
+    expect(item("Restore ##{kept.id}").text.squish).to eq("Failure: Restore ##{kept.id} fleet · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
+    expect(bell.text).not_to include("Restore ##{superseded.id}")
   end
 
   it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without their Backups chip" do
@@ -175,6 +207,21 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(item("golf").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
   end
 
+  it "shows an instance's disk filling from only its first and latest samples, as Instances does from the whole window" do
+    vm = instance("data")
+    (0..10).each do |day|
+      taken_at = now - 1.hour - (10 - day).days
+      SizeSample.create!(project: "fleet", name: "data", kind: "filesystem", subject: "/", bytes: (30 + day) * 1.gigabyte, capacity: 45.gigabytes, taken_at:)
+      SizeSample.create!(project: "fleet", name: "data", kind: "filesystem", subject: "/old", bytes: 1.gigabyte, capacity: 2.gigabytes, taken_at:) if day < 5 # unmounted since
+      SizeSample.create!(project: "fleet", name: "data", kind: "database", subject: "app", bytes: 1.gigabyte, taken_at:)
+    end
+    load
+    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data · fleet Failure: Disk: 89% used Open →" ])
+    expect(item("data")["href"]).to eq(instance_path(vm, tab: "services", anchor: "sizes_heading"))
+    get instances_path
+    expect(page.css("tbody a.attention-chip").map { _1.text.squish }).to eq([ "Failure: Disk: 89% used" ])
+  end
+
   it "reads every source in the same few queries, however many instances and items" do
     backed_up("one", status: "problem", power_state: "off")
     count = lambda do
@@ -183,6 +230,16 @@ RSpec.describe "The bell", :signed_in, type: :request do
       ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { load }
       queries
     end
+    tables = Hash.new(0)
+    counter = ->(*, payload) { payload[:sql].scan(/FROM "(\w+)"/).flatten.uniq.each { tables[_1] += 1 } unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }
+    sizes = []
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+      ActiveSupport::Notifications.subscribed(->(*, payload) { sizes << payload[:sql] if payload[:sql].include?('FROM "size_samples"') }, "sql.active_record") { load }
+    end
+    # Each instance signal's rows once, not again for the instance rows; sizes as each instance's latest and first only.
+    expect(tables.slice("instances", "instance_services", "service_checks", "size_samples")).to eq("instances" => 1, "instance_services" => 1, "service_checks" => 1, "size_samples" => 2)
+    expect(tables["backup_checks"]).to eq(2) # the latest status and the latest restore test
+    expect(sizes).to all(include("DISTINCT ON"))
     few = count.call
     19.times { |i| backed_up("vm#{i}", status: "waiting", restore_test: "failed", power_state: "off", project: %w[fleet shadetree platform homealert][i % 4]) }
     expect(count.call).to eq(few)

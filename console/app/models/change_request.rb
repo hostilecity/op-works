@@ -366,6 +366,9 @@ class ChangeRequest < ApplicationRecord
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
 
+  # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
+  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (approved_at IS NOT NULL AND pr_number IS NOT NULL)") }
+
   def plan_again!(actor:)
     self.class.transaction do
       lock!
