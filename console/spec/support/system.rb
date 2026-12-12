@@ -1,9 +1,5 @@
 require "capybara/cuprite"
 
-# Puma sets RACK_ENV to development when it is unset, and OmniAuth then raises its failures instead of redirecting them,
-# in every spec run after a system spec started the server.
-ENV["RACK_ENV"] ||= "test"
-
 # System specs (TOPBAR-BELL): the console in headless Chrome, driven over the DevTools protocol by Cuprite, so no
 # driver binary is needed: only Chrome or Chromium (CI installs Debian's chromium). Sandboxing is off because CI runs
 # the suite as root in a container, where Chrome refuses to start with it.
