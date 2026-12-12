@@ -68,11 +68,7 @@ Built in parts, one pull request each (#177).
 - **The fallback.** If OPNsense refuses (`Integrations::Opnsense::Refused`; `Forbidden` for HTTP 401, 403 or 404, a key without Interfaces: Assignments or a firewall older than 26.7), the tenant goes to `awaiting_assignment` with OPNsense's reason, masked, as its note, and the run fails as refused. The project's page (part 2, PROJECT-PAGES) shows the hand steps: assign the interface, add it to Kea's interfaces, and enter the `optN` OPNsense gave it. "I've assigned it" starts the run with step `verify` and that identifier. It checks it with a read the key can make, the assignments, else the interfaces overview (field names not yet confirmed); if the key can read neither, it takes the identifier as entered and the tenant's note says it wasn't checked. It never writes to OPNsense, Kea included. What differs is kept as the note, and the tenant keeps waiting. "Try again" repeats step `assign`, for when the owner has since granted the privilege. If OPNsense assigns the interface but refuses adding it to Kea, the message says it is assigned and the hand step is Kea's alone. An error that may pass (HTTP 5xx, unreachable) fails the run and leaves the tenant as it was, to try again.
 - **States:** `creating` from the request until change 2 is applied (with the interface recorded once assigned), `awaiting_assignment` while the owner's hand step is awaited, then `ready`.
 - **Release:** a tenant whose change 1 is rejected, or fails without being merged and can't be planned again, is removed, freeing its VLAN ID and /28. One whose change 1 merged stays, as does one whose interface was assigned.
-- **Not yet, for part 5 (deleting tenants):**
-  - Cancelling a tenant stuck in the fallback, removing its port group and VLAN device.
-  - Clearing a tenant row stuck in `creating`: its change 1 failed after merging and was never planned again, or a change 1 failed unmerged in a way release didn't cover. Deleting must work from any of these states, not only from `ready`.
-  - Closing a released change's pull request on GitHub: a change 1 rejected, or one whose propose run failed after opening its pull request, leaves it open today. Only the worker holds GitHub's token, so a worker run closes it.
-  - Refusing a tenant's delete while any access file names it (a grant from it, or a VM in it): `local.tenant_access` is built from `module.tenant`'s outputs (part 4's review), so those files would fail the network project's plan once its objects go.
+- **Deleting** is part 5's, below.
 
 **Part 3: VMs in tenants.**
 
@@ -107,6 +103,20 @@ Built in parts, one pull request each (#177).
   - **Tenant egress** is de-duplicated against open access changes too. Retiring a VM that holds some of its tenant's egress is a warning, on the card and in the run, not a refusal: the same egress can't be added on another VM while it holds it, so it's added again once the removal applies.
   - A grant from the VM's own tenant, made before it moved there, is flagged: "Already allowed inside this tenant: revoke this".
 - **Not here:** the project's Access tab (in, out and inside the tenant) is PROJECT-PAGES (part 2).
+
+**Part 5: deleting tenants.**
+
+- **One action from any state**, on the tenant's card (`tenants/_delete`), confirmed by typing the project's name: **Delete** a ready tenant, **Cancel** one stuck in the fallback, **Clear** a row its creation left (change 1 failed after its merge, rejected, or failed unmerged in a way release didn't cover). A deletion under way says its next step and goes on with **Continue deleting**. Until PROJECT-PAGES (#228) gives the project a page, the card lives at `/projects/<project>/tenant`, linked from a VM's Network card; the project's page takes the partial.
+- **Refused** while a VM is in the tenant or a request or move is on its way there; while an access file names it, on main or in an open change (a VM in it, or a grant from it), since `local.tenant_access` is built from `module.tenant`'s outputs; while another tenant is being created or deleted, a tenants-file change is open, another tenant's change is merged and stuck, or an assignment or unassignment run is going.
+- **The steps**, each chosen by what main and OPNsense still hold (`Tenant#deletion_step`):
+  1. **drop** (network project): the file without the tenant's `interface`; its rules, Kea subnet and alias go. Only while main sets the interface.
+  2. **unassign** (`Runs::TenantUnassignJob`, OPNsense's key only): out of Kea's interfaces, then unlock, `del_item`, `reconfigure`; one never assigned or already gone is fine. Run also for a cancelled fallback, since the owner may have assigned it by hand. If OPNsense refuses, the card shows the hand steps and "I've unassigned t_<project>", which checks it with a read (or takes the owner's word when the key can't read assignments).
+  3. **remove**: the file without the tenant, applied in the network project first (the VLAN device), then the host root (the port group), under one approval.
+  4. **clear**: the row goes, freeing its VLAN ID and /28. A tenant main never held is cleared at once.
+- **A stuck tenant change** (merged, its apply failed) is **superseded** by the deletion: a change state of its own, no longer pending, so the deletion can write the file.
+- **Plan checks:** a drop or remove plan may only delete or forget `module.tenant["<project>"]` and `vsphere_host_port_group.tenant["<project>"]`, never the VLAN device in the drop step; anything else in either root is refused.
+- **Pull requests of tenant changes closed unmerged** (rejected, failed for good, or the changes of a cleared tenant) are closed on GitHub by a worker run (`Runs::PullCloseJob`, GitHub's token only); a merged or closed one is left alone.
+- **Not here:** the project's page itself (PROJECT-PAGES), and creating a tenant from the console, which waits for that page too.
 
 ## Test notes
 
