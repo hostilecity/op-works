@@ -8,9 +8,9 @@
 #   4100  DNS to OPNsense (the tenant's gateway)
 #   4110  time (NTP, and NTS-KE for Ubuntu's chrony)
 #   4120  the baseline's other destinations (var.baseline: the fleet agent's API, mirrors kept inside, ...)
-#   4130  block every private range: the rest of the homelab, other tenants and the home LAN
-#   4140  HTTP and HTTPS to the internet: package mirrors, image pulls
-#   5000  the console's access and egress grants (modules/access), which sit after these
+#   5000  the console's access and egress grants (modules/access), on the source's interface
+#   8900  block every private range: the rest of the homelab, other tenants and the home LAN
+#   8910  HTTP and HTTPS to the internet: package mirrors, image pulls
 #   9000  block anything else from the tenant
 # And on the platform tenant's interface: SSH from the platform's /24 (the worker's Ansible, the runner's Kamal) into
 # the tenant, whatever its posture.
@@ -109,7 +109,7 @@ resource "opnsense_firewall_filter" "private" {
   for_each = local.assigned ? toset(local.private) : toset([])
 
   description = "${local.description} block ${each.key}"
-  sequence    = var.sequence + 30
+  sequence    = 8900 # after the grants, which may reach private addresses
   interface   = { interface = [var.interface] }
   filter = {
     quick       = true
@@ -125,7 +125,7 @@ resource "opnsense_firewall_filter" "web" {
   for_each = local.assigned ? toset(["80", "443"]) : toset([])
 
   description = "${local.description} out ${each.key}"
-  sequence    = var.sequence + 40
+  sequence    = 8910
   interface   = { interface = [var.interface] }
   filter = {
     quick       = true
@@ -141,7 +141,7 @@ resource "opnsense_firewall_filter" "ssh_from_platform" {
   count = local.assigned ? 1 : 0
 
   description = "${local.description} ssh from platform"
-  sequence    = var.sequence + 50
+  sequence    = var.sequence + 30
   interface   = { interface = [var.platform_interface] }
   filter = {
     quick       = true

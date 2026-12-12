@@ -34,7 +34,7 @@ variable "subnet" {
   description = "The tenant's /28."
   type        = string
   validation {
-    condition     = can(cidrhost(var.subnet, 0)) && endswith(var.subnet, "/28")
+    condition     = can(cidrsubnet(var.subnet, 0, 0)) && endswith(var.subnet, "/28") && try(cidrsubnet(var.subnet, 0, 0) == var.subnet, false)
     error_message = "A tenant's subnet is a /28."
   }
 }
@@ -42,11 +42,19 @@ variable "subnet" {
 variable "gateway" {
   description = "OPNsense's address on the /28: its first usable one."
   type        = string
+  validation {
+    condition     = try(var.gateway == cidrhost(var.subnet, 1), false)
+    error_message = "A tenant's gateway is the first usable address of its /28."
+  }
 }
 
 variable "pool" {
   description = "The first and last addresses Kea hands out."
   type        = list(string)
+  validation {
+    condition     = length(var.pool) == 2 && try(var.pool[0] == cidrhost(var.subnet, 2) && var.pool[1] == cidrhost(var.subnet, 14), false)
+    error_message = "A tenant's pool is the /28's addresses after the gateway: .2 to .14 of it."
+  }
 }
 
 variable "interface" {
@@ -62,6 +70,10 @@ variable "interface" {
 variable "platform_interface" {
   description = "The platform tenant's interface (lan), where SSH into the tenant comes from."
   type        = string
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9_]*$", var.platform_interface))
+    error_message = "Set network_interfaces.protected in the network project's networks.auto.tfvars: the platform tenant's interface (lan)."
+  }
 }
 
 variable "platform_subnet" {
@@ -77,6 +89,10 @@ variable "baseline" {
     protocol = string
   }))
   default = {}
+  validation {
+    condition     = alltrue([for b in values(var.baseline) : contains(["TCP", "UDP", "TCP/UDP"], b.protocol)])
+    error_message = "A baseline destination's protocol is TCP, UDP or TCP/UDP."
+  }
 }
 
 variable "sequence" {

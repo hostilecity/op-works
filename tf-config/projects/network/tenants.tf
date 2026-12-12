@@ -14,7 +14,7 @@ module "tenant" {
   gateway            = each.value.gateway
   pool               = each.value.pool
   interface          = each.value.interface
-  platform_interface = lookup(var.network_interfaces, "protected", "lan")
+  platform_interface = lookup(var.network_interfaces, "protected", "") # refused by the module when unset
   platform_subnet    = var.platform_subnet
   baseline           = var.tenant_baseline
 }

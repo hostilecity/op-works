@@ -39,9 +39,12 @@ module Generated
         fields = { name: e[:name], posture: e[:posture], vlan: e[:vlan], subnet: e[:subnet], gateway: e[:gateway], pool: e[:pool],
                    parent: e[:parent], vswitch: e[:vswitch] }
         fields[:interface] = e[:interface] if e[:interface]
-        "  #{e[:project]} = {\n#{fields.map { |k, v| "    #{k.to_s.ljust(9)} = #{v.to_json}" }.join("\n")}\n  }"
+        # As terraform fmt writes it (Infra CI checks): keys aligned to the longest, lists with ", ".
+        width = fields.keys.map(&:length).max
+        body = fields.map { |k, v| "    #{k.to_s.ljust(width)} = #{v.is_a?(Array) ? "[#{v.map(&:to_json).join(', ')}]" : v.to_json}" }
+        "  #{e[:project].to_json} = {\n#{body.join("\n")}\n  }"
       end
-      map = lines.empty? ? "{}" : "{\n#{lines.join("\n")}\n}"
+      map = lines.empty? ? "{}" : "{\n#{lines.join("\n\n")}\n}"
       <<~HCL
         # Tenants (ACCESS-SEGMENTS, ADR 0021): each project's VLAN, /28 and posture, as the console allocated them. The host
         # root makes each port group, and the network project each VLAN device, then, once interface is set, Kea DHCP, the

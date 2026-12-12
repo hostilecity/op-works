@@ -14,19 +14,21 @@ RSpec.describe Generated::TenantsFile do
     expect(Generated::Header.state(file.content)).to eq(:intact)
     expect(file.body).to include(<<~HCL)
       tenants = {
-        fleet = {
+        "fleet" = {
           name      = "t_fleet"
           posture   = "protected"
           vlan      = 2701
           subnet    = "10.27.192.0/28"
           gateway   = "10.27.192.1"
-          pool      = ["10.27.192.2","10.27.192.14"]
+          pool      = ["10.27.192.2", "10.27.192.14"]
           parent    = "igb1"
           vswitch   = "vSwitch0"
           interface = "opt9"
         }
-        shadetree = {
-          name      = "t_shadetree"
+
+        "shadetree" = {
+          name    = "t_shadetree"
+          posture = "public"
     HCL
     expect(file.body).not_to include("platform")
     expect(file.body.scan("interface =").size).to eq(1)

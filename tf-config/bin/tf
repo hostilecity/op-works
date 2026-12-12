@@ -18,8 +18,7 @@ case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
     # Later files win: shared values, the fleet agent version the console sets (ADR 0013), the tenants file for network and
-    # host (ADR 0021), then the project's own (given
-    # again so it beats both), then the credentials.
+    # host (ADR 0021), then the project's own (given again so it beats them), then the credentials.
     shared="-var-file=$here/shared.tfvars"
     agent_vars="-var-file=$here/generated/fleet_agent.tfvars"
     tenant_vars="-var-file=/dev/null"
