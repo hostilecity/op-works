@@ -1,9 +1,10 @@
 module Generated
-  # The tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): tf-config/generated/tenants.tfvars, holding the map the host
-  # root (port groups) and the network project (VLAN devices, Kea, aliases and rules) read as var.tenants. One entry per
-  # tenant, by project. interface is OPNsense's identifier for the tenant's
-  # assigned interface once the worker has made it (optN), and absent before, which leaves the network project at the
-  # VLAN device. The worker and tf-config/bin/tf pass it to those two roots only.
+  # The tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): tf-config/generated/tenants.tfvars, holding the map every
+  # root reads as var.tenants: the host root makes port groups from it, the network project VLAN devices, Kea, aliases
+  # and rules, and each VM project finds its own tenant's port group in it. One entry per tenant, by project. interface
+  # is OPNsense's identifier for the tenant's assigned interface once the worker has made it (optN), and absent before,
+  # which leaves the network project at the VLAN device and VM projects without the port group. The worker and
+  # tf-config/bin/tf pass it to every root.
   class TenantsFile
     PATH = "tf-config/generated/tenants.tfvars".freeze
     INTERFACE = /\Aopt\d{1,3}\z/
