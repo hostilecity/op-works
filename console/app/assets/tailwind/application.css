@@ -49,6 +49,9 @@
   .signal-fail::before { @apply bg-fail; }
   .signal-warn .signal-value { @apply text-warn-text; }
   .signal-fail .signal-value { @apply text-fail; }
-  .tab-link { @apply -mb-px border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink; }
+  /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
+     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). */
+  .tab-bar { @apply flex gap-x-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
+  .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
   .tab-link[aria-current] { @apply border-primary text-primary; }
 }
