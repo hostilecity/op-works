@@ -51,5 +51,5 @@ variable "grant_b_to_a" {
 variable "grant_target" {
   description = "t_scratch1's first VM's address, from the vms root's output."
   type        = string
-  default     = "10.27.1.2"
+  default     = "10.27.192.2"
 }

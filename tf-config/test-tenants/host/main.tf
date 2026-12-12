@@ -1,5 +1,6 @@
 # ACCESS-SEGMENTS-SPIKE (ADR 0021, OQ-15), step 3: two scratch tenant port groups on vSwitch0, the vSwitch whose uplink
-# (vmnic0) is cabled straight to OPNsense's igb1, Protected Network's NIC (owner, 2026-12-11). A throwaway root the
+# (vmnic0) reaches OPNsense's igb1, Protected Network's NIC, through the Cisco CBS250 (ESXi on GE8, OPNsense on GE10),
+# where 2701-2799 are allowed tagged on both ports (owner, 2026-12-11). A throwaway root the
 # owner runs by hand with local state (docs/runbooks/tenant-spike.md), as the op-works-net account, which holds only
 # Host.Config.Network. Never from the console and never in the state bucket.
 

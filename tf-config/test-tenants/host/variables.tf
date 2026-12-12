@@ -29,7 +29,7 @@ variable "virtual_switch" {
 variable "tenants" {
   description = "Scratch port group name to VLAN ID. Names start t_, as Terraform will only ever manage port groups named so."
   type        = map(number)
-  default     = { t_scratch1 = 101, t_scratch2 = 102 }
+  default     = { t_scratch1 = 2701, t_scratch2 = 2702 } # the protected tenant range, 2701-2799, allowed on the switch
 
   validation {
     condition     = alltrue([for name, id in var.tenants : startswith(name, "t_") && id >= 2 && id <= 4094])

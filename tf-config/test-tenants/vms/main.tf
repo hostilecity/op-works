@@ -86,6 +86,6 @@ resource "vsphere_virtual_machine" "vm" {
 }
 
 output "addresses" {
-  description = "Each VM's address as VMware Tools reports it: a1 and m1 in 10.27.1.0/28, b1 in 10.27.1.16/28."
+  description = "Each VM's address as VMware Tools reports it: a1 and m1 in 10.27.192.0/28, b1 in 10.27.192.16/28."
   value       = { for name, vm in vsphere_virtual_machine.vm : name => vm.default_ip_address }
 }

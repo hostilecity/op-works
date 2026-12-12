@@ -38,7 +38,7 @@ case "${1:-}" in
   assignment-model)
     api GET interfaces/assignment/get | save assignment-model ;;
   assign)
-    device=${2:?device, e.g. vlan0.101} name=${3:?name, e.g. t_scratch1} cidr=${4:?gateway/prefix, e.g. 10.27.1.1/28}
+    device=${2:?device, e.g. vlan02} name=${3:?name, e.g. t_scratch1} cidr=${4:?gateway/prefix, e.g. 10.27.192.1/28}
     # Field names as config.xml has them for an interface; assignment-model shows the model's real ones. If add_item
     # refuses these, edit them to match, and record both the request and the answer.
     body=$(printf '{"interface":{"device":"%s","descr":"%s","enable":"1","ipaddr":"%s","subnet":"%s"}}' "$device" "$name" "${cidr%/*}" "${cidr#*/}")
