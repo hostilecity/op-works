@@ -117,26 +117,31 @@
 # An unreachable or unreadable repository (pgBackRest's status 99) stops here with pgBackRest's own message, rather
 # than skipping the stanza and failing later at the check. The stanza's message is only "other": the repository's says
 # what went wrong ("unable to verify certificate ...").
-# In --check, a postgres about to be rebuilt or redeployed is still the old one, so what it reads says nothing about
-# the new one: the apply reads the repository after the redeploy (shadetree, 2026-12-12: an image without CA
+# In --check, a postgres about to be rebuilt or redeployed, or given a new configuration or key, still reads with the
+# old ones, so what it reads says nothing about the new: the apply reads the repository after the change (shadetree, 2026-12-12: an image without CA
 # certificates failed the check that would have installed the fix).
+- name: Note whether postgres or pgBackRest's files are about to change
+  ansible.builtin.set_fact:
+    backup_agent_replacing: "{{ backup_agent_compose is changed or backup_agent_image is changed or backup_agent_pgbackrest_files is changed }}"
+
 - name: Stop if the repository can't be read
   ansible.builtin.fail:
     msg: "pgBackRest can't read the repository: {{ backup_agent_reason }}"
   vars:
     backup_agent_stanza: "{{ backup_agent_info.stdout | from_json | first }}"
     backup_agent_reason: >-
-      {{ (backup_agent_stanza.repo | default([]) | map(attribute='status') | selectattr('code', 'ne', 0) | map(attribute='message') | first)
+      {{ (backup_agent_stanza.repo | default([]) | map(attribute='status', default={}) | selectattr('code', 'ne', 0) | map(attribute='message') | first)
          | default(backup_agent_stanza.status.message, true) | default('see the log above', true) }}
   when:
     - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
-    - not (ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed))
+    - not (ansible_check_mode and backup_agent_replacing)
 
 - name: Report the repository will be read after the redeploy
   ansible.builtin.debug:
-    msg: pgBackRest would read the repository from the rebuilt postgres; it can't be checked before then.
+    msg: pgBackRest would read the repository from the rebuilt postgres or new files; it can't be checked before then.
+  changed_when: true
   when:
-    - ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed)
+    - ansible_check_mode and backup_agent_replacing
     - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
 
 # docker_container_exec has no check mode, so --check reports the write instead of running it (as the postgres role).
@@ -151,18 +156,43 @@
 
 # WAL that failed to archive waits in pg_wal (ready files) and goes first, oldest to newest, so the check's own segment
 # can't arrive within its 60 seconds until the backlog is through (shadetree, 2026-12-12: over a thousand segments
-# after a day of failed archiving). Wait for it, up to an hour, saying how many are left.
+# after a day of failed archiving). Wait for it, up to 30 minutes so the console's 45-minute apply has room, and stop
+# at once if archiving is still failing (a failure newer than the last success, two minutes on, past one retry).
 - name: Wait for WAL that failed earlier to be archived
   community.docker.docker_container_exec:
     container: postgres
     user: postgres
-    argv: [sh, -c, "ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status | grep -c '\\.ready$' || true"]
+    argv:
+      - psql
+      - -XAtF
+      - ' '
+      - -c
+      - >-
+        select (select count(*) from pg_ls_archive_statusdir() where name like '%.ready'),
+        coalesce(last_failed_time > coalesce(last_archived_time, '-infinity') + interval '2 minutes', false),
+        coalesce(last_failed_wal, '-')
+        from pg_stat_archiver
   register: backup_agent_backlog
-  until: (backup_agent_backlog.stdout | trim | int(default=0)) <= 1
-  retries: 120
+  until: >-
+    backup_agent_backlog.rc == 0 and
+    ((backup_agent_backlog.stdout.split() | first | default('999') | int) <= 1 or 't' in backup_agent_backlog.stdout.split()[1:2])
+  retries: 60
   delay: 30
   changed_when: false
+  failed_when: false
   when: not ansible_check_mode
+
+- name: Stop if WAL isn't reaching the repository
+  ansible.builtin.fail:
+    msg: >-
+      {{ 'Archiving is failing (last failed segment ' ~ backup_agent_backlog.stdout.split()[2] ~ '): see pgBackRest\'s
+      /var/log/pgbackrest/main-archive-push.log in the postgres container'
+      if (backup_agent_backlog.stdout.split() | length) == 3 and backup_agent_backlog.stdout.split()[1] == 't'
+      else 'WAL that failed earlier is still being archived (' ~ (backup_agent_backlog.stdout.split() | first | default('?'))
+      ~ ' segments left after 30 minutes): run the install again later' }}
+  when:
+    - not ansible_check_mode
+    - backup_agent_backlog.rc != 0 or (backup_agent_backlog.stdout.split() | first | default('999') | int) > 1
 
 # A broken archive_command or repository fails the run here, not silently at the first backup.
 - name: Check WAL reaches the repository
