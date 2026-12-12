@@ -39,7 +39,7 @@ class SizeSample < ApplicationRecord
 
   # Each subject's series for one instance over the window, databases first, then filesystems, by name: only the
   # subjects the latest check measured, so a dropped database or an unmounted filesystem leaves the card (R157-4).
-  def self.series_for(project, name, now: Time.current) = series_from(for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at).to_a)
+  def self.series_for(project, name, now: Time.current) = series_from(for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a)
 
   # series_for of each instance among these, by [project, name], in one query (INSTANCES-TABLE); one without samples
   # is left out.

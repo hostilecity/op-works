@@ -12,9 +12,10 @@ class InstancesController < ApplicationController
   # filters are query parameters, so a filtered list can be linked; the header's project chooser scopes it.
   SHOWS = %w[attention stopped].freeze
   SORTS = {
-    "name" => ->(row) { [ row.instance.name, row.instance.project ] },
-    "status" => ->(row) { [ row.state.last, row.instance.name, row.instance.project ] },
-    "size" => ->(row) { [ row.instance.num_cpus || -1, row.instance.memory_mb || -1, row.instance.disk_gb || -1, row.instance.name, row.instance.project ] }
+    "name" => ->(row) { [ row.instance.name ] },
+    "status" => ->(row) { [ row.state.last ] },
+    # An instance without a known size sorts as smallest, as a whole (its cell shows "—").
+    "size" => ->(row) { row.instance.size ? [ row.instance.num_cpus.to_i, row.instance.memory_mb.to_i, row.instance.disk_gb.to_i ] : [ -1, -1, -1 ] }
   }.freeze
 
   def index
@@ -181,8 +182,10 @@ class InstancesController < ApplicationController
   def sorted(rows)
     return rows.sort_by { [ _1.attention? ? 0 : 1, _1.instance.name, _1.instance.project ] } unless @filters[:sort]
 
-    rows = rows.sort_by(&SORTS.fetch(@filters[:sort]))
-    @filters[:dir] == "desc" ? rows.reverse : rows
+    # Descending turns the chosen column round only: ties stay by name, then project, ascending.
+    key = SORTS.fetch(@filters[:sort])
+    sign = @filters[:dir] == "desc" ? -1 : 1
+    rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.project ] <=> [ b.instance.name, b.instance.project ]) }
   end
 
   def start_backup_run(starter, started, busy)

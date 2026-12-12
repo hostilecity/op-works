@@ -2,7 +2,7 @@ import { Controller } from "@hotwired/stimulus"
 
 // A row's actions on Instances (INSTANCES-TABLE): a button that shows and hides its list, saying so with
 // aria-expanded. The list is placed beside the button with fixed positioning, so the table's scrolling box never
-// clips it; Escape, a click elsewhere, scrolling or resizing closes it.
+// clips it; Escape, a click elsewhere, focus leaving it, scrolling or resizing closes it.
 export default class extends Controller {
   static targets = ["button", "menu"]
 
@@ -10,9 +10,13 @@ export default class extends Controller {
     this.close = this.close.bind(this)
     this.outside = (event) => { if (!this.element.contains(event.target)) this.close() }
     this.escape = (event) => { if (event.key === "Escape" && this.open) { this.close(); this.buttonTarget.focus() } }
+    // Tabbing past the last action closes the list too, so it never floats open behind the focus.
+    this.leave = (event) => { if (this.open && !this.element.contains(event.relatedTarget)) this.close() }
+    this.element.addEventListener("focusout", this.leave)
   }
 
   disconnect() {
+    this.element.removeEventListener("focusout", this.leave)
     this.close()
   }
 

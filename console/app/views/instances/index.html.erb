@@ -38,44 +38,44 @@
     <noscript><%= submit_tag "Filter", name: nil, class: "btn-outline" %></noscript>
   <% end %>
   <div class="inst-grid">
-    <table class="inst-table">
+    <table class="inst-table" role="table">
       <caption class="sr-only">Instances<%= ", #{current_project}" if current_project %></caption>
-      <thead>
-        <tr>
+      <thead role="rowgroup">
+        <tr role="row">
           <%= instances_sort_header(@filters, "name", "Name") %>
           <%= instances_sort_header(@filters, "status", "Status") %>
-          <th scope="col">Needs attention</th>
-          <%= instances_sort_header(@filters, "size", "Size") %>
-          <th scope="col">Address</th>
-          <th scope="col">OS and image</th>
-          <th scope="col">Agent</th>
-          <th scope="col"><span class="sr-only">Actions</span></th>
+          <th scope="col" role="columnheader">Needs attention</th>
+          <%= instances_sort_header(@filters, "size", "Size", css: "text-right") %>
+          <th scope="col" role="columnheader">Address</th>
+          <th scope="col" role="columnheader">OS and image</th>
+          <th scope="col" role="columnheader">Agent</th>
+          <th scope="col" role="columnheader"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
         <% @rows.each do |row| %>
           <% instance = row.instance %>
-          <tr class="<%= "row-#{row.level}" if row.attention? %>">
-            <td class="c-name">
+          <tr role="row" class="<%= "row-#{row.level}" if row.attention? %>">
+            <td role="cell" class="c-name">
               <%= link_to instance.name, instance_path(instance), class: "font-medium text-primary" %>
               <% if instance.protected %>
                 <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span>
               <% end %>
               <% unless current_project %><span class="inst-sub"><%= instance.project %></span><% end %>
             </td>
-            <td class="c-status"><%= instance_status_dot(row) %></td>
-            <td class="c-issues<%= " c-empty" if row.chips.empty? %>">
+            <td role="cell" class="c-status"><%= instance_status_dot(row) %></td>
+            <td role="cell" class="c-issues<%= " c-empty" if row.chips.empty? %>">
               <% if row.chips.any? %>
                 <div class="flex flex-wrap gap-1"><% row.chips.each do |signal| %><%= instance_chip(instance, signal) %><% end %></div>
               <% else %>
                 <span class="hint">None</span>
               <% end %>
             </td>
-            <td class="c-size"><%= instance.size || "—" %></td>
-            <td class="c-addr"><%= instance_address(instance) %></td>
-            <td class="c-os"><%= instance_os(instance, @images) %></td>
-            <td class="c-agent"><%= instance_agent(instance) %></td>
-            <td class="c-act">
+            <td role="cell" class="c-size"><%= instance.size || "—" %></td>
+            <td role="cell" class="c-addr"><%= instance_address(instance) %></td>
+            <td role="cell" class="c-os"><%= instance_os(instance, @images) %></td>
+            <td role="cell" class="c-agent"><%= instance_agent(instance) %></td>
+            <td role="cell" class="c-act">
               <div class="row-menu" data-controller="disclosure">
                 <button type="button" class="row-menu-button" aria-label="Actions for <%= instance.name %>" aria-expanded="false" aria-controls="actions_<%= instance.id %>"
                         data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
@@ -91,13 +91,14 @@
           </tr>
         <% end %>
         <% if @rows.empty? %>
-          <tr><td colspan="8" class="hint">No instances match. <%= link_to "Show all", instances_path(project: current_project), class: "text-primary" %></td></tr>
+          <tr role="row"><td role="cell" colspan="8" class="hint">No instances match. <%= link_to "Show all", instances_path(project: current_project), class: "text-primary" %></td></tr>
         <% end %>
       </tbody>
     </table>
   </div>
   <div class="flex flex-wrap justify-between gap-2 text-xs text-muted">
     <span><%= @filters[:sort] ? "Sorted by #{@filters[:sort]}, #{@filters[:dir] == 'desc' ? 'descending' : 'ascending'}." : "Sorted by attention, then name." %>
+      <% if @filters[:sort] %><%= link_to "Sort by attention", instances_path(project: current_project, q: @filters[:q], os: @filters[:os], show: @filters[:show]), class: "text-primary" %><% end %>
       <%= @observed_at ? "Observed from vSphere by each project's last plan, #{clock(@observed_at)}." : "Not observed yet." %><%= " Planning #{@planning.to_sentence}." if @planning.any? %></span>
     <span>Health from the last checks: configuration (plan), services, backups, disk.</span>
   </div>

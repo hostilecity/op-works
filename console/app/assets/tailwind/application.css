@@ -75,7 +75,7 @@
   .inst-table tr.row-warn td:first-child { @apply shadow-[inset_3px_0_0_var(--color-warn)]; }
   .inst-table tr.row-fail td:first-child { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
   .inst-table .c-name, .inst-table .c-size, .inst-table .c-addr, .inst-table .c-os { @apply whitespace-nowrap; }
-  .inst-table .c-size { @apply tabular-nums; }
+  .inst-table .c-size { @apply text-right tabular-nums; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -108,7 +108,7 @@
     .inst-table .c-name, .inst-table .c-addr { @apply whitespace-normal; }
     .inst-table .c-status { @apply justify-self-end; }
     .inst-table .c-issues, .inst-table .c-size, .inst-table .c-addr { @apply col-span-2; }
-    .inst-table .c-size { @apply text-muted; }
+    .inst-table .c-size { @apply text-left text-muted; }
     .inst-table .c-addr { @apply break-all; }
   }
 }

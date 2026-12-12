@@ -2,7 +2,8 @@ module InstancesHelper
   # Links into fleet-cmdb's dashboard (P1-AGENTS, FR-1.3), or nil while its address isn't set. A host is found by
   # searching fleet-cmdb's fleet list for its hostname, which is the instance's name (cloud-init sets it on new VMs; the
   # VMs from before the console were named so too), so a VM enrolled before the console existed is found the same way.
-  # The search matches part of a name or hostname, so the link says "Find" (review R81-2).
+  # The search matches part of a name or hostname (review R81-2); the list's link reads "Open in fleet-cmdb" as the
+  # approved mockup does (INSTANCES-TABLE), and the search still lands on the host when its name is unique.
   def fleet_cmdb_host_url(instance) = fleet_cmdb_url("/?#{{ q: instance.name }.to_query}")
 
   # fleet-cmdb's own install and approval guide: the console never shows install commands.
@@ -79,7 +80,7 @@ module InstancesHelper
   def instances_sort_header(filters, key, label, css: nil)
     chosen = filters[:sort] == key
     descending = chosen && filters[:dir] == "desc"
-    tag.th(scope: "col", class: css, "aria-sort": (descending ? "descending" : "ascending" if chosen)) do
+    tag.th(scope: "col", role: "columnheader", class: css, "aria-sort": (descending ? "descending" : "ascending" if chosen)) do
       link_to instances_list_path(filters, sort: key, dir: ("desc" if chosen && !descending)) do
         safe_join([ label, (tag.span(descending ? " ↓" : " ↑", "aria-hidden": "true") if chosen) ].compact)
       end

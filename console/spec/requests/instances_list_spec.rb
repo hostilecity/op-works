@@ -156,6 +156,18 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     get instances_path(sort: "os", dir: "desc")
     expect(names).to eq(%w[alpha charlie bravo])
     expect(page.css("th[aria-sort]")).to be_empty
+    expect(page.at_css("a:contains('Sort by attention')")).to be_nil
+  end
+
+  it "turns only the chosen column round when descending, keeps unknown sizes together, and offers the default order back" do
+    instance("delta", num_cpus: 2)
+    instance("alpha", num_cpus: 2)
+    instance("echo", num_cpus: nil, memory_mb: nil, disk_gb: nil)
+    get instances_path(sort: "size", dir: "desc")
+    expect(names).to eq(%w[alpha delta echo]) # equal sizes stay by name; the unknown size sorts as smallest
+    expect(page.at_css("a:contains('Sort by attention')")["href"]).to eq(instances_path)
+    expect(page.at_css("table.inst-table")["role"]).to eq("table")
+    expect(page.css("td[role='cell']").size).to eq(3 * 8)
   end
 
   it "shows the family, the image week and a Support ended chip past the family's support end" do
