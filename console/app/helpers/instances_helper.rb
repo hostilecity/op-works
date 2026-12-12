@@ -56,8 +56,8 @@ module InstancesHelper
   end
 
   # Every instance's row, its signals read for all of them at once.
-  def instance_rows(instances, planning: [])
-    sources = instance_signal_sources(instances)
+  # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
+  def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.project), sources:)
       InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
@@ -157,13 +157,15 @@ module InstancesHelper
   # (INSTANCES-TABLE), keyed by [project, name].
   SignalSources = Data.define(:services, :backup_checks, :service_checks, :sizes)
 
-  def instance_signal_sources(instances)
+  # disks_only: read only what the Disk signal needs of the sizes (SizeSample.disks_by_instance), not every sample in the
+  # window, as the bell does on every page (TOPBAR-BELL).
+  def instance_signal_sources(instances, disks_only: false)
     projects = instances.map(&:project).uniq
     names = instances.map(&:name).uniq
     SignalSources.new(services: InstanceService.where(project: projects, name: names).index_by { [ _1.project, _1.name ] },
                       backup_checks: BackupCheck.latest_by_instance("status", projects:, names:),
                       service_checks: ServiceCheck.latest_by_instance(projects:, names:),
-                      sizes: SizeSample.series_by_instance(projects:, names:))
+                      sizes: disks_only ? SizeSample.disks_by_instance(projects:, names:) : SizeSample.series_by_instance(projects:, names:))
   end
 
   def instance_signals(instance, planning: false, sources: instance_signal_sources([ instance ]))

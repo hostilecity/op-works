@@ -1,4 +1,6 @@
-<header class="flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+  <%# The logo link, the bell and the account menu (TOPBAR-BELL, FR-S.6; mockup topbar-bell.html): the search box, never
+      built, and the Help button, which did nothing, are gone. The project chooser stays until PROJECT-PAGES replaces it. %>
   <%# The mark and the name, one link home (owner, 2026-12-12: the menu button did nothing, and the nav is always shown). %>
   <%= link_to root_path(project: current_project), class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" do %>
     <%= render "shared/logo", size: 32 %>Homelab Cloud
@@ -11,18 +13,12 @@
     <noscript><%= f.submit "Show", class: "text-action" %></noscript>
   <% end %>
 
-  <label class="flex h-10 max-w-[720px] min-w-0 flex-[1_1_260px] items-center gap-2.5 rounded-lg bg-hover px-3.5 text-muted">
-    <%= icon(:search) %>
-    <span class="sr-only">Search</span>
-    <input type="search" placeholder="Search instances, images and services (/)" class="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none" disabled>
-  </label>
-
   <div class="ml-auto flex items-center gap-1">
-    <button type="button" class="inline-flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover" aria-label="Help"><%= icon(:help) %></button>
-    <button type="button" class="inline-flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover" aria-label="Notifications"><%= icon(:bell) %></button>
     <% if current_operator %>
+      <%= render "shared/bell" %>
       <%# The account menu (mockup account.html): a disclosure, so it needs no script. %>
-      <details class="relative ml-1.5">
+      <%# top-menu: one menu open at a time, Escape and a click outside close it, and a live refresh leaves it open (TOPBAR-BELL). %>
+      <details class="relative ml-1.5" data-controller="top-menu" data-action="toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep">
         <summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: <%= current_operator.email %>">
           <%= current_operator.display_name.first.upcase %>
         </summary>
