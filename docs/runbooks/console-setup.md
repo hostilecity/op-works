@@ -61,6 +61,16 @@ The console writes OPNsense rules through Terraform's network project (ADR 0016)
 5. **Check.** After the first applied grant, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <instance> grant ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
 6. **Egress to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on any instance's Access card, or wait for the daily read. It then appears under "Allow egress to". The console never creates, edits or deletes your aliases. If you delete one that a grant uses, the grant is flagged, and the network project's plan fails until you restore the alias or stop the grant.
 
+## Tenants (ACCESS-SEGMENTS)
+
+Tenants give each project its own VLAN and /28 (ADR 0021). Before the first one, after the move to Kea (`docs/runbooks/dhcp-kea.md`):
+
+1. **Settings → Integrations → ESXi host networking:** the same host as the ESXi host integration, the user `op-works-net`, and its password. The test passes only if that account holds **Host.Config.Network** and nothing that manages VMs, other host configuration or permissions. The console uses it for the host root (`tf-config/projects/host`, tenants' port groups) and nowhere else.
+2. **The OPNsense key's user also needs Interfaces: Assignments,** for the worker to assign each tenant's interface (the spike showed that privilege alone is enough).
+3. **`network_interfaces.protected`** must be set in `tf-config/projects/network/networks.auto.tfvars` (above): a tenant's plan refuses to run without it, because SSH into tenants comes from the platform's interface.
+4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
+5. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
+
 ## Database backups (Phase 5, P5-AGENT)
 
 The `backup_agent` service backs up an instance's databases to a Cloud Storage bucket you own (ADR 0018): by `pg_dump` on a schedule, or by pgBackRest with WAL archived continuously. The console never holds a key that can change the bucket's settings, so you make the bucket, its folders, accounts and lifecycle rules once, by hand. Replace `BUCKET` and `PROJECT` below.

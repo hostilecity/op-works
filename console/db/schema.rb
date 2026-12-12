@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -249,7 +249,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_030000) do
     t.check_constraint "jsonb_typeof(check_results) = 'array'::text", name: "integrations_check_results_is_array"
     t.check_constraint "jsonb_typeof(settings) = 'object'::text", name: "integrations_settings_is_object"
     t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying::text, 'failed'::character varying::text]))", name: "integrations_check_state_valid"
-    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying, 'opnsense'::character varying, 'vm_access'::character varying, 'backup_bucket'::character varying]::text[])", name: "integrations_provider_known"
+    t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying, 'opnsense'::character varying, 'vm_access'::character varying, 'backup_bucket'::character varying, 'vsphere_network'::character varying]::text[])", name: "integrations_provider_known"
   end
 
   create_table "operator_allowlist_entries", force: :cascade do |t|

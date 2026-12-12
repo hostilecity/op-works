@@ -19,9 +19,10 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "VM access (SSH)", "Backup bucket" ])
-    expect(rows[1]).to eq([ "GitHub", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
+    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "VM access (SSH)", "Backup bucket" ])
+    expect(rows[2]).to eq([ "GitHub", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
     expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
+    expect(rows[1]).to eq([ "ESXi host networking", "—", "Not set up", "never", "—" ]) # tenants' port groups (ADR 0021)
     expect(response.body).not_to include(token)
   end
 
@@ -29,18 +30,18 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
     Integration.for("github").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
-    expect(page.css("tbody tr")[1].text.squish).to include("Not tested since it changed", "200 days rotate")
+    expect(page.css("tbody tr")[2].text.squish).to include("Not tested since it changed", "200 days rotate")
     expires = 3.days.from_now
     Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
-    expect(page.css("tbody tr")[1].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
+    expect(page.css("tbody tr")[2].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
     Integration.for("github").update!(credential_expires_at: Time.current.utc.end_of_day)
     get integrations_path
-    expect(page.css("tbody tr")[1].text.squish).to include("Expires today")
+    expect(page.css("tbody tr")[2].text.squish).to include("Expires today")
     run = Runs.start!(job_type: "integration_check", parameters: { integration: "github" }, actor: operator)
     Integration.for("github").update!(last_check_run: run)
     get integrations_path
-    expect(page.css("tbody tr")[1].text.squish).to include("Checking")
+    expect(page.css("tbody tr")[2].text.squish).to include("Checking")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do
@@ -203,7 +204,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
     expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
     get integrations_path
-    expect(page.css("tbody tr")[5].css("td")[1].text).to eq("https://opnsense.lan")
+    expect(page.css("tbody tr")[6].css("td")[1].text).to eq("https://opnsense.lan")
   end
 
   it "has no route for an unknown provider" do

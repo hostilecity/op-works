@@ -15,6 +15,8 @@ module Integrations
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
                            Global.Settings Global.Licenses Sessions.TerminateSession].freeze
+      HOLDS = "Holds the privileges Terraform needs to manage VMs".freeze
+      LIMITED = "Can't change the host's configuration or its permissions".freeze
       NO_ACCESS_ROLE = "-5"
       NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze
 
@@ -49,10 +51,10 @@ module Integrations
 
       def privileges(authorization_manager, root)
         held = held_privileges(authorization_manager, root)
-        missing = NEEDED - held
-        missing.empty? ? passed("Holds the privileges Terraform needs to manage VMs") : failed("Lacks privileges Terraform needs: #{missing.join(', ')}")
-        extra = held.grep(FORBIDDEN)
-        extra.empty? ? passed("Can't change the host's configuration or its permissions") : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8} (NFR-1)")
+        missing = self.class::NEEDED - held
+        missing.empty? ? passed(self.class::HOLDS) : failed("Lacks privileges Terraform needs: #{missing.join(', ')}")
+        extra = held.grep(self.class::FORBIDDEN)
+        extra.empty? ? passed(self.class::LIMITED) : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8} (NFR-1)")
       end
 
       # The account's privileges on the host's root folder, by the first method the host supports.
@@ -64,7 +66,7 @@ module Integrations
         # Without the host's list the forbidden privileges it names can't be asked about: stop rather than pass (R98-2).
         listed = privilege_list(manager)
         stop("Couldn't read the host's list of privileges, so what this account must not have can't be checked") if listed.empty?
-        asked = (NEEDED + KNOWN_FORBIDDEN + listed.grep(FORBIDDEN)).uniq
+        asked = (self.class::NEEDED + self.class::KNOWN_FORBIDDEN + listed.grep(self.class::FORBIDDEN)).uniq
         answer = raw_soap("<vim25:HasPrivilegeOnEntity><vim25:_this type=\"AuthorizationManager\">#{x(manager)}</vim25:_this><vim25:entity type=\"Folder\">#{x(root)}</vim25:entity><vim25:sessionId>#{x(@session_key)}</vim25:sessionId>#{asked.map { "<vim25:privId>#{x(_1)}</vim25:privId>" }.join}</vim25:HasPrivilegeOnEntity>")
         if answer.ok?
           granted = Nokogiri::XML(answer.body).xpath("//vim25:returnval", NS).map { _1.text == "true" }
@@ -94,7 +96,7 @@ module Integrations
                   .to_h { [ _1.at_xpath("vim25:roleId", NS)&.text, _1.xpath("vim25:privilege", NS).map(&:text) ] }
 
         groups = permissions.select { _1[:group] }.filter_map do |permission|
-          forbidden = roles.fetch(permission[:role], []).grep(FORBIDDEN)
+          forbidden = roles.fetch(permission[:role], []).grep(self.class::FORBIDDEN)
           "#{permission[:principal]} (#{forbidden.first(3).join(', ')}#{', …' if forbidden.size > 3})" if forbidden.any?
         end
         if groups.any?
