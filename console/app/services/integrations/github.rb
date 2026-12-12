@@ -63,12 +63,15 @@ module Integrations
       pull["merged"] == true && pull.dig("head", "sha") == head && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
     end
 
-    # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's). :closed, :already_closed, or :merged,
-    # which is left alone: a merged pull request's change is on main.
-    def close_pull(number)
+    # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's), only if it is the change's own: from
+    # branch in this repository, into main (review of #232); any other is refused, untouched. :closed, :already_closed,
+    # or :merged, which is left alone: a merged pull request's change is on main.
+    def close_pull(number, branch:)
       response = call(:get, "/repos/#{@repository}/pulls/#{number}")
       refuse(response, "read pull request ##{number}") unless response.ok?
       pull = response.json
+      ours = pull.dig("head", "ref") == branch && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository) && pull.dig("base", "ref") == "main"
+      raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main): nothing was closed") unless ours
       return :merged if pull["merged"] == true
       return :already_closed if pull["state"] == "closed"
 

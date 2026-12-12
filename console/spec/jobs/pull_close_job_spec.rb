@@ -18,7 +18,12 @@ RSpec.describe Runs::PullCloseJob do
     run.reload
   end
 
-  def pull(merged: false, state: "open") = stub_request(:get, api).to_return(status: 200, body: { merged:, state: }.to_json, headers: { "Content-Type" => "application/json" })
+  before { change.update!(branch: "console/change-#{change.id}") }
+
+  def pull(merged: false, state: "open", head: "console/change-#{change.id}", repo: "hostilecity/op-works", base: "main")
+    stub_request(:get, api).to_return(status: 200, body: { merged:, state:, head: { ref: head, repo: { full_name: repo } }, base: { ref: base } }.to_json,
+                                      headers: { "Content-Type" => "application/json" })
+  end
 
   it "closes an open pull request, and leaves a closed or merged one as it is, never logging the token" do
     pull
@@ -49,6 +54,18 @@ RSpec.describe Runs::PullCloseJob do
     Integration.for("github").update!(credential_box: nil, credential_set_at: nil)
     change.update!(merge_sha: nil, merged_at: nil)
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
+  end
+
+  it "closes only the change's own pull request: its branch, in this repository, into main, and only for a tenant change (review of #232)" do
+    patch = stub_request(:patch, api).to_return(status: 200, body: "{}")
+    [ { head: "feature" }, { repo: "someone/op-works" }, { base: "release" } ].each do |other|
+      pull(**other)
+      expect(close.log_lines.pluck(:text).last).to eq("Failed: pull request #42 isn't the change's own (from console/change-#{change.id} in hostilecity/op-works into main): nothing was closed")
+    end
+    expect(patch).not_to have_been_requested
+
+    change.update_columns(kind: "access")
+    expect(close).to have_attributes(state: "failed", failure_reason: "refused")
   end
 
   it "fails when the saved token can't be opened" do
