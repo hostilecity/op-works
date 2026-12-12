@@ -115,11 +115,29 @@
   check_mode: false
 
 # An unreachable or unreadable repository (pgBackRest's status 99) stops here with pgBackRest's own message, rather
-# than skipping the stanza and failing later at the check.
+# than skipping the stanza and failing later at the check. The stanza's message is only "other": the repository's says
+# what went wrong ("unable to verify certificate ...").
+# In --check, a postgres about to be rebuilt or redeployed is still the old one, so what it reads says nothing about
+# the new one: the apply reads the repository after the redeploy (shadetree, 2026-12-12: an image without CA
+# certificates failed the check that would have installed the fix).
 - name: Stop if the repository can't be read
   ansible.builtin.fail:
-    msg: "pgBackRest can't read the repository: {{ (backup_agent_info.stdout | from_json | first).status.message | default('see the log above') }}"
-  when: backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
+    msg: "pgBackRest can't read the repository: {{ backup_agent_reason }}"
+  vars:
+    backup_agent_stanza: "{{ backup_agent_info.stdout | from_json | first }}"
+    backup_agent_reason: >-
+      {{ (backup_agent_stanza.repo | default([]) | map(attribute='status') | selectattr('code', 'ne', 0) | map(attribute='message') | first)
+         | default(backup_agent_stanza.status.message, true) | default('see the log above', true) }}
+  when:
+    - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
+    - not (ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed))
+
+- name: Report the repository will be read after the redeploy
+  ansible.builtin.debug:
+    msg: pgBackRest would read the repository from the rebuilt postgres; it can't be checked before then.
+  when:
+    - ansible_check_mode and (backup_agent_compose is changed or backup_agent_image is changed)
+    - backup_agent_info.rc == 0 and '"status":{"code":99' in backup_agent_info.stdout
 
 # docker_container_exec has no check mode, so --check reports the write instead of running it (as the postgres role).
 - name: Create the stanza
@@ -130,6 +148,21 @@
   when:
     - not ansible_check_mode
     - backup_agent_info.rc != 0 or '"status":{"code":1' in backup_agent_info.stdout
+
+# WAL that failed to archive waits in pg_wal (ready files) and goes first, oldest to newest, so the check's own segment
+# can't arrive within its 60 seconds until the backlog is through (shadetree, 2026-12-12: over a thousand segments
+# after a day of failed archiving). Wait for it, up to an hour, saying how many are left.
+- name: Wait for WAL that failed earlier to be archived
+  community.docker.docker_container_exec:
+    container: postgres
+    user: postgres
+    argv: [sh, -c, "ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status | grep -c '\\.ready$' || true"]
+  register: backup_agent_backlog
+  until: (backup_agent_backlog.stdout | trim | int(default=0)) <= 1
+  retries: 120
+  delay: 30
+  changed_when: false
+  when: not ansible_check_mode
 
 # A broken archive_command or repository fails the run here, not silently at the first backup.
 - name: Check WAL reaches the repository
