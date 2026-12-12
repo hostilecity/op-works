@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   - Grant forms with tenant sources and the "already allowed inside this tenant" message.
 - **`config/console.yml`:** each posture's /20 and VLAN range (public `10.28.192.0/20` and 2801–2899, protected `10.27.192.0/20` and 2701–2799, private `10.29.192.0/20` and 2901–2999; proposed, ADR 0021 section 2), and each posture's parent interface on OPNsense.
 - **`Tenant`,** a new table keyed by project name (projects stay `console.yml` entries and Terraform roots): posture, VLAN ID, /28, OPNsense interface identifier, and state (`creating`, `awaiting_assignment`, `ready`). A project with no row is legacy. Allocation picks the posture's next free /28 and VLAN ID, under a lock. Creating whole new projects from the console is out of scope (a later issue).
-- **The platform tenant (proposed)** is a row for protected's existing /24 and interface: no port group, VLAN device, assignment or DHCP is generated for it (its Kea subnet is set up by hand in DHCP-KEA), only its alias and rules. Platform's temporary spike VMs on public stay legacy until removed.
+- **No platform tenant (owner, 2026-12-12):** protected's /24 is legacy like public's and private's. Its VMs, console and lb included, move into their projects' tenants by hand from Settings; image builds stay there until an `images` tenant exists (ADR 0021 section 4). A VM request needs its project's tenant to be ready: the per-VM network picker goes away, and no new VM is made on a legacy /24.
 - **Two credentials:**
   - A new ESXi integration ("ESXi host networking") for the owner's `op-works-net` account (only `Host.Config.Network`), is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
   - The VM integration's check keeps refusing everything under `Host.Config.*` (`Integrations::Checks::Vsphere::FORBIDDEN`).
@@ -24,8 +24,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   4. Change 2's plan: Kea DHCPv4 for the /28, the tenant alias, the baseline, posture rules, and a block rule last on the interface.
 
   The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
-- **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The platform tenant's also covers image build and test-boot VMs: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
-- **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group, and the per-VM network picker shows only for legacy projects.
+- **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The legacy protected /24's rules also cover image build and test-boot VMs, until they move: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture, from the networks in `tenant_management` (the legacy protected /24 until they move).
+- **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group; the per-VM network picker goes away.
 - **Grants** (modules/access):
   - Sources are a tenant alias, a legacy network or the internet; the target is a VM's host alias and ports.
   - The rule goes on the source's interface.
@@ -49,9 +49,10 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 - **Assignment done wrong** (another name or address): verification names what differs and stays paused.
 - **Deleting a tenant** needs it empty. Its interface leaves Kea's interface list; the assignment's lock is cleared (`set_item` with `lock: 0`, since `add_item` locks it and `del_item` refuses a locked one), then it's removed by its identifier, then the VLAN device (by API, or a paused hand step if the API refuses), then the port group.
 - **A posture change** is a move of every VM to a new /28 in another pool, one change request per VM, after the new tenant VLAN is ready.
-- **Legacy VLANs and the platform tenant's interface** are never touched by Terraform. Retiring one is the owner's, once empty.
+- **Legacy /24s and their interfaces** are never touched by Terraform. Retiring one is the owner's, once empty.
 - **The uplink isn't trunked** for a new VLAN ID: verification succeeds in OPNsense but the first VM gets no DHCP lease, and the run's page names the trunk as the likely cause.
-- **Lock-out guard:** no change may cut the platform tenant from OPNsense's API, GitHub or the state bucket.
+- **Lock-out guard:** no change may cut the console's network from OPNsense's API, GitHub or the state bucket.
+- **The console's own move** ends the run that starts it (the VM reboots): it's done last, from a runbook with `tf-config/bin/tf`, unless the move is made resumable (ADR 0021 section 4).
 
 ## Test notes
 

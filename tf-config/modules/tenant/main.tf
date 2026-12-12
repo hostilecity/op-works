@@ -12,8 +12,9 @@
 #   8900  block every private range: the rest of the homelab, other tenants and the home LAN
 #   8910  HTTP and HTTPS to the internet: package mirrors, image pulls
 #   9000  block anything else from the tenant
-# And on the platform tenant's interface: SSH from the platform's /24 (the worker's Ansible, the runner's Kamal) into
-# the tenant, whatever its posture.
+# And on each of var.management's interfaces: SSH from its network (the worker's Ansible, the runner's Kamal) into the
+# tenant, whatever its posture. Today that's the legacy protected /24; when the console and runner move into tenants,
+# the owner points var.management at theirs.
 
 terraform {
   required_providers {
@@ -137,18 +138,18 @@ resource "opnsense_firewall_filter" "web" {
   }
 }
 
-resource "opnsense_firewall_filter" "ssh_from_platform" {
-  count = local.assigned ? 1 : 0
+resource "opnsense_firewall_filter" "ssh_from_management" {
+  for_each = local.assigned ? var.management : {}
 
-  description = "${local.description} ssh from platform"
+  description = "${local.description} ssh from ${each.key}"
   sequence    = var.sequence + 30
-  interface   = { interface = [var.platform_interface] }
+  interface   = { interface = [each.value.interface] }
   filter = {
     quick       = true
     action      = "pass"
     direction   = "in"
     protocol    = "TCP"
-    source      = { net = var.platform_subnet }
+    source      = { net = each.value.net }
     destination = { net = opnsense_firewall_alias.net[0].name, port = "22" }
   }
 }

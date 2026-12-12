@@ -67,18 +67,16 @@ variable "interface" {
   }
 }
 
-variable "platform_interface" {
-  description = "The platform tenant's interface (lan), where SSH into the tenant comes from."
-  type        = string
+variable "management" {
+  description = "Where SSH into every tenant comes from (the worker's Ansible, the runner's Kamal), by name: OPNsense's interface for that network and the network itself (a CIDR or alias)."
+  type = map(object({
+    interface = string
+    net       = string
+  }))
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_]*$", var.platform_interface))
-    error_message = "Set network_interfaces.protected in the network project's networks.auto.tfvars: the platform tenant's interface (lan)."
+    condition     = length(var.management) > 0 && alltrue([for m in values(var.management) : can(regex("^[a-z][a-z0-9_]*$", m.interface)) && (can(cidrhost(m.net, 0)) || can(regex("^[A-Za-z0-9_]+$", m.net)))])
+    error_message = "Set tenant_management in the network project's networks.auto.tfvars: at least the network the console's worker runs on, and its OPNsense interface (lan)."
   }
-}
-
-variable "platform_subnet" {
-  description = "The platform tenant's /24."
-  type        = string
 }
 
 variable "baseline" {
