@@ -74,7 +74,7 @@ variable "management" {
     net       = string
   }))
   validation {
-    condition     = length(var.management) > 0 && alltrue([for m in values(var.management) : can(regex("^[a-z][a-z0-9_]*$", m.interface))])
+    condition     = length(var.management) > 0 && alltrue([for m in values(var.management) : can(regex("^[a-z][a-z0-9_]*$", m.interface)) && (can(cidrhost(m.net, 0)) || can(regex("^[A-Za-z0-9_]+$", m.net)))])
     error_message = "Set tenant_management in the network project's networks.auto.tfvars: at least the network the console's worker runs on, and its OPNsense interface (lan)."
   }
 }

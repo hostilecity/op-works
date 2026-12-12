@@ -25,7 +25,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 
   The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
 - **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The legacy protected /24's rules also cover image build and test-boot VMs, until they move: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture, from the networks in `tenant_management` (the legacy protected /24 until they move).
-- **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group, and the per-VM network picker shows only for legacy projects.
+- **VM requests** for a tenant that isn't `ready` are refused with a link to it. `modules/placement` and `InstanceFile` take the tenant's port group; the per-VM network picker goes away.
 - **Grants** (modules/access):
   - Sources are a tenant alias, a legacy network or the internet; the target is a VM's host alias and ports.
   - The rule goes on the source's interface.

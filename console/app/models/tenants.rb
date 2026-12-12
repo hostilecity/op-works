@@ -1,8 +1,8 @@
 require "ipaddr"
 
 # Tenants' settings from config/console.yml (ACCESS-SEGMENTS, ADR 0021): per posture, the /20 its tenants' /28s come
-# from, its VLAN IDs, OPNsense's parent interface and the ESXi vSwitch; and the networks and VLANs made by hand that
-# none may take in, the legacy /24s among them. Checked at boot (config/initializers/projects.rb), so a bad range fails the deploy, not a tenant's change.
+# from, its VLAN IDs, OPNsense's parent interface and the ESXi vSwitch; and the networks and VLANs made by hand
+# that none may take in, the legacy /24s among them. Checked at boot (config/initializers/projects.rb), so a bad range fails the deploy, not a tenant's change.
 module Tenants
   POSTURES = %w[public protected private].freeze
   POOL_PREFIX = 20
@@ -14,7 +14,6 @@ module Tenants
     def subnets = (0...(2**(SUBNET_PREFIX - pool.prefix))).map { |i| IPAddr.new(pool.to_i + (i * 16), Socket::AF_INET).mask(SUBNET_PREFIX) }
   end
 
-
   module_function
 
   def settings = Rails.configuration.x.console.fetch(:tenants)
@@ -24,7 +23,6 @@ module Tenants
   end
 
   def posture_for(name) = postures.fetch(name.to_s) { raise ArgumentError, "#{name} isn't a posture: #{POSTURES.join(', ')}" }
-
 
   # The /28's gateway (OPNsense's address on it) and the range Kea hands out.
   def gateway(subnet) = IPAddr.new(subnet.to_i + 1, Socket::AF_INET)

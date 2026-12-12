@@ -44,7 +44,7 @@
 <p class="small muted" style="margin-bottom:10px">VMs outside their project's tenant keep working. Move each from its Settings tab; it gets a new address. A legacy network is never changed by the console.</p>
 <table class="d stack"><thead><tr><th>Network</th><th>Subnet</th><th>VMs still here</th><th><span class="sr">Next step</span></th></tr></thead><tbody>
 <tr><td>Public</td><td class="mono">10.28.0.0/24</td><td>Project shadetree, which has a tenant: <a href="#">shadetree</a>, <a href="#">stg-shadetree</a><br>Project security, no tenant yet: <a href="#">security</a></td><td class="muted small">Move from each VM's Settings</td></tr>
-<tr><td>Protected</td><td class="mono">10.27.0.0/24</td><td>Project fleet, which has a tenant: <a href="instance-v2-settings.html">sandbox</a><br>Project platform, no tenant yet: <a href="#">console</a>, <a href="#">lb</a>, and image builds until an images tenant exists</td><td class="muted small">Move from each VM's Settings; the console last, by its runbook</td></tr>
+<tr><td>Protected</td><td class="mono">10.27.0.0/24</td><td>Project fleet, which has a tenant: <a href="instance-v2-settings.html">sandbox</a><br>Project platform, no tenant yet: <a href="#">console</a>, <a href="#">lb</a>, and image builds until an images tenant exists</td><td class="muted small">Move from each VM's Settings; the console last</td></tr>
 <tr><td>Private</td><td class="mono">10.29.0.0/24</td><td class="muted">None</td><td class="muted small">Empty: retire it in OPNsense when you're ready</td></tr>
 </tbody></table>
 </section>

@@ -48,8 +48,9 @@ variable "fleet_agent_version" {
   default = null
 }
 
-# Tenants (ACCESS-SEGMENTS, ADR 0021): the generated file's map, where SSH into tenants comes from, and what every tenant may
-# reach besides DNS, time and the web, which the owner keeps in networks.auto.tfvars (docs/runbooks/console-setup.md).
+# Tenants (ACCESS-SEGMENTS, ADR 0021): the generated file's map, where SSH into tenants comes from, and what every
+# tenant may reach besides DNS, time and the web, which the owner keeps in networks.auto.tfvars
+# (docs/runbooks/console-setup.md).
 
 variable "tenants" {
   description = "Tenants by project, from tf-config/generated/tenants.tfvars."

@@ -67,7 +67,7 @@ Tenants give each project its own VLAN and /28 (ADR 0021). Before the first one,
 
 1. **Settings → Integrations → ESXi host networking:** the same host as the ESXi host integration, the user `op-works-net`, and its password. The test passes only if that account holds **Host.Config.Network** and nothing that manages VMs, other host configuration or permissions. The console uses it for the host root (`tf-config/projects/host`, tenants' port groups) and nowhere else.
 2. **The OPNsense key's user also needs Interfaces: Assignments,** for the worker to assign each tenant's interface (the spike showed that privilege alone is enough).
-3. **`network_interfaces.protected`** must be set in `tf-config/projects/network/networks.auto.tfvars` (above): a tenant's plan refuses to run without it, because SSH into tenants comes from the platform's interface.
+3. **`tenant_management`** in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into tenants comes from: the worker's and runner's network and its OPNsense interface, seeded as `legacy_protected = { interface = "lan", net = "10.27.0.0/24" }`. A tenant's plan refuses to run with it empty. When the console and runner move into tenants, add theirs, then drop the legacy one.
 4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
 5. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
 

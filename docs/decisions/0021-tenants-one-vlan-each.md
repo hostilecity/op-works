@@ -34,7 +34,7 @@ The proposed parts:
 
 - **Naming (proposed).** The console says "tenant". Terraform paths and code keep `projects/` and `project`, since renaming state folders only adds risk.
 - **What creating a tenant means (proposed).** At first, it adds a VLAN to a project already listed in `console.yml`, recorded in a `Tenant` row keyed by project name. Creating whole new projects from the console (a root, a state prefix, a zone and a `console.yml` entry, which needs a restart) is a separate later issue.
-- **Network choice (proposed).** A tenant's VMs take its posture, so the per-VM network picker applies only to legacy projects.
+- **Network choice.** A VM is made only in its project's ready tenant, and takes its posture; the per-VM network picker goes away (owner, 2026-12-12).
 
 ### 2. Postures are address pools
 
@@ -67,11 +67,11 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 
 ### 4. Legacy VLANs, and migrating by editing the VM
 
-- **Legacy stays.** The public and private interfaces and their port groups stay as legacy VLANs. Existing projects on them keep working unchanged.
+- **Legacy stays until emptied.** The public, protected and private interfaces and their port groups stay as legacy networks, and the VMs on them keep working until they move.
 - **Every existing /24 is legacy, protected's included (owner, 2026-12-12; replaces "Platform keeps protected's /24").** There is no platform tenant. Public's, protected's and private's /24s keep their interfaces and their VMs, but no new VM is made on one. Every VM on them, console and lb included, moves into its project's tenant by hand from its Settings tab. A legacy /24 is retired by hand in OPNsense once empty.
   - **SSH into tenants** comes from `tenant_management` in the network project's `networks.auto.tfvars`: the network the worker and runner are on, and its interface. That's the legacy protected /24 until they move; then the owner points it at their tenants.
-  - **The console's own move** re-networks the VM the worker runs on, and the reboot ends the run that started it. Its move is made resumable (the second plan, for DNS, runs when the worker comes back) or done from `tf-config/bin/tf` with a runbook. Which one is decided when it's built (proposed: the runbook, last of all).
-  - **Image builds and test boots** stay on the legacy protected /24 until an `images` tenant exists for them (proposed): they're Packer's VMs, not requested ones.
+  - **The console's own move** is from its Settings tab like any VM's (owner, 2026-12-12), and last. It re-networks the VM the worker runs on, so the reboot ends the run that started it: the move is made resumable (the worker, coming back on the new address, runs the second plan for DNS). If that proves unsafe when built, a runbook with `tf-config/bin/tf` is the fallback, and the owner is asked first.
+  - **Image builds and test boots** stay on the legacy protected /24 until an `images` tenant exists for them (proposed): they're Packer's VMs, not requested ones. They reach the preseed server on the console without crossing OPNsense only while the console is there too, so the console moves after the `images` tenant exists, or its move adds a grant from the builds' network to the preseed port.
 - **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change request on the VM's page, run in this order:
   1. Apply the in-place network change.
   2. Reboot the guest.
