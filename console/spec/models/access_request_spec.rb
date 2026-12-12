@@ -141,4 +141,85 @@ RSpec.describe AccessRequest do
     expect { retire.submit!(actor: operator) }.to change { ChangeRequest.where(kind: "access").count }.by(1)
     expect(ChangeRequest.where(kind: "access").last).to have_attributes(files: [ { "delete" => "tf-config/projects/network/access_fleet.tf" } ], title: "Remove fleet's access (retired)")
   end
+
+  describe "with tenants (ACCESS-SEGMENTS, ADR 0021 section 3)" do
+    let!(:fleet_tenant) { Tenant.create!(project: "fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt9") }
+    let!(:shadetree_tenant) { Tenant.create!(project: "shadetree", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt10") }
+    let(:web) { Instance.create!(project: "shadetree", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "web-vm.hostilecity.net") }
+
+    before { generated(fleet, "tenant") } # fleet is in its tenant
+
+    it "writes a VM in its tenant as the tenant's, and takes grants from a tenant, a legacy /24, a legacy VM or the internet by posture" do
+      form = request("expose", name: "postgres", ports: "5432", protocol: "TCP")
+      expect(form).to have_attributes(in_tenant?: true, instance_network: "tenant", accepted_sources: %w[tenant network instance internet])
+      change = form.submit!(actor: operator)
+      expect(form.errors.full_messages).to eq([])
+      expect(change.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet")
+      merged(change.files.first.dig("access", "state"))
+      change.update!(state: "applied")
+
+      grant = request("grant", exposure: "postgres", from: "tenant", source: "shadetree").submit!(actor: operator)
+      expect(grant.title).to eq("Grant postgres on fleet to tenant shadetree")
+      expect(grant.files.first.dig("access", "state", "grants").sole).to include("from" => "tenant", "source" => "shadetree")
+      grant.update!(state: "rejected")
+
+      own = request("grant", exposure: "postgres", from: "tenant", source: "fleet")
+      expect(own.submit!(actor: operator)).to be_nil
+      expect(own.errors.full_messages.sole).to eq("Already allowed inside this tenant: fleet and fleet's other VMs reach each other freely, so no rule is needed")
+      shadetree_tenant.update!(state: "creating")
+      creating = request("grant", exposure: "postgres", from: "tenant", source: "shadetree")
+      expect(creating.submit!(actor: operator)).to be_nil
+      expect(creating.errors.full_messages.sole).to eq("Shadetree isn't a ready tenant")
+      shadetree_tenant.update!(state: "ready")
+
+      generated(web, "tenant")
+      moved = request("grant", exposure: "postgres", from: "instance", source: "web")
+      expect(moved.submit!(actor: operator)).to be_nil
+      expect(moved.errors.full_messages.sole).to start_with("Web is in tenant shadetree: grant from tenant shadetree")
+      expect(moved.source_instances.map(&:name)).to eq([ "ci" ]) # only VMs still on a legacy /24
+      expect(request("grant", exposure: "postgres", from: "network", source: "protected").submit!(actor: operator).title).to eq("Grant postgres on fleet to network protected")
+    end
+
+    it "keeps a protected tenant from the internet, and a private one from every source" do
+      fleet_tenant.update!(posture: "protected")
+      merged(base.merge("network" => "tenant", "tenant" => "fleet"))
+      internet = request("grant", exposure: "postgres", from: "internet", wan_port: "8443")
+      expect(internet.submit!(actor: operator)).to be_nil
+      expect(internet.errors.full_messages.sole).to eq("Fleet is in a protected tenant, which takes no grants from the internet")
+      fleet_tenant.update!(posture: "private")
+      network = request("grant", exposure: "postgres", from: "network", source: "public")
+      expect(network.accepted_sources).to eq([])
+      expect(network.submit!(actor: operator)).to be_nil
+      expect(network.errors.full_messages.sole).to eq("Fleet is in a private tenant: it takes no grants, apart from the baseline's management flows")
+    end
+
+    it "makes egress the tenant's, refusing one another VM of the tenant already holds, and flags a grant whose source VM moved" do
+      generated(web, "tenant")
+      web.update!(project: "fleet")
+      ChangeRequest.where(target_path: "tf-config/projects/shadetree/instance_web.tf").update_all(project: "fleet", target_path: "tf-config/projects/fleet/instance_web.tf")
+      ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current, **ChangeRequest.requested_by(operator),
+                            files: [ { "access" => { "name" => "web", "state" => { "network" => "tenant", "tenant" => "fleet", "host" => "web-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                    "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+      OpnsenseAlias.record!([ { "name" => "smtp_relay", "type" => "host" }, { "name" => "fastly", "type" => "network" } ])
+      form = request("egress", alias: "smtp_relay", ports: "587", protocol: "TCP")
+      expect(form.tenant_egress).to eq([ [ "web", { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] ])
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors.full_messages.sole).to eq("Tenant fleet already reaches smtp_relay on 587/tcp, through web's grant")
+      expect(request("egress", alias: "fastly", ports: "443", protocol: "TCP").submit!(actor: operator).files.first.dig("access", "state", "egress").sole).to include("alias" => "fastly")
+
+      legacy = Instance.create!(project: "platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net")
+      expect(described_class.new(instance: legacy).tenant_egress).to eq([])
+      expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "web" })).to be(true)
+      expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "ci" })).to be(false)
+    end
+
+    it "writes a moved VM's access file as its tenant's, once, after the move (follow_move!)" do
+      merged(base.merge("egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ]))
+      change = described_class.follow_move!(fleet, actor: operator)
+      expect(change).to have_attributes(project: "network", kind: "access", title: "fleet's access follows it into tenant fleet")
+      expect(change.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet", "egress" => [ include("alias" => "smtp_relay") ])
+      expect(described_class.follow_move!(fleet, actor: operator)).to be_nil # one is open
+      expect(described_class.follow_move!(ci, actor: operator)).to be_nil # no access file, and on a legacy network
+    end
+  end
 end

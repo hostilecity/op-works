@@ -2,6 +2,11 @@
 # operation on what main has (expose ports, stop exposing, grant access, revoke it, allow egress to an OPNsense alias,
 # stop it), proposed as a change of tf-config/projects/network/access_<name>.tf, planned by Terraform in the network
 # project and applied after approval. A file with nothing left in it is deleted.
+#
+# With tenants (ACCESS-SEGMENTS, ADR 0021 section 3): a VM in its project's tenant takes grants from a tenant, a legacy
+# network or a VM still on one, and the internet as its tenant's posture allows (public all three, protected no
+# internet, private nothing). A grant from its own tenant isn't needed: they share a VLAN. A VM in a tenant is never a
+# source itself, since OPNsense can't tell one VM of a VLAN from another, and its egress is its tenant's.
 class AccessRequest
   include ActiveModel::Model
 
@@ -23,11 +28,24 @@ class AccessRequest
   def current
     return @current if defined?(@current)
 
-    @current = ChangeRequest.access_state(instance) || { "network" => instance_network, "host" => instance.dns_name.to_s, "exposures" => {}, "grants" => [], "egress" => [] }
+    state = ChangeRequest.access_state(instance) || { "network" => instance_network, "host" => instance.dns_name.to_s, "exposures" => {}, "grants" => [], "egress" => [] }
+    # A VM that moved since its file was written: the next change writes it as its tenant's.
+    state = state.merge("network" => Generated::InstanceFile::TENANT, "tenant" => instance.project) if in_tenant? && state["tenant"] != instance.project
+    @current = state
   end
 
-  # The instance's network: as its generated file says, else as its access file has it, else unknown (imported VMs).
-  def instance_network = ChangeRequest.generated_values(instance)&.fetch("network", "public") || ChangeRequest.access_state(instance)&.fetch("network")
+  # Whether the VM is in its project's tenant, as main has it, and that tenant.
+  def in_tenant? = defined?(@in_tenant) ? @in_tenant : (@in_tenant = Tenant.placed?(instance))
+
+  def tenant = (@tenant ||= Tenant.find_by(project: instance.project))
+
+  # The instance's network: its tenant, else as its generated file says, else as its access file has it, else unknown
+  # (imported VMs).
+  def instance_network
+    return Generated::InstanceFile::TENANT if in_tenant?
+
+    ChangeRequest.generated_values(instance)&.fetch("network", "public") || ChangeRequest.access_state(instance)&.fetch("network")
+  end
 
   def network_known? = current["network"].present?
 
@@ -54,14 +72,37 @@ class AccessRequest
   def refusal
     return "#{instance.name} has no DNS record yet: change its access once main is applied." if instance.dns_name.blank? || !instance.in_state
     return "Change ##{pending_change.id} for #{instance.name}'s access is still open." if pending_change
-    # Grants for a VM in its project's tenant come from tenants (ADR 0021 section 3), which the access file doesn't hold yet.
-    return "#{instance.name} is in tenant #{instance.project}: grants for VMs in a tenant aren't built yet, so change its access in a pull request for now." if Tenant.placed?(instance)
 
     nil
   end
 
-  # Instances a grant can come from: every current one but this, with the network each was requested on, if known.
-  def source_instances = Instance.current.where.not(id: instance.id).where.not(dns_name: [ nil, "" ]).order(:name)
+  # Instances a grant can come from: every current one but this still on a legacy network, with the network each was
+  # requested on, if known. A VM in a tenant is never a source (ADR 0021 section 3): its tenant is.
+  def source_instances = Instance.current.where.not(id: instance.id).where.not(dns_name: [ nil, "" ]).order(:name).reject { Tenant.placed?(_1) }
+
+  # Tenants a grant can come from: every ready one, this VM's own among them (the form says it needs no rule).
+  def source_tenants = Tenant.where(state: "ready").order(:project)
+
+  # The sources this VM's tenant takes, by its posture (ADR 0021 section 2, proposed): nil for a VM on a legacy network,
+  # which takes every source as before.
+  def accepted_sources
+    return nil unless in_tenant?
+
+    { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => [] }.fetch(tenant.posture)
+  end
+
+  # A grant from an instance that has moved into a tenant since: its rule no longer matches its traffic.
+  def moved_source?(grant)
+    grant["from"] == "instance" && (source = Instance.current.find_by(name: grant["source"])) && Tenant.placed?(source)
+  end
+
+  # The egress of this VM's tenant held in its other VMs' files: [[vm, egress]]. A tenant's egress is all of them.
+  def tenant_egress
+    return [] unless in_tenant?
+
+    @tenant_egress ||= Instance.current.where(project: instance.project).where.not(id: instance.id).select { Tenant.placed?(_1) }
+                               .flat_map { |vm| Array(ChangeRequest.access_state(vm)&.fetch("egress", nil)).map { [ vm.name, _1 ] } }
+  end
 
   # A grant from an instance retired since: its rule stays until it's revoked here (review R153-6).
   def gone_source?(grant)
@@ -71,6 +112,19 @@ class AccessRequest
 
   # A grant from an instance on the same network never crosses OPNsense, so it can't be enforced (FR-6.3).
   def same_network?(grant) = grant["from"] == "instance" ? grant["source_network"] == current["network"] : (grant["from"] == "network" && grant["source"] == current["network"])
+
+  # After a move (Runs::ApplyJob): the VM's access file, if it has one, is written again as its tenant's, so its egress
+  # becomes the tenant's (ADR 0021 section 3). A change of the network project, opened by the worker. Returns it, or nil
+  # when there's nothing to follow or a change of its access is already open.
+  def self.follow_move!(instance, actor:)
+    form = new(instance:)
+    state = ChangeRequest.access_state(instance)
+    return nil if state.nil? || !form.in_tenant? || state["network"] == Generated::InstanceFile::TENANT || form.pending_change
+
+    file = Generated::AccessFile.new(name: instance.name, state: form.current)
+    ChangeRequest.propose!(project: Projects::NETWORK, title: "#{instance.name}'s access follows it into tenant #{instance.project}", kind: "access",
+                           files: [ { "access" => { "name" => instance.name, "state" => file.state } } ], actor:, audit: { "operation" => "move" })
+  end
 
   def submit!(actor:)
     return nil unless valid?
@@ -85,7 +139,7 @@ class AccessRequest
   private
 
   def reset_checks
-    %i[@pending_change @current].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@pending_change @current @in_tenant @tenant @tenant_egress].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   def title
@@ -100,6 +154,22 @@ class AccessRequest
   end
 
   def grant_source_label = params["from"] == "internet" ? "the internet" : "#{params['from']} #{params['source']}"
+
+  # The posture's limits, a tenant's own VMs, and no VM in a tenant as a source (ADR 0021 sections 2 and 3).
+  def check_tenant_source(grant)
+    accepted = accepted_sources
+    if accepted && !accepted.include?(grant["from"])
+      raise ArgumentError, "#{instance.name} is in a private tenant: it takes no grants, apart from the baseline's management flows" if accepted.empty?
+
+      raise ArgumentError, "#{instance.name} is in a #{tenant.posture} tenant, which takes no grants from the internet"
+    end
+    return unless grant["from"] == "tenant"
+
+    source = source_tenants.find_by(project: grant["source"]) or raise ArgumentError, "#{grant['source'].presence || 'that'} isn't a ready tenant"
+    return unless in_tenant? && source.project == instance.project
+
+    raise ArgumentError, "already allowed inside this tenant: #{instance.name} and #{instance.project}'s other VMs reach each other freely, so no rule is needed"
+  end
 
   def changeable
     reason = refusal
@@ -141,17 +211,22 @@ class AccessRequest
     grant = { "id" => Generated::AccessFile.new_id("g"), "exposure" => params["exposure"].to_s, "from" => params["from"].to_s, "reason" => params["reason"].to_s.strip.first(200) }
     case grant["from"]
     when "instance"
-      source = source_instances.find_by(name: params["source"].to_s) or raise ArgumentError, "#{params['source']} isn't an instance a grant can come from"
+      source = source_instances.find { _1.name == params["source"].to_s }
+      if source.nil? && (placed = Instance.current.find_by(name: params["source"].to_s)) && Tenant.placed?(placed)
+        raise ArgumentError, "#{placed.name} is in tenant #{placed.project}: grant from tenant #{placed.project}, since OPNsense can't tell one VM in a tenant from another"
+      end
+      raise ArgumentError, "#{params['source']} isn't an instance a grant can come from" unless source
       network = ChangeRequest.generated_values(source)&.fetch("network", "public") || ChangeRequest.access_state(source)&.fetch("network") || params["source_network"].to_s
       raise ArgumentError, "the console doesn't know #{source.name}'s network: choose it as the source's network" if network.blank?
       grant.merge!("source" => source.name, "source_host" => source.dns_name, "source_network" => network)
-    when "network" then grant["source"] = params["source"].to_s
+    when "network", "tenant" then grant["source"] = params["source"].to_s
     when "internet"
       grant["wan_port"] = Integer(params["wan_port"].to_s, 10, exception: false) || raise(ArgumentError, "the WAN port must be a number")
       if (taken = wan_port_holder(grant["wan_port"], state))
         raise ArgumentError, "WAN port #{grant['wan_port']} is forwarded to #{taken} already: two forwards of one port conflict"
       end
     end
+    check_tenant_source(grant)
     if same_network?(grant) && params["confirm_same_network"] != "1"
       raise ArgumentError, "the source is on #{instance.name}'s own network, so its traffic never crosses OPNsense and the grant can't be enforced: confirm to record it anyway"
     end
@@ -180,8 +255,14 @@ class AccessRequest
       raise ArgumentError, "#{params['alias'].presence || 'that'} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
     end
 
-    state["egress"] << { "id" => Generated::AccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
-                         "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(200) }
+    egress = { "id" => Generated::AccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
+               "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(200) }
+    same = ->(other) { other.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
+    if (held = tenant_egress.find { |_, other| same.(other) })
+      raise ArgumentError, "tenant #{instance.project} already reaches #{egress['alias']} on #{egress['ports']}/#{egress['protocol'].downcase}, through #{held.first}'s grant"
+    end
+
+    state["egress"] << egress
     state
   end
 

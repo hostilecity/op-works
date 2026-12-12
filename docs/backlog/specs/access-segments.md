@@ -86,6 +86,17 @@ Built in parts, one pull request each (#177).
   - Refused: no tenant or not ready, a VM not created yet, an open change on its file or override, a full tenant, and **the console's own VM** (`console_vm` in `config/console.yml`, platform's console). Its in-place change would cut the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of the apply, before Terraform can save state, so a resumable move isn't built: the owner is asked (ADR 0021 section 4's fallback).
 - **Access** for a VM already in its tenant is refused on its Access card until grants from tenants arrive (part 4).
 
+**Part 4: grants from tenants.**
+
+- **`modules/access`** takes `tenant` (a VM in its tenant: network `tenant`) and `tenants`, the network project's `local.tenant_access` (each ready tenant's interface and its /28's alias `opw_t_<project>`). A grant `from = "tenant"` is a pass rule on the source tenant's interface, from its alias, to the VM's host alias and ports. A VM in a tenant has its egress on its tenant's interface, from the tenant's alias. Legacy files are written as before: `tenant` and `tenants` appear only in a file that uses a tenant.
+- **Sources** (`AccessRequest`), for a VM in its tenant, by its posture (ADR 0021 section 2): public takes tenants, legacy /24s, legacy VMs and the internet; protected all but the internet; private nothing (its card says so, apart from the baseline's management flows). A VM on a legacy /24 takes every source as before, tenants included.
+  - Only ready tenants are offered. A grant from the VM's own tenant is refused with "Already allowed inside this tenant", and the form says so.
+  - A VM in a tenant is never a source: the form offers only VMs still on a legacy /24, and naming one in a tenant says to grant from its tenant.
+  - A grant from a VM that has since moved stays (its rule no longer matches its traffic) and is flagged on the card: grant from its tenant, then revoke it.
+- **Egress is per tenant.** It stays in each VM's access file, but for a VM in a tenant the rule is the tenant's. The card lists the egress the tenant's other VMs hold, each with the VM to stop it on, and refuses a duplicate.
+- **A moved VM's access file follows it.** Once a move is applied, the worker opens a change writing its access file as its tenant's (`AccessRequest.follow_move!`), so its egress becomes the tenant's rule; the Access card does the same with the VM's next change if that couldn't open.
+- **Not here:** the project's Access tab (in, out and inside the tenant) is PROJECT-PAGES (part 2).
+
 ## Test notes
 
 - Specs: allocation (next free, VLAN range exhausted), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.

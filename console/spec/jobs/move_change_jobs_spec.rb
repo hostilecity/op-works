@@ -64,9 +64,16 @@ RSpec.describe "Move change jobs" do
     expect(change.file_operations.sole.last.content).to include(%(module "sandbox" {\n  network_id = module.placement.tenant_network_id\n}))
     expect(tool_calls("git", "add").sole["args"].last).to eq("tf-config/projects/fleet/instance_sandbox_override.tf")
 
+    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
+                          files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "protected", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                     "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     change = applied(change)
     expect(change.state).to eq("applied")
     expect(tool_calls("terraform", "apply").size).to eq(2) # the network card, then the DNS record
+    follow = ChangeRequest.where(kind: "access").order(:id).last
+    expect(follow).to have_attributes(state: "proposing", title: "sandbox's access follows it into tenant fleet")
+    expect(follow.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet")
+    expect(lines(change.apply_run).join("\n")).to include("Change ##{follow.id} moves sandbox's access rules into tenant fleet: its egress becomes the tenant's.")
     expect(guest).to have_received(:reboot).with("sandbox").once
     log = lines(change.apply_run).join("\n")
     expect(log).to include("Restarting sandbox so it asks the tenant's DHCP for an address.", "sandbox has 10.27.192.2 on tenant fleet's 10.27.192.0/28.",
@@ -93,6 +100,13 @@ RSpec.describe "Move change jobs" do
     expect(guest).not_to have_received(:reboot) # it already had its tenant address
     expect(Tenant.placed?(stg)).to be(true)
     expect(lines(change.apply_run).join("\n")).to include("stg has 10.27.192.3 on tenant fleet's 10.27.192.0/28.")
+  end
+
+  it "keeps the move applied when its access change can't open" do
+    allow(AccessRequest).to receive(:follow_move!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    change = applied
+    expect(change.state).to eq("applied")
+    expect(lines(change.apply_run).last).to eq("Couldn't open the change that moves sandbox's access rules (ConnectionTimeoutError); its Access card does it with its next change.")
   end
 
   it "waits for a restart by hand when vSphere won't restart the guest" do

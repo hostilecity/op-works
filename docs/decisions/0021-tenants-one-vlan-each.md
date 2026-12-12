@@ -63,7 +63,7 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 - **Rule placement:** the rule sits on the source tenant's interface.
 - **Within one tenant:** a grant adds no rule, and the form says the tenant already allows it.
 - **Within one legacy network:** a grant still can't be enforced, and still asks for a yes.
-- **No single VM as a source, inside a tenant (proposed).** Inside a VLAN any VM can take another's address, so OPNsense can't tell them apart. For the same reason, an egress grant (FR-6.5) from a VM in a tenant becomes a grant from the tenant. Instance sources stay for VMs still on legacy networks.
+- **No single VM as a source, inside a tenant (proposed).** Inside a VLAN any VM can take another's address, so OPNsense can't tell them apart. For the same reason, an egress grant (FR-6.5) from a VM in a tenant becomes a grant from the tenant. Instance sources stay for VMs still on legacy networks. As built (ACCESS-SEGMENTS part 4): a tenant's grants and its egress use its /28's alias (`opw_t_<project>`) on its interface; egress stays in each VM's access file but is the tenant's rule, and a moved VM's access file is rewritten as its tenant's in a change of its own after the move; the posture limits of section 2 are enforced by the console's form.
 
 ### 4. Legacy VLANs, and migrating by editing the VM
 

@@ -39,8 +39,8 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     get instance_path(sandbox, tab: "settings")
     expect(card.text.squish).to include("In tenant fleet: protected, VLAN 2701, 10.27.192.0/28.")
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Tenant fleet")
-    get instance_path(sandbox, tab: "access") # grants for VMs in a tenant come next
-    expect(page.text).to include("sandbox is in tenant fleet: grants for VMs in a tenant aren't built yet")
+    get instance_path(sandbox, tab: "access")
+    expect(page.text).to include("Network: tenant fleet")
   end
 
   it "shows the move with the form errors when it is refused under the lock" do
