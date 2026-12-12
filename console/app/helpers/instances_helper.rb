@@ -39,9 +39,10 @@ module InstancesHelper
   end
   def instance_state(instance) = status(*instance_state_of(instance))
 
-  # One row of Instances (INSTANCES-TABLE): the instance, its state, and its signals at warning or failure, which show
-  # as chips. It needs attention for a chip or a state at warning or failure; red when any is a failure.
-  InstanceRow = Data.define(:instance, :state, :chips) do
+  # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
+  # chips, and its disk signal, whose use the Size cell shows. It needs attention for a chip or a state at warning or
+  # failure; red when any is a failure.
+  InstanceRow = Data.define(:instance, :state, :chips, :disk) do
     def level
       levels = [ state.first, *chips.map(&:level) ]
       return :fail if levels.include?(:fail)
@@ -58,8 +59,9 @@ module InstancesHelper
   def instance_rows(instances, planning: [])
     sources = instance_signal_sources(instances)
     instances.map do |instance|
-      chips = instance_signals(instance, planning: planning.include?(instance.project), sources:).select { _1.level.in?(%i[warn fail]) }
-      InstanceRow.new(instance:, state: instance_state_of(instance), chips:)
+      signals = instance_signals(instance, planning: planning.include?(instance.project), sources:)
+      InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
+                      disk: signals.find { _1.label == "Disk" })
     end
   end
 
@@ -68,6 +70,17 @@ module InstancesHelper
     link_to instance_path(instance, tab: signal.tab, anchor: signal.anchor), class: "attention-chip attention-#{signal.level}" do
       safe_join([ tag.span(signal.level == :fail ? "Failure: " : "Warning: ", class: "sr-only"), "#{signal.label}: #{signal.value}" ])
     end
+  end
+
+  # The Size cell: vCPU and memory, then the disk beneath, muted, with its use as the Disk signal reads it when measured
+  # ("60 GB disk, 84% used"); "—" when the size isn't known.
+  def instance_size(row)
+    instance = row.instance
+    return "—" unless instance.size
+
+    used = row.disk.value unless row.disk.value == "Not measured"
+    disk = tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") if instance.disk_gb
+    safe_join([ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory", disk ].compact, " ")
   end
 
   # The Status cell: a dot and the state's words.

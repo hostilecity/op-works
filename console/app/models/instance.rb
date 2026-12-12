@@ -16,8 +16,13 @@ class Instance < ApplicationRecord
   def size
     return nil unless num_cpus && memory_mb
 
-    gb = (memory_mb / 1024.0)
-    "#{num_cpus} vCPU, #{gb == gb.floor ? gb.to_i : gb.round(1)} GB#{", #{disk_gb} GB" if disk_gb}"
+    "#{num_cpus} vCPU, #{memory_gb} GB#{", #{disk_gb} GB" if disk_gb}"
+  end
+
+  # Memory in GB, whole when it is (4, not 4.0), else to one place.
+  def memory_gb
+    gb = memory_mb / 1024.0
+    gb == gb.floor ? gb.to_i : gb.round(1)
   end
 
   def running? = power_state == "on"
