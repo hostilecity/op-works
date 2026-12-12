@@ -883,10 +883,10 @@
   title: "FR-1.2: a clearer Instances list"
   milestone: 7
   labels: ["area:console"]
-  covers: [FR-1.2]
+  covers: [FR-1.2, FR-1.3]
   spec: specs/instances-table.md
   goal: "The Instances list puts what needs attention first and reads at a glance, in the instance page's design language, as the chosen instances-v2 mockup shows."
   done:
   - "The owner has chosen option A or B (docs/mockups/console/instances-v2.html, instances-v2-grouped.html) and approved the built list's screenshots at desktop and phone widths."
-  - "Needs attention shows each instance's drift, failed services or backups and a disk past 80%, from the same signals as the instance page's rail, with specs for each."
+  - "Needs attention shows every warn or fail signal of the instance page's rail (configuration, services, backups, disk), with the rail's labels, loaded for the page without a query per row."
   blocked_by: [INSTANCE-PAGE]
