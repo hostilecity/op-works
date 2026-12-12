@@ -319,16 +319,18 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
-  # when it merged. Without one, what the project's last plan found in main's file, when it is in the generated form
-  # (Instance#file_values): a hand-written file converted in a pull request whose plan shows no changes. nil for a
-  # hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
+  # when it merged, or what the project's last plan found in main's file, when it is in the generated form
+  # (Instance#file_values) and read after that merge: a hand-written file converted in a pull request whose plan shows
+  # no changes, for one. nil for a hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
   # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
+  # A plan that read main after the last merge is newer than that change's values, so its reading wins.
   def self.generated_values(instance)
     last = last_merged(instance)
+    seen_since = last.nil? || (instance.observed_at && instance.observed_at > last.merged_at)
+    return instance.file_values if seen_since && instance.instance_file && instance.file_values
     return last.files.first["write"] if last && last.kind != "retire"
-    return nil if last && !(instance.observed_at && instance.observed_at > last.merged_at)
 
-    instance.instance_file && instance.file_values
+    nil
   end
 
   # The request that created the instance's VM, when the console did: whether its image grows a disk by itself

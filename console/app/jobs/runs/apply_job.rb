@@ -54,7 +54,7 @@ module Runs
           end
 
           apply_roots(log, workspace, change.roots)
-          finish_move(change, workspace, log) if change.kind == "move"
+          finish_move_or_refresh(change, workspace, log) if change.kind == "move"
           change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
@@ -84,8 +84,8 @@ module Runs
     end
 
     # Restarts the moved VM's guest, waits for its tenant address and applies its DNS record. Raises Runs::Failure, with
-    # the change merged and applied in part, so Plan again picks it up. Either way a plan then refreshes the instances,
-    # since the VM's network card has moved.
+    # the change merged and applied in part, so Plan again picks it up, and starts a plan to refresh the instances, since
+    # the VM's network card has moved. A move that finishes is refreshed once it is marked applied, like any change.
     def finish_move(change, workspace, log)
       name = change.instance_name
       tenant = Tenant.find_by(project: change.project)
@@ -104,8 +104,13 @@ module Runs
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "#{name}'s network card moved, but the worker couldn't read it over the vSphere API (#{log.mask(e.message)}): Plan again once it can")
-    ensure
+    end
+
+    def finish_move_or_refresh(change, workspace, log)
+      finish_move(change, workspace, log)
+    rescue StandardError
       refresh(change, log)
+      raise
     end
 
     # An address Kea hands out on the tenant's /28: never its network, gateway or broadcast address.

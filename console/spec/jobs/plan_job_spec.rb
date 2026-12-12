@@ -33,7 +33,7 @@ RSpec.describe Runs::PlanJob do
       FAKE="#{fake}/x"; export FAKE
       #{record}
       case "$1" in
-        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" "$8/tf-config/projects/network" "$8/tf-config/projects/host" && echo "Cloning into '$8'..." ;;
+        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" "$8/tf-config/projects/network" "$8/tf-config/projects/host" && { cp -R "#{fake}/files/." "$8/" 2>/dev/null || true; } && echo "Cloning into '$8'..." ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
     SH
@@ -95,6 +95,22 @@ RSpec.describe Runs::PlanJob do
     expect(show["args"]).to eq(%w[show -json -no-color plan.tfplan])
     expect(calls.flat_map { _1["args"] }.join(" ")).not_to include(token, vsphere_password, cloudflare_token) # never on a command line
     expect(workspaces.children.map(&:basename).map(&:to_s)).to eq([ "plugins" ]) # the workspace is gone
+  end
+
+  it "records the values of an instance file in the generated form in main's checkout, and the network each file names (review of #229)" do
+    values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+    fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    literal = ->(value) { { "constant_value" => value } }
+    json["configuration"]["root_module"]["module_calls"]["sandbox"]["expressions"] = {
+      "name" => literal.("sandbox"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+      "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement" ] }
+    }
+    fake.join("plan.json").write(json.to_json)
+    described_class.perform_now(plan.id)
+    expect(Instance.find_by!(project: "fleet", name: "sandbox")).to have_attributes(network: "public", file_values: values)
+    expect(Instance.find_by!(project: "fleet", name: "fleet")).to have_attributes(network: nil, file_values: nil) # no file in the checkout
   end
 
   it "masks every credential in the log, and keeps the plan's JSON out of it" do
