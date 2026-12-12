@@ -1,6 +1,3 @@
-# shadetree's VM (instance_shadetree.tf, generated since its conversion) has 4 GB: two app containers (1 GB cap each)
-# run during a Kamal deploy, beside PostgreSQL.
-
 provider "vsphere" {
   vsphere_server       = var.vsphere_server
   user                 = var.vsphere_user

@@ -8,7 +8,7 @@ RSpec.describe Generated::InstanceFile do
     described_class.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true, **overrides)
   end
 
-  it "renders the six VMs from before the console exactly as their files on main, converted to the generated form" do
+  it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form" do
     {
       %w[fleet fleet] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
       %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
