@@ -1,0 +1,67 @@
+/* Instances list, v2 (INSTANCES-TABLE mockups): the table in the instance page's language (instance-page.css). */
+.ip .itbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.ip .itbar h1{font-size:24px;font-weight:600;margin:0 8px 0 0}
+.ip .itbar .count{color:var(--muted);font-size:14px}
+.ip .itbar .actions{margin-left:auto;display:flex;gap:8px}
+.ip .filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ip .search{flex:1 1 280px;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--rule);border-radius:6px;background:#fff;color:var(--muted)}
+.ip .search input{border:0;outline:0;font:inherit;flex:1;min-width:0;background:none;color:var(--ink)}
+.ip .seg{display:inline-flex;border:1px solid var(--rule);border-radius:6px;background:#fff;overflow:hidden}
+.ip .seg a{padding:7px 12px;font-size:13.5px;color:var(--ink);text-decoration:none;border-left:1px solid var(--rule)}
+.ip .seg a:first-child{border-left:0}
+.ip .seg a[aria-current]{background:#e8f0fe;color:var(--accent);font-weight:500}
+.ip .seg .n{color:var(--muted);margin-left:4px;font-weight:400}
+.ip .seg a[aria-current] .n{color:var(--accent)}
+.ip select.fsel{height:36px;padding:0 8px;border:1px solid var(--rule);border-radius:6px;background:#fff;font:inherit;font-size:13.5px;color:var(--ink)}
+.ip .grid{background:#fff;border:1px solid var(--rule);border-radius:10px;overflow:auto}
+.ip table.it{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px;min-width:980px}
+.ip table.it th{position:sticky;top:0;background:#f8fafb;text-align:left;font-weight:500;font-size:12.5px;color:var(--muted);padding:10px;border-bottom:1px solid var(--rule);white-space:nowrap}
+.ip table.it th.num,.ip table.it td.num{text-align:right;font-variant-numeric:tabular-nums}
+.ip table.it th a{color:inherit;text-decoration:none}
+.ip table.it th[aria-sort] a{color:var(--ink)}
+.ip table.it td{padding:12px 10px;border-bottom:1px solid #eceff2;vertical-align:middle}
+.ip table.it tbody tr:last-child td{border-bottom:0}
+.ip table.it tbody tr:hover td{background:#f8fafb}
+.ip table.it tr.attn td:first-child{box-shadow:inset 3px 0 0 #d29b00}
+.ip table.it tr.fail td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+.ip table.it td.c-size,.ip table.it td.c-addr,.ip table.it td.c-name,.ip table.it td.c-os{white-space:nowrap}
+.ip table.it .nm{font-weight:600;color:var(--ink);text-decoration:none}
+.ip table.it .nm:hover{color:var(--accent);text-decoration:underline}
+.ip table.it .sub{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}
+.ip .st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.ip .st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.ip .st.warn{color:var(--warn)}.ip .st.warn::before{background:#d29b00}
+.ip .st.bad{color:var(--bad)}.ip .st.bad::before{background:var(--bad)}
+.ip .st.off{color:var(--muted)}.ip .st.off::before{background:#b7c0c9}
+.ip .issues{display:flex;flex-wrap:wrap;gap:4px}
+.ip .issue{font-size:12px;font-weight:500;padding:2px 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);text-decoration:none;white-space:nowrap}
+.ip .issue.bad{background:var(--bad-bg);color:var(--bad)}
+.ip .none{color:var(--muted)}
+.ip .addr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ip .kebab{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;border:0;background:none;color:var(--muted);cursor:pointer}
+.ip .kebab:hover{background:#eef1f4;color:var(--ink)}
+.ip .grp td{background:#f8fafb;font-size:12.5px;color:var(--muted);padding:8px 12px;border-bottom:1px solid var(--rule)}
+.ip .grp td strong{color:var(--ink);font-weight:600;font-size:13.5px;margin-right:8px}
+.ip .foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;color:var(--muted)}
+/* Phone: rows become cards, the columns that matter first. */
+@media (max-width:760px){
+  .ip .grid{background:none;border:0;overflow:visible}
+  .ip table.it{min-width:0}
+  .ip table.it thead{display:none}
+  .ip table.it,.ip table.it tbody{display:block}
+  .ip table.it tr{display:grid;grid-template-columns:1fr auto;gap:6px 12px;background:#fff;border:1px solid var(--rule);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+  .ip table.it tbody tr:hover td{background:none}
+  .ip table.it td{border:0;padding:0}
+  .ip table.it tr.attn,.ip table.it tr.fail{border-left:4px solid #d29b00}
+  .ip table.it tr.fail{border-left-color:var(--bad)}
+  .ip table.it tr.attn td:first-child,.ip table.it tr.fail td:first-child{box-shadow:none}
+  .ip table.it td.c-name{grid-column:1}
+  .ip table.it td.c-status{grid-column:2;justify-self:end}
+  .ip table.it td.c-issues,.ip table.it td.c-addr,.ip table.it td.c-size{grid-column:1 / -1}
+  .ip table.it td.c-size{text-align:left;color:var(--muted)}
+  .ip table.it td.c-issues.empty{display:none}
+  .ip table.it td.c-name,.ip table.it td.c-addr{white-space:normal}
+  .ip table.it td.c-os,.ip table.it td.c-image,.ip table.it td.c-agent,.ip table.it td.c-act{display:none}
+  .ip table.it tr.grp{display:block;background:none;border:0;padding:6px 2px 0;margin:4px 0}
+  .ip table.it tr.grp td{background:none;border:0;padding:0}
+}
