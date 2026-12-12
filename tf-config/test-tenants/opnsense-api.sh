@@ -68,6 +68,8 @@ case "${1:-}" in
   unassign)
     ifname=${2:?the id spike-out/assignments.json names the item by}
     [[ $ifname =~ ^[A-Za-z0-9-]+$ ]] || { echo "$ifname isn't an id" >&2; exit 2; }
+    # add_item locks a new assignment ("lock":"1"); del_item refuses a locked one, so clear the lock first.
+    api POST "interfaces/assignment/set_item/$ifname" '{"interface":{"lock":"0"}}' | save "unassign-$ifname-unlock"
     api POST "interfaces/assignment/del_item/$ifname" '{}' | save "unassign-$ifname"
     api POST interfaces/assignment/reconfigure '{}' | save "unassign-$ifname-reconfigure" ;;
   *)
