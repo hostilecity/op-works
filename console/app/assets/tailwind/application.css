@@ -86,7 +86,8 @@
   .dot-fail::before { @apply bg-fail; }
   .dot-off { @apply text-muted; }
   .dot-off::before { @apply bg-[#b7c0c9]; }
-  .attention-chip { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap no-underline hover:underline; }
+  .attention-chip { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap no-underline; }
+  a.attention-chip { @apply hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary; }
   .attention-warn { @apply bg-[#fef7e0] text-warn-text; }
   .attention-fail { @apply bg-[#fce8e6] text-[#a50e0e]; }
   .row-menu-button { @apply inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-expanded:bg-hover; }
