@@ -18,15 +18,38 @@ variable "host_alias" {
 }
 
 variable "network" {
-  description = "The instance's network: public, protected or private."
+  description = "The instance's network: public, protected or private (legacy), or tenant."
   type        = string
+}
+
+variable "tenant" {
+  description = "The instance's tenant (its project), when network is tenant; null on a legacy network."
+  type        = string
+  default     = null
+  validation {
+    condition     = (var.tenant == null) == (var.network != "tenant")
+    error_message = "Set tenant exactly when network is tenant."
+  }
+}
+
+variable "tenants" {
+  description = "Each ready tenant by project: its OPNsense interface (optN) and its /28's alias (the network project's local.tenant_access)."
+  type = map(object({
+    interface = string
+    alias     = string
+  }))
+  default = {}
+  validation {
+    condition     = alltrue(concat([for g in var.grants : contains(keys(var.tenants), g.source) if g.from == "tenant"], var.tenant == null ? [] : [contains(keys(var.tenants), var.tenant)]))
+    error_message = "A tenant these rules use isn't ready: it has no interface in tf-config/generated/tenants.tfvars."
+  }
 }
 
 variable "interfaces" {
   description = "OPNsense's interface for each network (network_interfaces in the network project's networks.auto.tfvars)."
   type        = map(string)
   validation {
-    condition     = alltrue([for n in concat([var.network], [for g in var.grants : g.from == "network" ? g.source : g.from == "instance" ? g.source_network : var.network]) : can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, n, "")))])
+    condition     = alltrue([for n in concat(var.network == "tenant" ? [] : [var.network], [for g in var.grants : g.from == "network" ? g.source : g.source_network if contains(["network", "instance"], g.from)]) : can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, n, "")))])
     error_message = "Set network_interfaces in tf-config/projects/network/networks.auto.tfvars: OPNsense's interface (lan, opt1, ...) for each network these rules use."
   }
 }
@@ -58,7 +81,7 @@ variable "exposures" {
 }
 
 variable "grants" {
-  description = "Who may reach each exposure: from an instance (source, source_host, source_alias, source_network), a network (source) or the internet (wan_port)."
+  description = "Who may reach each exposure: from an instance (source, source_host, source_alias, source_network), a network (source), a tenant (source, its project) or the internet (wan_port)."
   type = list(object({
     id             = string
     exposure       = string
@@ -71,8 +94,8 @@ variable "grants" {
   }))
   default = []
   validation {
-    condition     = alltrue([for g in var.grants : contains(["instance", "network", "internet"], g.from)])
-    error_message = "A grant is from an instance, a network or the internet."
+    condition     = alltrue([for g in var.grants : contains(["instance", "network", "tenant", "internet"], g.from)])
+    error_message = "A grant is from an instance, a network, a tenant or the internet."
   }
 }
 

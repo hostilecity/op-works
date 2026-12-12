@@ -59,7 +59,7 @@ RSpec.describe Generated::AccessFile do
 
   it "refuses anything that isn't a value it knows" do
     {
-      { "network" => "dmz" } => "network must be one of public, protected, private",
+      { "network" => "dmz" } => "network must be one of public, protected, private, tenant",
       { "host" => "not a host" } => "host must be a DNS name",
       { "exposures" => [] } => "exposures must be a mapping",
       { "exposures" => { "Bad Name" => {} }, "grants" => [] } => "\"Bad Name\" isn't an exposure name",
@@ -68,7 +68,11 @@ RSpec.describe Generated::AccessFile do
       { "exposures" => { "web" => { "ports" => [ "80" ], "protocol" => "ICMP" } }, "grants" => [] } => "web's protocol must be TCP, UDP, TCP/UDP",
       { "grants" => [ { "id" => "x", "exposure" => "postgres", "from" => "network", "source" => "public" } ] } => "a grant needs an id",
       { "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "network", "source" => "public" } ] } => "grant g000009 is for \"web\", which isn't exposed",
-      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "moon" } ] } => "grant g000009 must be from instance, network, internet",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "moon" } ] } => "grant g000009 must be from instance, network, tenant, internet",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "tenant", "source" => "Bad Name" } ] } => "grant g000009's source must be a tenant's project",
+      { "tenant" => "fleet" } => "a VM in a tenant names its tenant, and only such a VM does",
+      { "network" => "tenant" } => "a VM in a tenant names its tenant, and only such a VM does",
+      { "network" => "tenant", "tenant" => "Bad Name" } => "tenant must be a project name",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "network", "source" => "public", "reason" => "x" * 201 } ] } => "grant g000009's reason is too long",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "Bad" } ] } => "grant g000009's source must be an instance name",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "ci", "source_host" => "x" } ] } => "grant g000009's source host must be a DNS name",
@@ -88,5 +92,19 @@ RSpec.describe Generated::AccessFile do
       expect { file(changes) }.to raise_error(ArgumentError, /#{Regexp.escape(message)}/), changes.inspect
     end
     expect { described_class.new(name: "Bad", state:) }.to raise_error(ArgumentError, "name must be a lowercase DNS label")
+  end
+
+  it "writes a VM in a tenant with its tenant, and a grant from a tenant, reading the network project's tenant_access (ACCESS-SEGMENTS)" do
+    tenant = state.merge("network" => "tenant", "tenant" => "fleet",
+                         "grants" => [ { "id" => "g000002", "exposure" => "postgres", "from" => "tenant", "source" => "shadetree", "reason" => "app" } ])
+    file = described_class.new(name: "fleet", state: tenant)
+    expect(file.state).to include("network" => "tenant", "tenant" => "fleet")
+    expect(file.body).to include(%(  network       = "tenant"\n  tenant        = "fleet"\n  interfaces    = var.network_interfaces\n  wan_interface = var.wan_interface\n  tenants       = local.tenant_access\n),
+                                 %({ id = "g000002", exposure = "postgres", from = "tenant", source = "shadetree" }))
+    legacy = described_class.new(name: "fleet", state:)
+    expect(legacy.state).not_to have_key("tenant")
+    expect(legacy.body).not_to include("tenant")
+    grant = described_class.new(name: "fleet", state: state.merge("grants" => [ { "id" => "g000003", "exposure" => "postgres", "from" => "tenant", "source" => "shadetree" } ]))
+    expect(grant.body).to include("tenants       = local.tenant_access")
   end
 end

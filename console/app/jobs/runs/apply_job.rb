@@ -63,6 +63,7 @@ module Runs
       refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
+      access_follows(change, run, log)
     end
 
     private
@@ -141,6 +142,19 @@ module Runs
 
       terraform_apply(log, workspace, root)
       log.console("Applied #{name}'s DNS record.")
+    end
+
+    # A moved VM's access file follows it into its tenant (AccessRequest.follow_move!), in a change of its own. A failure
+    # is only logged: the move is applied, and the VM's Access card writes the file as its tenant's with its next change.
+    def access_follows(change, run, log)
+      return unless change.kind == "move" && change.applied?
+
+      instance = Instance.current.find_by(project: change.project, name: change.instance_name) or return
+      follow = AccessRequest.follow_move!(instance, actor: run.starter)
+      log.console("Change ##{follow.id} moves #{instance.name}'s access rules into tenant #{change.project}: its egress becomes the tenant's.") if follow
+    rescue StandardError => e
+      log.console("Couldn't open the change that moves #{change.instance_name}'s access rules (#{e.class.name.demodulize}); its Access card does it with its next change.")
+      Rails.error.report(e, handled: true, source: "runs")
     end
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

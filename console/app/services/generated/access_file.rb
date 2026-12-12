@@ -3,7 +3,12 @@ module Generated
   # a call of modules/access with what it exposes, who may reach each exposure, and the OPNsense aliases it may reach
   # outbound, with the generated header (FR-2.4). Written so terraform fmt leaves it as it is.
   #
-  # state: { "network" => ..., "host" => DNS name,
+  # A VM in its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 3) has network "tenant" and "tenant" => its project:
+  # its egress is its tenant's, from the tenant's /28 on the tenant's interface. A grant may come from a tenant
+  # ("from" => "tenant", "source" => its project), as a rule on that tenant's interface. Both read the network
+  # project's local.tenant_access, passed only to files that use a tenant, so a legacy VM's file is as it was.
+  #
+  # state: { "network" => ..., "tenant" => project (network tenant only), "host" => DNS name,
   #          "exposures" => { name => { "ports" => ["5432"], "protocol" => "TCP" } },
   #          "grants" => [ { "id" => "g1a2b3c", "exposure" => name, "from" => "instance"|"network"|"internet",
   #                          "source" => instance or network, "source_host" => ..., "source_network" => ..., "wan_port" => 8443,
@@ -17,7 +22,8 @@ module Generated
     EXPOSURE = /\A[a-z][a-z0-9-]{0,30}\z/
     PORT = /\A(?:[1-9]\d{0,4})(?::[1-9]\d{0,4})?\z/ # 5432, or a range 8000:8010
     PROTOCOLS = %w[TCP UDP TCP/UDP].freeze
-    FROM = %w[instance network internet].freeze
+    FROM = %w[instance network tenant internet].freeze
+    TENANT = InstanceFile::TENANT
     ID = /\A[ge][0-9a-f]{6}\z/
     ALIAS = /\A[A-Za-z][A-Za-z0-9_]{0,30}\z/ # an alias the owner made in OPNsense
     # Words a rule's net takes as something else: every address, OPNsense itself, or an interface's net or address (R153-4).
@@ -62,11 +68,14 @@ module Generated
       end
       grants = state["grants"].map { |grant| object(grant_values(grant)) }
       egress = state["egress"].map { |e| object([ [ "id", quote(e["id"]) ], [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ] ]) }
+      arguments = [ [ "source", quote("../../modules/access") ], [ "name", quote(name) ], [ "host", quote(state["host"]) ],
+                    [ "host_alias", quote(self.class.alias_name("host", name)) ], [ "network", quote(state["network"]) ] ]
+      arguments << [ "tenant", quote(state["tenant"]) ] if state["tenant"]
+      arguments += [ [ "interfaces", "var.network_interfaces" ], [ "wan_interface", "var.wan_interface" ] ]
+      arguments << [ "tenants", "local.tenant_access" ] if uses_tenants?
       <<~HCL
         module #{quote("access_#{name}")} {
-        #{aligned([ [ 'source', quote('../../modules/access') ], [ 'name', quote(name) ], [ 'host', quote(state['host']) ],
-                    [ 'host_alias', quote(self.class.alias_name("host", name)) ], [ 'network', quote(state['network']) ],
-                    [ 'interfaces', 'var.network_interfaces' ], [ 'wan_interface', 'var.wan_interface' ] ], indent: 2)}
+        #{aligned(arguments, indent: 2)}
 
           exposures = #{exposures.empty? ? '{}' : "{\n#{aligned(exposures, indent: 4)}\n  }"}
 
@@ -77,6 +86,9 @@ module Generated
       HCL
     end
 
+    # Whether the file names a tenant: its own VM's, or a grant's source.
+    def uses_tenants? = state["tenant"].present? || state["grants"].any? { _1["from"] == "tenant" }
+
     private
 
     def grant_values(grant)
@@ -85,14 +97,18 @@ module Generated
       when "instance"
         values + [ [ "source", quote(grant["source"]) ], [ "source_host", quote(grant["source_host"]) ],
                    [ "source_alias", quote(self.class.alias_name("source", name, grant["id"])) ], [ "source_network", quote(grant["source_network"]) ] ]
-      when "network" then values + [ [ "source", quote(grant["source"]) ] ]
+      when "network", "tenant" then values + [ [ "source", quote(grant["source"]) ] ]
       else values + [ [ "wan_port", grant["wan_port"].to_s ] ]
       end
     end
 
     def check(state)
       networks = InstanceFile.networks.keys
-      raise ArgumentError, "network must be one of #{networks.join(', ')}" unless networks.include?(state["network"])
+      raise ArgumentError, "network must be one of #{[ *networks, TENANT ].join(', ')}" unless [ *networks, TENANT ].include?(state["network"])
+      if (state["network"] == TENANT) != state["tenant"].present?
+        raise ArgumentError, "a VM in a tenant names its tenant, and only such a VM does"
+      end
+      raise ArgumentError, "tenant must be a project name" if state["tenant"] && !Tenants::PROJECT_NAME.match?(state["tenant"].to_s)
       raise ArgumentError, "host must be a DNS name" unless HOST.match?(state["host"].to_s)
 
       exposures = state.fetch("exposures", {})
@@ -111,8 +127,8 @@ module Generated
       ids = (grants + egress).map { _1["id"] }
       raise ArgumentError, "an id is used twice" unless ids.uniq.size == ids.size
 
-      { "network" => state["network"], "host" => state["host"], "exposures" => exposures.sort.to_h { |k, v| [ k, { "ports" => Array(v["ports"]), "protocol" => v["protocol"] } ] },
-        "grants" => grants, "egress" => egress }
+      { "network" => state["network"], "tenant" => state["tenant"].presence, "host" => state["host"], "exposures" => exposures.sort.to_h { |k, v| [ k, { "ports" => Array(v["ports"]), "protocol" => v["protocol"] } ] },
+        "grants" => grants, "egress" => egress }.reject { |key, value| key == "tenant" && value.nil? } # a legacy VM's state is as it was
     end
 
     def check_grant(grant, exposures, networks)
@@ -128,6 +144,8 @@ module Generated
         raise ArgumentError, "grant #{grant['id']}'s source network must be one of #{networks.join(', ')}" unless networks.include?(grant["source_network"])
       when "network"
         raise ArgumentError, "grant #{grant['id']}'s source must be one of #{networks.join(', ')}" unless networks.include?(grant["source"])
+      when "tenant"
+        raise ArgumentError, "grant #{grant['id']}'s source must be a tenant's project" unless Tenants::PROJECT_NAME.match?(grant["source"].to_s)
       when "internet"
         spec = exposures.fetch(grant["exposure"])
         raise ArgumentError, "an internet grant needs one port, not a range or list" unless spec["ports"].size == 1 && !spec["ports"].first.include?(":")

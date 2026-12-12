@@ -366,7 +366,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.3 Access grants
 
 - Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
-- With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed).
+- With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows (public all, protected no internet, private none), and a grant from its own tenant is refused as already allowed.
 - A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
 

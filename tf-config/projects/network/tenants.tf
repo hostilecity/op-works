@@ -17,3 +17,9 @@ module "tenant" {
   management = var.tenant_management
   baseline   = var.tenant_baseline
 }
+
+# What access files need of each ready tenant (ADR 0021 section 3): its interface, where a grant from it and its
+# egress go, and its /28's alias, their source. Only tenants whose interface is assigned.
+locals {
+  tenant_access = { for project, t in var.tenants : project => { interface = t.interface, alias = "opw_${t.name}" } if t.interface != null }
+}

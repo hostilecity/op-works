@@ -1,10 +1,11 @@
-<%# Access (ACCESS-POLICIES, FR-6.2, FR-6.3, FR-6.5; mockup access.html): what this VM exposes, who may reach it, and the
-    OPNsense aliases it may reach outbound, as main has them. Each form opens one change of its access file. %>
+<%# Access (ACCESS-POLICIES, FR-6.2, FR-6.3, FR-6.5; mockup access.html, and instance-v2-access.html for tenants, ACCESS-SEGMENTS):
+    what this VM exposes, who may reach it, and the OPNsense aliases it (or its tenant) may reach outbound, as main has them. Each
+    form opens one change of its access file. %>
 <% form = @access_request || AccessRequest.new(instance:) %>
 <section class="card flex flex-col gap-3" aria-labelledby="access_heading">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <h2 id="access_heading" class="text-base font-medium">Access</h2>
-    <span class="hint">Network: <%= form.current["network"].presence || "not known" %> · rules in <span class="font-mono"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
+    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{instance.project}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
   </div>
   <% if form.errors.any? %>
     <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
@@ -30,9 +31,11 @@
                 <% if grants.empty? %><span class="hint">Nobody yet.</span><% end %>
                 <% grants.each do |grant| %>
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="chip"><%= { "instance" => "Instance: #{grant['source']}", "network" => "Network: #{grant['source']}", "internet" => "Internet, WAN port #{grant['wan_port']}" }.fetch(grant["from"]) %></span>
+                    <span class="chip"><%= { "instance" => "Instance: #{grant['source']}", "network" => "Legacy #{grant['source']} /24", "tenant" => "Tenant #{grant['source']}",
+                                             "internet" => "Internet, WAN port #{grant['wan_port']}" }.fetch(grant["from"]) %></span>
                     <% if form.same_network?(grant) %><%= status(:warn, "Same network: not enforced") %><% end %>
                     <% if form.gone_source?(grant) %><%= status(:warn, "#{grant['source']} was retired: revoke this") %><% end %>
+                    <% if form.moved_source?(grant) %><%= status(:warn, "#{grant['source']} moved into a tenant: grant from its tenant, then revoke this") %><% end %>
                     <% if grant["reason"].present? %><span class="hint"><%= grant["reason"] %></span><% end %>
                     <% unless form.refusal %>
                       <%= button_to "Revoke", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "revoke", id: grant["id"] } }, class: "text-action", form: { class: "inline" } %>
@@ -60,26 +63,46 @@
       <button type="submit" class="btn btn-outline">Open pull request</button>
     <% end %>
 
-    <% if form.exposures.any? %>
+    <% accepted = form.accepted_sources %>
+    <% if form.exposures.any? && accepted == [] %>
+      <p class="hint border-t border-line-soft pt-3"><%= instance.name %> is in a private tenant: it takes no grants from other tenants, legacy networks or the internet, only the baseline's management flows.</p>
+    <% elsif form.exposures.any? %>
+      <% froms = [ [ "A tenant: every VM in it", "tenant" ], [ "A legacy /24: every VM on it", "network" ], [ "A VM still on a legacy /24", "instance" ], [ "The internet (port forward)", "internet" ] ]
+         froms = froms.select { |_, from| accepted.include?(from) } if accepted %>
       <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
         <%= f.hidden_field :operation, value: "grant" %>
         <div class="flex flex-wrap items-end gap-3">
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :exposure, "Grant access to" %><%= f.select :exposure, form.exposures.keys, {}, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :from, "From" %><%= f.select :from, [ [ "An instance", "instance" ], [ "A whole network", "network" ], [ "The internet (port forward)", "internet" ] ], {}, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source, "Instance or network" %>
-            <%= f.select :source, grouped_options_for_select({ "Instances" => form.source_instances.map(&:name), "Networks" => Generated::InstanceFile.networks.keys }), { include_blank: "—" }, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source_network, "Source's network, if not known" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—" }, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :wan_port, "WAN port (internet)" %><%= f.number_field :wan_port, min: 1, max: 65535, class: "field-input w-28" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :from, "From" %><%= f.select :from, froms, {}, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source, "Tenant, network or VM" %>
+            <%= f.select :source, grouped_options_for_select({ "Tenants (ready)" => form.source_tenants.map { [ "#{_1.project} (#{_1.posture})", _1.project ] },
+                                                               "Legacy /24s" => Generated::InstanceFile.networks.keys,
+                                                               "VMs on a legacy /24" => form.source_instances.map(&:name) }), { include_blank: "—" }, class: "field-input" %></div>
+          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source_network, "VM's network, if not known" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—" }, class: "field-input" %></div>
+          <% if !accepted || accepted.include?("internet") %>
+            <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :wan_port, "WAN port (internet)" %><%= f.number_field :wan_port, min: 1, max: 65535, class: "field-input w-28" %></div>
+          <% end %>
         </div>
         <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why (on the grant)" %><%= f.text_field :reason, maxlength: 200, class: "field-input max-w-[480px]" %></div>
-        <label class="flex items-start gap-2 text-sm"><%= f.check_box :confirm_same_network, class: "mt-1" %> <span>If the source is on <%= instance.name %>'s own network, record it anyway: that traffic never crosses OPNsense, so the grant can't be enforced.</span></label>
+        <% if form.in_tenant? %>
+          <p class="hint">Already allowed inside this tenant: <%= instance.name %> and <%= instance.project %>'s other VMs reach each other freely, with no rule. A grant comes from a whole tenant, never one VM in it: inside a VLAN any VM can take another's address, so OPNsense couldn't tell them apart.</p>
+        <% else %>
+          <label class="flex items-start gap-2 text-sm"><%= f.check_box :confirm_same_network, class: "mt-1" %> <span>If the source is on <%= instance.name %>'s own network, record it anyway: that traffic never crosses OPNsense, so the grant can't be enforced.</span></label>
+        <% end %>
         <div><button type="submit" class="btn btn-outline">Open pull request</button></div>
       <% end %>
     <% end %>
   <% end %>
   <h3 class="text-sm font-medium border-t border-line-soft pt-3">Egress to OPNsense aliases</h3>
+  <% if form.in_tenant? %>
+    <p class="hint">From tenant <%= instance.project %>, so for all its VMs: OPNsense can't tell them apart.</p>
+    <% form.tenant_egress.each do |vm, egress| %>
+      <p class="text-sm"><span class="font-mono text-xs"><%= egress["alias"] %></span> <span class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></span>
+        <span class="hint">· granted on <%= link_to vm, instance_path(Instance.current.find_by(project: instance.project, name: vm), tab: "access"), class: "text-primary" %>, where it's stopped</span></p>
+    <% end %>
+  <% end %>
   <% if form.egress.empty? %>
-    <p class="hint">None. Other outbound traffic follows OPNsense's own rules.</p>
+    <p class="hint"><%= form.in_tenant? ? "None more in #{instance.name}'s file. The tenant's other outbound traffic follows its rules: DNS, time, the baseline and the web." : "None. Other outbound traffic follows OPNsense's own rules." %></p>
   <% else %>
     <div class="overflow-x-auto">
       <table class="data-table">
