@@ -1,6 +1,6 @@
 # ACCESS-SEGMENTS: tenants, one VLAN and /28 per project
 
-Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-6.6, AC-6.5, OQ-9. Decision: [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md). Builds on ACCESS-SEGMENTS-SPIKE.
+Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-6.6, AC-6.5, OQ-9. Decision: [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md). Builds on ACCESS-SEGMENTS-SPIKE (findings on #176) and DHCP-KEA.
 
 ## Scope
 
@@ -10,18 +10,18 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   - The fallback pause with the assignment step, shown only if OPNsense's API refuses.
   - "Move to tenant VLAN" on a legacy VM's page.
   - Grant forms with tenant sources and the "already allowed inside this tenant" message.
-- **`config/console.yml`:** the three pools (`10.28.0.0/16`, `10.27.0.0/16`, `10.29.0.0/16`), the VLAN ID range trunked by the spike, and the uplink's parent interface on OPNsense.
-- **`Tenant`,** a new table keyed by project name (projects stay `console.yml` entries and Terraform roots): posture, VLAN ID, /28, OPNsense interface identifier, and state (`creating`, `awaiting_assignment`, `ready`). A project with no row is legacy. Allocation picks the next free /28 from `.1.0/24` onward and the next free VLAN ID, under a lock. Creating whole new projects from the console is out of scope (a later issue).
-- **The platform tenant (proposed)** is a row for protected's existing /24 and interface: no port group, VLAN device, assignment or DHCP is generated for it (it stays on ISC), only its alias and rules. Platform's temporary spike VMs on public stay legacy until removed.
+- **`config/console.yml`:** each posture's /20 and VLAN range (public `10.28.192.0/20` and 2801–2899, protected `10.27.192.0/20` and 2701–2799, private `10.29.192.0/20` and 2901–2999; proposed, ADR 0021 section 2), and each posture's parent interface on OPNsense.
+- **`Tenant`,** a new table keyed by project name (projects stay `console.yml` entries and Terraform roots): posture, VLAN ID, /28, OPNsense interface identifier, and state (`creating`, `awaiting_assignment`, `ready`). A project with no row is legacy. Allocation picks the posture's next free /28 and VLAN ID, under a lock. Creating whole new projects from the console is out of scope (a later issue).
+- **The platform tenant (proposed)** is a row for protected's existing /24 and interface: no port group, VLAN device, assignment or DHCP is generated for it (its Kea subnet is set up by hand in DHCP-KEA), only its alias and rules. Platform's temporary spike VMs on public stay legacy until removed.
 - **Two credentials:**
   - A new ESXi integration ("ESXi host networking") for the owner's `op-works-net` account (only `Host.Config.Network`), is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
   - The VM integration's check keeps refusing everything under `Host.Config.*` (`Integrations::Checks::Vsphere::FORBIDDEN`).
   - The OPNsense key gains the assignment privilege.
 - **Change kind `tenant`:**
   1. The port group `t_<tenant>` in the host root, with its VLAN ID and promiscuous mode, MAC changes and forged transmits set to reject; then the OPNsense VLAN device in the network project.
-  2. The interface is assigned (the homelab runs OPNsense 26.7.7), described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform. If the API refuses, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
+  2. The worker finds the VLAN device's name by parent and tag (OPNsense names it `vlanNN`; the provider leaves it empty). The interface is assigned, described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform: one `interfaces/assignment/add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` as `<gateway>/28`, then `reconfigure` (proved on 26.7.7 by the spike). If the API refuses, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
   3. The worker reads the interface's identifier (`optN`) and writes it into the generated interface map (`networks.auto.tfvars` gains tenants) that rules use.
-  4. Kea DHCPv4 for the /28, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
+  4. Kea DHCPv4 for the /28, the interface added to Kea's interface list, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
 
   The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
 - **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The platform tenant's also covers image build and test-boot VMs: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
@@ -47,7 +47,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 - **A full tenant** (13 VMs): requests are refused, naming the limit.
 - **In the fallback, the owner never assigns the interface:** the run stays paused. Cancelling it removes the port group and VLAN device by Terraform.
 - **Assignment done wrong** (another name or address): verification names what differs and stays paused.
-- **Deleting a tenant** needs it empty. The assignment is removed before the VLAN device (by API, or a paused hand step if the API refuses), then the port group.
+- **Deleting a tenant** needs it empty. Its interface leaves Kea's interface list; the assignment's lock is cleared (`set_item` with `lock: 0`, since `add_item` locks it and `del_item` refuses a locked one), then it's removed by its identifier, then the VLAN device (by API, or a paused hand step if the API refuses), then the port group.
 - **A posture change** is a move of every VM to a new /28 in another pool, one change request per VM, after the new tenant VLAN is ready.
 - **Legacy VLANs and the platform tenant's interface** are never touched by Terraform. Retiring one is the owner's, once empty.
 - **The uplink isn't trunked** for a new VLAN ID: verification succeeds in OPNsense but the first VM gets no DHCP lease, and the run's page names the trunk as the likely cause.
@@ -56,4 +56,5 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 ## Test notes
 
 - Specs: allocation (next free, exhausted, growing to the next /24), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.
-- AC-6.5 recorded on the homelab with two real tenants.
+- AC-6.5 recorded on the homelab with two real tenants, including the checks the spike left undone: two VMs in one tenant reach each other; a VM in the other can't until a grant is added; DNS and the mirrors work through the baseline; ESXi isn't reachable; no IPv6 (`tf-config/test-tenants/check.sh` runs these).
+- A legacy VM moved by editing it gets an address on its tenant's VLAN after a reboot, and its DNS record follows on the second apply.

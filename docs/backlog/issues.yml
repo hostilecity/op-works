@@ -624,6 +624,19 @@
   - "Two VMs on one scratch tenant reach each other; a VM on the other can't until a pass rule is added; a VM moved by editing its network gets an address on the new VLAN."
   blocked_by: []
 
+- key: DHCP-KEA
+  title: "DEC-21: move OPNsense's DHCP from ISC to Kea on every interface"
+  milestone: 8
+  labels:
+  - "area:network"
+  covers: [FR-6.7]
+  spec: specs/dhcp-kea.md
+  goal: "Every OPNsense interface gets DHCP from Kea instead of ISC, so tenant subnets can run beside them and the firewall is ready for ISC's removal in 27.7."
+  done:
+  - "A runbook moves platform, public, private, cameras and Wi-Fi to Kea in one window, carrying every range, option and static mapping, with a rollback."
+  - "After the move only Kea listens on port 67, clients keep their addresses, reserved hosts get their reservations, and the console, lb and fleet-cmdb are unaffected."
+  blocked_by: [ACCESS-SEGMENTS-SPIKE]
+
 - key: ACCESS-SEGMENTS
   title: "FR-6.7: tenants: each project is one VLAN and /28, filtered by OPNsense"
   milestone: 8
@@ -637,7 +650,8 @@
   done:
   - "Mockups first; then a tenant change request makes the port group, VLAN device and interface (by OPNsense's API, with a verified hand step only if it refuses), Kea DHCP, the baseline and posture rules; a VM requested in the tenant lands in it."
   - "A legacy VM moves into its tenant by an edit (DNS updated after its new address), the platform tenant keeps protected's /24 with nothing moved, and AC-6.5 is recorded on the homelab."
-  blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS]
+  - "Isolation is checked on the homelab: VMs in one tenant reach each other, another tenant's VM can't until a grant, and DNS and the mirrors work through the baseline."
+  blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS, DHCP-KEA]
 
 - key: ACCESS-DEFAULT-DENY
   title: "FR-6.6: default deny on protected and private, with a baseline"

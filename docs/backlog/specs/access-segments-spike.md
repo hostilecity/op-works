@@ -9,7 +9,7 @@ The kit for these steps is `tf-config/test-tenants/`, run by [`docs/runbooks/ten
 ## Steps
 
 1. **OPNsense's assignment API** (26.7.7). Record which privilege a key needs for `interfaces/assignment` and the interface settings.
-2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it. Known (owner, 2026-12-11): vSwitch0's only uplink, vmnic0, is cabled straight to OPNsense's igb1 (Protected Network), with no switch; public and private have their own vSwitch, NIC and OPNsense port.
+2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it. Found (2026-12-11): vmnic0 reaches OPNsense's igb1 through a Cisco CBS250 switch (GE8 to GE10); public and private appear to be direct cables.
 3. **Port group by Terraform.** As `op-works-net` (the VM account stays without the privilege), create `t_scratch1` and `t_scratch2` with `vsphere_host_port_group` from a workstation. Set promiscuous mode, MAC changes and forged transmits to reject. Confirm the legacy port groups are untouched and the VM account's check still passes.
 4. **VLAN devices by Terraform.** Create the two VLAN devices with the pinned `browningluke/opnsense` (`opnsense_interfaces_vlan`) on the uplink's parent.
 5. **Assign.** Assign `t_scratch1` through the API (`interfaces/assignment/add_item`, then its settings and `reconfigure`) with a generic Terraform REST resource, gateway `10.27.1.1/28`, and record the identifier (`optN`) OPNsense chose. Assign `t_scratch2` (gateway `10.27.1.17/28`) by hand in Interfaces → Assignments, time it, and check the API shows it with its address, which is the fallback the worker verifies.
@@ -23,3 +23,14 @@ The kit for these steps is `tf-config/test-tenants/`, run by [`docs/runbooks/ten
 - **MTU** across the uplink and VLAN devices.
 - **Interface removal in OPNsense** needs the assignment deleted before the VLAN device; record the order for tenant deletion.
 - **The 13-VM limit** of a /28: confirm Kea hands out exactly the 13 usable addresses beside the gateway.
+
+## Findings (2026-12-11)
+
+Recorded on #176 and carried into ADR 0021 (sections 2, 5, 7 and 8) and the ACCESS-SEGMENTS spec:
+
+- **Assignment API:** works on 26.7.7. One `add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` in CIDR form assigns the interface with its address. It locks the new assignment, so removal clears `lock` first.
+- **VLAN devices:** OPNsense names them `vlanNN`, and the provider doesn't read the name back.
+- **Uplink:** through the switch, which needed the tenant range created and allowed on GE8 and GE10. Adding the VLANs reset nothing.
+- **Kea beside ISC:** fails (both bind port 67). Every interface moves to Kea first (DHCP-KEA).
+- **DHCP to a tenant VM** worked (through ISC during the spike).
+- **Not done:** isolation and the VM move. Both are now acceptance checks of ACCESS-SEGMENTS, with `tf-config/test-tenants/check.sh`.
