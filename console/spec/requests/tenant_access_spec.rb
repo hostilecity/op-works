@@ -14,10 +14,8 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
 
   def card = page.at_css("section[aria-labelledby=access_heading]")
 
-  def moved(instance)
-    ChangeRequest.create!(project: instance.project, title: "x", kind: "move", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
-                          files: [ { "move" => { "name" => instance.name } } ], **ChangeRequest.requested_by(operator))
-  end
+  # Moved into its tenant: main's instance file names the tenant's port group, as the last plan read it.
+  def moved(instance) = instance.update!(network: "tenant")
 
   def access(name, state)
     ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,

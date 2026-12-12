@@ -97,7 +97,8 @@ Built in parts, one pull request each (#177).
   - A VM in a tenant is never a source: the form offers only VMs still on a legacy /24, and naming one in a tenant says to grant from its tenant.
   - A grant from a VM that has since moved stays (its rule no longer matches its traffic) and is flagged on the card: grant from its tenant, then revoke it.
 - **Egress is per tenant.** It stays in each VM's access file, but for a VM in a tenant the rule is the tenant's. The card lists the egress the tenant's other VMs hold, each with the VM to stop it on, and refuses a duplicate.
-- **A moved VM's access file follows it.** Once a move is applied, the worker opens a change writing its access file as its tenant's (`AccessRequest.follow_move!`), so its egress becomes the tenant's rule; the Access card does the same with the VM's next change if that couldn't open.
+- **A moved VM's access file follows it.** Once a move is applied, the worker opens a change writing its access file as its tenant's (`AccessRequest.follow_move!`), so its egress becomes the tenant's rule; the Access card does the same with the VM's next change if that couldn't open. So part 3's refusal of a VM with egress is lifted, and the Move card says its egress follows it.
+- **Grants from a VM on other VMs** sit in those VMs' files, which no move rewrites, so a move is still refused while any names it as a source: grant from its tenant on each, revoke them, then move it (review of #229).
 - **Not here:** the project's Access tab (in, out and inside the tenant) is PROJECT-PAGES (part 2).
 
 ## Test notes

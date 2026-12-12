@@ -221,6 +221,7 @@ RSpec.describe AccessRequest do
       expect(described_class.follow_move!(fleet, actor: operator)).to be_nil # one is open
       expect(described_class.follow_move!(ci, actor: operator)).to be_nil # no access file, and on a legacy network
     end
+  end
 
   it "refuses a change while the instance is moving into its tenant, and a grant from an instance that is (review of ACCESS-SEGMENTS part 3)" do
     generated(fleet, "protected")
