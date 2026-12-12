@@ -63,6 +63,8 @@ module Runs
       refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
+      access_follows(change, run, log)
+      tenant_egress_lost(change, log)
     end
 
     private
@@ -157,6 +159,37 @@ module Runs
         terraform_apply(log, workspace, root)
         log.console("Applied #{name}'s DNS record.")
       end
+    end
+
+    # A moved VM's access file follows it into its tenant (AccessRequest.follow_move!), in a change of its own. A failure
+    # is only logged: the move is applied, and the VM's Access card writes the file as its tenant's with its next change.
+    def access_follows(change, run, log)
+      return unless change.kind == "move" && change.applied?
+
+      instance = Instance.current.find_by(project: change.project, name: change.instance_name) or return
+      if (open = ChangeRequest.pending_access(instance))
+        return log.console("Change ##{open.id} for #{instance.name}'s access is open, so its access file isn't moved into tenant #{change.project} yet: " \
+                           "its Access card does it with its next change.")
+      end
+
+      follow = AccessRequest.follow_move!(instance, actor: run.starter)
+      log.console("Change ##{follow.id} moves #{instance.name}'s access rules into tenant #{change.project}: its egress becomes the tenant's.") if follow
+    rescue StandardError => e
+      log.console("Couldn't open the change that moves #{change.instance_name}'s access rules (#{e.class.name.demodulize}); its Access card does it with its next change.")
+      Rails.error.report(e, handled: true, source: "runs")
+    end
+
+    # A retired VM in a tenant may hold some of its tenant's egress (AccessRequest#tenant_egress): its access file's
+    # removal, opened beside the retire, takes that egress from the whole tenant. Said here and on the Retire card.
+    def tenant_egress_lost(change, log)
+      return unless change.kind == "retire" && change.applied?
+
+      instance = Instance.find_by(project: change.project, name: change.instance_name) or return
+      lost = RetireRequest.new(instance:).tenant_egress
+      return if lost.empty?
+
+      log.console("Tenant #{change.project} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
+                  "add it on another of its VMs once that's applied.")
     end
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

@@ -324,8 +324,8 @@ class ChangeRequest < ApplicationRecord
   # no changes, for one. nil for a hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
   # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
   # A plan that read main after the last merge is newer than that change's values, so its reading wins.
-  def self.generated_values(instance)
-    last = last_merged(instance)
+  # last: the instance's last merged change, when the caller has read it already (Tenant.placed_among).
+  def self.generated_values(instance, last: last_merged(instance))
     seen_since = last.nil? || (instance.observed_at && instance.observed_at > last.merged_at)
     return instance.file_values if seen_since && instance.instance_file && instance.file_values
     return last.files.first["write"] if last && last.kind != "retire"

@@ -200,6 +200,17 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Retiring old's host in fleet-cmdb in a run of its own.")
   end
 
+  it "says when a retired VM in a tenant held some of its tenant's egress (review of #230)" do
+    Tenant.create!(project: "fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt9")
+    Instance.create!(project: "fleet", name: "old", address: "module.old", in_git: true, in_state: true, network: "tenant")
+    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
+                          files: [ { "access" => { "name" => "old", "state" => { "network" => "tenant", "tenant" => "fleet", "host" => "old-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                 "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+    approve
+    described_class.perform_now(run.id)
+    expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its VMs once that's applied.")
+  end
+
   it "keeps a successful retire applied when its fleet-cmdb run can't start" do
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
     approve

@@ -61,6 +61,9 @@ class MoveRequest
     access_refusal || ("#{instance.project}'s tenant is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
   end
 
+  # Its own egress, which follows it into its tenant (AccessRequest.follow_move!).
+  def egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a
+
   # Its current address, which the move replaces.
   def old_address = instance.ipv4
 
@@ -105,13 +108,18 @@ class MoveRequest
     @pending_access = ChangeRequest.pending_access(instance)
   end
 
-  # Rules OPNsense matches on the VM's legacy interface and address, which would stop matching once it moves
-  # (modules/access): its egress, and grants from it on other VMs. Grants to it follow its DNS name.
+  # Grants on it its tenant's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
+  # private one none at all), which the move would carry into the tenant; and grants from it on other VMs: rules that
+  # match its legacy address (modules/access), which would stop matching once it
+  # moves, and which no change rewrites, since each is another VM's. Its own egress follows it: after the move the worker
+  # writes its access file as its tenant's (AccessRequest.follow_move!). Grants to it follow its DNS name.
   def access_refusal
-    egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a.map { _1["alias"] }
-    if egress.any?
-      return "#{instance.name} has egress to #{egress.to_sentence}, a rule on its legacy network that would stop matching once it moves: " \
-             "stop it on the Access tab first."
+    accepted = AccessRequest.accepted_by(tenant.posture)
+    refused = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    if refused.any?
+      named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
+      return "#{instance.project}'s tenant is #{tenant.posture}, which takes no #{tenant.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
+             "revoke #{named.to_sentence} on the Access tab first."
     end
 
     granting = ChangeRequest.access_states.filter_map do |name, states|
@@ -119,7 +127,8 @@ class MoveRequest
     end
     return nil if granting.empty?
 
-    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its legacy address and would stop once it moves: revoke them first."
+    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its legacy address and would stop once it moves: " \
+      "grant from tenant #{instance.project} on each, revoke these, then move it."
   end
 
   def reset_checks

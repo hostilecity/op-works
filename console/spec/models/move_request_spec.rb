@@ -49,14 +49,14 @@ RSpec.describe MoveRequest do
     expect(described_class.new(instance: sandbox).refusal).to eq("fleet's tenant is full: its /28 has room for 13 VMs.")
   end
 
-  it "refuses a VM whose egress or grants from it would stop matching once it moves, and one whose access is changing" do
+  it "refuses a VM that grants from it would stop matching once it moves, and one whose access is changing; its own egress follows it (part 4)" do
     tenant
     access("sandbox", access_state(egress: [ { "id" => "e000001", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" } ]))
-    expect(described_class.new(instance: sandbox).refusal).to eq("sandbox has egress to fastly, a rule on its legacy network that would stop matching once it moves: stop it on the Access tab first.")
-    access("sandbox", access_state)
+    expect(described_class.new(instance: sandbox).refusal).to be_nil # AccessRequest.follow_move! writes it as the tenant's after the move
     access("db", access_state(grants: [ from_sandbox("g000001") ]))
     access("web", access_state(grants: [ from_sandbox("g000002"), { "id" => "g000003", "exposure" => "web", "from" => "internet", "wan_port" => 8443 } ]))
-    expect(described_class.new(instance: sandbox).refusal).to eq("sandbox is the source of grants on db and web, rules that match its legacy address and would stop once it moves: revoke them first.")
+    expect(described_class.new(instance: sandbox).refusal).to eq("sandbox is the source of grants on db and web, rules that match its legacy address and would stop once it moves: " \
+                                                                 "grant from tenant fleet on each, revoke these, then move it.")
     access("db", access_state)
     access("web", access_state)
     expect(described_class.new(instance: sandbox).refusal).to be_nil
@@ -120,5 +120,17 @@ RSpec.describe MoveRequest do
     move = described_class.new(instance: sandbox)
     expect(move).to have_attributes(legacy_network: "public", same_network: [ [ "web" ], [ "web" ] ])
     expect(move.refusal).to be_nil # a warning only
+  end
+
+  it "refuses a VM holding grants its tenant's posture refuses, naming them, and says what egress follows it (review of #230)" do
+    t = tenant
+    access("sandbox", access_state(grants: [ { "id" => "g000006", "exposure" => "web", "from" => "internet", "wan_port" => 8443 },
+                                             { "id" => "g000007", "exposure" => "web", "from" => "network", "source" => "protected" } ],
+                                   egress: [ { "id" => "e000001", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" } ]))
+    expect(described_class.new(instance: sandbox).refusal).to eq("fleet's tenant is protected, which takes no grants from the internet: revoke web from the internet on the Access tab first.")
+    t.update!(posture: "private")
+    expect(described_class.new(instance: sandbox).refusal).to eq("fleet's tenant is private, which takes no grants: revoke web from the internet and web from network protected on the Access tab first.")
+    t.update!(posture: "public")
+    expect(described_class.new(instance: sandbox)).to have_attributes(refusal: nil, egress: [ include("alias" => "fastly") ])
   end
 end

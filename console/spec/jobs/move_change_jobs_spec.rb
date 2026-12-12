@@ -101,9 +101,16 @@ RSpec.describe "Move change jobs" do
     expect(tool_calls("git", "add").sole["args"].last).to eq("tf-config/projects/fleet/instance_sandbox.tf")
     expect(guest).to have_received(:dhcp).with("sandbox")
 
+    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
+                          files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "protected", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                     "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     change = applied(change)
     expect(change.state).to eq("applied")
     expect(tool_calls("terraform", "apply").size).to eq(2) # the network card, then the DNS record
+    follow = ChangeRequest.where(kind: "access").order(:id).last
+    expect(follow).to have_attributes(state: "proposing", title: "sandbox's access follows it into tenant fleet")
+    expect(follow.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet")
+    expect(lines(change.apply_run).join("\n")).to include("Change ##{follow.id} moves sandbox's access rules into tenant fleet: its egress becomes the tenant's.")
     expect(tool_calls("terraform", "plan").last["args"]).to include("-target=module.sandbox.cloudflare_record.this")
     expect(Runs::TerraformLock).to have_received(:hold).with("fleet").twice # the apply's, then the DNS plan and apply's
     expect(guest).to have_received(:reboot).with("sandbox").once
@@ -132,6 +139,23 @@ RSpec.describe "Move change jobs" do
     expect(guest).not_to have_received(:reboot) # it already had its tenant address
     expect(Tenant.placed?(stg)).to be(true)
     expect(lines(change.apply_run).join("\n")).to include("stg has 10.27.192.3 on tenant fleet's 10.27.192.0/28.")
+  end
+
+  it "says when an open access change keeps the access file from following yet (review of #230)" do
+    change = proposed
+    open = ChangeRequest.propose!(project: "network", title: "x", kind: "access", actor: operator,
+                                  files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                             "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+    change = applied(change)
+    expect(change.state).to eq("applied")
+    expect(lines(change.apply_run)).to include("Change ##{open.id} for sandbox's access is open, so its access file isn't moved into tenant fleet yet: its Access card does it with its next change.")
+  end
+
+  it "keeps the move applied when its access change can't open" do
+    allow(AccessRequest).to receive(:follow_move!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    change = applied
+    expect(change.state).to eq("applied")
+    expect(lines(change.apply_run).last).to eq("Couldn't open the change that moves sandbox's access rules (ConnectionTimeoutError); its Access card does it with its next change.")
   end
 
   it "waits for a restart by hand when vSphere won't restart the guest" do
