@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What needs you, empty · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="instances-table.css">
+<link rel="stylesheet" href="projects.css">
+<link rel="stylesheet" href="topbar.css">
+</head>
+<body>
+<div style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell" open><summary aria-label="Needs you: nothing"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg></summary><div class="bell-panel" role="region" aria-labelledby="bell-h"><div class="bp-h"><h2 id="bell-h">Needs you</h2><span class="n">Nothing</span></div><div class="empty"><svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1a7f37"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>Nothing needs you</h3><p>No change waits for approval or needs planning again, no run has failed since its last success, backups are fine and every instance is healthy.</p></div><div class="bp-f">Read from the console's own records when this page loaded. <a href="activity.html">All activity</a></div></div></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="projects.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Projects</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">TOPBAR-BELL, nothing waiting (owner, 2026-12-12): the bell has no badge, and its panel says in one line that nothing needs you and what it checked: approvals (fleet-cmdb token deadlines included), failed applies, failed runs, backups and instances. Shown over Projects. On a phone it's the same full-width sheet as <a href="topbar-bell.html">the list</a>.</p>
+<nav class="crumb" aria-label="Breadcrumb">Infrastructure</nav>
+<div class="head"><div><div class="title"><h1>Projects</h1></div>
+<p class="muted small" style="margin-top:4px">A project is one Terraform root and, once it has one, its tenant: its own VLAN and /28 behind OPNsense. VMs in a tenant reach each other; anything else crosses OPNsense and needs a grant.</p></div>
+<div class="actions"><a class="btn2 primary" href="tenant-new.html">Create tenant</a></div></div>
+<div class="panel">
+<section class="sec" aria-labelledby="tl">
+<div class="sec-h"><h2 id="tl">4 projects, 3 tenants</h2><span class="aside">VLANs and addresses from config/console.yml</span></div>
+<table class="d stack"><thead><tr><th>Project</th><th>Posture</th><th>VLAN</th><th>Subnet</th><th>VMs</th><th>State</th></tr></thead><tbody>
+<tr><td><a href="project.html">fleet</a></td><td>Protected</td><td class="mono">2701</td><td class="mono">10.27.192.0/28</td><td class="nw"><span class="bar" style="display:inline-block;width:56px;vertical-align:middle;margin-right:6px" aria-hidden="true"><span style="width:15%"></span></span> 2 of 13</td><td><span class="dot" style="display:inline-block;margin-right:6px"></span>Ready</td></tr>
+<tr><td><a href="#">shadetree</a></td><td>Public</td><td class="mono">2801</td><td class="mono">10.28.192.0/28</td><td class="nw"><span class="bar warn" style="display:inline-block;width:56px;vertical-align:middle;margin-right:6px" aria-hidden="true"><span style="width:85%"></span></span> 11 of 13</td><td><span class="dot" style="display:inline-block;margin-right:6px"></span>Ready</td></tr>
+<tr><td><a href="project-creating.html">homealert</a></td><td>Private</td><td class="mono">2901</td><td class="mono">10.29.192.0/28</td><td class="nw"><span class="bar" style="display:inline-block;width:56px;vertical-align:middle;margin-right:6px" aria-hidden="true"><span style="width:8%"></span></span> 1 of 13</td><td><span class="dot warn" style="display:inline-block;margin-right:6px"></span>Creating, <a href="tenant-change.html">change #41</a></td></tr>
+<tr><td><a href="#">platform</a> <span class="pill off">Legacy</span></td><td class="muted" colspan="4">Legacy, on the protected /24 · 2 VMs</td><td><a href="tenant-new.html">Create tenant</a></td></tr>
+</tbody></table>
+</section>
+<section class="sec" aria-labelledby="lg">
+<div class="sec-h"><h2 id="lg">VMs to move</h2></div>
+<p class="small muted" style="margin-bottom:10px">VMs outside their project's tenant keep working. Move each from its Settings tab; it gets a new address. A legacy network is never changed by the console.</p>
+<table class="d stack"><thead><tr><th>Network</th><th>Subnet</th><th>VMs still here</th><th><span class="sr">Next step</span></th></tr></thead><tbody>
+<tr><td>Public</td><td class="mono">10.28.0.0/24</td><td>Project shadetree, which has a tenant: <a href="#">shadetree</a>, <a href="#">stg-shadetree</a><br>Project homealert, tenant creating: <a href="#">security</a></td><td class="muted small">Move from each VM's Settings</td></tr>
+<tr><td>Protected</td><td class="mono">10.27.0.0/24</td><td>Project fleet, which has a tenant: <a href="instance-v2-settings.html">sandbox</a><br>Project platform, no tenant yet: <a href="#">console</a>, <a href="#">lb</a>, and image builds until an images tenant exists</td><td class="muted small">Move from each VM's Settings; the console last</td></tr>
+<tr><td>Private</td><td class="mono">10.29.0.0/24</td><td class="muted">None</td><td class="muted small">Empty: retire it in OPNsense when you're ready</td></tr>
+</tbody></table>
+</section>
+<section class="sec" aria-labelledby="rg">
+<div class="sec-h"><h2 id="rg">Room left</h2></div>
+<dl class="kv"><dt>Public</dt><dd>98 of 99 VLANs free (2801–2899), <span class="mono">10.28.192.0/20</span></dd><dt>Protected</dt><dd>98 of 99 VLANs free (2701–2799), <span class="mono">10.27.192.0/20</span></dd><dt>Private</dt><dd>98 of 99 VLANs free (2901–2999), <span class="mono">10.29.192.0/20</span></dd></dl>
+</section>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

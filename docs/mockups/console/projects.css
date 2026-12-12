@@ -1,0 +1,16 @@
+/* Projects and a project's page (PROJECT-PAGES mockups): the instance page's language (instance-page.css), with the
+   Instances list's rows (instances-table.css). No external requests. */
+.ip .btn2[aria-disabled="true"]{background:#f6f8fa;border-color:var(--rule);color:#8c959f;cursor:not-allowed}
+.ip .state.warn{background:var(--warn-bg);color:var(--warn)}
+.ip .rail.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ip table.it td.c-net{white-space:nowrap}
+.ip .filters label.proj{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.ip .empty-row{padding:22px 16px;color:var(--muted);font-size:13.5px}
+@media (max-width:760px){
+  .ip .rail.four li:last-child{grid-column:auto;border-left:1px solid var(--rule)}
+  .ip table.it td.c-net{grid-column:1 / -1;white-space:normal;color:var(--muted)}
+  .ip .head .actions{flex-wrap:wrap}
+  .ip .tabs{flex-wrap:nowrap;overflow-x:auto;gap:0}
+  .ip .tabs .tab{padding:10px 7px}
+  .ip .tabs .tab .n{margin-left:4px}
+}
