@@ -64,6 +64,22 @@ class MoveRequest
   # Its current address, which the move replaces.
   def old_address = instance.ipv4
 
+  # The legacy /24 it's on, as main's file says, or nil when no plan has read it.
+  def legacy_network = self.class.network_of(instance)
+
+  def self.network_of(vm) = ChangeRequest.generated_values(vm)&.fetch("network", nil) || vm.network
+
+  # What stops reaching it the way it does now (review of #229): grants on it from its own legacy /24, never enforced
+  # since that traffic never crossed OPNsense, and the VMs it shares that /24 with, which reach it directly. Once it
+  # moves, both cross OPNsense and need a grant that covers them. A warning, not a refusal: [grant exposures, VM names].
+  def same_network
+    return [ [], [] ] unless legacy_network
+
+    grants = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.select { _1["from"] == "network" && _1["source"] == legacy_network }.map { _1["exposure"] }
+    neighbours = Instance.current.where.not(id: instance.id).order(:name).select { self.class.network_of(_1) == legacy_network && !Tenant.placed?(_1) }.map(&:name)
+    [ grants.uniq, neighbours ]
+  end
+
   # Under the request lock, checked again there, like requests and resizes.
   def submit!(actor:)
     return nil unless valid?

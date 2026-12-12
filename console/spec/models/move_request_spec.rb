@@ -107,4 +107,18 @@ RSpec.describe MoveRequest do
     sandbox.update!(observed_at: 2.minutes.from_now)
     expect(ChangeRequest.generated_values(sandbox)).to eq(converted)
   end
+
+  it "names what reaches the VM on its legacy /24 without OPNsense today: grants from that network, and the VMs still on it (review of #229)" do
+    tenant
+    expect(described_class.new(instance: Instance.create!(project: "fleet", name: "unread", address: "module.unread", in_git: true, in_state: true)).same_network).to eq([ [], [] ])
+    expect(described_class.new(instance: sandbox).same_network).to eq([ [], [] ])
+    Instance.create!(project: "shadetree", name: "web", address: "module.web", in_git: true, in_state: true, network: "public")
+    Instance.create!(project: "fleet", name: "moved", address: "module.moved", in_git: true, in_state: true, network: "tenant")
+    Instance.create!(project: "platform", name: "lb", address: "module.lb", in_git: true, in_state: true, network: "protected")
+    access("sandbox", access_state(grants: [ { "id" => "g000004", "exposure" => "web", "from" => "network", "source" => "public" },
+                                             { "id" => "g000005", "exposure" => "web", "from" => "network", "source" => "protected" } ]))
+    move = described_class.new(instance: sandbox)
+    expect(move).to have_attributes(legacy_network: "public", same_network: [ [ "web" ], [ "web" ] ])
+    expect(move.refusal).to be_nil # a warning only
+  end
 end
