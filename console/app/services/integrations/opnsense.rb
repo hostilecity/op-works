@@ -18,6 +18,9 @@ module Integrations
 
     # A refusal: the request isn't a tenant's, or OPNsense refused it. Retrying won't help.
     class Refused < StandardError; end
+    # OPNsense refused the key for that endpoint (HTTP 401 or 403: a missing privilege) or doesn't have it (404: older
+    # than 26.7). The fallback's hand step is for this.
+    class Forbidden < Refused; end
     # OPNsense answered with an error that may pass (HTTP 5xx): worth retrying.
     class Unavailable < StandardError; end
 
@@ -31,12 +34,22 @@ module Integrations
       @auth = { "Authorization" => "Basic #{Base64.strict_encode64(credential.to_s)}" }
     end
 
-    # The VLAN device OPNsense made for parent and tag (it names them vlanNN), or nil. The VLAN model's own field names
-    # (if, tag, vlanif); confirm against the firewall's answer before the first tenant.
+    # The VLAN model's field names in vlan_settings/search_item, as read from the model and not yet confirmed on the
+    # firewall: the parent interface, the tag and the device OPNsense named. When no row matches, vlan_keys holds the keys
+    # the firewall did answer with, which the run logs, so the first real tenant shows the right names.
+    VLAN_FIELDS = { parent: "if", tag: "tag", device: "vlanif" }.freeze
+
+    attr_reader :vlan_keys
+
+    # The VLAN device OPNsense made for parent and tag (it names them vlanNN), or nil.
     def vlan_device(parent:, tag:)
-      row = rows("/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1").find { _1["if"] == parent && _1["tag"].to_s == tag.to_s }
-      device = row && row["vlanif"].to_s.presence
-      device if device && DEVICE.match?(device)
+      found = rows("/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1")
+      row = found.find { _1[VLAN_FIELDS[:parent]] == parent && _1[VLAN_FIELDS[:tag]].to_s == tag.to_s }
+      device = row && row[VLAN_FIELDS[:device]].to_s.presence
+      return device if device && DEVICE.match?(device)
+
+      @vlan_keys = found.flat_map { _1.is_a?(Hash) ? _1.keys : [] }.uniq.sort
+      nil
     end
 
     # Every assignment, as OPNsense lists them.
@@ -86,6 +99,24 @@ module Integrations
       differs = [ ("its device is #{found.device}, not #{device}" if found.device != device), ("its address is #{found.cidr.presence || 'unset'}, not #{cidr}" if found.cidr != cidr),
                   ("its identifier is #{found.identifier}, not optN" unless IDENTIFIER.match?(found.identifier)) ].compact
       differs.empty? ? [ true, found.identifier ] : [ false, differs.to_sentence ]
+    end
+
+    # The fallback's check of an assignment the owner made by hand, for a key that can't read assignments (Forbidden):
+    # the interfaces overview (Status: Interfaces, a read). Its field names (identifier, description, device, and ipv4
+    # as address and subnetbits) are as the overview's API returns them and not yet confirmed on the firewall.
+    # [true, nil] when identifier is the interface described name with the address, [false, what differs]; Forbidden when
+    # the key can't read this either.
+    def check_overview(identifier:, name:, cidr:)
+      check_name!(name)
+      raise Refused, "#{identifier.inspect} isn't an optN identifier" unless IDENTIFIER.match?(identifier.to_s)
+
+      found = rows("/api/interfaces/overview/interfaces_info?current=1&rowCount=-1").find { _1["identifier"].to_s == identifier }
+      return [ false, "OPNsense lists no interface #{identifier}" ] unless found
+
+      addresses = Array(found["ipv4"]).filter_map { _1.is_a?(Hash) ? "#{_1['ipaddr']}/#{_1['subnetbits']}" : nil }
+      differs = [ ("#{identifier} is described #{found['description'].to_s.presence || 'nothing'}, not #{name}" if found["description"].to_s != name),
+                  ("#{identifier}'s address is #{addresses.join(', ').presence || 'unset'}, not #{cidr}" unless addresses.include?(cidr)) ].compact
+      differs.empty? ? [ true, nil ] : [ false, differs.to_sentence ]
     end
 
     # Removes a tenant's assignment: clears its lock (add_item sets one), deletes it and applies. For one already gone,
@@ -162,7 +193,8 @@ module Integrations
 
     def answer(response, path)
       endpoint = path.split("?").first
-      raise Refused, "OPNsense refused the key for #{endpoint} (HTTP #{response.status}): its user needs Interfaces: Assignments" if [ 401, 403 ].include?(response.status)
+      raise Forbidden, "OPNsense refused the key for #{endpoint} (HTTP #{response.status}): its user needs Interfaces: Assignments" if [ 401, 403 ].include?(response.status)
+      raise Forbidden, "OPNsense has no #{endpoint} (HTTP 404): it's older than 26.7, or the API moved" if response.status == 404
       raise Unavailable, "OPNsense answered HTTP #{response.status} for #{endpoint}" if response.status >= 500
       raise Refused, "OPNsense answered HTTP #{response.status} for #{endpoint}" unless response.ok?
 

@@ -2,8 +2,14 @@ module Runs
   # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if Infra CI passed and its
   # head is the approved commit, then plans the merged commit on main and applies only when main didn't move under it
   # and the plan's fingerprint is the approved one. Otherwise the new plan waits for a new approval and nothing is
-  # applied. One apply at a time per project's Terraform root: Solid Queue's concurrency limit queues the others, and
-  # Terraform's state lock is the backstop (FR-S.1).
+  # applied. One apply at a time per project's Terraform root: Solid Queue's concurrency limit queues the others, the
+  # apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
+  #
+  # A tenant's first change spans two roots (ADR 0021 section 5): both are planned, their combined fingerprint must be
+  # the approved one, and the host root is applied before the network project, holding both roots' locks. Its run is
+  # the network project's, so its concurrency limit is the network project's; only tenant changes apply the host root.
+  # Then the worker assigns the tenant's interface in a run of its own (Runs::TenantAssignJob). A tenant's second change
+  # applied, the tenant is ready.
   class ApplyJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -30,11 +36,7 @@ module Runs
           main = clone(log, workspace, depth: HISTORY)
           run.update_columns(commit_sha: main)
           moved = moved(change, merged_now, main, log, workspace)
-          root = project_root(workspace, change.project)
-          refuse_bound_values!(workspace, root)
-          plan = terraform_plan(log, workspace, root, lock: true)
-          refuse_protected!(plan, change.project)
-          refuse_unexpected_plan!(plan, change)
+          plan = plan_change(log, workspace, change, lock: true)
           run.update_columns(summary: plan.summary)
 
           if moved || plan.fingerprint != change.approved_plan_hash
@@ -43,17 +45,54 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
           end
 
-          terraform_apply(log, workspace, root)
+          apply_roots(log, workspace, change.roots)
           change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
         end
       end
-      refresh(change, log) unless change.kind == "agent_version"
+      refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
       retire_fleet_host(change, run, log)
+      tenant_next(change, run, log)
     end
 
     private
+
+    # Applies each root's saved plan in order, holding every root's lock from before the first apply to after the last,
+    # so no other apply lands in between.
+    def apply_roots(log, workspace, projects, held = [])
+      return projects_applied(log, workspace, held) if projects.empty?
+
+      Runs::TerraformLock.hold(projects.first) { apply_roots(log, workspace, projects.drop(1), held + [ projects.first ]) }
+    end
+
+    def projects_applied(log, _workspace, projects)
+      projects.each do |project|
+        dir = @root_workspaces.fetch(project)
+        terraform_apply(log, dir, project_root(dir, project))
+        log.console("Applied tf-config/projects/#{project}.") if projects.size > 1
+      end
+    end
+
+    # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
+    # section 5). A failure to start the assignment is only logged: the change is applied, and the project's page offers it.
+    def tenant_next(change, run, log)
+      return unless change.kind == "tenant" && change.applied?
+
+      tenant = Tenant.find_by(project: change.tenant_project) or return
+      if change.tenant_step == "assign"
+        # Only the tenant's own change 2, for the interface it recorded, makes it ready.
+        return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
+
+        tenant.update!(state: "ready")
+        log.console("Tenant #{tenant.project} is ready.")
+      elsif tenant.start_assignment!(actor: run.starter)
+        log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+      end
+    rescue StandardError => e
+      log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the project's page offers it again.")
+      Rails.error.report(e, handled: true, source: "runs")
+    end
 
     def settle_agent_version(change, log)
       change.update!(state: "applied")

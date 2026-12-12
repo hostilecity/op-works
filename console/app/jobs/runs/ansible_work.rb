@@ -32,7 +32,6 @@ module Runs
     end
 
     def secrets_for(run)
-      @network = false
       open_integrations!
       @ssh_user = @integrations.fetch("vm_access").settings.fetch("user")
       { "github_token" => @credentials["github"], "github_header" => @git_auth }

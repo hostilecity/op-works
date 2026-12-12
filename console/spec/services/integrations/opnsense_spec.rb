@@ -136,4 +136,19 @@ RSpec.describe Integrations::Opnsense do
     stub_request(:get, "#{url}/api/kea/dhcpv4/get").to_return(status: 200, body: "{}")
     expect { client.kea_serve!(name: "t_homealert") }.to raise_error(refused, /no general section/)
   end
+
+  it "checks a hand-made assignment through the interfaces overview, and says when the key can't read it either" do
+    overview = stub_request(:get, "#{url}/api/interfaces/overview/interfaces_info?current=1&rowCount=-1")
+    overview.to_return(rows({ "identifier" => "opt9", "description" => "t_fleet", "ipv4" => [ { "ipaddr" => "10.27.192.1", "subnetbits" => 28 }, "junk" ] }))
+    expect(client.check_overview(identifier: "opt9", name: "t_fleet", cidr: "10.27.192.1/28")).to eq([ true, nil ])
+    expect(client.check_overview(identifier: "opt9", name: "t_shadetree", cidr: "10.28.192.1/28"))
+      .to eq([ false, "opt9 is described t_fleet, not t_shadetree and opt9's address is 10.27.192.1/28, not 10.28.192.1/28" ])
+    overview.to_return(rows({ "identifier" => "opt9" }))
+    expect(client.check_overview(identifier: "opt9", name: "t_fleet", cidr: "10.27.192.1/28")).to eq([ false, "opt9 is described nothing, not t_fleet and opt9's address is unset, not 10.27.192.1/28" ])
+    expect { client.check_overview(identifier: "lan", name: "t_fleet", cidr: "10.27.192.1/28") }.to raise_error(refused, /isn't an optN identifier/)
+    overview.to_return(status: 403, body: "{}")
+    expect { client.check_overview(identifier: "opt9", name: "t_fleet", cidr: "10.27.192.1/28") }.to raise_error(described_class::Forbidden, /HTTP 403/)
+    stub_request(:get, %r{/assignment/search_item}).to_return(status: 404)
+    expect { client.assignments }.to raise_error(described_class::Forbidden, "OPNsense has no /api/interfaces/assignment/search_item (HTTP 404): it's older than 26.7, or the API moved")
+  end
 end

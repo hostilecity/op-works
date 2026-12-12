@@ -8,6 +8,13 @@ module Runs
   # given as -var after every var file, a committed value for any credential-bound variable fails the run, and the
   # host's certificate is checked before Terraform talks to it (R76-1): against the integration's pin, or the system's
   # CAs, never skipped. Constants are read through self.class, so a job (or a spec) can set its own.
+  #
+  # A run may plan more than one root (a tenant's first change: the host root, then the network project, ADR 0021). The
+  # run opens every integration its roots need, but each root's Terraform gets only its own in its environment and -var
+  # destinations (terraform_env, destination_vars), and each root runs in a directory of its own
+  # (ChangeRequestWork#root_workspaces), so neither root's tree holds the other's saved plan. Both run as the worker's one
+  # user, so this isn't isolation from code that sets out to read across: what runs is main's, reviewed before the
+  # merge, and that trust remains the boundary (NFR-1).
   module TerraformWork
     extend ActiveSupport::Concern
 
@@ -39,25 +46,40 @@ module Runs
     end
 
     def secrets_for(run)
-      @network = Projects.network?(run.project)
-      @host = Projects.host?(run.project)
+      @roots = roots_for(run)
       open_integrations!
-      providers = if @network
-        Integrations::Checks::Opnsense.secrets(@credentials["opnsense"], "opnsense_api_key") # key and secret apart too (R128-6)
-      elsif @host
-        { "vsphere_password" => @credentials["vsphere_network"] }
-      else
-        { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
+      providers = @roots.map do |project|
+        if Projects.network?(project)
+          Integrations::Checks::Opnsense.secrets(@credentials["opnsense"], "opnsense_api_key") # key and secret apart too (R128-6)
+        elsif Projects.host?(project)
+          { "vsphere_network_password" => @credentials["vsphere_network"] }
+        else
+          { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
+        end
       end
-      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(providers)
+      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(*providers)
         .merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
     end
 
     private
 
-    # The integrations the job NEEDS, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
+    # The Terraform roots the run plans: its project's. A change's run plans the change's (ChangeRequestWork).
+    def roots_for(run) = [ run.project ]
+
+    # The integrations a root needs: the network project OPNsense's, the host root the ESXi host networking account, and
+    # a VM project vSphere's and Cloudflare's.
+    def needed_for(project)
+      return self.class::NETWORK_NEEDED if Projects.network?(project)
+      return self.class::HOST_NEEDED if Projects.host?(project)
+
+      self.class::NEEDED
+    end
+
+    # The integrations the job needs, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
+    # Its roots' (@roots), or the job's own NEEDED when it plans no root (Ansible, an image build).
     def open_integrations!
-      @integrations = (@network ? self.class::NETWORK_NEEDED : (@host ? self.class::HOST_NEEDED : self.class::NEEDED)).index_with { Integration.for(_1) }
+      needed = @roots ? @roots.flat_map { needed_for(_1) }.uniq : self.class::NEEDED
+      @integrations = needed.index_with { Integration.for(_1) }
       missing = @integrations.reject { |_, integration| integration.set_up? }.values.map(&:label)
       raise Runs::Failure.new("error", "#{missing.to_sentence} #{missing.one? ? 'is' : 'are'} not set up in Settings, Integrations") if missing.any?
 
@@ -130,11 +152,17 @@ module Runs
       raise Runs::Failure.new("error", "#{found.to_sentence} is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
     end
 
-    def terraform_env(workspace)
+    # Terraform's environment for one root (project), with that root's credential and no other's. nil: a VM root (an
+    # image build's test boot).
+    def terraform_env(workspace, project = nil)
+      provider = if Projects.network?(project) then opnsense_env(workspace)
+      elsif Projects.host?(project) then host_env(workspace)
+      else vm_env(workspace)
+      end
       base_env(workspace).merge(
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
         "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"]
-      ).merge(@network ? opnsense_env(workspace) : (@host ? host_env(workspace) : vm_env(workspace))).merge(extra_terraform_env)
+      ).merge(provider).merge(Projects.without_vms?(project) ? {} : extra_terraform_env)
     end
 
     def vm_env(workspace)
@@ -155,10 +183,10 @@ module Runs
 
     # Where the credentials go, after every var file (review R76-2): only a VM project declares vSphere's, and an
     # undeclared -var is an error (review R128-8).
-    def destination_vars
-      return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if @network
+    def destination_vars(project)
+      return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if Projects.network?(project)
 
-      vsphere = @integrations[@host ? "vsphere_network" : "vsphere"].settings
+      vsphere = @integrations[Projects.host?(project) ? "vsphere_network" : "vsphere"].settings
       [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
 
@@ -170,11 +198,12 @@ module Runs
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
     # Returns the parsed plan.
     def terraform_plan(log, workspace, root, lock: false)
-      env = terraform_env(workspace)
+      project = root.basename.to_s
+      env = terraform_env(workspace, project)
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *var_files(workspace, root), *destination_vars ], env:, chdir: root.to_s, allow_failure: true)
+                          *var_files(workspace, root), *destination_vars(project) ], env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 
       json = workspace.join("plan.json")
@@ -188,7 +217,7 @@ module Runs
 
     # Applies root/plan.tfplan, the saved plan, exactly as planned, holding Terraform's state lock.
     def terraform_apply(log, workspace, root)
-      terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace), chdir: root.to_s)
+      terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root.basename.to_s), chdir: root.to_s)
     end
 
     # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the two roots
