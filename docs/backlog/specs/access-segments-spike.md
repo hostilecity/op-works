@@ -9,7 +9,7 @@ The kit for these steps is `tf-config/test-tenants/`, run by [`docs/runbooks/ten
 ## Steps
 
 1. **OPNsense's assignment API** (26.7.7). Record which privilege a key needs for `interfaces/assignment` and the interface settings.
-2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it. Found (2026-12-11): vmnic0 reaches OPNsense's igb1 through a Cisco CBS250 switch (GE8 to GE10); public and private appear to be direct cables.
+2. **Uplink path.** Record how the ESXi host reaches OPNsense (uplink NIC, any switch, OPNsense's parent interface) and trunk a small VLAN ID range for tenants along it. Found (2026-12-11): vmnic0 reaches OPNsense's igb1 through a Cisco CBS250 switch (GE8 to GE10); public and private are direct cables to `igb2` and `igb3` (owner).
 3. **Port group by Terraform.** As `op-works-net` (the VM account stays without the privilege), create `t_scratch1` and `t_scratch2` with `vsphere_host_port_group` from a workstation. Set promiscuous mode, MAC changes and forged transmits to reject. Confirm the legacy port groups are untouched and the VM account's check still passes.
 4. **VLAN devices by Terraform.** Create the two VLAN devices with the pinned `browningluke/opnsense` (`opnsense_interfaces_vlan`) on the uplink's parent.
 5. **Assign.** Assign `t_scratch1` through the API (`interfaces/assignment/add_item`, then its settings and `reconfigure`) with a generic Terraform REST resource, gateway `10.27.1.1/28`, and record the identifier (`optN`) OPNsense chose. Assign `t_scratch2` (gateway `10.27.1.17/28`) by hand in Interfaces → Assignments, time it, and check the API shows it with its address, which is the fallback the worker verifies.
@@ -28,7 +28,7 @@ The kit for these steps is `tf-config/test-tenants/`, run by [`docs/runbooks/ten
 
 Recorded on #176 and carried into ADR 0021 (sections 2, 5, 7 and 8) and the ACCESS-SEGMENTS spec:
 
-- **Assignment API:** works on 26.7.7. One `add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` in CIDR form assigns the interface with its address. It locks the new assignment, so removal clears `lock` first.
+- **Assignment API:** works on 26.7.7 with a key whose user has only **Interfaces: Assignments**. One `add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` in CIDR form assigns the interface with its address. It locks the new assignment, so removal clears `lock` first.
 - **VLAN devices:** OPNsense names them `vlanNN`, and the provider doesn't read the name back.
 - **Uplink:** through the switch, which needed the tenant range created and allowed on GE8 and GE10. Adding the VLANs reset nothing.
 - **Kea beside ISC:** fails (both bind port 67). Every interface moves to Kea first (DHCP-KEA).

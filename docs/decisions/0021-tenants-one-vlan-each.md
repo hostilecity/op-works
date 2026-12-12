@@ -92,7 +92,7 @@ The firewall runs 26.7.7, so creating a tenant needs no hand step:
 
 **Fallback, if the API refuses** (an older firewall or a missing privilege), step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
 
-**The OPNsense key** needs the assignment privilege. That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the platform tenant from OPNsense's API, GitHub or the state bucket.
+**The OPNsense key** needs the assignment privilege: **Interfaces: Assignments** (`page-interfaces-assignnetworkports`) alone was enough for `add_item`, `set_item`, `del_item` and `reconfigure` in the spike (2026-12-11). That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the platform tenant from OPNsense's API, GitHub or the state bucket.
 
 ### 6. One ESXi privilege, on its own account
 
@@ -116,7 +116,7 @@ OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in b
 
 **The path (spike, 2026-12-11).** Protected's port groups on vSwitch0 go out vmnic0 to a Cisco CBS250 switch (`switch2`), port GE8, then GE10 to OPNsense's `igb1`. The switch drops a VLAN ID it doesn't know, so each posture's whole range is created on the switch and allowed on both ports once, ahead of any tenant. The owner did this for 2701–2799 (GE8 a trunk with native VLAN 1; GE10 carrying 70, 140 and 2701–2799). Adding the VLAN devices didn't reset `igb1` or drop anything else (owner). OPNsense's VLAN hardware filtering stays on.
 
-**Public and private.** igb2 and igb3 appear not to pass through the switch (absent from its MAC table), so they are likely direct cables. Their path is confirmed, and trunked if needed, before their first tenant.
+**Public and private** are direct cables from their own vSwitch and NIC to OPNsense's `igb2` and `igb3` (owner, 2026-12-11), so their VLANs need only a port group and a VLAN device, nothing on the switch.
 
 ## Rejected
 
