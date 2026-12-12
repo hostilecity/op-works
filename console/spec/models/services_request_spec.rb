@@ -74,6 +74,11 @@ RSpec.describe ServicesRequest do
                                    files: [ { "write" => { "name" => "stg-shadetree", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } ],
                                    **ChangeRequest.requested_by(operator))
     expect(form.refusal).to eq("Change ##{resize.id} for stg-shadetree is still open: change its services once it is applied or ended.")
+    resize.update!(state: "rejected") # a move is a change of the VM's own file too (ACCESS-SEGMENTS): services and backups wait for it
+    move = ChangeRequest.create!(project: "shadetree", title: "Move", kind: "move", state: "failed", merge_sha: "d" * 40, merged_at: Time.current, failure: "no address",
+                                 files: [ { "write" => { "name" => "stg-shadetree", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest" } } ],
+                                 **ChangeRequest.requested_by(operator))
+    expect(form.refusal).to eq("Change ##{move.id} for stg-shadetree is still open: change its services once it is applied or ended.")
   end
 
   it "removes every service with an empty selection" do

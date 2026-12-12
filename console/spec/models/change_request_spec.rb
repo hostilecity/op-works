@@ -81,7 +81,7 @@ RSpec.describe ChangeRequest do
     end
 
     it "knows only its kinds" do
-      expect { described_class.propose!(project: "fleet", title: "x", files: [ write ], actor: operator, kind: "move") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
+      expect { described_class.propose!(project: "fleet", title: "x", files: [ write ], actor: operator, kind: "rename") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
     end
   end
 

@@ -11,7 +11,7 @@
   <%= button_to refresh_instances_path(project: current_project), class: "btn-outline gap-2", form_class: "inline" do %>
     <%= icon(:refresh, size: 16) %>Refresh
   <% end %>
-  <%= link_to "Request VM", new_vm_request_path(project: current_project), class: "btn" %>
+  <%= link_to "Request VM", new_vm_request_path, class: "btn" %>
 <% end %>
 <% if @total.zero? %>
   <%= render "shared/empty", what: "Every VM in each project's Terraform root, with its state, size and address. Refresh starts a plan for each project, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>

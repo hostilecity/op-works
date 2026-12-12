@@ -19,6 +19,8 @@ module Runs
         recover_merge(change) if !change.merged? && change.pr_number
         next plan_main(change, run, log) if change.merged?
 
+        refuse_static!(change, log) if change.kind == "move"
+
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
@@ -62,6 +64,21 @@ module Runs
       end
     end
 
+    # A moving VM must take its address from DHCP (review of ACCESS-SEGMENTS part 3): a static one keeps its old /24
+    # address on the tenant's VLAN, and the move stops waiting for a tenant address. Refused when its guest tools say
+    # it's static; only a warning when they don't say, or vSphere can't be read (the plan reads it next).
+    def refuse_static!(change, log)
+      name = change.instance_name
+      guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+      case guest.dhcp(name)
+      when false
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report a static IPv4 address: set its network to DHCP first, or it keeps its legacy address after the move")
+      when nil then log.console("#{name}'s guest tools don't say whether it uses DHCP: make sure it does, or the move stops waiting for its tenant address.")
+      end
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
+    end
+
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
@@ -79,7 +96,7 @@ module Runs
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ], "move" => [ :updated ] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
       return if EXPECTED.fetch(change.kind).include?(result)
@@ -93,7 +110,8 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
-        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
+        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
+        "move" => result == :unchanged ? "#{path} already puts #{name} in its tenant on main: nothing to move" : "#{path} isn't on main: #{name} was retired"
       }.fetch(change.kind))
     end
 

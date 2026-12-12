@@ -26,6 +26,7 @@ module Projects
   # A root with no VMs in it: nothing to record as instances or services after a plan.
   def without_vms?(project) = network?(project) || host?(project)
 
-  # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars).
-  def reads_tenants?(project) = [ NETWORK, HOST ].include?(project)
+  # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): every one the console runs. The
+  # host root and the network project make tenants from it; a VM project finds its own tenant's port group in it.
+  def reads_tenants?(project) = terraform.include?(project)
 end

@@ -16,7 +16,7 @@
       <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
     <%= form_with url: retire_instance_path(instance), method: :post, data: { turbo: false } do %>
-      <%= render "shared/confirm_name", name: instance.name, button: "Retire #{instance.name}" %>
+      <%= render "shared/confirm_name", name: instance.name, button: "Retire #{instance.name}", action: "retire" %>
     <% end %>
   <% end %>
 </section>

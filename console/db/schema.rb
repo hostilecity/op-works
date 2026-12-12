@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -109,7 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text])", name: "change_requests_state"
     t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
@@ -223,10 +223,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
     t.boolean "fleet_agent"
     t.string "ovf_path", limit: 255
     t.string "family", limit: 16
+    t.string "network", limit: 16
+    t.jsonb "file_values"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
     t.check_constraint "family IS NULL OR family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "instances_family_key"
+    t.check_constraint "file_values IS NULL OR jsonb_typeof(file_values) = 'object'::text", name: "instances_file_values_is_object"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
+    t.check_constraint "network IS NULL OR (network::text = ANY (ARRAY['public'::character varying::text, 'protected'::character varying::text, 'private'::character varying::text, 'tenant'::character varying::text]))", name: "instances_network_known"
     t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
   end
 

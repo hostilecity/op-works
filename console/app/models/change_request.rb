@@ -16,7 +16,9 @@
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
 # A tenant change writes [{ "tenants" => { "project" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
-# network project, under one approval of both plans; step assign, the network project alone.
+# network project, under one approval of both plans; step assign, the network project alone. A move puts a VM into its
+# project's tenant (ADR 0021 section 4): its generated file written again with network tenant ([{ "write" => ... }]).
+# A hand-written file is converted to the generated form first, in a pull request of its own.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -29,7 +31,7 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant].freeze
+  KINDS = %w[request resize retire agent_version services access tenant move].freeze
   # The kinds that change the network project's file, never a VM project's.
   NETWORK_KINDS = %w[access tenant].freeze
   TENANT_STEPS = %w[create assign].freeze
@@ -317,9 +319,19 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
-  # when it merged, or nil when there is none or it was a retire (a file by that name since then is hand-written). The
-  # six VMs from before the console have none. Resize writes them again with the new size (P2-RESIZE-RETIRE, R91-3).
-  def self.generated_values(instance) = last_merged(instance)&.then { _1.kind == "retire" ? nil : _1.files.first["write"] }
+  # when it merged, or what the project's last plan found in main's file, when it is in the generated form
+  # (Instance#file_values) and read after that merge: a hand-written file converted in a pull request whose plan shows
+  # no changes, for one. nil for a hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
+  # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
+  # A plan that read main after the last merge is newer than that change's values, so its reading wins.
+  def self.generated_values(instance)
+    last = last_merged(instance)
+    seen_since = last.nil? || (instance.observed_at && instance.observed_at > last.merged_at)
+    return instance.file_values if seen_since && instance.instance_file && instance.file_values
+    return last.files.first["write"] if last && last.kind != "retire"
+
+    nil
+  end
 
   # The request that created the instance's VM, when the console did: whether its image grows a disk by itself
   # (guest_grows_disk, review R91-4).
@@ -431,6 +443,8 @@ class ChangeRequest < ApplicationRecord
                "services" => [ [ "services" ] ], "tenant" => [ [ "tenants" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must be one instance file for a move") if kind == "move" && shape != [ [ "write" ] ]
+    return errors.add(:files, "must put the VM in its project's tenant for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"

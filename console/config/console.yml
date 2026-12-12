@@ -17,8 +17,11 @@ shared:
       private: { pool: 10.29.192.0/20, vlans: 2901-2999, parent: igb3, vswitch: vSwitch2 }
     # Networks and VLANs made by hand that no pool or VLAN range may take in: the legacy /24s, cameras and Wi-Fi.
     reserved: { subnets: [ 10.27.0.0/24, 10.28.0.0/24, 10.29.0.0/24, 10.27.70.0/24, 10.27.140.0/24 ], vlans: [ 70, 140 ] }
-  # The networks a requested VM can join (#50): each key one of modules/placement's port groups, and its own subnet
-  # behind OPNsense. The first is the default; the text is the form's.
+  # The VM the console and its worker run on (ACCESS-SEGMENTS): its Move to tenant is refused, since the move would cut
+  # off the run applying it. It moves last, by hand (ADR 0021 section 4).
+  console_vm: { project: platform, name: console }
+  # The legacy networks (#50), each key one of modules/placement's port groups and its own /24 behind OPNsense, as
+  # access grants name them. No new VM is made on one: requests go into the project's tenant (ADR 0021).
   networks:
     public: "Public: app VMs, reachable through the tunnel"
     protected: "Protected: platform VMs (console, lb)"

@@ -197,13 +197,14 @@ module Runs
 
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
     # Returns the parsed plan.
-    def terraform_plan(log, workspace, root, lock: false)
+    # target: one resource address to plan alone (-target), for a move's DNS record (Runs::ApplyJob).
+    def terraform_plan(log, workspace, root, lock: false, target: nil)
       project = root.basename.to_s
       env = terraform_env(workspace, project)
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *var_files(workspace, root), *destination_vars(project) ], env:, chdir: root.to_s, allow_failure: true)
+                          *("-target=#{target}" if target), *var_files(workspace, root), *destination_vars(project) ], env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 
       json = workspace.join("plan.json")
@@ -220,8 +221,8 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root.basename.to_s), chdir: root.to_s)
     end
 
-    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the two roots
-    # that read it (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
+    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the roots the
+    # console runs (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
       tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Projects.reads_tenants?(root.basename.to_s)
       [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]

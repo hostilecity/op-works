@@ -50,10 +50,20 @@ class AccessRequest
     @pending_change = ChangeRequest.pending_access(instance)
   end
 
+  def pending_move
+    return @pending_move if defined?(@pending_move)
+
+    @pending_move = ChangeRequest.pending_for(instance)&.then { _1.kind == "move" ? _1 : nil }
+  end
+
   # Why access can't be changed here at all, or nil.
   def refusal
     return "#{instance.name} has no DNS record yet: change its access once main is applied." if instance.dns_name.blank? || !instance.in_state
     return "Change ##{pending_change.id} for #{instance.name}'s access is still open." if pending_change
+    # Grants for a VM in its project's tenant come from tenants (ADR 0021 section 3), which the access file doesn't hold yet.
+    return "#{instance.name} is in tenant #{instance.project}: grants for VMs in a tenant aren't built yet, so change its access in a pull request for now." if Tenant.placed?(instance)
+    # A move stops matching its egress and the grants from it (MoveRequest), so neither is added while one is on its way.
+    return "Change ##{pending_move.id} moves #{instance.name} into its tenant: change its access once it's applied." if pending_move
 
     nil
   end
@@ -83,7 +93,7 @@ class AccessRequest
   private
 
   def reset_checks
-    %i[@pending_change @current].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@pending_change @pending_move @current].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   def title
@@ -140,6 +150,8 @@ class AccessRequest
     case grant["from"]
     when "instance"
       source = source_instances.find_by(name: params["source"].to_s) or raise ArgumentError, "#{params['source']} isn't an instance a grant can come from"
+      moving = ChangeRequest.pending_for(source)
+      raise ArgumentError, "#{source.name} is moving into its tenant (change ##{moving.id}), which leaves its legacy address: grant from it once it's applied" if moving&.kind == "move"
       network = ChangeRequest.generated_values(source)&.fetch("network", "public") || ChangeRequest.access_state(source)&.fetch("network") || params["source_network"].to_s
       raise ArgumentError, "the console doesn't know #{source.name}'s network: choose it as the source's network" if network.blank?
       grant.merge!("source" => source.name, "source_host" => source.dns_name, "source_network" => network)
