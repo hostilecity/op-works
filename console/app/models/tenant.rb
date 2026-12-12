@@ -72,17 +72,18 @@ class Tenant < ApplicationRecord
   # The address OPNsense takes on the tenant's VLAN, with the prefix, as the assignment sets it.
   def gateway_cidr = "#{gateway}/#{Tenants::SUBNET_PREFIX}"
 
-  # The assignment run, its first try or another (after an error, or once the owner has fixed OPNsense), or its check of
-  # an assignment the owner made by hand (verify). Only after change 1 is applied, for a tenant not ready, and one at a
-  # time. Returns the run, or nil when it can't start now.
-  def start_assignment!(actor:, step: "assign")
+  # The assignment run, its first try or another (Try again: after an error, or once the owner has granted the key's
+  # privilege), or its check of an assignment the owner made by hand (verify, with the optN OPNsense gave it). Only
+  # after change 1 is applied, for a tenant not ready, and one at a time. Returns the run, or nil when it can't start now.
+  # Raises Runs::Refused for an interface that isn't an optN.
+  def start_assignment!(actor:, step: "assign", interface: nil)
     raise ArgumentError, "#{step} isn't an assignment step" unless ASSIGN_STEPS.include?(step)
 
     self.class.transaction do
       lock!
       next nil unless assignable?(step)
 
-      Runs.start!(job_type: "tenant_assign", parameters: { project:, step: }, actor:)
+      Runs.start!(job_type: "tenant_assign", parameters: { project:, step:, interface: (interface if step == "verify") }.compact, actor:)
     end
   end
 
@@ -94,11 +95,12 @@ class Tenant < ApplicationRecord
 
   def assigning? = Run.where(job_type: "tenant_assign", project:, state: %w[queued running]).exists?
 
-  # OPNsense refused the assignment: the owner makes it by hand, as the tenant's page shows, and the worker verifies it.
+  # OPNsense refused the assignment: the owner makes it by hand, as the project's page shows, and the worker verifies it.
   def await_assignment!(note) = update!(state: "awaiting_assignment", note: note.to_s.first(1000))
 
-  # The worker assigned the interface, or verified the owner's: what OPNsense named it.
-  def assigned!(device:, identifier:) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note: nil)
+  # The worker assigned the interface, or verified the owner's: what OPNsense named it. note: what the worker couldn't
+  # check, kept once the tenant is ready.
+  def assigned!(device:, identifier:, note: nil) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note:)
 
   # Change 2 (ADR 0021 section 5): the tenants file with this tenant's interface set, which adds its Kea subnet, alias
   # and rules. Proposed once: again only when the last one was closed unmerged. Returns the change.

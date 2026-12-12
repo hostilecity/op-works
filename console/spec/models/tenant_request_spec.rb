@@ -45,6 +45,14 @@ RSpec.describe TenantRequest do
     expect(ChangeRequest.count).to eq(0)
   end
 
+  it "says another tenant change took the file when the database refuses a second one" do
+    allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
+    change, form = submit
+    expect(change).to be_nil
+    expect(form.errors.full_messages).to eq([ "Another tenant change was opened just now: open it from Activity, or try again." ])
+    expect(Tenant.count).to eq(0)
+  end
+
   describe "a tenant change's validations" do
     let(:entry) { { "project" => "fleet", "name" => "t_fleet", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28", "gateway" => "10.27.192.1",
                     "pool" => %w[10.27.192.2 10.27.192.14], "parent" => "igb1", "vswitch" => "vSwitch0" } }

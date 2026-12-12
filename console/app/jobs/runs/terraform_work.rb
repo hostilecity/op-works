@@ -10,9 +10,11 @@ module Runs
   # CAs, never skipped. Constants are read through self.class, so a job (or a spec) can set its own.
   #
   # A run may plan more than one root (a tenant's first change: the host root, then the network project, ADR 0021). The
-  # run opens every integration its roots need, but each root's Terraform gets only its own: its env and its -var
-  # destinations come from the root (terraform_env, destination_vars), so the host root never sees OPNsense's key and
-  # the network project never sees an ESXi password.
+  # run opens every integration its roots need, but each root's Terraform gets only its own in its environment and -var
+  # destinations (terraform_env, destination_vars), and each root runs in a directory of its own
+  # (ChangeRequestWork#root_workspaces), so neither root's tree holds the other's saved plan. Both run as the worker's one
+  # user, so this isn't isolation from code that sets out to read across: what runs is main's, reviewed before the
+  # merge, and that trust remains the boundary (NFR-1).
   module TerraformWork
     extend ActiveSupport::Concern
 

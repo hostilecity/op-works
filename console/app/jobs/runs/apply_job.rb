@@ -66,27 +66,31 @@ module Runs
       Runs::TerraformLock.hold(projects.first) { apply_roots(log, workspace, projects.drop(1), held + [ projects.first ]) }
     end
 
-    def projects_applied(log, workspace, projects)
+    def projects_applied(log, _workspace, projects)
       projects.each do |project|
-        terraform_apply(log, workspace, project_root(workspace, project))
+        dir = @root_workspaces.fetch(project)
+        terraform_apply(log, dir, project_root(dir, project))
         log.console("Applied tf-config/projects/#{project}.") if projects.size > 1
       end
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
-    # section 5). A failure to start the assignment is only logged: the change is applied, and the tenant's page offers it.
+    # section 5). A failure to start the assignment is only logged: the change is applied, and the project's page offers it.
     def tenant_next(change, run, log)
       return unless change.kind == "tenant" && change.applied?
 
       tenant = Tenant.find_by(project: change.tenant_project) or return
       if change.tenant_step == "assign"
-        tenant.update!(state: "ready", note: nil)
+        # Only the tenant's own change 2, for the interface it recorded, makes it ready.
+        return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
+
+        tenant.update!(state: "ready")
         log.console("Tenant #{tenant.project} is ready.")
       elsif tenant.start_assignment!(actor: run.starter)
         log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
       end
     rescue StandardError => e
-      log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the tenant's page offers it again.")
+      log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the project's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 

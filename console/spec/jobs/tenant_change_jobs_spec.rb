@@ -44,9 +44,10 @@ RSpec.describe "Tenant change jobs" do
     end
     FileUtils.mkdir_p([ fake.join("files/tf-config/projects/network"), fake.join("files/tf-config/projects/host"), fake.join("files/tf-config/generated") ])
     FileUtils.cp(Rails.root.join("../tf-config/generated/tenants.tfvars"), fake.join("files/tf-config/generated/tenants.tfvars"))
-    # terraform show answers with the plan of the root it runs in.
-    fake.join("terraform").write(fake.join("terraform").read.sub(%{show) cat "#{fake}/plan.json" ;;},
-                                                                 %{show) f="#{fake}/plan_$(basename "$PWD").json"; if [ -f "$f" ]; then cat "$f"; else cat "#{fake}/plan.json"; fi ;;}))
+    # terraform show answers with the plan of the root it runs in, and apply fails in a root that has apply_fails_<root>.
+    fake.join("terraform").write(fake.join("terraform").read
+      .sub(%{show) cat "#{fake}/plan.json" ;;}, %{show) f="#{fake}/plan_$(basename "$PWD").json"; if [ -f "$f" ]; then cat "$f"; else cat "#{fake}/plan.json"; fi ;;})
+      .sub(%{apply) [ -f "#{fake}/apply_fails" ] && exit 1;}, %{apply) [ -f "#{fake}/apply_fails_$(basename "$PWD")" ] && exit 1;}))
     plans
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
@@ -90,6 +91,11 @@ RSpec.describe "Tenant change jobs" do
       expect(network["env"].keys).not_to include("TF_VAR_vsphere_password", "TF_VAR_cloudflare_api_token")
       expect(network["env"].values).not_to include(net_password)
       [ host, network ].each { expect(_1["args"].grep(/\A-var-file=/).join).to include("tf-config/generated/tenants.tfvars") }
+      # Each root in a directory of its own, so neither root's tree holds the other's saved plan.
+      expect(host["dir"]).to end_with("/roots/host/repo/tf-config/projects/host")
+      expect(network["dir"]).to end_with("/roots/network/repo/tf-config/projects/network")
+      expect(host["env"]["HOME"]).to end_with("/roots/host/home")
+      expect(network["env"]["TF_CLI_CONFIG_FILE"]).to end_with("/roots/network/terraformrc")
       expect(lines(change.plan_run).join("\n")).not_to include(net_password, opnsense_secret) # masked
       expect(a_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
         .with { JSON.parse(_1.body)["body"].include?("Planned and applied in `tf-config/projects/host`, then `tf-config/projects/network` (ADR 0021).") }).to have_been_made
@@ -143,6 +149,16 @@ RSpec.describe "Tenant change jobs" do
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
+    it "refuses a first change whose host plan touches more than port groups, or that updates a tenant's objects" do
+      plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ]),
+                            resource("vsphere_host_virtual_switch.extra", "vsphere_host_virtual_switch", [ "create" ])))
+      expect(proposed).to have_attributes(state: "failed", failure: start_with("the plan would change vsphere_host_virtual_switch.extra (host, create)"))
+      plans(network: root_plan(resource('module.tenant["fleet"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ]),
+                               resource('module.tenant["shadetree"].opnsense_firewall_filter.last[0]', "opnsense_firewall_filter", [ "update" ]),
+                               resource('module.tenant["old"].opnsense_firewall_alias.net[0]', "opnsense_firewall_alias", [ "forget" ])))
+      expect(proposed).to have_attributes(state: "failed", failure: %(the plan would change module.tenant["shadetree"].opnsense_firewall_filter.last[0] (network, update), which creating a tenant never does: nothing was changed))
+    end
+
     it "refuses a plan that would remove a tenant's port group or OPNsense objects" do
       plans(host: root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ]),
                             resource('vsphere_host_port_group.tenant["shadetree"]', "vsphere_host_port_group", %w[delete create])))
@@ -169,11 +185,45 @@ RSpec.describe "Tenant change jobs" do
       expect(Tenant.find_by!(project: "fleet").change_request_id).to eq(merged.id)
     end
 
+    it "keeps the row when the host root applied and the network project failed, and Plan again plans both roots" do
+      answer("apply_fails_network", "")
+      change = applied
+      expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true, failure: include("exited with status 1"))
+      expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
+      expect(Tenant.find_by!(project: "fleet")).to have_attributes(state: "creating", change_request_id: change.id)
+      expect(Run.where(job_type: "tenant_assign")).to be_empty
+
+      FileUtils.rm([ fake.join("apply_fails_network"), fake.join("calls") ])
+      plans(host: root_plan) # the port group exists now
+      expect(change.plan_again!(actor: operator)).to be(true)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: merge_sha, plan_hash: combined(host: root_plan).fingerprint)
+      expect(tool_calls("terraform", "plan").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
+      expect(Tenant.find_by!(project: "fleet").change_request_id).to eq(change.id)
+    end
+
+    it "fails as locked, applying nothing, while another apply holds either root" do
+      change = proposed
+      check_runs(change)
+      answer("head", merge_sha)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      params = ActiveRecord::Base.connection.raw_connection.conninfo_hash.slice(:host, :port, :dbname, :user, :password).compact
+      other = PG.connect(**params)
+      other.exec_params("SELECT pg_advisory_lock(hashtext($1))", [ "terraform:network" ])
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.apply_run.reload).to have_attributes(state: "failed", failure_reason: "locked")
+      expect(lines(change.apply_run).last).to eq("Failed: another apply holds the network Terraform root")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
+    ensure
+      other&.close
+    end
+
     it "keeps the change applied when the assignment can't start" do
       allow_any_instance_of(Tenant).to receive(:start_assignment!).and_raise(ActiveRecord::ConnectionTimeoutError)
       change = applied
       expect(change.state).to eq("applied")
-      expect(lines(change.apply_run).last).to eq("Couldn't take the tenant's next step (ConnectionTimeoutError); the tenant's page offers it again.")
+      expect(lines(change.apply_run).last).to eq("Couldn't take the tenant's next step (ConnectionTimeoutError); the project's page offers it again.")
       expect(Run.where(job_type: "tenant_assign")).to be_empty
     end
   end
@@ -239,46 +289,112 @@ RSpec.describe "Tenant change jobs" do
       expect(tenant.reload.assign_change_request).not_to eq(change)
     end
 
-    it "waits for the owner when OPNsense refuses, then verifies the hand-made assignment and carries on" do
-      stub_request(:get, %r{/assignment/search_item}).to_return(status: 403, body: "{}")
+    def verify(interface = "opt9")
+      run = tenant.start_assignment!(actor: operator, step: "verify", interface:)
+      Runs::TenantAssignJob.perform_now(run.id)
+      run.reload
+    end
+
+    def overview(*rows) = stub_request(:get, "#{opnsense}/api/interfaces/overview/interfaces_info?current=1&rowCount=-1").to_return(rows(*rows))
+
+    it "waits for the owner when the key can't assign, and takes the owner's identifier when it can't read interfaces either, saying so" do
+      stub_request(:get, %r{/assignment/search_item}).to_return(status: 403, body: "{}") # through verify too
+      stub_request(:get, %r{/overview/interfaces_info}).to_return(status: 403, body: "{}")
       refused = assign
       expect(refused).to have_attributes(state: "failed", failure_reason: "refused")
       expect(lines(refused).last).to include("its user needs Interfaces: Assignments", "t_fleet waits to be assigned by hand")
-      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", vlan_device: "vlan05", interface_identifier: nil, note: include("HTTP 403"))
+      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", vlan_device: "vlan05", interface_identifier: nil,
+                                               note: "OPNsense refused the key for /api/interfaces/assignment/search_item (HTTP 403): its user needs Interfaces: Assignments")
       expect(tenant.assign_change_request).to be_nil
 
-      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned.merge("ipaddr" => "10.27.192.2/28")))
-      wrong = assign("verify")
-      expect(wrong).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", note: "t_fleet isn't assigned as asked: its address is 10.27.192.2/28, not 10.27.192.1/28")
-
-      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned))
-      expect(assign("verify").state).to eq("succeeded")
-      expect(tenant.reload).to have_attributes(state: "creating", interface_identifier: "opt9", note: nil)
+      checked = verify
+      expect(checked.state).to eq("succeeded")
+      expect(lines(checked).join("\n")).to include("OPNsense's key can't read the interface to check it", "taking opt9 as entered")
+      expect(tenant.reload).to have_attributes(state: "creating", interface_identifier: "opt9", vlan_device: "vlan05",
+                                               note: "opt9 as entered by hand: the key couldn't read OPNsense's interfaces to check it, or that Kea serves it.")
       expect(tenant.assign_change_request.tenant_step).to eq("assign")
-      expect(a_request(:post, %r{/assignment/add_item})).not_to have_been_made
+      expect(a_request(:post, /opnsense\.lan/)).not_to have_been_made # never a write on this path, Kea's included
+      expect(a_request(:get, %r{/kea/})).not_to have_been_made
     end
 
-    it "leaves the tenant as it was on an error that may pass, or when the VLAN device isn't there" do
+    it "checks the owner's assignment through the interfaces overview, or the assignments when it can read them" do
+      stub_request(:get, %r{/assignment/search_item}).to_return(status: 404, body: "")
+      assign
+      expect(tenant.reload.state).to eq("awaiting_assignment")
+      overview({ "identifier" => "opt9", "description" => "t_fleet", "ipv4" => [ { "ipaddr" => "10.27.192.2", "subnetbits" => 28 } ] })
+      wrong = verify
+      expect(wrong).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", note: "t_fleet isn't assigned as asked: opt9's address is 10.27.192.2/28, not 10.27.192.1/28.")
+      overview({ "identifier" => "opt8", "description" => "x" })
+      expect(lines(verify).last).to eq("Failed: t_fleet isn't assigned as asked: OPNsense lists no interface opt9")
+      overview({ "identifier" => "opt9", "description" => "t_fleet", "ipv4" => [ { "ipaddr" => "10.27.192.1", "subnetbits" => 28 } ] })
+      expect(verify.state).to eq("succeeded")
+      expect(tenant.reload).to have_attributes(state: "creating", interface_identifier: "opt9", note: nil)
+
+      tenant.update!(state: "awaiting_assignment", interface_identifier: nil)
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned.merge("ipaddr" => "10.27.192.2/28")))
+      expect(lines(verify("opt7")).last).to eq("Failed: t_fleet isn't assigned as asked: it's opt9, not opt7 and its address is 10.27.192.2/28, not 10.27.192.1/28")
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan))
+      expect(lines(verify).last).to eq("Failed: t_fleet isn't assigned as asked: no interface is described t_fleet")
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned))
+      expect(verify.state).to eq("succeeded")
+      expect(a_request(:post, /opnsense\.lan/)).not_to have_been_made
+    end
+
+    it "tries again plainly once the owner has granted the privilege" do
+      stub_request(:get, %r{/assignment/search_item}).to_return(status: 403, body: "{}")
+      assign
+      expect(tenant.reload.state).to eq("awaiting_assignment")
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan), rows(lan, assigned), rows(lan, assigned))
+      ok("interfaces/assignment/add_item", result: "saved", uuid: "opt9")
+      expect(assign.state).to eq("succeeded")
+      expect(tenant.reload).to have_attributes(state: "creating", interface_identifier: "opt9", note: nil)
+    end
+
+    it "says the interface is assigned when only Kea refuses, and waits for that hand step alone" do
+      stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan), rows(lan, assigned), rows(lan, assigned))
+      ok("interfaces/assignment/add_item", result: "saved", uuid: "opt9")
+      stub_request(:get, "#{opnsense}/api/kea/dhcpv4/get").to_return(status: 403, body: "{}")
+      run = assign
+      expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(lines(run).last).to include("t_fleet is assigned as opt9, but isn't in Kea's interfaces yet: add it there by hand", "then confirm opt9")
+      expect(lines(run).last).not_to include("waits to be assigned by hand")
+      expect(tenant.reload).to have_attributes(state: "awaiting_assignment", vlan_device: "vlan05", interface_identifier: nil, note: include("/api/kea/dhcpv4/get (HTTP 403)"))
+    end
+
+    it "leaves the tenant as it was on an error that may pass, or when the VLAN device isn't listed after a few looks" do
       stub_request(:get, %r{/assignment/search_item}).to_return(status: 502, body: "")
       run = assign
       expect(run).to have_attributes(state: "failed", failure_reason: "error")
-      expect(lines(run).last).to eq("Failed: OPNsense answered HTTP 502 for /api/interfaces/assignment/search_item: nothing was assigned by this run; try it again from the tenant's page")
+      expect(lines(run).last).to eq("Failed: OPNsense answered HTTP 502 for /api/interfaces/assignment/search_item: nothing was assigned by this run; try it again from the project's page")
       expect(tenant.reload).to have_attributes(state: "creating", note: nil)
 
-      stub_request(:get, "#{opnsense}/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1").to_return(rows)
+      waits = []
+      allow_any_instance_of(Runs::TenantAssignJob).to receive(:pause) { |_, seconds| waits << seconds }
+      vlans = stub_request(:get, "#{opnsense}/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1").to_return(rows({ "parent" => "igb1", "vlan" => "2701", "device" => "vlan05" }))
       missing = assign
-      expect(lines(missing).last).to eq("Failed: OPNsense has no VLAN device on igb1 tagged 2701: apply change ##{tenant.change_request_id} again (Plan again) before the interface can be assigned")
+      expect(missing).to have_attributes(state: "failed", failure_reason: "error")
+      expect(vlans).to have_been_requested.times(5) # once in the 502 run above, then four looks
+      expect(waits).to eq([ 10.seconds, 30.seconds, 60.seconds ])
+      expect(lines(missing).join("\n")).to include("OPNsense's VLAN rows had the keys device, parent, vlan; the console reads if, tag, vlanif.")
+      expect(lines(missing).last).to eq("Failed: OPNsense lists no VLAN device on igb1 tagged 2701: check Interfaces, Devices, VLAN in OPNsense. If it's missing, apply the network " \
+                                        "project (tf-config/bin/tf network apply), then Try again from the project's page")
       expect(tenant.reload.state).to eq("creating")
+      stub_request(:get, "#{opnsense}/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1").to_return(status: 403, body: "{}")
+      expect(lines(assign).last).to include("waits to be assigned by hand")
+      expect(tenant.reload.state).to eq("awaiting_assignment")
     end
 
-    it "starts only after change 1 is applied, one at a time, and verifies only what waits for the owner" do
-      expect(tenant.start_assignment!(actor: operator, step: "verify")).to be_nil # nothing refused yet
+    it "starts only after change 1 is applied, one at a time, and verifies only what waits for the owner, with an optN" do
+      expect(tenant.start_assignment!(actor: operator, step: "verify", interface: "opt9")).to be_nil # nothing refused yet
       run = tenant.start_assignment!(actor: operator)
       expect(run).to be_a(Run)
       expect(tenant.start_assignment!(actor: operator)).to be_nil # one is queued
       run.update_columns(state: "cancelled")
       expect { tenant.start_assignment!(actor: operator, step: "unassign") }.to raise_error(ArgumentError)
+      tenant.update!(state: "awaiting_assignment")
+      expect { tenant.start_assignment!(actor: operator, step: "verify", interface: "lan") }.to raise_error(Runs::Refused, /interface must be the identifier OPNsense gave/)
+      expect { tenant.start_assignment!(actor: operator, step: "verify") }.to raise_error(Runs::Refused)
       tenant.change_request.update_columns(state: "applying")
       expect(tenant.start_assignment!(actor: operator)).to be_nil
       tenant.change_request.update_columns(state: "applied")
@@ -287,13 +403,18 @@ RSpec.describe "Tenant change jobs" do
       expect { tenant.propose_assigned!(actor: operator) }.to raise_error(ArgumentError, "fleet's interface isn't assigned yet")
     end
 
-    it "refuses a run for a tenant not waiting for it, or a check OPNsense never refused" do
+    it "refuses a run for a tenant not waiting for it, being deleted, or a check OPNsense never refused" do
       run = Runs.start!(job_type: "tenant_assign", parameters: { project: "shadetree", step: "assign" }, actor: operator)
       Runs::TenantAssignJob.perform_now(run.id)
       expect(lines(run.reload).last).to eq("Failed: shadetree has no tenant waiting for its interface")
-      check = Runs.start!(job_type: "tenant_assign", parameters: { project: "fleet", step: "verify" }, actor: operator)
+      check = Runs.start!(job_type: "tenant_assign", parameters: { project: "fleet", step: "verify", interface: "opt9" }, actor: operator)
       Runs::TenantAssignJob.perform_now(check.id)
       expect(lines(check.reload).last).to eq("Failed: fleet's interface isn't waiting for a check: OPNsense didn't refuse it")
+      tenant.update!(state: "deleting")
+      deleting = Runs.start!(job_type: "tenant_assign", parameters: { project: "fleet", step: "assign" }, actor: operator)
+      Runs::TenantAssignJob.perform_now(deleting.id)
+      expect(lines(deleting.reload).last).to eq("Failed: fleet has no tenant waiting for its interface")
+      expect(a_request(:any, /opnsense\.lan/)).not_to have_been_made
     end
 
     it "fails before calling OPNsense when its integration isn't set up or its credential can't be opened" do
@@ -310,6 +431,25 @@ RSpec.describe "Tenant change jobs" do
   end
 
   describe "change 2: the network project alone" do
+    it "makes the tenant ready only for its own change 2, with its interface recorded" do
+      applied
+      tenant = Tenant.find_by!(project: "fleet")
+      tenant.assigned!(device: "vlan05", identifier: "opt9")
+      change = tenant.propose_assigned!(actor: operator)
+      change.update_columns(state: "applied")
+      run = Run.where(job_type: "propose").order(:id).last
+      step = -> { Runs::ApplyJob.new.send(:tenant_next, change.reload, run, RunLog.new(run)) }
+      tenant.update_columns(assign_change_request_id: nil)
+      step.()
+      expect(tenant.reload.state).to eq("creating")
+      tenant.update_columns(assign_change_request_id: change.id, interface_identifier: nil)
+      step.()
+      expect(tenant.reload.state).to eq("creating")
+      tenant.update_columns(interface_identifier: "opt9")
+      step.()
+      expect(tenant.reload.state).to eq("ready")
+    end
+
     it "plans and applies only the network project, then the tenant is ready" do
       applied
       tenant = Tenant.find_by!(project: "fleet")

@@ -48,6 +48,9 @@ class TenantRequest
     nil
   end
 
+  # When another change took the tenants file between the check and the change (the database's pending index).
+  def conflict_message = "Another tenant change was opened just now: open it from Activity, or try again."
+
   private
 
   # Checked again under the lock: nothing is remembered from the first check.
