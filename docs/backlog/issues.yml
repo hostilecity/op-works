@@ -878,3 +878,15 @@
   - "The owner has approved the instance-v2 mockups (docs/mockups/console/instance-v2-*.html) and the built page's screenshots at desktop and phone widths."
   - "Every rail signal state, every tab and the redirects back to a tab are covered by specs."
   blocked_by: []
+
+- key: INSTANCES-TABLE
+  title: "FR-1.2: a clearer Instances list"
+  milestone: 7
+  labels: ["area:console"]
+  covers: [FR-1.2, FR-1.3]
+  spec: specs/instances-table.md
+  goal: "The Instances list puts what needs attention first and reads at a glance, in the instance page's design language, as the chosen instances-v2 mockup shows."
+  done:
+  - "The built list matches the approved mockup (docs/mockups/console/instances-v2.html, option A) and the owner has approved its screenshots at desktop and phone widths."
+  - "Needs attention shows every warn or fail signal of the instance page's rail (configuration, services, backups, disk), with the rail's labels, loaded for the page without a query per row."
+  blocked_by: [INSTANCE-PAGE]
