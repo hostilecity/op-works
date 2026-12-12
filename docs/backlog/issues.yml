@@ -890,3 +890,29 @@
   - "The built list matches the approved mockup (docs/mockups/console/instances-v2.html, option A) and the owner has approved its screenshots at desktop and phone widths."
   - "Needs attention shows every warn or fail signal of the instance page's rail (configuration, services, backups, disk), with the rail's labels, loaded for the page without a query per row."
   blocked_by: [INSTANCE-PAGE]
+
+- key: TOPBAR-BELL
+  title: "FR-1.4: a top bar without search or Help, and a bell for what needs you"
+  milestone: 7
+  labels: ["area:console"]
+  covers: [FR-1.4, FR-S.6]
+  spec: specs/topbar-bell.md
+  goal: "The top bar holds only the logo link, the bell and the account menu, and the bell lists what needs the owner now, built on each page load from state the console already keeps."
+  done:
+  - "The owner has approved the mockups (topbar-bell.html, topbar-bell-empty.html) and the built bar's screenshots at both widths; search and Help are gone, and requirements.md's FR-S.6 and FR-1.4 describe the bell."
+  - "The bell lists approvals with token deadlines, pending changes whose apply failed, failed runs not superseded (none of ended changes), backup problems and instances needing attention, each linking to where it's acted on, with no new table."
+  - "Request specs cover each source, an item leaving once dealt with, the empty state and a fixed query count; a system spec shows the bell staying open across a live refresh's morph."
+  blocked_by: []
+
+- key: PROJECT-PAGES
+  title: "FR-6.7: Projects pages in place of the global project chooser"
+  milestone: 8
+  labels: ["area:console"]
+  covers: [FR-6.7, FR-S.6, FR-S.7, FR-1.2]
+  spec: specs/project-pages.md
+  goal: "Projects replaces Tenants, each project has a page with its tenant, VMs, grants, changes, runs and backups where a VM request starts, and lists filter by project in their own filters."
+  done:
+  - "The owner has approved the mockups (projects.html, project*.html, instances-project.html) and the built pages' screenshots at desktop and phone widths."
+  - "The header's project chooser is gone and nothing reads current_project; Instances, Activity, Overview and Services filter by a Project select whose value is a query parameter; Backups' placeholder loses its chip."
+  - "Request VM starts on a project's page and is refused, with the reason and a link, while its tenant is creating or missing; request specs cover each tab and each refusal."
+  blocked_by: [ACCESS-SEGMENTS]

@@ -26,7 +26,9 @@ class ResizeRequest
     super(**attributes)
   end
 
-  # What it has now, as vSphere last reported it.
+  # What it has now, as vSphere last reported it. Memory is converted exactly here, not with Instance#memory_gb's
+  # display rounding: the form compares it with the catalog and the new size, and a shrink check on 1000 MB must not
+  # see a rounded 1 GB.
   def current = { vcpus: instance.num_cpus, memory_gb: instance.memory_mb && (instance.memory_mb / 1024.0).then { _1 == _1.floor ? _1.to_i : _1 }, disk_gb: instance.disk_gb }
 
   def generated_values
