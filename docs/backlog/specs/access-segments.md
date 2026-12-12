@@ -21,7 +21,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   1. The port group `t_<tenant>` in the host root, with its VLAN ID and promiscuous mode, MAC changes and forged transmits set to reject; then the OPNsense VLAN device in the network project.
   2. The worker finds the VLAN device's name by parent and tag (OPNsense names it `vlanNN`; the provider leaves it empty). The interface is assigned, described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform: one `interfaces/assignment/add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` as `<gateway>/28`, then `reconfigure` (proved on 26.7.7 by the spike). If the API refuses, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
   3. The worker reads the interface's identifier (`optN`) and writes it into the generated interface map (`networks.auto.tfvars` gains tenants) that rules use.
-  4. Kea DHCPv4 for the /28, the interface added to Kea's interface list, the tenant alias, posture rules, the baseline, and a block rule last on the interface.
+  4. Kea DHCPv4 for the /28, the interface added to Kea's interface list (read, add only this interface, write back: the list also holds the hand-made interfaces), the tenant alias, posture rules, the baseline, and a block rule last on the interface.
 
   The plan refuses any change to an OPNsense interface not described `t_<tenant>`.
 - **The baseline moves here from ACCESS-DEFAULT-DENY**, since every tenant needs it from its first VM. The platform tenant's also covers image build and test-boot VMs: Debian's archive (`deb.debian.org` alone: the preseed takes security updates from its `debian-security`) and Ubuntu's, on 80 and 443 and the fleet agent's release download. Per tenant: DNS to OPNsense, each image family's time source, the package mirrors, the fleet agent's API, and SSH from the worker (Ansible) and the runner (Kamal) to every tenant's VMs, whatever their posture.
@@ -43,7 +43,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 
 ## Edge cases
 
-- **Pools or VLAN IDs used up:** creating a tenant is refused with the reason. A pool grows by its next /24 automatically, up to its /16.
+- **Pools or VLAN IDs used up:** creating a tenant is refused with the reason. A posture runs out at its 99th tenant, when its VLAN range is used up (its /20 has room for 256).
 - **A full tenant** (13 VMs): requests are refused, naming the limit.
 - **In the fallback, the owner never assigns the interface:** the run stays paused. Cancelling it removes the port group and VLAN device by Terraform.
 - **Assignment done wrong** (another name or address): verification names what differs and stays paused.
@@ -55,6 +55,6 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 
 ## Test notes
 
-- Specs: allocation (next free, exhausted, growing to the next /24), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.
+- Specs: allocation (next free, VLAN range exhausted), the change kind's states and verification, posture source checks, `same_tenant?`, the move's address list, and the refusal for the console VM.
 - AC-6.5 recorded on the homelab with two real tenants, including the checks the spike left undone: two VMs in one tenant reach each other; a VM in the other can't until a grant is added; DNS and the mirrors work through the baseline; ESXi isn't reachable; no IPv6 (`tf-config/test-tenants/check.sh` runs these).
 - A legacy VM moved by editing it gets an address on its tenant's VLAN after a reboot, and its DNS record follows on the second apply.

@@ -1,6 +1,6 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 5, 7 and 8; the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 4, 5, 7 and 8; the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
 - Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
@@ -38,13 +38,13 @@ The proposed parts:
 
 ### 2. Postures are address pools
 
-| Posture | Pool | Today's /24 | Tenant /28s from |
+| Posture | Pool | Today's /24 | Tenant VLAN IDs |
 |---|---|---|---|
 | Public | `10.28.192.0/20` | `10.28.0.0/24` (legacy) | 2801–2899 |
 | Protected | `10.27.192.0/20` | `10.27.0.0/24` (the platform tenant, section 4) | 2701–2799 |
 | Private | `10.29.192.0/20` | `10.29.0.0/24` (legacy) | 2901–2999 |
 
-(Amended 2026-12-11, proposed; the table's last column is now each posture's tenant VLAN IDs.) A posture's tenants take /28s from its /20 and VLAN IDs from its range. The /20 holds 256 /28s and the range 99 IDs, so a posture holds 99 tenants, and the VLAN range is the limit. The VLAN IDs stay clear of the home VLANs (70 and 140). The /20s stay clear of the platform tenant's /24 and the home /24s (`10.27.70.0/24`, `10.27.140.0/24`), so a posture's alias never takes in a network that isn't a tenant. The pools and ranges are set in `config/console.yml`. The console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
+(Amended 2026-12-11, proposed.) A posture's tenants take /28s from its /20 and VLAN IDs from its range. The /20 holds 256 /28s and the range 99 IDs, so a posture holds 99 tenants, and the VLAN range is the limit. The VLAN IDs stay clear of the home VLANs (70 and 140). The /20s stay clear of the platform tenant's /24 and the home /24s (`10.27.70.0/24`, `10.27.140.0/24`), so a posture's alias never takes in a network that isn't a tenant. The pools and ranges are set in `config/console.yml`. The console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
 
 The earlier pools (each posture's whole /16, tenants from `.1.0/24`) are superseded: a /16 alias on protected would have taken in the cameras and Wi-Fi.
 
@@ -68,7 +68,7 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 ### 4. Legacy VLANs, and migrating by editing the VM
 
 - **Legacy stays.** The public and private interfaces and their port groups stay as legacy VLANs. Existing projects on them keep working unchanged.
-- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface and ISC DHCP, uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed. Image build and test-boot VMs run in the platform tenant too, beside the console's preseed server (owner, 2026-12-08).
+- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface, gets its Kea subnet by hand (DHCP-KEA, section 7), uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed. Image build and test-boot VMs run in the platform tenant too, beside the console's preseed server (owner, 2026-12-08).
 - **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change request on the VM's page, run in this order:
   1. Apply the in-place network change.
   2. Reboot the guest.
@@ -108,7 +108,7 @@ The provider manages Kea DHCPv4 subnets and reservations, but not ISC, so tenant
 
 - **Before the first tenant.** The move is its own issue (DHCP-KEA), done in one window with a rollback, and it blocks ACCESS-SEGMENTS.
 - **By hand, not Terraform (proposed).** Kea for the existing interfaces is set up in that window and stays outside Terraform, like the interfaces themselves. Only tenant subnets are generated.
-- **Kea's interface list.** A tenant's interface also joins Kea's list of interfaces it serves. The change kind adds it and removes it on deletion.
+- **Kea's interface list.** A tenant's interface also joins Kea's list of interfaces it serves. The list is one setting that also holds the hand-made interfaces, so the worker reads it, adds or removes only the tenant's `t_<tenant>` interface, and writes it back; it never replaces the list.
 
 ### 8. Uplink tagging
 
@@ -124,7 +124,7 @@ OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in b
 - **One VLAN per project on each network:** a tenant mixing postures needs a VLAN per tier, so three interfaces per project for no benefit.
 - **Automating assignment over SSH or a custom module on the firewall:** that gives the worker root-level access. 26.7's API makes it unnecessary.
 - **Port groups by hand:** the owner preferred granting the privilege.
-- **Widening the legacy interfaces to /16:** the /16 is a pool and an alias. Each tenant has its own /28 interface.
+- **Widening the legacy interfaces to cover a pool:** a pool is an alias, not an interface. Each tenant has its own /28 interface.
 
 ## Consequences
 

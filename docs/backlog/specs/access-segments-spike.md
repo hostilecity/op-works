@@ -33,4 +33,5 @@ Recorded on #176 and carried into ADR 0021 (sections 2, 5, 7 and 8) and the ACCE
 - **Uplink:** through the switch, which needed the tenant range created and allowed on GE8 and GE10. Adding the VLANs reset nothing.
 - **Kea beside ISC:** fails (both bind port 67). Every interface moves to Kea first (DHCP-KEA).
 - **DHCP to a tenant VM** worked (through ISC during the spike).
+- **Addresses used:** the kit moved to the reserved range during the spike: VLANs 2701 and 2702, gateways `10.27.192.1/28` and `10.27.192.17/28` (step 5's `10.27.1.x` addresses were replaced).
 - **Not done:** isolation and the VM move. Both are now acceptance checks of ACCESS-SEGMENTS, with `tf-config/test-tenants/check.sh`.

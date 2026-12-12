@@ -650,7 +650,7 @@
   done:
   - "Mockups first; then a tenant change request makes the port group, VLAN device and interface (by OPNsense's API, with a verified hand step only if it refuses), Kea DHCP, the baseline and posture rules; a VM requested in the tenant lands in it."
   - "A legacy VM moves into its tenant by an edit (DNS updated after its new address), the platform tenant keeps protected's /24 with nothing moved, and AC-6.5 is recorded on the homelab."
-  - "Isolation is checked on the homelab: VMs in one tenant reach each other, another tenant's VM can't until a grant, and DNS and the mirrors work through the baseline."
+  - "Isolation is checked on the homelab: VMs in one tenant reach each other, another tenant's VM can't until a grant, DNS and the mirrors work through the baseline, ESXi isn't reachable and there's no IPv6 (`tf-config/test-tenants/check.sh`)."
   blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS, DHCP-KEA]
 
 - key: ACCESS-DEFAULT-DENY
