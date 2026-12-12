@@ -58,21 +58,31 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end
 
-  it "shows the size as vCPU and memory, then the disk muted beneath with its use when measured, and — when unknown" do
+  it "shows the size as vCPU and memory, then the disk muted beneath with its current root use, and — when unknown" do
+    root = ->(name, taken_at) { SizeSample.create!(project: "fleet", name:, kind: "filesystem", subject: "/", bytes: 30.gigabytes, capacity: 40.gigabytes, taken_at:) }
     troubled("zulu", memory_mb: 6144, disk_gb: 60)
     instance("data", memory_mb: 1536)
-    SizeSample.create!(project: "fleet", name: "data", kind: "filesystem", subject: "/srv", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 1.hour.ago)
+    SizeSample.create!(project: "fleet", name: "data", kind: "filesystem", subject: "/srv", bytes: 85.gigabytes, capacity: 100.gigabytes, taken_at: 1.hour.ago)
+    instance("stale")
+    root.("stale", 4.days.ago)
     instance("fresh")
     instance("nodisk", disk_gb: nil)
+    root.("nodisk", 1.hour.ago)
     instance("unknown", in_state: false, power_state: nil, num_cpus: nil, memory_mb: nil, disk_gb: nil)
     get instances_path(sort: "name")
     size = ->(name) { page.at_xpath("//tbody/tr[td[@class='c-name']/a[text()='#{name}']]/td[contains(@class, 'c-size')]") }
-    expect(size.("zulu").children.first.text.strip).to eq("2 vCPU, 6 GB memory")
+    expect(size.("zulu").children.first.text).to eq("2 vCPU, 6 GB memory")
+    expect(size.("zulu").at_css("span.sr-only").text).to eq(", ")
     expect(size.("zulu").at_css("span.inst-sub").text).to eq("60 GB disk, 85% used")
-    expect(size.("data").text.squish).to eq("2 vCPU, 1.5 GB memory 40 GB disk, 25% used of /srv")
+    expect(size.("zulu").text).to eq("2 vCPU, 6 GB memory, 60 GB disk, 85% used")
+    # Another filesystem's use isn't the VM disk's: the line shows the disk alone, and the chip names /srv.
+    expect(size.("data").text).to eq("2 vCPU, 1.5 GB memory, 40 GB disk")
+    expect(chips("data").map { _1.text.squish }).to eq([ "Warning: Disk: 85% used of /srv" ])
+    # A reading older than STALE_AFTER isn't shown as current.
+    expect(size.("stale").at_css("span.inst-sub").text).to eq("40 GB disk")
     expect(size.("fresh").at_css("span.inst-sub").text).to eq("40 GB disk")
-    expect(size.("nodisk").text.squish).to eq("2 vCPU, 4 GB memory")
-    expect(size.("nodisk").at_css(".inst-sub")).to be_nil
+    expect(size.("nodisk").text).to eq("2 vCPU, 4 GB memory")
+    expect(size.("nodisk").css(".inst-sub, .sr-only")).to be_empty
     expect(size.("unknown").text.squish).to eq("—")
   end
 

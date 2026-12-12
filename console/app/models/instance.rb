@@ -19,10 +19,12 @@ class Instance < ApplicationRecord
     "#{num_cpus} vCPU, #{memory_gb} GB#{", #{disk_gb} GB" if disk_gb}"
   end
 
-  # Memory in GB, whole when it is (4, not 4.0), else to one place.
+  # Memory in GB to one place, whole when it rounds so (4, not 4.0; 1000 MB reads 1); nil when not known.
   def memory_gb
-    gb = memory_mb / 1024.0
-    gb == gb.floor ? gb.to_i : gb.round(1)
+    return unless memory_mb
+
+    rounded = (memory_mb / 1024.0).round(1)
+    rounded == rounded.to_i ? rounded.to_i : rounded
   end
 
   def running? = power_state == "on"

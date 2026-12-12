@@ -9,7 +9,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.2,
   - Name: links to the instance; a lock icon marks a protected instance (`Instance#protected`, with a hidden label); the project beneath when no project is chosen.
   - Status: a dot and a word from `instance_state_of` (Running green; Stopped red; Not created yet, Not in git, Suspended, Unknown amber).
   - Needs attention.
-  - Size: two lines (owner, 2026-12-12): vCPU and memory ("2 vCPU, 4 GB memory"), then the disk beneath, muted, with its use where measured ("60 GB disk, 84% used", read as the Disk signal and chip read it; "60 GB disk" alone when not measured). "—" when the size isn't known.
+  - Size: two lines (owner, 2026-12-12): vCPU and memory ("2 vCPU, 4 GB memory"), then the disk beneath, muted ("60 GB disk, 84% used"), with a hidden comma between them for screen readers. The use is the Disk signal's, shown only when that signal read the root filesystem (`/`) and the reading is current (within `SizeSample::STALE_AFTER`). Otherwise the line reads "60 GB disk" alone: another filesystem's use isn't the VM disk's (its chip names it, "Disk: 85% used of /srv"), and a stale reading isn't shown as current. "—" when the size isn't known; only the first line when the disk size isn't.
   - Address: DNS name, IP beneath, or "No IP while stopped".
   - OS and image: the family (or Unknown) and the image week, with UBI-MOCKUPS' red "Support ended" chip where it applies.
   - Agent: as the instance file declares (Provisioned, No agent, or nothing when undeclared), with P1-AGENTS' links (Open in fleet-cmdb, Install guide). Live enrollment state stays with FLEET-STATE.

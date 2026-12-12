@@ -72,15 +72,19 @@ module InstancesHelper
     end
   end
 
-  # The Size cell: vCPU and memory, then the disk beneath, muted, with its use as the Disk signal reads it when measured
-  # ("60 GB disk, 84% used"); "—" when the size isn't known.
+  # The Size cell: vCPU and memory, then the disk beneath, muted ("60 GB disk, 84% used"); "—" when the size isn't known.
+  # The use is the Disk signal's, shown only when it read the root filesystem (another filesystem's use isn't the VM
+  # disk's; its chip names it) and the reading is current (a stale one is level :none). A hidden comma keeps the two
+  # lines apart for screen readers.
   def instance_size(row)
     instance = row.instance
     return "—" unless instance.size
 
-    used = row.disk.value unless row.disk.value == "Not measured"
-    disk = tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") if instance.disk_gb
-    safe_join([ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory", disk ].compact, " ")
+    disk = row.disk
+    used = disk.value if disk.subject == "/" && disk.level.in?(%i[ok warn fail])
+    lines = [ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory" ]
+    lines += [ tag.span(", ", class: "sr-only"), tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") ] if instance.disk_gb
+    safe_join(lines)
   end
 
   # The Status cell: a dot and the state's words.
@@ -143,9 +147,10 @@ module InstancesHelper
 
   def instance_tabs = INSTANCE_TABS.keys
 
-  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on.
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor) do
-    def initialize(anchor: nil, **rest) = super
+  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
+  # Disk signal also names the filesystem it read (subject).
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject) do
+    def initialize(anchor: nil, subject: nil, **rest) = super
   end
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
@@ -228,7 +233,7 @@ module InstancesHelper
     name = disk.subject == "/" ? "" : " of #{disk.subject}"
     if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
       return InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
-                                tab: "services", anchor: "sizes_heading")
+                                tab: "services", anchor: "sizes_heading", subject: disk.subject)
     end
 
     level = if filling.include?(disk) then :fail
@@ -236,6 +241,6 @@ module InstancesHelper
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: "services", anchor: "sizes_heading")
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: "services", anchor: "sizes_heading", subject: disk.subject)
   end
 end
