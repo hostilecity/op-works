@@ -25,6 +25,16 @@ KNOWN = {
     "denyunknown": "Deny unknown clients",
 }
 SKIP = {"staticmap", "range", "numberoptions"}
+SECRET = ("key", "secret", "password")
+
+
+def cell(value):
+    """A Markdown table cell: no pipes or line breaks."""
+    return value.replace("|", "\\|").replace("\n", " ")
+
+
+def shown(tag, value):
+    return "(masked)" if any(word in tag.lower() for word in SECRET) else cell(value)
 
 
 def text(node, path):
@@ -43,26 +53,38 @@ def main(path):
     for iface in dhcpd:
         name = iface.tag
         info = interfaces.find(name) if interfaces is not None else None
-        descr = text(info, "descr") if info is not None else ""
-        device = text(info, "if") if info is not None else ""
-        address = f"{text(info, 'ipaddr')}/{text(info, 'subnet')}" if info is not None else ""
-        print(f"## {name} ({descr or 'no description'}, {device}, {address})\n")
+        if info is None:
+            print(f"## {name} (not in <interfaces>)\n")
+        else:
+            address = f"{text(info, 'ipaddr')}/{text(info, 'subnet')}"
+            print(f"## {name} ({text(info, 'descr') or 'no description'}, {text(info, 'if')}, {address})\n")
+        if text(iface, "enable") in ("", "0"):
+            print("ISC is **off** on this interface.\n")
         print("| Setting | Value |\n|---|---|")
         for key, label in KNOWN.items():
             value = text(iface, key)
+            if key in ("enable", "denyunknown"):
+                value = "yes" if value not in ("", "0") else ""
             if value:
-                print(f"| {label} | {value} |")
+                print(f"| {label} | {cell(value)} |")
         for child in iface:
-            if child.tag not in SKIP and child.tag not in {k.split('/')[0] for k in KNOWN} and (child.text or "").strip():
-                print(f"| other: {child.tag} | {child.text.strip()} |")
+            if child.tag in SKIP or child.tag in {k.split('/')[0] for k in KNOWN}:
+                continue
+            if len(child):
+                print(f"| other: {child.tag} | (nested settings, such as an additional pool: see the GUI) |")
+            elif (child.text or "").strip():
+                print(f"| other: {child.tag} | {shown(child.tag, child.text.strip())} |")
         for option in iface.findall("numberoptions/item"):
             print(f"| option {text(option, 'number')} ({text(option, 'type')}) | {text(option, 'value')} |")
         maps = iface.findall("staticmap")
         print(f"\n{len(maps)} static mapping{'s' if len(maps) != 1 else ''}" + (":\n" if maps else ".\n"))
         if maps:
-            print("| MAC | Address | Hostname | Description |\n|---|---|---|---|")
+            print("| MAC | Client ID | Address | Hostname | Description | Other |\n|---|---|---|---|---|---|")
             for m in maps:
-                print(f"| {text(m, 'mac')} | {text(m, 'ipaddr')} | {text(m, 'hostname')} | {text(m, 'descr')} |")
+                main = {"mac", "cid", "ipaddr", "hostname", "descr"}
+                other = ", ".join(f"{c.tag}={shown(c.tag, (c.text or '').strip())}" for c in m if c.tag not in main and (c.text or "").strip())
+                cols = [text(m, "mac") or "(none)", text(m, "cid"), text(m, "ipaddr"), text(m, "hostname"), text(m, "descr"), other]
+                print("| " + " | ".join(cell(c) for c in cols) + " |")
             print()
 
 
