@@ -6,13 +6,20 @@ module Runs
   # touched. One already gone, or never assigned (a fallback cancelled before the owner's hand step), is fine.
   #
   # step unassign is the worker's try. If OPNsense refuses (a key without Interfaces: Assignments), the tenant's note
-  # says what to undo by hand, and step verify checks the owner's hand step with a read: the interface is no longer
-  # assigned. Either way the tenant's next step, the remove change, is proposed.
+  # says what to undo by hand, and step verify checks the owner's hand step with reads: no assignment described
+  # t_<project>, else (a key that can't read assignments) none in the interfaces overview; and Kea's interface list
+  # without the recorded identifier. If the key can read none of it, the tenant keeps waiting with an unchecked note, and
+  # only the owner's second confirmation (step confirm) goes on. Either way the tenant's next step, the remove change,
+  # is proposed.
   class TenantUnassignJob < RunJob
     job_type "tenant_unassign"
+    STEPS = %w[unassign verify confirm].freeze
+    # The tenant's note when the hand step couldn't be checked: the card then asks for a second confirmation.
+    UNCHECKED = "Unchecked:".freeze
     parameter :project, :project
-    parameter :step, :choice, in: %w[unassign verify]
-    limits_concurrency to: 1, key: ->(_run_id) { "opnsense_assign" }, duration: 30.minutes
+    parameter :step, :choice, in: STEPS
+    # One OPNsense interface run at a time, with Runs::TenantAssignJob (the same group and key).
+    limits_concurrency to: 1, key: ->(_run_id) { "opnsense_assign" }, group: "opnsense", duration: 30.minutes
 
     def secrets_for(_run)
       @integration = Integration.for("opnsense")
@@ -32,7 +39,11 @@ module Runs
 
       @client = Integrations::Opnsense.new(settings: @integration.settings, credential: @credential, beat: -> { run.beat! })
       name = tenant.interface_name
-      run.parameters.fetch("step") == "verify" ? verify(tenant, name, log) : unassign(tenant, name, log)
+      case run.parameters.fetch("step")
+      when "verify" then verify(tenant, name, log)
+      when "confirm" then confirm(tenant, name, log)
+      else unassign(tenant, name, log)
+      end
       Tenant.transaction do
         tenant.unassigned!
         change = tenant.advance_deletion!(actor: run.starter)
@@ -41,36 +52,60 @@ module Runs
         log.console(summary)
       end
     rescue Integrations::Opnsense::Unavailable, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing more was unassigned by this run; try it again from the project's page")
+      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing more was unassigned by this run; try it again from the tenant's page")
     end
 
     private
 
     def unassign(tenant, name, log)
-      begin
-        log.console(@client.kea_stop!(name:) ? "Took #{name} out of Kea's interfaces." : "Kea didn't serve #{name}.")
-      rescue Integrations::Opnsense::Refused => e
-        raise unless e.message.start_with?("no interface is described")
-
-        log.console("No interface is described #{name}: nothing for Kea to stop serving.")
-      end
+      log.console(@client.kea_stop!(name:) ? "Took #{name} out of Kea's interfaces." : "No interface is described #{name}: nothing for Kea to stop serving.")
       log.console(@client.unassign!(name:) ? "Unassigned #{name} and applied it." : "#{name} wasn't assigned: nothing to unassign.")
     rescue Integrations::Opnsense::Refused => e
       message = log.mask(e.message)
       tenant.update!(note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
-                           "Assignments, clear its lock and delete it. Then confirm it on the project's page.")
-      raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the project's page shows, then confirm it there")
+                           "Assignments, clear its lock and delete it. Then confirm it on the tenant's page.")
+      raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the tenant's page shows, then confirm it there")
     end
 
-    # The owner's hand step, checked with a read: no assignment is described name any more. A key that can't read
-    # assignments can't check it: the owner's word is taken, and the run says so.
+    # The owner's hand step, checked with reads. What can't be read leaves the tenant waiting for a second confirmation.
     def verify(tenant, name, log)
-      found = @client.assignment(name)
-      raise Runs::Failure.new("refused", "#{name} is still assigned as #{found.identifier}: unassign it in OPNsense first") if found
+      unread = []
+      begin
+        found = @client.assignment(name)
+        raise Runs::Failure.new("refused", "#{name} is still assigned as #{found.identifier}: unassign it in OPNsense first") if found
 
-      log.console("OPNsense lists no interface described #{name}.")
-    rescue Integrations::Opnsense::Forbidden => e
-      log.console("OPNsense's key can't read the assignments to check it (#{log.mask(e.message)}): taking the owner's word that #{name} is unassigned.")
+        log.console("OPNsense lists no assignment described #{name}.")
+      rescue Integrations::Opnsense::Forbidden
+        begin
+          raise Runs::Failure.new("refused", "OPNsense's interfaces overview still lists #{name}: unassign it in OPNsense first") if @client.overview_lists?(name)
+
+          log.console("OPNsense's interfaces overview lists no interface described #{name}.")
+        rescue Integrations::Opnsense::Forbidden
+          unread << "its assignments or interfaces"
+        end
+      end
+      kea(tenant, name, log, unread)
+      return if unread.empty?
+
+      tenant.update!(note: "#{UNCHECKED} OPNsense's key can't read #{unread.to_sentence}, so the console couldn't check that #{name} is unassigned and out of Kea's interfaces. " \
+                           "Check it in OPNsense, then confirm again.")
+      raise Runs::Failure.new("refused", "the key can't read #{unread.to_sentence}: check #{name} in OPNsense, then confirm again on the tenant's page")
+    end
+
+    def kea(tenant, name, log, unread)
+      identifier = tenant.interface_identifier or return log.console("No identifier was recorded for #{name}: nothing to look for in Kea's interfaces.")
+      raise Runs::Failure.new("refused", "Kea still serves #{identifier}: take it out of Services, Kea DHCPv4's interfaces first") if @client.kea_serves?(identifier)
+
+      log.console("Kea's interfaces don't include #{identifier}.")
+    rescue Integrations::Opnsense::Forbidden
+      unread << "Kea's settings"
+    end
+
+    # The owner's second confirmation, after reads that couldn't check the hand step: taken as given, and said so.
+    def confirm(tenant, name, log)
+      raise Runs::Failure.new("refused", "#{name}'s hand step wasn't left unchecked: confirm it with the check first") unless tenant.note.to_s.start_with?(UNCHECKED)
+
+      log.console("Taking the owner's word that #{name} is unassigned and out of Kea's interfaces: the key couldn't read them to check.")
     end
   end
 end

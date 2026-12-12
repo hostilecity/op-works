@@ -25,7 +25,9 @@ module Runs
         { "interface" => "must be the identifier OPNsense gave the interface, such as opt9" }
       end
     end
-    limits_concurrency to: 1, key: ->(_run_id) { "opnsense_assign" }, duration: 30.minutes
+    # One OPNsense interface run at a time, with Runs::TenantUnassignJob: one group, since solid_queue otherwise prefixes
+    # the key with the job's class (review of #232).
+    limits_concurrency to: 1, key: ->(_run_id) { "opnsense_assign" }, group: "opnsense", duration: 30.minutes
 
     # The VLAN device may not be listed at once after the network project's apply: looked for again after each pause.
     DEVICE_WAITS = [ 10.seconds, 30.seconds, 60.seconds ].freeze
