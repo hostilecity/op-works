@@ -21,6 +21,9 @@ class TenantDeletion
 
   attr_reader :tenant
 
+  # The deletion's own changes, never superseded: once one is merged, main already says what it removes (review of #232).
+  DELETION_STEPS = %w[drop remove].freeze
+
   validate :deletable
 
   def initialize(tenant:)
@@ -46,8 +49,10 @@ class TenantDeletion
     if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
       return "Change ##{open.id} for the tenants file is still open: approve or reject it first."
     end
-    if (stuck = stuck_change) && stuck.tenant_project != tenant.project
-      return "Change ##{stuck.id} for tenant #{stuck.tenant_project} is merged but not applied: Plan again or finish it first."
+    if (stuck = stuck_change)
+      return "Change ##{stuck.id} for tenant #{stuck.tenant_project} is merged but not applied: Plan again or finish it first." if stuck.tenant_project != tenant.project
+      return "Change ##{stuck.id}, this deletion's #{stuck.tenant_step} step, is merged but not applied: Plan again it from its page to go on." if DELETION_STEPS.include?(stuck.tenant_step)
+      return "Change ##{stuck.id} stopped around its merge, so GitHub may still merge it: Plan again it first, to learn whether it was merged." unless stuck.merged?
     end
     return "A run is #{tenant.unassigning? ? 'unassigning' : 'assigning'} #{tenant.interface_name} now: wait for it to end." if tenant.assigning? || tenant.unassigning?
 
@@ -89,9 +94,14 @@ class TenantDeletion
     end.sort
   end
 
-  # A tenant change merged and stuck: failed after its merge, so it still holds the tenants file.
-  def stuck_change = (@stuck_change ||= ChangeRequest.pending.where(kind: "tenant").find_by(target_path: Generated::TenantsFile::PATH))
+  # A tenant change stuck: failed after its merge, so it still holds the tenants file, or failed around its merge, so
+  # GitHub may yet merge it (ChangeRequest#plan_again?, as failed! keeps it).
+  def stuck_change
+    @stuck_change ||= ChangeRequest.where(kind: "tenant", state: "failed", target_path: Generated::TenantsFile::PATH).order(:id).find(&:plan_again?)
+  end
 
+  # Only a creation's change (create or assign), merged and stuck, from before the deletion started; refusal turns away
+  # every other stuck change.
   def supersede!(actor)
     stuck = stuck_change or return
     stuck.update!(state: "superseded", failure: "#{stuck.failure} Superseded by tenant #{tenant.project}'s deletion.".strip.first(1000))

@@ -81,6 +81,14 @@ RSpec.describe TenantDeletion do
     expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_SUPERSEDED).target_id).to eq(stuck.id)
   end
 
+  it "refuses while its change 1 stopped around its merge, since GitHub may still merge it (review of #232)" do
+    change = ChangeRequest.create!(project: "network", title: "x", kind: "tenant", state: "failed", pr_number: 7, approved_at: Time.current,
+                                   files: [ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
+    tenant.update!(state: "creating", interface_identifier: nil, change_request: change)
+    expect(change.plan_again?).to be(true)
+    expect(deletion.refusal).to eq("Change ##{change.id} stopped around its merge, so GitHub may still merge it: Plan again it first, to learn whether it was merged.")
+  end
+
   it "clears a row main never held at once, closing its changes' pull requests" do
     rejected = ChangeRequest.create!(project: "network", title: "x", kind: "tenant", state: "rejected", pr_number: 7,
                                      files: [ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))

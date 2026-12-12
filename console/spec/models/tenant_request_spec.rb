@@ -23,6 +23,8 @@ RSpec.describe TenantRequest do
     submit
     _, busy = submit(project: "shadetree")
     expect(busy.errors.full_messages).to eq([ "Tenant fleet is still being created: create one tenant at a time." ])
+    Tenant.find_by!(project: "fleet").update!(state: "deleting")
+    expect(described_class.refusal).to eq("Tenant fleet is being deleted: create one once it's gone.")
     Tenant.find_by!(project: "fleet").update!(state: "ready")
     expect(described_class.refusal).to match(/\AChange #\d+ for the tenants file is still open\.\z/)
     ChangeRequest.update_all(state: "applied")

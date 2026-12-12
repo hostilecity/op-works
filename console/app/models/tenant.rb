@@ -136,8 +136,12 @@ class Tenant < ApplicationRecord
   end
 
   # The next step its deletion takes, by what main and OPNsense still hold: :drop while main sets its interface,
-  # :unassign while OPNsense may still have it assigned, :remove while main holds it, then :clear.
+  # :unassign while OPNsense may still have it assigned, :remove while main holds it, then :clear. :retry while its own
+  # drop or remove change is merged but not applied (its apply stopped part way): only Plan again on that change goes
+  # on, since main already says what OPNsense and ESXi may not have yet (review of #232).
   def deletion_step
+    return :retry if delete_change_request&.then { _1.failed? && _1.merged? }
+
     entry = main_entry
     return :clear unless entry
     return :drop if entry["interface"]
@@ -155,7 +159,8 @@ class Tenant < ApplicationRecord
     when :drop then propose_deletion!(actor:, step: "drop", title: "Tenant #{project}: remove its rules from #{main_entry['interface']}")
     when :unassign then Runs.start!(job_type: "tenant_unassign", parameters: { project:, step: "unassign" }, actor:)
     when :remove then propose_deletion!(actor:, step: "remove", title: "Delete tenant #{project}: its VLAN device and port group")
-    else clear!(actor:)
+    when :clear then clear!(actor:)
+    else raise ArgumentError, "change ##{delete_change_request_id} is merged but not applied: Plan again it"
     end
   end
 
