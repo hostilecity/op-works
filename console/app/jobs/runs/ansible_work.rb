@@ -14,6 +14,10 @@ module Runs
     include TerraformWork
 
     ANSIBLE_TIMEOUT = 45.minutes
+    # Whether the run reads a report the play prints with debug (play_messages). A debug result is an "ok" one, which
+    # the default callback hides with the rest unless ok hosts are shown, so such runs show them (2026-12-11: every
+    # backup check failed with "The play reported nothing").
+    READS_REPORTS = false
     # The collections ansible/requirements.yml pins, installed in the image (Dockerfile). Only these: no user or system
     # path, and not Python's (ANSIBLE_COLLECTIONS_SCAN_SYS_PATH).
     COLLECTIONS_PATH = "/opt/ansible/collections"
@@ -185,7 +189,7 @@ module Runs
         "ANSIBLE_RETRY_FILES_ENABLED" => "False",
         "ANSIBLE_NOCOLOR" => "1",
         "ANSIBLE_DISPLAY_SKIPPED_HOSTS" => "False",
-        "ANSIBLE_DISPLAY_OK_HOSTS" => "False",
+        "ANSIBLE_DISPLAY_OK_HOSTS" => self.class::READS_REPORTS ? "True" : "False",
         "ANSIBLE_DEPRECATION_WARNINGS" => "False",
         # The output the size and backup checks read their reports from, whatever ansible.cfg says (review R157-6).
         "ANSIBLE_STDOUT_CALLBACK" => "ansible.builtin.default",

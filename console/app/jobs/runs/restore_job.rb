@@ -8,6 +8,7 @@ module Runs
     include BackupWork
 
     job_type "restore"
+    READS_REPORTS = true
     NEEDED = %w[github vm_access].freeze
     parameter :project, :project
     parameter :instance, :name

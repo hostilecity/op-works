@@ -13,6 +13,7 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
 
     MARKER = "OP_WORKS_BACKUPS ".freeze
+    READS_REPORTS = true
     # How old a policy's newest backup may be before it is overdue: its interval and a margin for a late run.
     ALLOWED_AGE = { "daily" => 26.hours, "weekly" => 8.days, "monthly" => 32.days, "pgbackrest" => 26.hours }.freeze
     TIMERS = { "pg_dump" => %w[op-works-backup.timer], "pgbackrest" => %w[op-works-backup-full.timer op-works-backup-diff.timer] }.freeze
