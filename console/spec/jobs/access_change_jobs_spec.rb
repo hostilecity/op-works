@@ -20,6 +20,21 @@ RSpec.describe "Access change jobs" do
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
+  it "refuses an access change's plan that changes anything outside the access files, or removes a tenant's objects (review of #230)" do
+    propose = lambda do
+      change = ChangeRequest.propose!(project: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
+                                      files: [ { "access" => { "name" => "fleet", "state" => state } } ])
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      change.reload.tap { _1.update_columns(state: "rejected") }
+    end
+    change_of = ->(address, actions) { { "address" => address, "module_address" => address[/\Amodule\.[^.]+/], "mode" => "managed", "type" => "opnsense_firewall_filter", "change" => { "actions" => actions } } }
+    plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of.("module.tenant[\"fleet\"].opnsense_firewall_filter.last[0]", [ "delete" ]) ]))
+    expect(propose.()).to have_attributes(state: "rejected", failure: start_with("the plan would remove module.tenant[\"fleet\"].opnsense_firewall_filter.last[0], which an access change never does"))
+    plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of.("module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"]", [ "update" ]) ]))
+    expect(propose.().failure).to eq("the plan also changes module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"], outside the access files: apply main's network project " \
+                                     "first (tf-config/bin/tf network), then Plan again; nothing was changed")
+  end
+
   it "writes the access file on a branch and plans the network project with OPNsense's key, not vSphere's" do
     change = ChangeRequest.propose!(project: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
                                     files: [ { "access" => { "name" => "fleet", "state" => state } } ])

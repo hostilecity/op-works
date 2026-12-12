@@ -98,7 +98,7 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
-      return if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
+      return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
 
@@ -140,6 +140,22 @@ module Runs
       (before.keys | after.keys).reject { unknown[_1] == true }.select do |key|
         key == "network_interface" ? cards.(before[key], unknown[key]) != cards.(after[key], unknown[key]) : before[key] != after[key]
       end
+    end
+
+    # An access change writes one access file, so its plan changes only access files' objects (module.access_<name>),
+    # never a tenant's or anything else in the network project (review of #230): other changes there are main's, to
+    # apply by hand first, and a tenant object's removal is refused outright, whatever on main asks for it.
+    ACCESS_OBJECTS = /\Amodule\.access_[a-z0-9-]+\./
+
+    def refuse_access_plan!(plan)
+      removed = plan.removing(TENANT_OBJECTS)
+      raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which an access change never does: nothing was changed") if removed.any?
+
+      other = plan.resource_actions.keys.reject { ACCESS_OBJECTS.match?(_1) }
+      return if other.empty?
+
+      raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: apply main's network project first " \
+                                         "(tf-config/bin/tf network), then Plan again; nothing was changed")
     end
 
     # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the
