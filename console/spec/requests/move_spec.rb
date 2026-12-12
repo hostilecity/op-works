@@ -73,6 +73,7 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     get instance_path(console, tab: "settings")
     expect(card.text).to include("runs the console's worker, which a move would cut off mid-run: the owner moves it by hand, last, with the runbook.")
     expect(card.at_css("a")["href"]).to eq("https://github.com/hostilecity/op-works/blob/main/docs/runbooks/move-console-to-tenant.md")
+    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Network Legacy protected /24") # as the last plan read main's file
     expect(card.at_css("form")).to be_nil
     post move_instance_path(console, confirm_name: "console")
     expect(response).to have_http_status(:unprocessable_content)
