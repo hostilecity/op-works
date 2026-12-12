@@ -12,6 +12,7 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
 
     MARKER = "OP_WORKS_SIZE ".freeze
+    READS_REPORTS = true
     ERROR = "OP_WORKS_SIZES_ERROR ".freeze
     BIGINT = (2**63) - 1
 
