@@ -17,8 +17,8 @@
     <% if current_operator %>
       <%= render "shared/bell" %>
       <%# The account menu (mockup account.html): a disclosure, so it needs no script. %>
-      <%# keep-open: a live refresh's morph leaves it open (TOPBAR-BELL). %>
-      <details class="relative ml-1.5" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep">
+      <%# top-menu: one menu open at a time, Escape and a click outside close it, and a live refresh leaves it open (TOPBAR-BELL). %>
+      <details class="relative ml-1.5" data-controller="top-menu" data-action="toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep">
         <summary class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white" aria-label="Account: <%= current_operator.email %>">
           <%= current_operator.display_name.first.upcase %>
         </summary>
