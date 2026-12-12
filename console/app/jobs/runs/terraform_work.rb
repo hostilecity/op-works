@@ -16,6 +16,8 @@ module Runs
     NEEDED = %w[github vsphere cloudflare state_bucket].freeze
     # The network project (ADR 0016): OPNsense's credential instead of vSphere's and Cloudflare's.
     NETWORK_NEEDED = %w[github opnsense state_bucket].freeze
+    # The host root (ADR 0021): the ESXi host networking account instead of the VM account, and no Cloudflare.
+    HOST_NEEDED = %w[github vsphere_network state_bucket].freeze
     # Variables only the worker may set. A committed value for any of them would steer a credential elsewhere.
     BOUND_VARIABLES = %w[vsphere_server vsphere_user vsphere_password vsphere_allow_unverified_ssl cloudflare_api_token
                          opnsense_url opnsense_api_key opnsense_api_secret].freeze
@@ -38,9 +40,12 @@ module Runs
 
     def secrets_for(run)
       @network = Projects.network?(run.project)
+      @host = Projects.host?(run.project)
       open_integrations!
       providers = if @network
         Integrations::Checks::Opnsense.secrets(@credentials["opnsense"], "opnsense_api_key") # key and secret apart too (R128-6)
+      elsif @host
+        { "vsphere_password" => @credentials["vsphere_network"] }
       else
         { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
       end
@@ -52,7 +57,7 @@ module Runs
 
     # The integrations the job NEEDS, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
     def open_integrations!
-      @integrations = (@network ? self.class::NETWORK_NEEDED : self.class::NEEDED).index_with { Integration.for(_1) }
+      @integrations = (@network ? self.class::NETWORK_NEEDED : (@host ? self.class::HOST_NEEDED : self.class::NEEDED)).index_with { Integration.for(_1) }
       missing = @integrations.reject { |_, integration| integration.set_up? }.values.map(&:label)
       raise Runs::Failure.new("error", "#{missing.to_sentence} #{missing.one? ? 'is' : 'are'} not set up in Settings, Integrations") if missing.any?
 
@@ -116,7 +121,7 @@ module Runs
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
-      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), *root.glob("*.tfvars"),
+      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"),
                 *root.glob("*.tfvars.json") ].select(&:file?)
       pattern = /^\s*"?(#{self.class::BOUND_VARIABLES.join('|')})"?\s*[=:]/
       found = files.filter_map { |file| (name = file.read[pattern, 1]) && "#{name} in #{file.relative_path_from(workspace.join('repo'))}" }
@@ -129,12 +134,17 @@ module Runs
       base_env(workspace).merge(
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
         "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"]
-      ).merge(@network ? opnsense_env(workspace) : vm_env(workspace)).merge(extra_terraform_env)
+      ).merge(@network ? opnsense_env(workspace) : (@host ? host_env(workspace) : vm_env(workspace))).merge(extra_terraform_env)
     end
 
     def vm_env(workspace)
       { "TF_VAR_vsphere_password" => @credentials["vsphere"], "TF_VAR_cloudflare_api_token" => @credentials["cloudflare"] }
         .merge(trust_vsphere(workspace, @integrations["vsphere"].settings))
+    end
+
+    # The host root's account, op-works-net (ADR 0021): its password, and the same certificate check as the VM account's.
+    def host_env(workspace)
+      { "TF_VAR_vsphere_password" => @credentials["vsphere_network"] }.merge(trust_vsphere(workspace, @integrations["vsphere_network"].settings))
     end
 
     # The key and the secret apart, as the provider takes them (ADR 0016).
@@ -148,7 +158,7 @@ module Runs
     def destination_vars
       return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if @network
 
-      vsphere = @integrations["vsphere"].settings
+      vsphere = @integrations[@host ? "vsphere_network" : "vsphere"].settings
       [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
 
@@ -181,11 +191,12 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace), chdir: root.to_s)
     end
 
-    # Shared values first, then the fleet agent version the console sets (ADR 0013), then the project's own again so they
-    # win (review R76-2). The worker's -var flags come after all three.
+    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the two roots
+    # that read it (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
-      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), root.join("terraform.auto.tfvars") ]
-        .select(&:file?).map { "-var-file=#{_1}" }
+      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Projects.reads_tenants?(root.basename.to_s)
+      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
+        .compact.select(&:file?).map { "-var-file=#{_1}" }
     end
 
     # The ESXi host's certificate, checked before Terraform sends it the password (review R76-1). With a pin, the

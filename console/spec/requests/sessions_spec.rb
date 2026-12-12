@@ -33,6 +33,9 @@ RSpec.describe "Operator sign-in", type: :request do
     expect(flash[:notice]).to eq("Signed in as operator@example.com.")
     follow_redirect!
     expect(page.at_css("summary[aria-label='Account: operator@example.com']").text.strip).to eq("E")
+    home = page.at_css("header a[href='/']") # the mark and the name link home; there's no menu button (owner, 2026-12-12)
+    expect([ home.text.strip, home.at_css("img")["src"] ]).to eq([ "Homelab Cloud", "/icon.svg?v=#{ApplicationHelper::ICON_VERSION}" ])
+    expect(page.at_css("header button[aria-label='Main menu']")).to be_nil
     expect(page.text).to include("Second factor not set up")
 
     expect(Operator.sole).to have_attributes(google_uid: "1000000000001", email: "operator@example.com", name: "Example Operator", last_signed_in_at: be_present)

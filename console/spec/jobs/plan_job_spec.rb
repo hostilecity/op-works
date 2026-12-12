@@ -33,7 +33,7 @@ RSpec.describe Runs::PlanJob do
       FAKE="#{fake}/x"; export FAKE
       #{record}
       case "$1" in
-        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" "$8/tf-config/projects/network" && echo "Cloning into '$8'..." ;;
+        clone) mkdir -p "$8/tf-config/projects/fleet" "$8/tf-config/projects/homealert" "$8/tf-config/projects/network" "$8/tf-config/projects/host" && echo "Cloning into '$8'..." ;;
         rev-parse) echo "#{'a' * 40}" ;;
       esac
     SH
@@ -108,6 +108,7 @@ RSpec.describe Runs::PlanJob do
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
       %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
+      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by network and host alone (ADR 0021)
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
     run = plan
     described_class.perform_now(run.id)
@@ -135,6 +136,43 @@ RSpec.describe Runs::PlanJob do
     expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/fleet_agent.tfvars is set in git") # ADR 0016 (R128-9)
   end
 
+  describe "the host root (ADR 0021, ACCESS-SEGMENTS)" do
+    let(:net_password) { "net-#{'n' * 20}" }
+
+    it "plans with the ESXi host networking account, never the VM account or Cloudflare, with the tenants file, and records no instances" do
+      save("vsphere_network", { server: "esxi.lan", user: "op-works-net" }, net_password)
+      fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& mkdir -p "$8/tf-config/generated" && echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" && echo "Cloning)))
+      run = plan("host")
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "succeeded", project: "host")
+      expect(Instance.count).to eq(0)
+      terraform_plan = calls.find { _1["args"].first == "plan" }
+      expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/host")
+      expect(terraform_plan["args"]).to include("-var=vsphere_server=esxi.lan", "-var=vsphere_user=op-works-net")
+      expect(terraform_plan["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to include("tf-config/generated/tenants.tfvars")
+      expect(terraform_plan["env"]).to include("TF_VAR_vsphere_password" => net_password)
+      expect(terraform_plan["env"].values).not_to include(vsphere_password, cloudflare_token)
+      expect(lines(run).join("\n")).not_to include(net_password) # masked
+    end
+
+    it "never gives a VM project's plan the networking account, set up or not" do
+      save("vsphere_network", { server: "esxi.lan", user: "op-works-net" }, net_password)
+      run = plan("fleet")
+      described_class.perform_now(run.id)
+      terraform_plan = calls.find { _1["args"].first == "plan" }
+      expect(terraform_plan["env"]["TF_VAR_vsphere_password"]).to eq(vsphere_password)
+      expect(terraform_plan["env"].values.join(" ") + terraform_plan["args"].join(" ")).not_to include(net_password, "op-works-net")
+    end
+
+    it "fails before Terraform runs when the host networking integration isn't set up" do
+      run = plan("host")
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "failed")
+      expect(lines(run).join).to include("ESXi host networking is not set up")
+      expect(fake.join("calls")).not_to exist # nothing ran, not even git
+    end
+  end
+
   describe "the network project (ADR 0016, ACCESS-PROVIDER)" do
     let(:opnsense_key) { "k" * 20 }
     let(:opnsense_secret) { "s" * 40 }
@@ -158,6 +196,7 @@ RSpec.describe Runs::PlanJob do
 
     it "plans with OPNsense's key and secret apart, its address after the var files, no vSphere at all, and records no instances" do
       opnsense
+      fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& mkdir -p "$8/tf-config/generated" && echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" && echo "Cloning)))
       run = plan("network")
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "succeeded", project: "network", summary: "2 to add, 1 to change, 0 to destroy.")
@@ -165,6 +204,7 @@ RSpec.describe Runs::PlanJob do
       terraform_plan = calls.find { _1["args"].first == "plan" }
       expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/network")
       expect(terraform_plan["args"].last).to eq("-var=opnsense_url=https://opnsense.lan")
+      expect(terraform_plan["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to include("tf-config/generated/tenants.tfvars") # ADR 0021
       expect(terraform_plan["args"].grep(/vsphere/)).to be_empty # an undeclared -var is an error (R128-8)
       expect(terraform_plan["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key, "TF_VAR_opnsense_api_secret" => opnsense_secret)
       expect(terraform_plan["env"].keys.grep(/vsphere|cloudflare/i)).to be_empty
