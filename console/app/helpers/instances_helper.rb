@@ -148,10 +148,11 @@ module InstancesHelper
   def instance_tabs = INSTANCE_TABS.keys
 
   # Where the VM's network card is, as main has it: its project's tenant (ACCESS-SEGMENTS), a legacy /24 its generated
-  # file names, or unknown for a hand-written file.
+  # file names or the last plan read from main's file, or unknown before a plan has read it.
   def instance_network(instance, values)
     return "Tenant #{instance.project}" if Tenant.placed?(instance)
     return "Legacy #{values.fetch('network', 'public')} /24" if values
+    return "Legacy #{instance.network} /24" if instance.network
 
     safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ])
   end
