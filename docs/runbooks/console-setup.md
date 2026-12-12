@@ -70,6 +70,9 @@ Tenants give each project its own VLAN and /28 (ADR 0021). Before the first one,
 3. **`tenant_management`** in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into tenants comes from: the worker's and runner's network and its OPNsense interface, seeded as `legacy_protected = { interface = "lan", net = "10.27.0.0/24" }`. A tenant's plan refuses to run with it empty. When the console and runner move into tenants, add theirs, then drop the legacy one.
 4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
 5. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
+6. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
+7. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.
+8. **The console's own VM** moves last, by hand: `docs/runbooks/move-console-to-tenant.md`.
 
 ## Database backups (Phase 5, P5-AGENT)
 
