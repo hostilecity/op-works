@@ -121,4 +121,16 @@ RSpec.describe MoveRequest do
     expect(move).to have_attributes(legacy_network: "public", same_network: [ [ "web" ], [ "web" ] ])
     expect(move.refusal).to be_nil # a warning only
   end
+
+  it "refuses a VM holding grants its tenant's posture refuses, naming them, and says what egress follows it (review of #230)" do
+    t = tenant
+    access("sandbox", access_state(grants: [ { "id" => "g000006", "exposure" => "web", "from" => "internet", "wan_port" => 8443 },
+                                             { "id" => "g000007", "exposure" => "web", "from" => "network", "source" => "protected" } ],
+                                   egress: [ { "id" => "e000001", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" } ]))
+    expect(described_class.new(instance: sandbox).refusal).to eq("fleet's tenant is protected, which takes no grants from the internet: revoke web from the internet on the Access tab first.")
+    t.update!(posture: "private")
+    expect(described_class.new(instance: sandbox).refusal).to eq("fleet's tenant is private, which takes no grants: revoke web from the internet and web from network protected on the Access tab first.")
+    t.update!(posture: "public")
+    expect(described_class.new(instance: sandbox)).to have_attributes(refusal: nil, egress: [ include("alias" => "fastly") ])
+  end
 end

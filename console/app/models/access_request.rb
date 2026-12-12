@@ -86,7 +86,9 @@ class AccessRequest
 
   # Instances a grant can come from: every current one but this still on a legacy network, with the network each was
   # requested on, if known. A VM in a tenant is never a source (ADR 0021 section 3): its tenant is.
-  def source_instances = Instance.current.where.not(id: instance.id).where.not(dns_name: [ nil, "" ]).order(:name).reject { Tenant.placed?(_1) }
+  def source_instances
+    @source_instances ||= Instance.current.where.not(id: instance.id).where.not(dns_name: [ nil, "" ]).order(:name).to_a.then { _1 - Tenant.placed_among(_1) }
+  end
 
   # Tenants a grant can come from: every ready one, this VM's own among them (the form says it needs no rule).
   def source_tenants = Tenant.where(state: "ready").order(:project)
@@ -94,23 +96,39 @@ class AccessRequest
   # The sources this VM's tenant takes, by its posture (ADR 0021 section 2, proposed): nil for a VM on a legacy network,
   # which takes every source as before.
   def accepted_sources
-    return nil unless in_tenant?
+    return nil unless in_tenant? && tenant
 
-    { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => [] }.fetch(tenant.posture)
+    self.class.accepted_by(tenant.posture)
   end
+
+  ACCEPTED = { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => [] }.freeze
+
+  # The sources a tenant of this posture takes grants from (ADR 0021 section 2); a move into it, the access file and
+  # modules/access check the same.
+  def self.accepted_by(posture) = ACCEPTED.fetch(posture.to_s, [])
+
+  # A grant from this VM's own tenant, made before it moved there: its tenant needs no rule, so it's dead weight.
+  def own_tenant_grant?(grant) = in_tenant? && grant["from"] == "tenant" && grant["source"] == instance.project
 
   # A grant from an instance that has moved into a tenant since: its rule no longer matches its traffic.
   def moved_source?(grant)
     grant["from"] == "instance" && (source = Instance.current.find_by(name: grant["source"])) && Tenant.placed?(source)
   end
 
-  # The egress of this VM's tenant held in its other VMs' files: [[vm, egress]]. A tenant's egress is all of them.
+  # The egress of this VM's tenant held in its other VMs' files, on main or in their open access changes: [[vm, egress]],
+  # each VM an Instance. A tenant's egress is all of them.
   def tenant_egress
     return [] unless in_tenant?
 
-    @tenant_egress ||= Instance.current.where(project: instance.project).where.not(id: instance.id).select { Tenant.placed?(_1) }
-                               .flat_map { |vm| Array(ChangeRequest.access_state(vm)&.fetch("egress", nil)).map { [ vm.name, _1 ] } }
+    @tenant_egress ||= begin
+      states = ChangeRequest.access_states
+      Tenant.placed_among(Instance.current.where(project: instance.project).where.not(id: instance.id).order(:name))
+            .flat_map { |vm| states[vm.name].flat_map { Array(_1["egress"]) }.uniq { _1.values_at("alias", "ports", "protocol") }.map { [ vm, _1 ] } }
+    end
   end
+
+  # Egress a VM in a tenant holds that a tenant of this posture's other VMs hold already, by alias, ports and protocol.
+  def held_elsewhere?(egress) = tenant_egress.any? { |_, other| other.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
 
   # A grant from an instance retired since: its rule stays until it's revoked here (review R153-6).
   def gone_source?(grant)
@@ -124,12 +142,17 @@ class AccessRequest
   # After a move (Runs::ApplyJob): the VM's access file, if it has one, is written again as its tenant's, so its egress
   # becomes the tenant's (ADR 0021 section 3). A change of the network project, opened by the worker. Returns it, or nil
   # when there's nothing to follow or a change of its access is already open.
+  #
+  # It never copies what the tenant won't take: grants its posture refuses (MoveRequest refuses such a move, so this is
+  # a backstop), nor egress another VM of the tenant holds already, which would be the same rule twice.
   def self.follow_move!(instance, actor:)
     form = new(instance:)
     state = ChangeRequest.access_state(instance)
     return nil if state.nil? || !form.in_tenant? || state["network"] == Generated::InstanceFile::TENANT || form.pending_change
 
-    file = Generated::AccessFile.new(name: instance.name, state: form.current)
+    accepted = form.accepted_sources || ACCEPTED.fetch("public")
+    followed = form.current.merge("grants" => form.grants.select { accepted.include?(_1["from"]) }, "egress" => form.egress.reject { form.held_elsewhere?(_1) })
+    file = Generated::AccessFile.new(name: instance.name, state: followed)
     ChangeRequest.propose!(project: Projects::NETWORK, title: "#{instance.name}'s access follows it into tenant #{instance.project}", kind: "access",
                            files: [ { "access" => { "name" => instance.name, "state" => file.state } } ], actor:, audit: { "operation" => "move" })
   end
@@ -147,7 +170,7 @@ class AccessRequest
   private
 
   def reset_checks
-    %i[@pending_change @pending_move @current @in_tenant @tenant @tenant_egress].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@pending_change @pending_move @current @in_tenant @tenant @tenant_egress @source_instances].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   def title
@@ -169,7 +192,9 @@ class AccessRequest
     if accepted && !accepted.include?(grant["from"])
       raise ArgumentError, "#{instance.name} is in a private tenant: it takes no grants, apart from the baseline's management flows" if accepted.empty?
 
-      raise ArgumentError, "#{instance.name} is in a #{tenant.posture} tenant, which takes no grants from the internet"
+      raise ArgumentError, "#{instance.name} is in a #{tenant.posture} tenant, which takes no grants from the internet" if grant["from"] == "internet"
+
+      raise ArgumentError, "#{grant['from']} isn't a source #{instance.name}'s #{tenant.posture} tenant takes"
     end
     return unless grant["from"] == "tenant"
 
@@ -269,7 +294,7 @@ class AccessRequest
                "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(200) }
     same = ->(other) { other.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
     if (held = tenant_egress.find { |_, other| same.(other) })
-      raise ArgumentError, "tenant #{instance.project} already reaches #{egress['alias']} on #{egress['ports']}/#{egress['protocol'].downcase}, through #{held.first}'s grant"
+      raise ArgumentError, "tenant #{instance.project} already reaches #{egress['alias']} on #{egress['ports']}/#{egress['protocol'].downcase}, through #{held.first.name}'s grant"
     end
 
     state["egress"] << egress

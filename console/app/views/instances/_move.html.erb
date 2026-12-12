@@ -23,8 +23,11 @@
       <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
       <p>
         Grants to <%= instance.name %> name its DNS record, so OPNsense's host alias follows the new address within the record's time to live, up to an hour.
-        Its egress follows it: once the move is applied, the worker opens a change that writes its access file as tenant <%= instance.project %>'s, so the egress
-        becomes the tenant's rule. No VM has a grant from it, which would stop matching.
+        <% if move.egress.any? %>
+          Its egress (<%= move.egress.map { "#{_1['alias']} #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence %>) follows it: once the move is applied, the worker opens a
+          change that writes its access file as tenant <%= instance.project %>'s, so the egress becomes the tenant's rule, leaving out any the tenant has already.
+        <% end %>
+        No VM has a grant from it, which would stop matching.
       </p>
     </div></div>
     <% grants, neighbours = move.same_network %>

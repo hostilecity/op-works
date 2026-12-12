@@ -26,6 +26,13 @@ class RetireRequest
     nil
   end
 
+  # The tenant's egress this VM holds in its access file (AccessRequest#tenant_egress): retiring it removes that egress
+  # for every VM of the tenant, so the card and the run say so (a warning: the same egress can't be added on another VM
+  # while this one holds it, so it's added again once the removal is applied).
+  def tenant_egress = Tenant.placed?(instance) ? ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a : []
+
+  def self.egress_words(egress) = egress.map { "#{_1['alias']} on #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence
+
   # Under the same lock as requests and resizes, checked again there (review R91-1).
   def submit!(actor:)
     return nil unless valid?

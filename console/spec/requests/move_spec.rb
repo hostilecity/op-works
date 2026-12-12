@@ -29,7 +29,8 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     expect(card.at_css("h2").text).to eq("Move to tenant fleet")
     expect(card.text.squish).to include("sandbox is on a legacy /24 (10.27.0.22)", "protected, VLAN 2701, 10.27.192.0/28, 0 of 13 addresses used",
                                         "Its address changes from 10.27.0.22", "fleet-cmdb's host record", "TRUSTED_PROXIES", "Its network must use DHCP",
-                                        "Grants to sandbox name its DNS record", "Its egress follows it", "No VM has a grant from it")
+                                        "Grants to sandbox name its DNS record", "No VM has a grant from it")
+    expect(card.text).not_to include("Its egress") # it has none
     expect(card.at_css("form")["action"]).to eq(move_instance_path(sandbox))
     expect(card.at_css("label[for=confirm_move_name]").text).to eq("Type sandbox to confirm")
     expect(card.text).not_to include("stops being a shortcut")
@@ -87,5 +88,14 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     get instance_path(sandbox, tab: "settings")
     expect(card.text).to include("instance_sandbox.tf is hand-written: convert it to the generated form first")
     expect(card.at_css("a")).to be_nil
+  end
+
+  it "says the VM's egress follows it, when it has some (review of #230)" do
+    tenant
+    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current, **ChangeRequest.requested_by(operator),
+                          files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                         "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+    get instance_path(sandbox, tab: "settings")
+    expect(card.text.squish).to include("Its egress (smtp_relay 587/tcp) follows it", "leaving out any the tenant has already")
   end
 end

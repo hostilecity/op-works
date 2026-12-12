@@ -141,6 +141,16 @@ RSpec.describe "Move change jobs" do
     expect(lines(change.apply_run).join("\n")).to include("stg has 10.27.192.3 on tenant fleet's 10.27.192.0/28.")
   end
 
+  it "says when an open access change keeps the access file from following yet (review of #230)" do
+    change = proposed
+    open = ChangeRequest.propose!(project: "network", title: "x", kind: "access", actor: operator,
+                                  files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                             "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+    change = applied(change)
+    expect(change.state).to eq("applied")
+    expect(lines(change.apply_run)).to include("Change ##{open.id} for sandbox's access is open, so its access file isn't moved into tenant fleet yet: its Access card does it with its next change.")
+  end
+
   it "keeps the move applied when its access change can't open" do
     allow(AccessRequest).to receive(:follow_move!).and_raise(ActiveRecord::ConnectionTimeoutError)
     change = applied

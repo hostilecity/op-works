@@ -61,6 +61,9 @@ class MoveRequest
     access_refusal || ("#{instance.project}'s tenant is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
   end
 
+  # Its own egress, which follows it into its tenant (AccessRequest.follow_move!).
+  def egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a
+
   # Its current address, which the move replaces.
   def old_address = instance.ipv4
 
@@ -105,10 +108,20 @@ class MoveRequest
     @pending_access = ChangeRequest.pending_access(instance)
   end
 
-  # Grants from it on other VMs: rules that match its legacy address (modules/access), which would stop matching once it
+  # Grants on it its tenant's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
+  # private one none at all), which the move would carry into the tenant; and grants from it on other VMs: rules that
+  # match its legacy address (modules/access), which would stop matching once it
   # moves, and which no change rewrites, since each is another VM's. Its own egress follows it: after the move the worker
   # writes its access file as its tenant's (AccessRequest.follow_move!). Grants to it follow its DNS name.
   def access_refusal
+    accepted = AccessRequest.accepted_by(tenant.posture)
+    refused = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    if refused.any?
+      named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
+      return "#{instance.project}'s tenant is #{tenant.posture}, which takes no #{tenant.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
+             "revoke #{named.to_sentence} on the Access tab first."
+    end
+
     granting = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end

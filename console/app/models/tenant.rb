@@ -52,8 +52,15 @@ class Tenant < ApplicationRecord
   # Whether instance's network card is on its project's tenant, as main has it (ADR 0021 section 4): main's instance file
   # names the tenant's port group, as the project's last plan read it (Instance#network), or the change merged since then
   # says so (requested there, or moved by writing the generated file again).
-  def self.placed?(instance)
-    instance.network == Generated::InstanceFile::TENANT || ChangeRequest.generated_values(instance)&.fetch("network", nil) == Generated::InstanceFile::TENANT
+  def self.placed?(instance, last: ChangeRequest.last_merged(instance))
+    instance.network == Generated::InstanceFile::TENANT || ChangeRequest.generated_values(instance, last:)&.fetch("network", nil) == Generated::InstanceFile::TENANT
+  end
+
+  # Those of instances placed in their tenants, with one query for their last merged changes.
+  def self.placed_among(instances)
+    instances = instances.to_a
+    last = ChangeRequest.merged_newest_first.where(target_path: instances.filter_map(&:instance_file)).to_a.uniq(&:target_path).index_by(&:target_path)
+    instances.select { placed?(_1, last: last[_1.instance_file]) }
   end
 
   # Free VLAN IDs left in each posture's range.

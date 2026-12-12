@@ -39,6 +39,18 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
       .to eq("Tenants (ready)" => %w[fleet shadetree], "Legacy /24s" => %w[public protected private], "VMs on a legacy /24" => [ "lb" ])
     expect(card.at_css("#access_request_wan_port")).to be_nil
     expect(card.at_css("#access_request_confirm_same_network")).to be_nil
+    expect(card.at_css("ul li a")).to have_attributes(text: "fleet")
+    expect(card.at_css("ul li a")["aria-label"]).to eq("Stop on fleet's Access tab")
+    expect(card.css(".font-mono.break-all").map(&:text)).to include("tf-config/projects/network/access_sandbox.tf")
+
+    access("sandbox", { "network" => "tenant", "tenant" => "fleet", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
+                        "grants" => [ { "id" => "g000003", "exposure" => "postgres", "from" => "tenant", "source" => "fleet" } ], "egress" => [] })
+    get instance_path(sandbox, tab: "access") # granted from fleet before sandbox moved there: needless now
+    expect(card.text).to include("Already allowed inside this tenant: revoke this")
+    fleet.update!(file_values: { "name" => "fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true },
+                  observed_at: Time.current)
+    get instance_path(fleet, tab: "settings") # retiring fleet takes the tenant's egress it holds
+    expect(page.at_css("section#retire").text.squish).to include("Tenant fleet loses egress to smtp_relay on 587/tcp: fleet's access file holds it for the whole tenant.")
 
     post change_access_instance_path(sandbox), params: { access_request: { operation: "grant", exposure: "postgres", from: "tenant", source: "fleet" } }
     expect(response).to have_http_status(:unprocessable_content)

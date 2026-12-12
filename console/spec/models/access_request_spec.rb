@@ -202,15 +202,46 @@ RSpec.describe AccessRequest do
                                                                                     "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
       OpnsenseAlias.record!([ { "name" => "smtp_relay", "type" => "host" }, { "name" => "fastly", "type" => "network" } ])
       form = request("egress", alias: "smtp_relay", ports: "587", protocol: "TCP")
-      expect(form.tenant_egress).to eq([ [ "web", { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] ])
+      expect(form.tenant_egress.map { [ _1.first.name, _1.last ] }).to eq([ [ "web", { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] ])
       expect(form.submit!(actor: operator)).to be_nil
       expect(form.errors.full_messages.sole).to eq("Tenant fleet already reaches smtp_relay on 587/tcp, through web's grant")
       expect(request("egress", alias: "fastly", ports: "443", protocol: "TCP").submit!(actor: operator).files.first.dig("access", "state", "egress").sole).to include("alias" => "fastly")
+      # fleet's open change holds fastly now: web, in the same tenant, can't add it again (review of #230)
+      on_web = described_class.new(instance: web, operation: "egress", params: { alias: "fastly", ports: "443", protocol: "TCP" })
+      expect(on_web.submit!(actor: operator)).to be_nil
+      expect(on_web.errors.full_messages.sole).to eq("Tenant fleet already reaches fastly on 443/tcp, through fleet's grant")
 
       legacy = Instance.create!(project: "platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net")
       expect(described_class.new(instance: legacy).tenant_egress).to eq([])
       expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "web" })).to be(true)
       expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "ci" })).to be(false)
+    end
+
+    it "never carries into the tenant a grant its posture refuses, nor egress another of its VMs holds (review of #230)" do
+      fleet_tenant.update!(posture: "protected")
+      Instance.create!(project: "fleet", name: "api", address: "module.api", in_git: true, in_state: true, dns_name: "api-vm.hostilecity.net", network: "tenant")
+      ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current, **ChangeRequest.requested_by(operator),
+                            files: [ { "access" => { "name" => "api", "state" => { "network" => "tenant", "tenant" => "fleet", "host" => "api-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                                                                    "egress" => [ { "id" => "e000002", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
+      merged(base.merge("grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "internet", "wan_port" => 8443 },
+                                      { "id" => "g000002", "exposure" => "postgres", "from" => "network", "source" => "public" } ],
+                        "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" },
+                                      { "id" => "e000003", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" } ]))
+      state = described_class.follow_move!(fleet, actor: operator).files.first.dig("access", "state")
+      expect(state["grants"].map { _1["id"] }).to eq([ "g000002" ])
+      expect(state["egress"].map { _1["alias"] }).to eq([ "fastly" ])
+    end
+
+    it "flags a grant from its own tenant as needless, and names a source the tenant doesn't take" do
+      merged(base.merge("network" => "tenant", "tenant" => "fleet", "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "tenant", "source" => "fleet" } ]))
+      form = request("grant", exposure: "postgres", from: "bogus")
+      expect(form.own_tenant_grant?(form.grants.sole)).to be(true)
+      expect(form.own_tenant_grant?({ "from" => "tenant", "source" => "shadetree" })).to be(false)
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors.full_messages.sole).to eq("Bogus isn't a source fleet's public tenant takes")
+      fleet_tenant.destroy!
+      expect(request("expose").accepted_sources).to be_nil # no tenant row: no posture to read
+      expect(described_class.accepted_by(nil)).to eq([])
     end
 
     it "writes a moved VM's access file as its tenant's, once, after the move (follow_move!)" do

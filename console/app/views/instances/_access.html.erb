@@ -5,7 +5,7 @@
 <section class="card flex flex-col gap-3" aria-labelledby="access_heading">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <h2 id="access_heading" class="text-base font-medium">Access</h2>
-    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{instance.project}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
+    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{instance.project}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono break-all"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
   </div>
   <% if form.errors.any? %>
     <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
@@ -36,6 +36,7 @@
                     <% if form.same_network?(grant) %><%= status(:warn, "Same network: not enforced") %><% end %>
                     <% if form.gone_source?(grant) %><%= status(:warn, "#{grant['source']} was retired: revoke this") %><% end %>
                     <% if form.moved_source?(grant) %><%= status(:warn, "#{grant['source']} moved into a tenant: grant from its tenant, then revoke this") %><% end %>
+                    <% if form.own_tenant_grant?(grant) %><%= status(:warn, "Already allowed inside this tenant: revoke this") %><% end %>
                     <% if grant["reason"].present? %><span class="hint"><%= grant["reason"] %></span><% end %>
                     <% unless form.refusal %>
                       <%= button_to "Revoke", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "revoke", id: grant["id"] } }, class: "text-action", form: { class: "inline" } %>
@@ -96,9 +97,13 @@
   <h3 class="text-sm font-medium border-t border-line-soft pt-3">Egress to OPNsense aliases</h3>
   <% if form.in_tenant? %>
     <p class="hint">From tenant <%= instance.project %>, so for all its VMs: OPNsense can't tell them apart.</p>
-    <% form.tenant_egress.each do |vm, egress| %>
-      <p class="text-sm"><span class="font-mono text-xs"><%= egress["alias"] %></span> <span class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></span>
-        <span class="hint">· granted on <%= link_to vm, instance_path(Instance.current.find_by(project: instance.project, name: vm), tab: "access"), class: "text-primary" %>, where it's stopped</span></p>
+    <% if form.tenant_egress.any? %>
+      <ul class="flex flex-col gap-1" aria-label="Tenant <%= instance.project %>'s egress held by its other VMs">
+        <% form.tenant_egress.each do |vm, egress| %>
+          <li class="text-sm"><span class="font-mono text-xs"><%= egress["alias"] %></span> <span class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></span>
+            <span class="hint">· granted on <%= link_to vm.name, instance_path(vm, tab: "access"), class: "text-primary", "aria-label": "Stop on #{vm.name}'s Access tab" %>, where it's stopped</span></li>
+        <% end %>
+      </ul>
     <% end %>
   <% end %>
   <% if form.egress.empty? %>
