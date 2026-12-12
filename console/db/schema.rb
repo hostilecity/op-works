@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -417,9 +417,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_050000) do
   create_table "tenants", force: :cascade do |t|
     t.string "project", limit: 63, null: false
     t.string "posture", limit: 16, null: false
-    t.integer "vlan_id"
+    t.integer "vlan_id", null: false
     t.cidr "subnet", null: false
-    t.boolean "platform", default: false, null: false
     t.string "state", limit: 24, null: false
     t.string "vlan_device", limit: 16
     t.string "interface_identifier", limit: 16
@@ -427,11 +426,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_050000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
-    t.index ["platform"], name: "index_tenants_one_platform", unique: true, where: "platform"
     t.index ["project"], name: "index_tenants_on_project", unique: true
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
-    t.check_constraint "platform AND vlan_id IS NULL OR NOT platform AND vlan_id IS NOT NULL AND vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
+    t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
     t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenants_posture_known"
     t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenants_state_known"
   end

@@ -1,6 +1,6 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 4, 5, 7 and 8, and section 5's "How it runs" (2026-12-12) is proposed; the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 4, 5, 7 and 8; the owner approved section 5's "How it runs" (2026-12-12), with a tenant's first change planning and applying both roots in one approval, and made the protected /24 legacy (section 4, 2026-12-12); the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
 - Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
@@ -41,10 +41,10 @@ The proposed parts:
 | Posture | Pool | Today's /24 | Tenant VLAN IDs |
 |---|---|---|---|
 | Public | `10.28.192.0/20` | `10.28.0.0/24` (legacy) | 2801–2899 |
-| Protected | `10.27.192.0/20` | `10.27.0.0/24` (the platform tenant, section 4) | 2701–2799 |
+| Protected | `10.27.192.0/20` | `10.27.0.0/24` (legacy, section 4) | 2701–2799 |
 | Private | `10.29.192.0/20` | `10.29.0.0/24` (legacy) | 2901–2999 |
 
-(Amended 2026-12-11, proposed.) A posture's tenants take /28s from its /20 and VLAN IDs from its range. The /20 holds 256 /28s and the range 99 IDs, so a posture holds 99 tenants, and the VLAN range is the limit. The VLAN IDs stay clear of the home VLANs (70 and 140). The /20s stay clear of the platform tenant's /24 and the home /24s (`10.27.70.0/24`, `10.27.140.0/24`), so a posture's alias never takes in a network that isn't a tenant. The pools and ranges are set in `config/console.yml`. The console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
+(Amended 2026-12-11, proposed.) A posture's tenants take /28s from its /20 and VLAN IDs from its range. The /20 holds 256 /28s and the range 99 IDs, so a posture holds 99 tenants, and the VLAN range is the limit. The VLAN IDs stay clear of the home VLANs (70 and 140). The /20s stay clear of the legacy /24s and the home /24s (`10.27.70.0/24`, `10.27.140.0/24`), so a posture's alias never takes in a network that isn't a tenant. The pools and ranges are set in `config/console.yml`. The console allocates the next free /28 and VLAN ID. Each pool is also an OPNsense alias, so a posture's default rule is written once.
 
 The earlier pools (each posture's whole /16, tenants from `.1.0/24`) are superseded: a /16 alias on protected would have taken in the cameras and Wi-Fi.
 
@@ -68,7 +68,10 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
 ### 4. Legacy VLANs, and migrating by editing the VM
 
 - **Legacy stays.** The public and private interfaces and their port groups stay as legacy VLANs. Existing projects on them keep working unchanged.
-- **Platform keeps protected's /24 (proposed).** It becomes the platform tenant rather than a legacy VLAN, so the console and lb never move and the console never re-networks itself. It keeps its existing interface, gets its Kea subnet by hand (DHCP-KEA, section 7), uses tenant grant rules ("already allowed inside this tenant"), and is never retired. Terraform generates its alias and rules, never anything about its interface. Platform's temporary spike VMs on public stay legacy until removed. Image build and test-boot VMs run in the platform tenant too, beside the console's preseed server (owner, 2026-12-08).
+- **Every existing /24 is legacy, protected's included (owner, 2026-12-12; replaces "Platform keeps protected's /24").** There is no platform tenant. Public's, protected's and private's /24s keep their interfaces and their VMs, but no new VM is made on one. Every VM on them, console and lb included, moves into its project's tenant by hand from its Settings tab. A legacy /24 is retired by hand in OPNsense once empty.
+  - **SSH into tenants** comes from `tenant_management` in the network project's `networks.auto.tfvars`: the network the worker and runner are on, and its interface. That's the legacy protected /24 until they move; then the owner points it at their tenants.
+  - **The console's own move** re-networks the VM the worker runs on, and the reboot ends the run that started it. Its move is made resumable (the second plan, for DNS, runs when the worker comes back) or done from `tf-config/bin/tf` with a runbook. Which one is decided when it's built (proposed: the runbook, last of all).
+  - **Image builds and test boots** stay on the legacy protected /24 until an `images` tenant exists for them (proposed): they're Packer's VMs, not requested ones.
 - **Moving a VM is an edit.** "Move to its tenant's VLAN" is a change request on the VM's page, run in this order:
   1. Apply the in-place network change.
   2. Reboot the guest.
@@ -95,7 +98,7 @@ The firewall runs 26.7.7, so creating a tenant needs no hand step:
 - **The generated tenants file.** `tf-config/generated/tenants.tfvars` is a generated file the console writes (ADR 0004). It holds each tenant's name, posture, VLAN, /28, gateway, pool, parent interface and vSwitch, and once assigned, its `interface`. The host root and the network project read it; no other root does.
 - **Change 1, `tenant` (host and network).** It adds the tenant to the file without `interface`. Approved and merged, the worker applies the host root (the port group), then the network project (the VLAN device alone, since `modules/tenant` makes nothing else without an interface).
 - **The assignment, by the worker.** After those applies, the worker finds the VLAN device by parent and tag, and assigns it through the API (`add_item`, `reconfigure`) with what the merged file declares: description `t_<tenant>`, the gateway address on the /28. It adds the interface to Kea's interface list (a read, edit and write of that one setting), and records the identifier on the tenant. It's an action the merged commit asks for, like an apply, never one of its own.
-- **Change 2, `tenant` (network).** The worker proposes it at once: the same file with `interface = "optN"`. Its plan shows Kea's subnet and the alias, then the rules on the tenant's interface in order: DNS, time and the baseline (4100s), the console's grants (5000), a block on every private range and HTTP and HTTPS out (8900s), and a block on the rest (9000); and on the platform's interface, SSH into the tenant. Approved and applied, the tenant is ready.
+- **Change 2, `tenant` (network).** The worker proposes it at once: the same file with `interface = "optN"`. Its plan shows Kea's subnet and the alias, then the rules on the tenant's interface in order: DNS, time and the baseline (4100s), the console's grants (5000), a block on every private range and HTTP and HTTPS out (8900s), and a block on the rest (9000); and on each `tenant_management` network's interface, SSH into the tenant. Approved and applied, the tenant is ready.
 
 The owner approves twice per tenant, and each approval sees a full plan. Deleting runs the other way: the tenant must have no VMs, and its grants elsewhere (`access_*.tf` naming its alias) go first; then a change removing the tenant's rules (`interface` dropped), then the worker unassigns it (unlock, `del_item`, `reconfigure`), then a change removing the VLAN device and port group.
 
@@ -103,7 +106,7 @@ This replaces "a generic REST resource" in step 3 and "a generated interface map
 
 **Fallback, if the API refuses** (an older firewall or a missing privilege), step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
 
-**The OPNsense key** needs the assignment privilege: **Interfaces: Assignments** (`page-interfaces-assignnetworkports`) alone was enough for `add_item`, `set_item`, `del_item` and `reconfigure` in the spike (2026-12-11). That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the platform tenant from OPNsense's API, GitHub or the state bucket.
+**The OPNsense key** needs the assignment privilege: **Interfaces: Assignments** (`page-interfaces-assignnetworkports`) alone was enough for `add_item`, `set_item`, `del_item` and `reconfigure` in the spike (2026-12-11). That privilege could reassign any interface, including LAN, so the plan refuses any change to an interface not described `t_<tenant>`. The lock-out guard refuses a change that would cut the console's network from OPNsense's API, GitHub or the state bucket.
 
 ### 6. One ESXi privilege, on its own account
 
@@ -115,7 +118,7 @@ The owner chose (2026-12-08) to let the console create port groups, which needs 
 
 The provider manages Kea DHCPv4 subnets and reservations, but not ISC, so tenant interfaces use Kea.
 
-**Amended 2026-12-11.** The spike found Kea and ISC can't run together on this firewall: ISC's dhcpd listens on `*:67`, so Kea fails to open its socket ("Address already in use") whichever interfaces each serves. ISC is also end of life in OPNsense and is removed in 27.7 (July 2027). The owner chose (2026-12-11) to move every interface to Kea: platform, public, private, cameras and Wi-Fi.
+**Amended 2026-12-11.** The spike found Kea and ISC can't run together on this firewall: ISC's dhcpd listens on `*:67`, so Kea fails to open its socket ("Address already in use") whichever interfaces each serves. ISC is also end of life in OPNsense and is removed in 27.7 (July 2027). The owner chose (2026-12-11) to move every interface to Kea: protected, public, private, cameras and Wi-Fi.
 
 - **Before the first tenant.** The move is its own issue (DHCP-KEA), done in one window with a rollback, and it blocks ACCESS-SEGMENTS.
 - **By hand, not Terraform (proposed).** Kea for the existing interfaces is set up in that window and stays outside Terraform, like the interfaces themselves. Only tenant subnets are generated.
@@ -139,7 +142,7 @@ OPNsense is a separate box, so the ESXi host's uplink to it, and any switch in b
 
 ## Consequences
 
-- Image build and test-boot VMs share the platform tenant with the console and lb, unfiltered by OPNsense (owner, 2026-12-08). Accepted for now: they are short-lived, run only op-works' own images, and the console host's static nftables accepts only SSH and declared ports. A later `images` tenant on protected, with one grant to the preseed server, would wall them off like the runner.
+- Image build and test-boot VMs share the legacy protected /24 with the console and lb until they move, unfiltered by OPNsense (owner, 2026-12-08). Accepted for now: they are short-lived, run only op-works' own images, and the console host's static nftables accepts only SSH and declared ports. An `images` tenant on protected, with one grant to the preseed server, would wall them off like the runner.
 - At most 99 tenants per posture, set by its VLAN range (section 2).
 - At most 13 VMs per tenant. A larger tenant takes a second /28 later, by its own decision.
 - A posture change, or a move from legacy, gives VMs new addresses.

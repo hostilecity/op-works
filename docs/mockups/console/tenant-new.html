@@ -25,12 +25,12 @@
 <div class="ip">
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / New</nav>
 <div class="head"><div><div class="title"><h1>Create tenant</h1></div></div></div>
-<p class="note">ACCESS-SEGMENTS: creating a tenant gives a project already in <code>config/console.yml</code> its own VLAN and /28, through one change request. Only projects without a tenant are listed (platform is one already). The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Creating whole new projects is a later issue.</p>
+<p class="note">ACCESS-SEGMENTS: creating a tenant gives a project already in <code>config/console.yml</code> its own VLAN and /28, through one change request. Only projects without a tenant are listed. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Creating whole new projects is a later issue.</p>
 <div class="panel">
 <section class="sec" aria-labelledby="pj">
 <div class="sec-h"><h2 id="pj">Project</h2></div>
 <label for="proj" class="small" style="display:block;margin-bottom:6px;font-weight:500">Project without a tenant</label>
-<select id="proj" class="fld" style="min-width:240px"><option>homealert</option><option>security</option></select>
+<select id="proj" class="fld" style="min-width:240px"><option>homealert</option><option>platform</option><option>security</option></select>
 <p class="small muted" style="margin-top:6px">Its VMs stay where they are until you move them.</p>
 </section>
 <section class="sec" aria-labelledby="ps">

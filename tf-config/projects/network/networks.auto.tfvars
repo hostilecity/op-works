@@ -14,3 +14,9 @@ wan_interface = "wan"
 tenant_baseline = {
   # fleet_agent = { net = "<fleet-cmdb agent API address>", port = "443", protocol = "TCP" }
 }
+
+# Where SSH into every tenant comes from (modules/tenant): the network the console's worker and the runner are on, and
+# its OPNsense interface. The legacy protected /24 today; add (then drop this one for) their tenants once they move.
+tenant_management = {
+  legacy_protected = { interface = "lan", net = "10.27.0.0/24" }
+}

@@ -23,7 +23,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">ACCESS-SEGMENTS adds the Move to tenant section: shown when the VM's project has a ready tenant and the VM is elsewhere (a legacy network, or the platform tenant's /24). The console VM is never offered a move. A VM already in its tenant shows the tenant and subnet instead, and a project without a tenant links to Create tenant.</p>
+<p class="note">ACCESS-SEGMENTS adds the Move to tenant section: shown when the VM's project has a ready tenant and the VM is elsewhere (a legacy /24). The console VM is never offered a move. A VM already in its tenant shows the tenant and subnet instead, and a project without a tenant links to Create tenant.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / <a href="instances.html">fleet</a></nav>
 <div class="head">
  <div>
@@ -68,7 +68,7 @@
 <div class="panel">
  <section class="sec" aria-labelledby="netmv">
   <div class="sec-h"><h2 id="netmv">Move to tenant fleet</h2><span class="aside">Through a pull request, approved like a request</span></div>
-  <p class="small">sandbox is on the platform tenant's network (<span class="mono">10.27.0.0/24</span>), but its project, fleet, has its own tenant: <a href="tenants.html">fleet</a>, protected, VLAN 2701, <span class="mono">10.27.192.0/28</span>, 2 of 13 addresses used. Until it moves, OPNsense can't filter traffic between sandbox and the platform's VMs.</p>
+  <p class="small">sandbox is on the legacy protected /24 (<span class="mono">10.27.0.0/24</span>), and its project, fleet, has its own tenant now: <a href="tenants.html">fleet</a>, protected, VLAN 2701, <span class="mono">10.27.192.0/28</span>, 2 of 13 addresses used. Until it moves, OPNsense can't filter traffic between sandbox and the other VMs on that /24.</p>
   <p class="small" style="margin-top:10px"><strong>Moving</strong> changes its port group in place, reboots it, waits for its new address from the tenant's DHCP, then updates its DNS record in a second plan. It's done once OPNsense's host alias has followed the new address, up to an hour later.</p>
   <div class="callout" style="margin-top:12px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L22.5 20.5H1.5z" fill="#d29b00"/><path d="M12 9.5v5M12 17.3v.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><div><h3>Its address changes from 10.27.0.22</h3><p class="small" style="margin-top:4px">Update anything that holds the old address once the move is done:</p><ul class="small" style="margin:4px 0 0 18px"><li>fleet-cmdb's host record</li><li>SSH known_hosts on machines that reach it by address</li><li>Kamal hosts, and the GitHub variables <span class="mono">TRUSTED_PROXIES</span> and <span class="mono">IMAGE_BUILD_HTTP</span>, if they name it</li></ul><p class="small" style="margin-top:6px">Grants to sandbox follow its DNS name, so they need nothing. Its outbound grant to <span class="mono">smtp_relay</span> (587/tcp) becomes tenant fleet's, so fleet's other VMs can reach it too; the pull request shows that rule.</p></div></div>
   <div class="btnrow"><a class="btn2 primary" href="#">Open pull request</a></div>
