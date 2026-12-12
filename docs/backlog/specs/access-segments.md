@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 
 ## Scope
 
-- **Mockups first.**
+- **Mockups first** (`docs/mockups/console/`: `tenants.html`, `tenant-new.html`, `tenant-change.html`, and the Network section of `instance-v2-settings.html` and the grant form of `instance-v2-access.html`).
   - A Tenants page (the projects list renamed), showing each tenant's posture, VLAN, /28 and VM count against 13, plus a "Legacy" badge.
   - Create tenant (for a project already in `console.yml`): posture and the plan.
   - The fallback pause with the assignment step, shown only if OPNsense's API refuses.
