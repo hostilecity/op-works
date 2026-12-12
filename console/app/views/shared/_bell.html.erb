@@ -1,0 +1,57 @@
+<%# The bell (TOPBAR-BELL, FR-1.4; mockups topbar-bell.html, topbar-bell-empty.html): what needs the owner now, built on
+    this page load. A disclosure, like the account menu, so it needs no script; keep-open holds it open across a live
+    refresh's morph. On a phone the panel is a full-width sheet under the top bar. %>
+<% needs = needs_you %>
+<details class="bell" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep">
+  <summary aria-label="Needs you: <%= needs.empty? ? "nothing" : needs_you_count(needs.count) %>">
+    <%= icon(:bell) %>
+    <% unless needs.empty? %><span class="bell-badge" aria-hidden="true"><%= needs.count %></span><% end %>
+  </summary>
+  <div class="bell-panel" role="region" aria-labelledby="bell_heading">
+    <div class="bell-head">
+      <h2 id="bell_heading">Needs you</h2>
+      <span class="bell-total"><%= needs_you_count(needs.count) %></span>
+      <%= link_to "All activity", activity_path unless needs.empty? %>
+    </div>
+    <% if needs.empty? %>
+      <div class="bell-empty">
+        <svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><%= status_mark(:ok) %></svg>
+        <h3>Nothing needs you</h3>
+        <p>No change waits for approval or needs planning again, no run has failed since its last success, backups are fine and every instance is healthy.</p>
+      </div>
+    <% else %>
+      <% needs.groups.each do |group| %>
+        <section class="bell-group" aria-labelledby="bell_<%= group.key %>">
+          <h3 id="bell_<%= group.key %>"><%= group.title %> (<%= group.items.size %>)</h3>
+          <ul>
+            <% group.items.each do |item| %>
+              <li>
+                <%= link_to item.href, class: "bell-item" do %>
+                  <%= needs_you_mark(item.level) %>
+                  <span class="bell-text">
+                    <b><%= item.title %></b>
+                    <% if item.chips.any? %>
+                      <span class="bell-project"><%= "· #{item.project}" %></span>
+                      <span class="bell-chips">
+                        <% item.chips.each do |level, words| %>
+                          <span class="attention-chip attention-<%= level %>"><%= needs_you_level_words(level) %><%= words %></span>
+                        <% end %>
+                      </span>
+                    <% else %>
+                      <span><%= safe_join([ item.project, item.detail ].compact, " · ") %></span>
+                    <% end %>
+                  </span>
+                  <span class="bell-go"><%= item.action %> →</span>
+                <% end %>
+              </li>
+            <% end %>
+          </ul>
+        </section>
+      <% end %>
+    <% end %>
+    <div class="bell-foot">
+      Read from the console's own records when this page loaded.
+      <% if needs.empty? %><%= link_to "All activity", activity_path %><% else %>Each item goes once it's dealt with.<% end %>
+    </div>
+  </div>
+</details>

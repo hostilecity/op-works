@@ -133,7 +133,7 @@ docs/
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the project picker (FR-S.7) and search, a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the project picker (FR-S.7), the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL, owner, 2026-12-12), a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -203,6 +203,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - The activity page lists every run, filterable by type, instance and state, with its log.
+- The bell lists what waits on the owner on every page: approvals and fleet-cmdb token deadlines, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version
 
