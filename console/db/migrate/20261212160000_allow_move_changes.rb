@@ -1,5 +1,5 @@
-# Moving a VM into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4): a change of its instance file, or an
-# override beside a hand-written one, applied in place, then the guest rebooted and its DNS record planned again.
+# Moving a VM into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4): a change of its generated instance file,
+# applied in place, then the guest rebooted and its DNS record planned again.
 class AllowMoveChanges < ActiveRecord::Migration[8.1]
   BEFORE = %w[request resize retire agent_version services access tenant].freeze
   AFTER = [ *BEFORE, "move" ].freeze
