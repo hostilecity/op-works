@@ -37,11 +37,11 @@
 <ul class="rail" aria-label="Project health">
  <li><a class="sig" href="project.html"><span class="k">VMs</span><span class="v">2 of 13</span><span class="s">1 still on the legacy /24</span></a></li>
  <li><a class="sig bad" href="project.html"><span class="k">Needs attention</span><span class="v">1 instance</span><span class="s">sandbox: services check failed</span></a></li>
- <li><a class="sig warn" href="project-activity.html"><span class="k">Changes</span><span class="v">1 waiting</span><span class="s">Change #47, plan ready 13:52</span></a></li>
+ <li><a class="sig bad" href="project-activity.html"><span class="k">Changes</span><span class="v">2 need you</span><span class="s">#47 waiting; #31 apply failed</span></a></li>
  <li><a class="sig" href="project-access.html"><span class="k">Access</span><span class="v">2 grants in, 1 out</span><span class="s">Enforced by OPNsense</span></a></li>
  <li><a class="sig" href="project-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">1 of 2 VMs has a policy</span></a></li>
 </ul>
-<nav class="tabs" aria-label="Project"><a class="tab" href="project.html">VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html" aria-current=page>Access</a><a class="tab" href="project-activity.html">Activity<span class=n aria-hidden=true>1</span><span class=sr> (1 waiting for approval)</span></a><a class="tab" href="project-backups.html">Backups</a></nav>
+<nav class="tabs" aria-label="Project"><a class="tab" href="project.html">VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html" aria-current=page>Access</a><a class="tab" href="project-activity.html">Activity<span class=n aria-hidden=true>2</span><span class=sr> (2 need you)</span></a><a class="tab" href="project-backups.html">Backups</a></nav>
 
 <div class="panel">
  <section class="sec" aria-labelledby="gin">
@@ -52,9 +52,9 @@
   </tbody></table>
  </section>
  <section class="sec" aria-labelledby="gout">
-  <div class="sec-h"><h2 id="gout">Out of fleet</h2><span class="aside">From tenant fleet, so for all its VMs</span></div>
+  <div class="sec-h"><h2 id="gout">Out of fleet</h2><span class="aside">From tenant fleet, or from one of its VMs still on a legacy /24</span></div>
   <table class="d stack"><thead><tr><th>To</th><th>Ports</th><th class="hide-sm">Granted</th><th><span class="sr">Where to change it</span></th></tr></thead><tbody>
-   <tr><td><span class="mono">smtp_relay</span> <span class="muted small">(OPNsense alias)</span></td><td class="mono">587/tcp</td><td class="hide-sm muted">Change #24, 2 Dec</td><td style="text-align:right"><a class="small" href="instance-v2-access.html">sandbox's Access</a></td></tr>
+   <tr><td><span class="mono">smtp_relay</span> <span class="muted small">(OPNsense alias)</span><span class="muted small" style="display:block">From sandbox (legacy /24); becomes tenant fleet's once it moves</span></td><td class="mono">587/tcp</td><td class="hide-sm muted">Change #24, 2 Dec</td><td style="text-align:right"><a class="small" href="instance-v2-access.html">sandbox's Access</a></td></tr>
   </tbody></table>
   <p class="small muted" style="margin-top:10px">No other project's VM grants fleet access. A grant is asked for on the VM it reaches, from its Access tab.</p>
  </section>

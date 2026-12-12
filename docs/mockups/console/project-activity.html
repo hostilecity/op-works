@@ -20,7 +20,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">PROJECT-PAGES: the Activity tab shows fleet's recent changes (<code>ChangeRequest</code> where project is fleet) and runs (<code>Run</code> where project is fleet), newest first, five of each. Everything else is on Activity, filtered to fleet by its own Project select.</p>
+<p class="note">PROJECT-PAGES: the Activity tab shows fleet's recent changes (<code>ChangeRequest</code> where project is fleet, each with its state) and runs (<code>Run</code> where project is fleet), newest first, five of each. Everything else is on Activity, filtered to fleet by its own Project select.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="projects.html">Projects</a> / fleet</nav>
 <div class="head">
  <div>
@@ -37,29 +37,29 @@
 <ul class="rail" aria-label="Project health">
  <li><a class="sig" href="project.html"><span class="k">VMs</span><span class="v">2 of 13</span><span class="s">1 still on the legacy /24</span></a></li>
  <li><a class="sig bad" href="project.html"><span class="k">Needs attention</span><span class="v">1 instance</span><span class="s">sandbox: services check failed</span></a></li>
- <li><a class="sig warn" href="project-activity.html"><span class="k">Changes</span><span class="v">1 waiting</span><span class="s">Change #47, plan ready 13:52</span></a></li>
+ <li><a class="sig bad" href="project-activity.html"><span class="k">Changes</span><span class="v">2 need you</span><span class="s">#47 waiting; #31 apply failed</span></a></li>
  <li><a class="sig" href="project-access.html"><span class="k">Access</span><span class="v">2 grants in, 1 out</span><span class="s">Enforced by OPNsense</span></a></li>
  <li><a class="sig" href="project-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">1 of 2 VMs has a policy</span></a></li>
 </ul>
-<nav class="tabs" aria-label="Project"><a class="tab" href="project.html">VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html">Access</a><a class="tab" href="project-activity.html" aria-current=page>Activity<span class=n aria-hidden=true>1</span><span class=sr> (1 waiting for approval)</span></a><a class="tab" href="project-backups.html">Backups</a></nav>
+<nav class="tabs" aria-label="Project"><a class="tab" href="project.html">VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html">Access</a><a class="tab" href="project-activity.html" aria-current=page>Activity<span class=n aria-hidden=true>2</span><span class=sr> (2 need you)</span></a><a class="tab" href="project-backups.html">Backups</a></nav>
 
 <div class="cols">
 <div class="panel">
  <section class="sec" aria-labelledby="chg">
   <div class="sec-h"><h2 id="chg">Changes</h2><a class="aside" href="activity.html">All of fleet's changes</a></div>
-  <div class="row"><span class="dot warn"></span><div style="flex:1"><a href="run.html">Change #47</a>: resize fleet to 4 GB memory <span class="muted small">waiting for your approval</span></div><span class="muted small nw">Today 13:52</span></div>
-  <div class="row"><span class="dot"></span><div style="flex:1"><a href="tenant-change.html">Change #38</a>: tenant fleet, protected, VLAN 2701 <span class="muted small">applied</span></div><span class="muted small nw">9 Dec</span></div>
-  <div class="row"><span class="dot"></span><div style="flex:1"><a href="run.html">Change #31</a>: resize sandbox to 4 vCPU <span class="muted small">merged, applies next</span></div><span class="muted small nw">Sun 19:12</span></div>
-  <div class="row"><span class="dot"></span><div style="flex:1"><a href="run.html">Change #24</a>: sandbox may reach smtp_relay on 587/tcp <span class="muted small">applied</span></div><span class="muted small nw">2 Dec</span></div>
+  <div class="row"><span class="dot warn"></span><div style="flex:1"><a href="run.html">Change #47</a>: resize fleet to 4 vCPU <span class="muted small">Waiting for approval</span></div><span class="muted small nw">Today 13:52</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1"><a href="tenant-change.html">Change #38</a>: tenant fleet, protected, VLAN 2701 <span class="muted small">Applied</span></div><span class="muted small nw">9 Dec</span></div>
+  <div class="row"><span class="dot bad"></span><div style="flex:1"><a href="run.html">Change #31</a>: resize sandbox to 4 vCPU <span class="muted small">Failed, merged: plan again</span></div><span class="muted small nw">Sun 19:12</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1"><a href="run.html">Change #24</a>: sandbox may reach smtp_relay on 587/tcp <span class="muted small">Applied</span></div><span class="muted small nw">2 Dec</span></div>
  </section>
 </div>
 <div class="panel">
  <section class="sec" aria-labelledby="runs">
   <div class="sec-h"><h2 id="runs">Runs</h2><a class="aside" href="activity.html">All of fleet's runs</a></div>
   <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Plan #1284</a> <span class="muted small">2 differences</span></div><span class="muted small nw">14:02</span></div>
-  <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Propose #1294</a> <span class="muted small">change #47</span></div><span class="muted small nw">13:52</span></div>
-  <div class="row"><span class="dot bad"></span><div style="flex:1"><a href="activity.html">Service check #1293</a> <span class="muted small">sandbox, failed</span></div><span class="muted small nw">13:40</span></div>
-  <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Backup check #1280</a> <span class="muted small">sandbox</span></div><span class="muted small nw">06:10</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Propose #1283</a> <span class="muted small">change #47</span></div><span class="muted small nw">13:52</span></div>
+  <div class="row"><span class="dot bad"></span><div style="flex:1"><a href="activity.html">Service check #1281</a> <span class="muted small">sandbox, failed</span></div><span class="muted small nw">13:40</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Backup check #1276</a> <span class="muted small">sandbox</span></div><span class="muted small nw">06:10</span></div>
   <div class="row"><span class="dot"></span><div style="flex:1"><a href="activity.html">Restore test #1262</a> <span class="muted small">sandbox</span></div><span class="muted small nw">Mon 06:40</span></div>
  </section>
 </div>
