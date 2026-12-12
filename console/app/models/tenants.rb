@@ -38,6 +38,15 @@ module Tenants
 
   def cidr(addr, prefix = SUBNET_PREFIX) = "#{addr}/#{prefix}"
 
+  # Project names become t_<name> in OPNsense descriptions and ESXi port group names: short, lower case, and unique once
+  # a dash becomes an underscore.
+  PROJECT_NAME = /\A[a-z][a-z0-9-]{0,23}\z/
+
+  def reserved
+    r = settings.fetch(:reserved, {})
+    { subnets: Array(r[:subnets]).map { IPAddr.new(_1.to_s) }, vlans: Array(r[:vlans]).map { Integer(_1.to_s, 10) } }
+  end
+
   def check!
     found = postures
     raise ArgumentError, "config/console.yml tenants.postures: exactly #{POSTURES.join(', ')}" unless found.keys.sort == POSTURES.sort
@@ -49,15 +58,26 @@ module Tenants
     plat = platform
     raise ArgumentError, "tenants.platform: #{plat.project} isn't a project in config/console.yml" unless Projects.vm.include?(plat.project)
     raise ArgumentError, "tenants.platform: #{plat.posture} isn't a posture" unless POSTURES.include?(plat.posture)
-    found.each_value { raise ArgumentError, "tenants: #{_1.name}'s pool takes in the platform's #{plat.subnet}/24" if _1.pool.include?(plat.subnet) }
+    raise ArgumentError, "tenants.platform.subnet: an IPv4 /24" unless plat.subnet.ipv4? && plat.subnet.prefix == 24
+    held = reserved
+    found.each_value do |p|
+      raise ArgumentError, "tenants: #{p.name}'s pool takes in the platform's #{plat.subnet}/24" if p.pool.include?(plat.subnet)
+      held[:subnets].each { raise ArgumentError, "tenants: #{p.name}'s pool takes in reserved #{_1}/#{_1.prefix}" if p.pool.include?(_1) || _1.include?(p.pool) }
+      held[:vlans].each { raise ArgumentError, "tenants: #{p.name}'s VLAN IDs take in reserved VLAN #{_1}" if p.vlans.cover?(_1) }
+    end
+    names = Projects.vm.map { _1.tr("-", "_") }
+    bad = Projects.vm.reject { _1.match?(PROJECT_NAME) }
+    raise ArgumentError, "config/console.yml projects: #{bad.join(', ')}: lower case letters, digits and -, 24 at most" if bad.any?
+    raise ArgumentError, "config/console.yml projects: two names become one tenant name once - is _" if names.uniq.size != names.size
     true
   end
 
   def posture(name, s)
     pool = IPAddr.new(s.fetch(:pool).to_s)
-    raise ArgumentError, "tenants.#{name}.pool: a /#{POOL_PREFIX}" unless s.fetch(:pool).to_s.end_with?("/#{POOL_PREFIX}") && pool.ipv4?
+    raise ArgumentError, "tenants.#{name}.pool: an IPv4 /#{POOL_PREFIX}" unless s.fetch(:pool).to_s.end_with?("/#{POOL_PREFIX}") && pool.ipv4?
+    raise ArgumentError, "tenants.#{name}.pool: #{s.fetch(:pool)} isn't on a /#{POOL_PREFIX} boundary (#{pool}/#{POOL_PREFIX})" unless s.fetch(:pool).to_s.split("/").first == pool.to_s
 
-    first, last = s.fetch(:vlans).to_s.split("-", 2).map { Integer(_1, 10) }
+    first, last = s.fetch(:vlans).to_s.split("-", 2).map { Integer(_1, 10, exception: false) }
     raise ArgumentError, "tenants.#{name}.vlans: first-last, within 2-4094" unless first && last && first.between?(2, 4094) && last.between?(first, 4094)
 
     parent, vswitch = s.fetch(:parent).to_s, s.fetch(:vswitch).to_s

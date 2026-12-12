@@ -16,7 +16,9 @@ class AddTenants < ActiveRecord::Migration[8.1]
       t.timestamps
       t.check_constraint "posture IN ('public', 'protected', 'private')", name: "tenants_posture_known"
       t.check_constraint "state IN ('creating', 'awaiting_assignment', 'ready', 'deleting')", name: "tenants_state_known"
-      t.check_constraint "platform OR (vlan_id BETWEEN 2 AND 4094 AND masklen(subnet) = 28)", name: "tenants_vlan_and_28"
+      t.check_constraint "(platform AND vlan_id IS NULL) OR (NOT platform AND vlan_id IS NOT NULL AND vlan_id BETWEEN 2 AND 4094 AND masklen(subnet) = 28)",
+                         name: "tenants_vlan_and_28"
+      t.index :platform, unique: true, where: "platform", name: "index_tenants_one_platform"
     end
   end
 end
