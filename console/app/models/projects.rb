@@ -16,4 +16,10 @@ module Projects
   end
 
   def network?(project) = project == NETWORK
+
+  # The host root (ACCESS-SEGMENTS, ADR 0021 section 6): tenants' port groups, run with its own ESXi account.
+  HOST = "host".freeze
+
+  # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars).
+  def reads_tenants?(project) = [ NETWORK, HOST ].include?(project)
 end

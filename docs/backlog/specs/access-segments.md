@@ -17,7 +17,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
   - A new ESXi integration ("ESXi host networking") for the owner's `op-works-net` account (only `Host.Config.Network`), is opened only for runs of `tf-config/projects/host/` (port groups, its own state, proposed).
   - The VM integration's check keeps refusing everything under `Host.Config.*` (`Integrations::Checks::Vsphere::FORBIDDEN`).
   - The OPNsense key gains the assignment privilege.
-- **Change kind `tenant`:**
+- **Change kind `tenant`** (two changes and an assignment, ADR 0021 section 5 "How it runs"; the Terraform is `tf-config/modules/tenant`, `tf-config/projects/host/` and the network project's `tenants.tf`, reading `tf-config/generated/tenants.tfvars`):
   1. The port group `t_<tenant>` in the host root, with its VLAN ID and promiscuous mode, MAC changes and forged transmits set to reject; then the OPNsense VLAN device in the network project.
   2. The worker finds the VLAN device's name by parent and tag (OPNsense names it `vlanNN`; the provider leaves it empty). The interface is assigned, described `t_<tenant>`, enabled and given its gateway address by a generic REST resource in the generated Terraform: one `interfaces/assignment/add_item` with `if`, `descr`, `enable`, `type4: staticv4` and `ipaddr` as `<gateway>/28`, then `reconfigure` (proved on 26.7.7 by the spike). If the API refuses, the run pauses in `awaiting_assignment` with the exact steps, and "I've assigned it" makes the worker verify over the API.
   3. The worker reads the interface's identifier (`optN`) and writes it into the generated interface map (`networks.auto.tfvars` gains tenants) that rules use.

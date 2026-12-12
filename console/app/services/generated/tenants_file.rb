@@ -1,0 +1,53 @@
+module Generated
+  # The tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): tf-config/generated/tenants.tfvars, holding the map the host
+  # root (port groups) and the network project (VLAN devices, Kea, aliases and rules) read as var.tenants. One entry per
+  # tenant with a VLAN, by project; the platform tenant has none. interface is OPNsense's identifier for the tenant's
+  # assigned interface once the worker has made it (optN), and absent before, which leaves the network project at the
+  # VLAN device. The worker and tf-config/bin/tf pass it to those two roots only.
+  class TenantsFile
+    PATH = "tf-config/generated/tenants.tfvars".freeze
+    INTERFACE = /\Aopt\d{1,3}\z/
+
+    # entries: [{ project:, name:, posture:, vlan:, subnet:, gateway:, pool: [first, last], parent:, vswitch:, interface: }]
+    def self.for(tenants)
+      new(entries: tenants.reject(&:platform?).sort_by(&:project).map do |t|
+        posture = Tenants.posture_for(t.posture)
+        { project: t.project, name: t.interface_name, posture: t.posture, vlan: t.vlan_id, subnet: t.cidr, gateway: t.gateway.to_s,
+          pool: t.pool_range.map(&:to_s), parent: posture.parent, vswitch: posture.vswitch, interface: t.interface_identifier }
+      end)
+    end
+
+    attr_reader :entries
+
+    def initialize(entries:)
+      entries.each do |e|
+        raise ArgumentError, "#{e[:project]}: a tenant's interface is an optN identifier" unless e[:interface].nil? || INTERFACE.match?(e[:interface])
+        raise ArgumentError, "#{e[:project]}: not a project name" unless Tenants::PROJECT_NAME.match?(e[:project].to_s)
+      end
+      @entries = entries
+    end
+
+    def path = PATH
+
+    # A variable's value, not a declaration.
+    def declarations = []
+
+    def content = Header.wrap(body)
+
+    def body
+      lines = entries.map do |e|
+        fields = { name: e[:name], posture: e[:posture], vlan: e[:vlan], subnet: e[:subnet], gateway: e[:gateway], pool: e[:pool],
+                   parent: e[:parent], vswitch: e[:vswitch] }
+        fields[:interface] = e[:interface] if e[:interface]
+        "  #{e[:project]} = {\n#{fields.map { |k, v| "    #{k.to_s.ljust(9)} = #{v.to_json}" }.join("\n")}\n  }"
+      end
+      map = lines.empty? ? "{}" : "{\n#{lines.join("\n")}\n}"
+      <<~HCL
+        # Tenants (ACCESS-SEGMENTS, ADR 0021): each project's VLAN, /28 and posture, as the console allocated them. The host
+        # root makes each port group, and the network project each VLAN device, then, once interface is set, Kea DHCP, the
+        # tenant's alias and rules. Change tenants on the console's Tenants page.
+        tenants = #{map}
+      HCL
+    end
+  end
+end

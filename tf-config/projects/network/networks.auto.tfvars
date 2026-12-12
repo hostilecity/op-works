@@ -8,3 +8,9 @@ network_interfaces = {
 }
 
 wan_interface = "wan"
+
+# What every tenant may reach besides DNS to OPNsense, time and HTTP/HTTPS to the internet (modules/tenant): by name,
+# a net (an address, CIDR or OPNsense alias), port and protocol. For example the fleet agent's API on the fleet VM.
+tenant_baseline = {
+  # fleet_agent = { net = "<fleet-cmdb agent API address>", port = "443", protocol = "TCP" }
+}

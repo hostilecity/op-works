@@ -182,7 +182,7 @@ RSpec.describe Generated::Writer do
     end
 
     it "still refuses any other path outside a project's instance files, never deletes the version file, and won't follow a link" do
-      expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /and tf-config\/generated\/fleet_agent.tfvars, not/)
+      expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /tf-config\/generated\/fleet_agent.tfvars and tf-config\/generated\/tenants.tfvars, not/)
       expect { writer.delete(Generated::AgentVersionFile::PATH) }.to raise_error(Generated::Refused, /never deletes/) # review R106-10
       FileUtils.mkdir_p(at("elsewhere"))
       File.symlink(at("elsewhere"), at("tf-config/generated"))

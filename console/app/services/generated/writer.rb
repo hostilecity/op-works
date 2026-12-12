@@ -33,7 +33,7 @@ module Generated
     # Deletes the generated file at path (retiring an instance). Returns :deleted or :absent; raises Refused.
     def delete(path)
       path = path.to_s
-      raise Refused.new(:outside, path, "The console never deletes #{path}.") if path == AgentVersionFile::PATH # review R106-10
+      raise Refused.new(:outside, path, "The console never deletes #{path}.") if [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) # review R106-10
       absolute, folder = checked(path)
       existing = read(absolute)
       return :absent if existing.nil?
@@ -51,8 +51,8 @@ module Generated
     def checked(path)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path)
-      unless path == AgentVersionFile::PATH || AccessFile::PATH.match?(path) || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a project's folder, access_<name>.tf in the network project's, and #{AgentVersionFile::PATH}, not #{path.inspect}.")
+      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a project's folder, access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
       end
 
       absolute = File.join(@root, path)

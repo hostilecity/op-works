@@ -1,0 +1,170 @@
+# One tenant's network side in OPNsense (ACCESS-SEGMENTS, ADR 0021 section 5): its VLAN device on the posture's parent
+# interface, and once its interface is assigned (var.interface, OPNsense's identifier such as opt9), Kea DHCP for its
+# /28, its alias, the baseline and a block rule last. Called by the network project's tenants.tf for each entry of the
+# generated tenants file. Every object is described "opw t_<name> ..." or named opw_t_<name>; the console's other rules
+# and the owner's are never touched.
+#
+# Rules on the tenant's interface (traffic from its VMs), by sequence:
+#   4100  DNS to OPNsense (the tenant's gateway)
+#   4110  time (NTP, and NTS-KE for Ubuntu's chrony)
+#   4120  the baseline's other destinations (var.baseline: the fleet agent's API, mirrors kept inside, ...)
+#   4130  block every private range: the rest of the homelab, other tenants and the home LAN
+#   4140  HTTP and HTTPS to the internet: package mirrors, image pulls
+#   5000  the console's access and egress grants (modules/access), which sit after these
+#   9000  block anything else from the tenant
+# And on the platform tenant's interface: SSH from the platform's /24 (the worker's Ansible, the runner's Kamal) into
+# the tenant, whatever its posture.
+
+terraform {
+  required_providers {
+    opnsense = {
+      source = "browningluke/opnsense"
+    }
+  }
+}
+
+locals {
+  description = "opw ${var.name}"
+  assigned    = var.interface != null
+  # Each private range a tenant's VMs may not reach unless a grant says so; the internet rule follows them.
+  private = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+}
+
+resource "opnsense_interfaces_vlan" "this" {
+  description = local.description
+  parent      = var.parent
+  tag         = var.vlan
+  priority    = 0
+}
+
+resource "opnsense_kea_subnet" "this" {
+  count = local.assigned ? 1 : 0
+
+  subnet      = var.subnet
+  pools       = ["${var.pool[0]}-${var.pool[1]}"]
+  routers     = [var.gateway]
+  dns_servers = [var.gateway]
+  description = local.description
+}
+
+# The tenant's /28, as grants and posture rules name it.
+resource "opnsense_firewall_alias" "net" {
+  count = local.assigned ? 1 : 0
+
+  name        = var.alias
+  type        = "network"
+  content     = [var.subnet]
+  description = "${local.description} network"
+}
+
+resource "opnsense_firewall_filter" "dns" {
+  count = local.assigned ? 1 : 0
+
+  description = "${local.description} dns"
+  sequence    = var.sequence
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = "TCP/UDP"
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = var.gateway, port = "53" }
+  }
+}
+
+resource "opnsense_firewall_filter" "time" {
+  for_each = local.assigned ? { ntp = { protocol = "UDP", port = "123" }, nts = { protocol = "TCP", port = "4460" } } : {}
+
+  description = "${local.description} time ${each.key}"
+  sequence    = var.sequence + 10
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = each.value.protocol
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = "any", port = each.value.port }
+  }
+}
+
+resource "opnsense_firewall_filter" "baseline" {
+  for_each = local.assigned ? var.baseline : {}
+
+  description = "${local.description} baseline ${each.key}"
+  sequence    = var.sequence + 20
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = each.value.protocol
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = each.value.net, port = each.value.port }
+  }
+}
+
+resource "opnsense_firewall_filter" "private" {
+  for_each = local.assigned ? toset(local.private) : toset([])
+
+  description = "${local.description} block ${each.key}"
+  sequence    = var.sequence + 30
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "block"
+    direction   = "in"
+    protocol    = "any"
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = each.key }
+  }
+}
+
+resource "opnsense_firewall_filter" "web" {
+  for_each = local.assigned ? toset(["80", "443"]) : toset([])
+
+  description = "${local.description} out ${each.key}"
+  sequence    = var.sequence + 40
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = "TCP"
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = "any", port = each.key }
+  }
+}
+
+resource "opnsense_firewall_filter" "ssh_from_platform" {
+  count = local.assigned ? 1 : 0
+
+  description = "${local.description} ssh from platform"
+  sequence    = var.sequence + 50
+  interface   = { interface = [var.platform_interface] }
+  filter = {
+    quick       = true
+    action      = "pass"
+    direction   = "in"
+    protocol    = "TCP"
+    source      = { net = var.platform_subnet }
+    destination = { net = opnsense_firewall_alias.net[0].name, port = "22" }
+  }
+}
+
+resource "opnsense_firewall_filter" "last" {
+  count = local.assigned ? 1 : 0
+
+  description = "${local.description} block the rest"
+  sequence    = 9000
+  interface   = { interface = [var.interface] }
+  filter = {
+    quick       = true
+    action      = "block"
+    direction   = "in"
+    protocol    = "any"
+    source      = { net = opnsense_firewall_alias.net[0].name }
+    destination = { net = "any" }
+  }
+}

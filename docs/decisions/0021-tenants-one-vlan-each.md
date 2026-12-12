@@ -1,6 +1,6 @@
 # ADR 0021: Tenants: each project is one VLAN with one /28, filtered only by OPNsense
 
-- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 4, 5, 7 and 8; the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
+- Status: Proposed. The owner's direction (2026-12-08) covers: OPNsense as the only enforcement, a VLAN per project called a tenant, the existing interfaces as legacy, migrating a VM by editing it, rules applying to the tenant, the address pools, and granting the host-network privilege on a separate account (`op-works-net`). Everything marked "(proposed)" awaits the owner's confirmation. The spike's findings (2026-12-11, ACCESS-SEGMENTS-SPIKE) amend sections 2, 4, 5, 7 and 8, and section 5's "How it runs" (2026-12-12) is proposed; the owner chose Kea for every interface (2026-12-11), and the reserved ranges are proposed.
 - Decision issue: DEC-21 (ACCESS-SEGMENTS-SPIKE)
 - Requirements: `FR-6.7`, `FR-6.3`, `FR-6.4`, `FR-6.5`, `FR-6.6`, `NFR-1`, `AC-6.5`
 - Amends: [ADR 0016](0016-access-policies-in-opnsense.md) (addresses, grant and egress sources, same-network grants), and NFR-1 for one ESXi privilege
@@ -78,7 +78,7 @@ The baseline's management flows reach every tenant whatever its posture: SSH fro
   OPNsense's host alias follows the DNS name, so the old address can linger for up to an hour (the record's time to live). The change request lists everything that may hold the old address.
 - **A legacy VLAN is retired** by the owner once it is empty. Private's is empty today.
 
-### 5. Creating a tenant is one change request
+### 5. Creating a tenant: two change requests and an assignment
 
 The firewall runs 26.7.7, so creating a tenant needs no hand step:
 
@@ -89,6 +89,17 @@ The firewall runs 26.7.7, so creating a tenant needs no hand step:
 5. **The rest.** Kea DHCP for the /28, the tenant's alias, its posture rules and the baseline, then the first VM.
 
 **Deleting a tenant's interface** clears the lock first (`set_item` with `lock: 0`), then `del_item` and `reconfigure`, then the VLAN device. `del_item` refuses a locked assignment ("Interface locked, unset lock first before removal"), and it takes the identifier (`optN`), not the device name.
+
+**How it runs (amended 2026-12-12, proposed).** The steps above can't be one plan. The interface's identifier (`optN`), which Kea's subnet, the rules and the alias need, doesn't exist until the interface is assigned, and assigning needs two API calls that a generic REST resource can't make: `add_item` then `reconfigure` to create, and `set_item` (unlock) before `del_item` to remove. So:
+
+- **The generated tenants file.** `tf-config/generated/tenants.tfvars` is a generated file the console writes (ADR 0004). It holds each tenant's name, posture, VLAN, /28, gateway, pool, parent interface and vSwitch, and once assigned, its `interface`. The host root and the network project read it; no other root does.
+- **Change 1, `tenant` (host and network).** It adds the tenant to the file without `interface`. Approved and merged, the worker applies the host root (the port group), then the network project (the VLAN device alone, since `modules/tenant` makes nothing else without an interface).
+- **The assignment, by the worker.** After those applies, the worker finds the VLAN device by parent and tag, and assigns it through the API (`add_item`, `reconfigure`) with what the merged file declares: description `t_<tenant>`, the gateway address on the /28. It adds the interface to Kea's interface list (a read, edit and write of that one setting), and records the identifier on the tenant. It's an action the merged commit asks for, like an apply, never one of its own.
+- **Change 2, `tenant` (network).** The worker proposes it at once: the same file with `interface = "optN"`. Its plan shows Kea's subnet, the alias, the baseline and the block rule; approved and applied, the tenant is ready.
+
+The owner approves twice per tenant, and each approval sees a full plan. Deleting runs the other way: a change removing the tenant's rules (`interface` dropped), then the worker unassigns it (unlock, `del_item`, `reconfigure`), then a change removing the VLAN device and port group.
+
+This replaces "a generic REST resource" in step 3 and "a generated interface map" in step 4.
 
 **Fallback, if the API refuses** (an older firewall or a missing privilege), step 3 is a pause: the run shows the owner the exact assignment to make, and the worker verifies it over the API before going on.
 
