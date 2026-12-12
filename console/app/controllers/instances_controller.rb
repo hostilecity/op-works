@@ -5,8 +5,8 @@ class InstancesController < ApplicationController
   include ConfirmsName
 
   before_action :refuse_unknown_project
-  before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes check_backups test_restore restore]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
+  before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the header's project chooser scopes it.
@@ -157,6 +157,16 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
+  # Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): a change of the VM's project
+  # that puts its network card on the project's tenant.
+  def move
+    @move = MoveRequest.new(instance: @instance)
+    change = @move.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Moving #{@instance.name} into tenant #{@instance.project}. The worker is opening the pull request and planning it."
+  end
+
   def refresh
     started = Runs.refresh_plans!(projects:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
@@ -202,6 +212,7 @@ class InstancesController < ApplicationController
     @instance = Instance.current.find(params[:id])
     @planning = planning([ @instance.project ]).any?
     @retire = RetireRequest.new(instance: @instance)
+    @move = MoveRequest.new(instance: @instance)
     @resize = default_resize
   end
 

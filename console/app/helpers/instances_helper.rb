@@ -141,11 +141,20 @@ module InstancesHelper
   # the tab it came from, and a redirect names its tab.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "access" => "Access", "backups" => "Backups", "settings" => "Settings" }.freeze
   ACTION_TABS = { "change_services" => "services", "change_access" => "access", "change_backups" => "backups", "resize" => "settings",
-                  "retire" => "settings" }.freeze
+                  "retire" => "settings", "move" => "settings" }.freeze
 
   def instance_tab = INSTANCE_TABS.key?(params[:tab]) ? params[:tab] : ACTION_TABS.fetch(action_name, "overview")
 
   def instance_tabs = INSTANCE_TABS.keys
+
+  # Where the VM's network card is, as main has it: its project's tenant (ACCESS-SEGMENTS), a legacy /24 its generated
+  # file names, or unknown for a hand-written file.
+  def instance_network(instance, values)
+    return "Tenant #{instance.project}" if Tenant.placed?(instance)
+    return "Legacy #{values.fetch('network', 'public')} /24" if values
+
+    safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ])
+  end
 
   # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
   # Disk signal also names the filesystem it read (subject).

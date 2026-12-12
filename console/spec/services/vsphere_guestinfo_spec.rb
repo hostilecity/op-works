@@ -56,4 +56,21 @@ RSpec.describe VsphereGuestinfo do
     stub_request(:post, sdk).with(body: /<vim25:Logout>/).to_timeout
     expect { reader.read("test-x", prefix: "opworks.test") }.to raise_error(described_class::Error, "the host answered HTTP 500")
   end
+
+  it "reads the guest's IPv4 address, nil without one, and restarts its guest (ACCESS-SEGMENTS, a VM moving into its tenant)" do
+    address = ->(value) { soap("RetrievePropertiesEx", body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>guest.ipAddress</name><val>#{value}</val></propSet></objects></returnval></RetrievePropertiesExResponse>))) }
+    address.("10.27.192.2")
+    expect(reader.ipv4("sandbox")).to eq("10.27.192.2")
+    expect(a_request(:post, sdk).with(body: %r{<vim25:pathSet>guest.ipAddress</vim25:pathSet>})).to have_been_made
+    address.("fe80::1")
+    expect(reader.ipv4("sandbox")).to be_nil
+    reboot = soap("RebootGuest", body: envelope("<RebootGuestResponse/>"))
+    expect(reader.reboot("sandbox")).to be(true)
+    expect(reboot.with(body: %r{<vim25:_this type="VirtualMachine">42</vim25:_this>})).to have_been_made
+    soap("RebootGuest", status: 500, body: envelope("<soapenv:Fault><faultstring>Permission to perform this operation was denied.</faultstring></soapenv:Fault>"))
+    expect { reader.reboot("sandbox") }.to raise_error(described_class::Error, /Permission to perform this operation was denied/)
+    soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
+    expect(reader.reboot("gone")).to be(false)
+    expect(reader.ipv4("gone")).to be_nil
+  end
 end

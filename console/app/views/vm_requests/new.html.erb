@@ -19,14 +19,11 @@
         </div>
         <div class="flex flex-col gap-1">
           <%= f.label :project, "Project" %>
-          <%= f.select :project, projects, {}, class: "field-input w-56", **invalid.(:project) %>
+          <% choices = VmRequest.project_choices %>
+          <%= f.select :project, choices.map { |project, reason| [ reason ? "#{project} (#{reason})" : project, project ] }, { disabled: choices.select(&:last).map(&:first) },
+                       class: "field-input w-72", **invalid.(:project, hint: "vm_request_project_hint") %>
           <%= field_error.(:project) %>
-        </div>
-        <div class="flex flex-col gap-1">
-          <%= f.label :network, "Network" %>
-          <%= f.select :network, Generated::InstanceFile.networks.map { |key, label| [ label, key ] }, {}, class: "field-input", **invalid.(:network, hint: "vm_request_network_hint") %>
-          <%= field_error.(:network) %>
-          <%= tag.span("The port group its network card joins; the firewall's rules are per network.", class: "hint", id: "vm_request_network_hint") %>
+          <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint", id: "vm_request_project_hint") %>
         </div>
       </section>
       <section class="card flex flex-col gap-3" aria-labelledby="size_heading">

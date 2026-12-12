@@ -3,6 +3,9 @@
 # fleet agent, opt-in: the worker then pre-registers the host in fleet-cmdb through its operator API before the pull
 # request opens (ADR 0015), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
 # backups arrive with Phases 4 and 5.
+#
+# The VM is made in its project's tenant (ACCESS-SEGMENTS, ADR 0021): the project needs a ready tenant with an address
+# left, and there's no network to choose. No new VM is made on a legacy /24.
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -14,7 +17,6 @@ class VmRequest
 
   attribute :project, :string
   attribute :name, :string
-  attribute :network, :string, default: -> { Generated::InstanceFile.networks.keys.first } # #50
   attribute :size, :string # an InstanceType id, or "custom"
   attribute :vcpus, :integer
   attribute :memory_gb, :integer
@@ -22,8 +24,8 @@ class VmRequest
   attribute :fleet_agent, :boolean, default: false
   attribute :accept_warning, :boolean, default: false
 
-  validates :network, inclusion: { in: ->(_) { Generated::InstanceFile.networks.keys }, message: "isn't a network" }
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) }, message: "isn't a project" }
+  validate :tenant_has_room
   validate :name_is_free
   validate :size_is_known
   validate :fleet_cmdb_set_up_for_agent
@@ -56,13 +58,49 @@ class VmRequest
 
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
-      values = { "name" => name, "network" => network, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
+      values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
     end
   end
 
+  # Why project can't take a new VM now, or nil: a VM is made only in its project's ready tenant, with an address left
+  # (ADR 0021 section 1). The form's Project select names it beside each project it can't offer.
+  def self.refusal(project, tenant = Tenant.find_by(project:))
+    return "has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page" unless tenant
+    return "has a tenant that isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the VM once it is" unless tenant.ready?
+
+    "has a full tenant: its /28 has room for #{Tenants::VM_ADDRESSES} VMs" if tenant.full?
+  end
+
+  # The projects a VM can be requested in now, and in a word or two why each other one can't, for the form's select:
+  # [[project, short reason or nil]].
+  def self.project_choices
+    tenants = Tenant.where(project: Projects.vm).index_by(&:project)
+    Projects.vm.map do |project|
+      tenant = tenants[project]
+      [ project, if tenant.nil? then "no tenant yet"
+                 elsif !tenant.ready? then "tenant #{tenant.state.humanize(capitalize: false)}"
+                 elsif tenant.full? then "tenant full"
+                 end ]
+    end
+  end
+
+  # The project's tenant, which the VM joins.
+  def tenant = (@tenant ||= Tenant.find_by(project:))
+
   private
+
+  # Checked again under the request lock, with what was found the first time forgotten.
+  def reset_checks
+    super if defined?(super)
+    @tenant = nil
+  end
+
+  def tenant_has_room
+    reason = self.class.refusal(project) if Projects.vm.include?(project)
+    errors.add(:project, reason) if reason
+  end
 
   def name_is_free
     return errors.add(:name, "must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)

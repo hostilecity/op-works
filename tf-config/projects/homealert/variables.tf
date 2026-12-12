@@ -55,3 +55,12 @@ variable "fleet_server_url" {
   default = "https://fleet-vm.hostilecity.net"
 }
 
+# Tenants (ACCESS-SEGMENTS, ADR 0021), from tf-config/generated/tenants.tfvars: this project's port group, by name.
+variable "tenants" {
+  description = "Tenants by project; only the name and interface are read here."
+  type = map(object({
+    name      = string
+    interface = optional(string)
+  }))
+  default = {}
+}

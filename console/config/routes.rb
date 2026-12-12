@@ -40,6 +40,7 @@ Rails.application.routes.draw do
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member
+    post :move, on: :member
     post :check_services, on: :member
     post :change_services, on: :member
     post :change_backups, on: :member

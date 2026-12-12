@@ -1,0 +1,31 @@
+<%# Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html). A refusal is said in place of the button. %>
+<%# locals: (instance:, move:) %>
+<% tenant = move.tenant %>
+<section class="card flex flex-col gap-3" id="move" aria-labelledby="move_heading">
+  <h2 id="move_heading" class="text-base font-medium"><%= move.moved? || tenant.nil? ? "Network" : "Move to tenant #{instance.project}" %></h2>
+  <% if move.moved? %>
+    <p>In tenant <%= instance.project %><% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>.</p>
+  <% elsif (refusal = move.refusal) %>
+    <p><%= status(:warn, "On a legacy /24") %></p>
+    <p class="hint"><%= refusal %></p>
+  <% else %>
+    <p>
+      <%= instance.name %> is on a legacy /24<% if move.old_address %> (<span class="font-mono text-xs"><%= move.old_address %></span>)<% end %>, and its project has its own tenant now:
+      <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span>, <%= tenant.vm_count %> of <%= Tenants::VM_ADDRESSES %> addresses used.
+      Until it moves, OPNsense can't filter traffic between <%= instance.name %> and the other VMs on that /24.
+    </p>
+    <p class="hint">
+      <strong>Moving</strong> changes its port group in place, restarts it, waits for its new address from the tenant's DHCP, then updates its DNS record in a
+      second plan. OPNsense's host alias follows the new address within the record's time to live, up to an hour later.
+    </p>
+    <div class="notice-info" role="note"><div class="flex flex-col gap-1">
+      <p><strong>Its address changes<% if move.old_address %> from <span class="font-mono"><%= move.old_address %></span><% end %></strong>. Update anything that holds the old one once the move is done:</p>
+      <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
+      <p>Grants to <%= instance.name %> follow its DNS name, so they need nothing.</p>
+    </div></div>
+    <% if move.errors[:base].any? %>
+      <div class="notice-alert" role="alert"><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+    <% end %>
+    <%= button_to "Move #{instance.name} to tenant #{instance.project}", move_instance_path(instance), class: "btn self-start", form: { data: { turbo: false } } %>
+  <% end %>
+</section>

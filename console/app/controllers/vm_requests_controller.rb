@@ -4,8 +4,15 @@
 class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
+  # The project comes from the link that opened the form (a project's page), else the first that can take a VM; the
+  # form's own Project select changes it. Never the top bar's chooser.
   def new
-    @request = VmRequest.new(project: helpers.current_project || helpers.projects.first)
+    choices = VmRequest.project_choices
+    project = params[:project].presence_in(choices.map(&:first)) || choices.find { |_, reason| reason.nil? }&.first || choices.first&.first
+    @request = VmRequest.new(project:)
+    # A project that can't take a VM says why before the form is filled, and nothing else yet.
+    reason = VmRequest.refusal(project)
+    @request.errors.add(:project, reason) if reason
   end
 
   def create
@@ -25,6 +32,6 @@ class VmRequestsController < ApplicationController
 
   def request_params
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    form.permit(:project, :name, :network, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    form.permit(:project, :name, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
   end
 end

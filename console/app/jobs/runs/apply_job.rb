@@ -10,6 +10,11 @@ module Runs
   # the network project's, so its concurrency limit is the network project's; only tenant changes apply the host root.
   # Then the worker assigns the tenant's interface in a run of its own (Runs::TenantAssignJob). A tenant's second change
   # applied, the tenant is ready.
+  #
+  # A move (ADR 0021 section 4) goes on after its apply, in the same run: the guest is restarted so it asks the tenant's
+  # DHCP for an address, the worker waits for one on the tenant's /28, then plans main again and applies only the VM's
+  # DNS record, which modules/vm writes from the address at apply time. Anything else in that plan stops the run: the
+  # change is merged, and Plan again shows it for approval.
   class ApplyJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -21,6 +26,9 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 8.hours
 
     HISTORY = 50 # commits cloned: enough to read the merge commit's parent
+    # How long a moving VM has to come back with an address on its tenant's /28, and how often the worker looks.
+    MOVE_TIMEOUT = 15.minutes
+    MOVE_POLL = 10.seconds
 
     def execute(run, log)
       change = change_request(run)
@@ -46,6 +54,7 @@ module Runs
           end
 
           apply_roots(log, workspace, change.roots)
+          finish_move(change, workspace, log) if change.kind == "move"
           change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
@@ -73,6 +82,70 @@ module Runs
         log.console("Applied tf-config/projects/#{project}.") if projects.size > 1
       end
     end
+
+    # Restarts the moved VM's guest, waits for its tenant address and applies its DNS record. Raises Runs::Failure, with
+    # the change merged and applied in part, so Plan again picks it up.
+    def finish_move(change, workspace, log)
+      name = change.instance_name
+      tenant = Tenant.find_by(project: change.project)
+      raise Runs::Failure.new("error", "#{change.project} has no ready tenant any more: #{name}'s network card moved, but nothing else was done") unless tenant&.ready?
+
+      guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+      before = Instance.current.find_by(project: change.project, name:)&.ipv4
+      address = moved_address(guest, name, tenant)
+      address ||= begin
+        restart(guest, name, log)
+        wait_for_address(guest, name, tenant, log)
+      end
+      log.console("#{name} has #{address} on tenant #{tenant.project}'s #{tenant.cidr}.")
+      dns(change, workspace, log, name)
+      log.console("Update anything that still holds #{before || "#{name}'s old address"}: #{MoveRequest::HOLDERS.to_sentence}. OPNsense's host alias follows " \
+                  "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "#{name}'s network card moved, but the worker couldn't read it over the vSphere API (#{log.mask(e.message)}): Plan again once it can")
+    end
+
+    def moved_address(guest, name, tenant) = guest.ipv4(name)&.then { tenant.network.include?(IPAddr.new(_1)) ? _1 : nil }
+
+    # Restarting needs VirtualMachine.Interact.Reset, which the VM account may lack: then the owner restarts it by hand,
+    # and the worker waits all the same.
+    def restart(guest, name, log)
+      guest.reboot(name)
+      log.console("Restarting #{name} so it asks the tenant's DHCP for an address.")
+    rescue VsphereGuestinfo::Error => e
+      log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
+    end
+
+    def wait_for_address(guest, name, tenant, log)
+      deadline = monotonic + self.class::MOVE_TIMEOUT.to_i
+      loop do
+        pause(self.class::MOVE_POLL)
+        found = moved_address(guest, name, tenant) and return found
+        next if monotonic < deadline
+
+        raise Runs::Failure.new("error", "#{name} has no address on #{tenant.cidr} after #{self.class::MOVE_TIMEOUT.in_minutes.to_i} minutes: check that the uplink carries " \
+                                         "VLAN #{tenant.vlan_id} and that Kea serves #{tenant.interface_name}, then Plan again")
+      end
+    end
+
+    # The second plan (ADR 0021 section 4): only the VM's own record may change, as its address did.
+    def dns(change, workspace, log, name)
+      root = project_root(workspace, change.project)
+      plan = terraform_plan(log, workspace, root, lock: true)
+      record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
+      other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
+      if other.any?
+        raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; Plan again to review it")
+      end
+      return log.console("#{name}'s DNS record already has its new address.") if plan.resource_actions.empty?
+
+      terraform_apply(log, workspace, root)
+      log.console("Applied #{name}'s DNS record.")
+    end
+
+    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def pause(seconds) = sleep(seconds)
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
     # section 5). A failure to start the assignment is only logged: the change is applied, and the project's page offers it.

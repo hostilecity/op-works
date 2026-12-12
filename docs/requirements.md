@@ -393,7 +393,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - Postures are address pools: public `10.28.192.0/20` (VLAN IDs 2801–2899), protected `10.27.192.0/20` (2701–2799), private `10.29.192.0/20` (2901–2999), set in `config/console.yml` (proposed, ADR 0021). Today's public, protected and private /24s are legacy (owner, 2026-12-08 and 2026-12-12): no new VM is made on one, and every VM there, console and lb included, moves into its project's tenant by hand.
 - Creating a tenant is two change requests and an assignment (ADR 0021 section 5): the first, approved once, makes the ESXi port group and the OPNsense VLAN device; the worker then assigns the interface through OPNsense's API (the homelab runs 26.7.7; a verified hand step only if the API refuses); the second adds Kea DHCP, the tenant's alias, posture rules and the baseline. One tenant is created at a time.
 - Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources are proposed: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound, apart from the baseline's management flows.
-- A legacy VM moves into its tenant by an edit on its page, which gives it a new address (owner, 2026-12-08).
+- A legacy VM moves into its tenant by an edit on its page, which gives it a new address (owner, 2026-12-08): the change, a restart, its tenant address, then its DNS record. A hand-written instance file gets a generated override beside it. The console's own VM is refused until the owner decides how it moves (ADR 0021 section 4).
+- A VM is requested only into its project's ready tenant, with an address left; the form has no network to choose.
 
 ### Access policy acceptance criteria
 

@@ -1,7 +1,7 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
   # it touches are tf-config/projects/<project>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL) for a
-  # configured project, tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), and the fleet agent version
+  # configured project, a hand-written VM's move into its tenant (MoveFile, instance_<name>_override.tf, ADR 0021), tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), and the fleet agent version
   # file (AgentVersionFile, ADR 0013), never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
@@ -51,8 +51,10 @@ module Generated
     def checked(path)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path)
+      match ||= MoveFile::PATH.match(path)
       unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a project's folder, access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml and instance_<name>_override.tf files in a project's folder, " \
+                                          "access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
       end
 
       absolute = File.join(@root, path)
