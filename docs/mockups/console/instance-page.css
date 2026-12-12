@@ -110,3 +110,7 @@
 .ip .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .ip .btn2.sm{height:30px;padding:0 10px;font-size:13px;white-space:nowrap}
 .ip .pill{white-space:nowrap}
+/* ACCESS-SEGMENTS: selects styled like inputs, and three-way choices that stack on a phone. */
+.ip select.fld{height:36px;padding:0 8px;border:1px solid var(--rule);border-radius:6px;font:inherit;color:var(--ink);background:#fff;box-sizing:border-box}
+.ip .choice.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:760px){.ip .choice.three{grid-template-columns:1fr}}
