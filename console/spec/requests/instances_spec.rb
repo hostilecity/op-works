@@ -25,10 +25,10 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(rows.map(&:first)).to eq([ "newbox fleet", "orphan fleet", "paused fleet", "sandbox fleet", "unknown fleet", "fleet fleet",
                                       "lb Protected: can't be retired or shrunk platform" ])
-    expect(rows[5]).to eq([ "fleet fleet", "Running", "None", "2 vCPU, 4 GB, 40 GB", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Change services Retire" ])
+    expect(rows[5]).to eq([ "fleet fleet", "Running", "None", "2 vCPU, 4 GB memory, 40 GB disk", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Change services Retire" ])
     expect(rows.map(&:second)).to eq([ "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running", "Running" ])
     expect(page.css("tbody .c-status span").map { _1["class"] }).to eq(%w[warn warn warn fail warn ok ok].map { "dot-status dot-#{_1}" })
-    expect(rows[3][3..4]).to eq([ "2 vCPU, 1.5 GB, 40 GB", "fleet-vm.example.net No IP while stopped" ])
+    expect(rows[3][3..4]).to eq([ "2 vCPU, 1.5 GB memory, 40 GB disk", "fleet-vm.example.net No IP while stopped" ])
     expect(rows[0][3..5]).to eq([ "—", "—", "Unknown" ])
     expect(page.at_css("tbody tr:last-child .inst-lock svg[aria-hidden='true']")).to be_present
     expect(page.text).to include("7 instances, 5 need attention", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC.")
