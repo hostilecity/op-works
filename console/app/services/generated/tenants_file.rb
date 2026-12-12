@@ -1,7 +1,7 @@
 module Generated
   # The tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): tf-config/generated/tenants.tfvars, holding the map the host
   # root (port groups) and the network project (VLAN devices, Kea, aliases and rules) read as var.tenants. One entry per
-  # tenant with a VLAN, by project; the platform tenant has none. interface is OPNsense's identifier for the tenant's
+  # tenant, by project. interface is OPNsense's identifier for the tenant's
   # assigned interface once the worker has made it (optN), and absent before, which leaves the network project at the
   # VLAN device. The worker and tf-config/bin/tf pass it to those two roots only.
   class TenantsFile
@@ -10,7 +10,7 @@ module Generated
 
     # entries: [{ project:, name:, posture:, vlan:, subnet:, gateway:, pool: [first, last], parent:, vswitch:, interface: }]
     def self.for(tenants)
-      new(entries: tenants.reject(&:platform?).sort_by(&:project).map do |t|
+      new(entries: tenants.sort_by(&:project).map do |t|
         posture = Tenants.posture_for(t.posture)
         { project: t.project, name: t.interface_name, posture: t.posture, vlan: t.vlan_id, subnet: t.cidr, gateway: t.gateway.to_s,
           pool: t.pool_range.map(&:to_s), parent: posture.parent, vswitch: posture.vswitch, interface: t.interface_identifier }

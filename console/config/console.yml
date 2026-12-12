@@ -8,15 +8,15 @@ shared:
   # Tenants (ACCESS-SEGMENTS, ADR 0021): each posture's reserved /20, VLAN IDs, OPNsense parent interface and ESXi
   # vSwitch. A tenant takes the posture's next free /28 and VLAN ID. The ranges stay clear of the legacy /24s and the
   # owner's own VLANs (cameras 70, Wi-Fi 140); a protected VLAN must also be one the switch allows (2701-2799 today).
-  # Platform is protected's existing /24 and interface, kept as is: no port group, VLAN or DHCP is generated for it.
+  # The three existing /24s are legacy (owner, 2026-12-12): no new VM is made on one, and every VM there, console and lb
+  # included, moves into its project's tenant by hand from its Settings tab.
   tenants:
     postures:
       public: { pool: 10.28.192.0/20, vlans: 2801-2899, parent: igb2, vswitch: vSwitch1 }
       protected: { pool: 10.27.192.0/20, vlans: 2701-2799, parent: igb1, vswitch: vSwitch0 }
       private: { pool: 10.29.192.0/20, vlans: 2901-2999, parent: igb3, vswitch: vSwitch2 }
-    platform: { project: platform, posture: protected, subnet: 10.27.0.0/24, interface: lan }
     # Networks and VLANs made by hand that no pool or VLAN range may take in: the legacy /24s, cameras and Wi-Fi.
-    reserved: { subnets: [ 10.28.0.0/24, 10.29.0.0/24, 10.27.70.0/24, 10.27.140.0/24 ], vlans: [ 70, 140 ] }
+    reserved: { subnets: [ 10.27.0.0/24, 10.28.0.0/24, 10.29.0.0/24, 10.27.70.0/24, 10.27.140.0/24 ], vlans: [ 70, 140 ] }
   # The networks a requested VM can join (#50): each key one of modules/placement's port groups, and its own subnet
   # behind OPNsense. The first is the default; the text is the form's.
   networks:

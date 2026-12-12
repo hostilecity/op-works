@@ -1,6 +1,6 @@
 # Move OPNsense's DHCP from ISC to Kea (DHCP-KEA, #209)
 
-This runbook moves every OPNsense interface's DHCPv4 from ISC to Kea in one window. The interfaces are platform (`lan`), public, private, cameras and Wi-Fi. It follows `docs/backlog/specs/dhcp-kea.md`, and the reasons are in ADR 0021 section 7:
+This runbook moves every OPNsense interface's DHCPv4 from ISC to Kea in one window. The interfaces are protected (`lan`), public, private, cameras and Wi-Fi. It follows `docs/backlog/specs/dhcp-kea.md`, and the reasons are in ADR 0021 section 7:
 - Kea can't run beside ISC on this firewall, since both need port 67.
 - Tenants need Kea.
 - ISC is removed in OPNsense 27.7.
@@ -19,8 +19,8 @@ You do the whole move by hand in the GUI. Terraform and the console never touch 
 
 ## Before you start
 
-- **Access:** be on the VPN, or on the home LAN with the WAN admin rule, from a wired machine or one with a fixed address: a Wi-Fi client (VLAN 140) depends on DHCP. Neither depends on DHCP, so you can't lock yourself out. Keep a second way in anyway, such as the OPNsense console or a laptop with a static address on the platform network (`10.27.0.0/24`, outside the pool).
-- **The console's own runs** use the platform network. Don't start changes in the console during the window. Pick a time away from the weekly image build and its test boot, which get DHCP on the platform network.
+- **Access:** be on the VPN, or on the home LAN with the WAN admin rule, from a wired machine or one with a fixed address: a Wi-Fi client (VLAN 140) depends on DHCP. Neither depends on DHCP, so you can't lock yourself out. Keep a second way in anyway, such as the OPNsense console or a laptop with a static address on the protected network (`10.27.0.0/24`, outside the pool).
+- **The console's own runs** use the protected network. Don't start changes in the console during the window. Pick a time away from the weekly image build and its test boot, which get DHCP on the protected network.
 - **The spike is gone:** there should be no `t_scratch` or `api_test` interfaces in **Interfaces → Assignments**, and no VLAN devices 2701–2702 in **Interfaces → Devices → VLAN**. Kea should be disabled with no subnets (**Services → Kea DHCP → Kea DHCPv4**). The spike left it that way.
 
 ## A day ahead
@@ -49,7 +49,7 @@ Masked values (`(masked)`) are keys, such as a DDNS key. Copy them from the GUI 
 
 Then record two things the backup can't show you:
 
-- **Live leases:** on **Services → ISC DHCPv4 → Leases**, note the MAC and address of every op-works VM on the platform, public and private networks that has no static mapping. The console's **Instances** page lists them, and so does ESXi (each VM's **Summary** shows its MAC and address). These get reservations in step 4.
+- **Live leases:** on **Services → ISC DHCPv4 → Leases**, note the MAC and address of every op-works VM on the protected, public and private networks that has no static mapping. The console's **Instances** page lists them, and so does ESXi (each VM's **Summary** shows its MAC and address). These get reservations in step 4.
 - **DNS from DHCP:** on **Services → Unbound DNS → General**, note whether **Register ISC DHCP4 Leases** and **Register DHCP Static Mappings** are on. Then check whether anything resolves a name that only exists because of them: try `dig <host>.<your domain> @10.27.0.1` for a few devices. op-works' own names (`*.hostilecity.net`) are in Cloudflare, not Unbound, so they don't depend on this.
   - If both are off, nothing changes.
   - If either is on, look on the same page for an option to register Kea's leases or reservations. If there is one, turn it on in step 7. If not, add an Unbound host override (**Services → Unbound DNS → Overrides**) for each reserved host whose name you need. Write the list now.
@@ -69,7 +69,7 @@ Download a second backup (**System → Configuration → Backups**). This is the
 Check step 2's live leases again on **Services → ISC DHCPv4 → Leases** and on the console's **Instances** page: a VM made or rebuilt since then has a new MAC or address. Then, from `isc-inventory.md` and the live leases, list for each interface every host that must keep its address:
 
 - every ISC static mapping (MAC, address, hostname);
-- every op-works VM: console, lb, fleet-cmdb, runner, app VMs, anything else on the platform, public or private networks.
+- every op-works VM: console, lb, fleet-cmdb, runner, app VMs, anything else on the protected, public or private networks.
 
 ### 5. Build Kea, still disabled
 
@@ -117,7 +117,7 @@ Within 5–10 minutes every client has renewed against Kea. Check:
   dig +short console-vm.hostilecity.net lb.hostilecity.net fleet-vm.hostilecity.net
   ```
   Each VM's DNS name is on its instance page (`<name>-vm` for console-made VMs).
-  Compare with the leases page. Open the console, and run **Check** on one instance: it uses SSH from the worker, which proves the platform network and the VM's address.
+  Compare with the leases page. Open the console, and run **Check** on one instance: it uses SSH from the worker, which proves the protected network and the VM's address.
 - **A fresh client:** on each network, a device that had no lease (toggle Wi-Fi on a phone, or `sudo networkctl renew <interface>` from a test VM's console, not over SSH) gets an address from the pool, the right gateway and DNS.
 - **Cameras:** they reconnect and your recorder or app sees them.
 - **No duplicates:** OPNsense's log (**System → Log Files → General**) and Kea's log show no address conflicts. A device that went offline, or two devices with the same address, means rolling back.

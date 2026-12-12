@@ -2,8 +2,7 @@ require "rails_helper"
 
 # The generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5).
 RSpec.describe Generated::TenantsFile do
-  it "writes each tenant with a VLAN by project, its interface only once assigned, and leaves the platform tenant out" do
-    Tenant.platform!
+  it "writes each tenant by project, its interface only once assigned" do
     b = Tenant.allocate!(project: "shadetree", posture: "public")
     a = Tenant.allocate!(project: "fleet", posture: "protected")
     a.update!(interface_identifier: "opt9", state: "ready")
@@ -30,7 +29,6 @@ RSpec.describe Generated::TenantsFile do
           name    = "t_shadetree"
           posture = "public"
     HCL
-    expect(file.body).not_to include("platform")
     expect(file.body.scan("interface =").size).to eq(1)
     expect(b.reload.interface_identifier).to be_nil
     expect(described_class.new(entries: []).body).to end_with("tenants = {}\n")

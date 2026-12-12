@@ -50,7 +50,7 @@
   <div class="sec-h"><h2 id="exp">Exposed ports</h2><span class="aside">Enforced by OPNsense</span></div>
   <table class="d stack"><thead><tr><th>Port</th><th class="hide-sm">Purpose</th><th>Who can reach it</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
    <tr><td class="mono">443/tcp</td><td class="hide-sm">Web app</td><td>Internet, WAN port 443</td><td style="text-align:right"><a class="btn2 sm" href="#">Stop exposing</a></td></tr>
-   <tr><td class="mono">5432/tcp</td><td class="hide-sm">PostgreSQL</td><td>Tenant <a href="tenants.html">platform</a> (console, lb, image builds)<br>Tenant <a href="tenants.html">shadetree</a></td><td style="text-align:right"><a class="btn2 sm" href="#">Revoke</a></td></tr>
+   <tr><td class="mono">5432/tcp</td><td class="hide-sm">PostgreSQL</td><td>Legacy protected /24 (console, lb, image builds)<br>Tenant <a href="tenants.html">shadetree</a></td><td style="text-align:right"><a class="btn2 sm" href="#">Revoke</a></td></tr>
   </tbody></table>
   <div class="btnrow"><a class="btn2 primary" href="#">Expose a port</a><a class="btn2" href="#">Request access</a></div>
  </section>
@@ -59,8 +59,8 @@
   <div class="row" style="display:flex;flex-wrap:wrap;gap:16px">
    <label class="small" style="font-weight:500">To<br><select class="fld"><option>5432/tcp, PostgreSQL</option><option>443/tcp, Web app</option></select></label>
    <fieldset class="choice three" style="flex:1 1 320px"><legend class="small" style="font-weight:500">From</legend>
-    <div><label class="opt"><input type="radio" name="src" checked><b>A tenant</b>Every VM in it</label><select class="fld" aria-label="Tenant" style="margin-top:6px;width:100%"><option selected>fleet (protected)</option><option>platform (protected)</option><option>shadetree (public)</option></select><span class="small muted">Only ready tenants are listed.</span></div>
-    <div><label class="opt"><input type="radio" name="src"><b>A legacy network</b>Every VM on it</label><select class="fld" aria-label="Legacy network" style="margin-top:6px;width:100%"><option>Public, 10.28.0.0/24</option><option>Private, 10.29.0.0/24</option></select></div>
+    <div><label class="opt"><input type="radio" name="src" checked><b>A tenant</b>Every VM in it</label><select class="fld" aria-label="Tenant" style="margin-top:6px;width:100%"><option selected>fleet (protected)</option><option>shadetree (public)</option></select><span class="small muted">Only ready tenants are listed.</span></div>
+    <div><label class="opt"><input type="radio" name="src"><b>A legacy /24</b>Every VM on it</label><select class="fld" aria-label="Legacy network" style="margin-top:6px;width:100%"><option>Protected, 10.27.0.0/24</option><option>Public, 10.28.0.0/24</option><option>Private, 10.29.0.0/24</option></select></div>
     <label class="opt off"><input type="radio" name="src" disabled><b>The internet</b><span class="small">Not for a protected tenant</span></label>
    </fieldset>
   </div>

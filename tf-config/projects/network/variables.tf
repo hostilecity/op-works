@@ -48,8 +48,9 @@ variable "fleet_agent_version" {
   default = null
 }
 
-# Tenants (ACCESS-SEGMENTS, ADR 0021): the generated file's map, the platform tenant's /24, and what every tenant may
-# reach besides DNS, time and the web, which the owner keeps in networks.auto.tfvars (docs/runbooks/console-setup.md).
+# Tenants (ACCESS-SEGMENTS, ADR 0021): the generated file's map, where SSH into tenants comes from, and what every
+# tenant may reach besides DNS, time and the web, which the owner keeps in networks.auto.tfvars
+# (docs/runbooks/console-setup.md).
 
 variable "tenants" {
   description = "Tenants by project, from tf-config/generated/tenants.tfvars."
@@ -67,10 +68,13 @@ variable "tenants" {
   default = {}
 }
 
-variable "platform_subnet" {
-  description = "The platform tenant's /24 (protected's), where SSH into tenants comes from."
-  type        = string
-  default     = "10.27.0.0/24"
+variable "tenant_management" {
+  description = "Where SSH into every tenant comes from, by name: OPNsense's interface and the network (modules/tenant)."
+  type = map(object({
+    interface = string
+    net       = string
+  }))
+  default = {}
 }
 
 variable "tenant_baseline" {

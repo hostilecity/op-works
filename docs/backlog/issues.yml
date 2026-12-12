@@ -633,7 +633,7 @@
   spec: specs/dhcp-kea.md
   goal: "Every OPNsense interface gets DHCP from Kea instead of ISC, so tenant subnets can run beside them and the firewall is ready for ISC's removal in 27.7."
   done:
-  - "A runbook moves platform, public, private, cameras and Wi-Fi to Kea in one window, carrying every range, option and static mapping, with a rollback."
+  - "A runbook moves protected, public, private, cameras and Wi-Fi to Kea in one window, carrying every range, option and static mapping, with a rollback."
   - "After the move only Kea listens on port 67, clients keep their addresses, reserved hosts get their reservations, and the console, lb and fleet-cmdb are unaffected."
   blocked_by: [ACCESS-SEGMENTS-SPIKE]
 
@@ -649,7 +649,7 @@
   goal: "Creating a tenant gives it its own VLAN, /28 and posture through one change request, and grants between tenants are enforced by OPNsense alone."
   done:
   - "Mockups first; then a tenant change request makes the port group, VLAN device and interface (by OPNsense's API, with a verified hand step only if it refuses), Kea DHCP, the baseline and posture rules; a VM requested in the tenant lands in it."
-  - "A legacy VM moves into its tenant by an edit (DNS updated after its new address), the platform tenant keeps protected's /24 with nothing moved, and AC-6.5 is recorded on the homelab."
+  - "A legacy VM moves into its tenant by an edit (DNS updated after its new address), a VM request for a project without a ready tenant is refused, and AC-6.5 is recorded on the homelab."
   - "Isolation is checked on the homelab: VMs in one tenant reach each other, another tenant's VM can't until a grant, DNS and the mirrors work through the baseline, ESXi isn't reachable and there's no IPv6 (`tf-config/test-tenants/check.sh`)."
   blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS, DHCP-KEA]
 
