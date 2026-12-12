@@ -71,7 +71,7 @@
                 <span class="hint">None</span>
               <% end %>
             </td>
-            <td role="cell" class="c-size"><%= instance.size || "—" %></td>
+            <td role="cell" class="c-size"><%= instance_size(row) %></td>
             <td role="cell" class="c-addr"><%= instance_address(instance) %></td>
             <td role="cell" class="c-os"><%= instance_os(instance, @images) %></td>
             <td role="cell" class="c-agent"><%= instance_agent(instance) %></td>

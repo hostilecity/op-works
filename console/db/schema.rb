@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -109,7 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text])", name: "change_requests_state"
     t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
@@ -335,7 +335,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -425,6 +425,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
     t.bigint "change_request_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "assign_change_request_id"
+    t.text "note"
+    t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["project"], name: "index_tenants_on_project", unique: true
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
@@ -447,6 +450,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_120000) do
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"
   add_foreign_key "size_samples", "runs", on_delete: :nullify
+  add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'

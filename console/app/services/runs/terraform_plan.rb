@@ -76,6 +76,14 @@ module Runs
     # Module addresses of instances the plan would destroy, alone or by replacing them.
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
+    # Each managed resource the plan changes, by address: its actions.
+    def resource_actions = changes.select { _1["mode"] == "managed" }.to_h { [ _1["address"], _1.dig("change", "actions") ] }
+
+    # Addresses of managed resources matching pattern that the plan would delete, alone or by replacing them.
+    def removing(pattern)
+      changes.filter_map { _1["address"] if _1["mode"] == "managed" && _1.dig("change", "actions").include?("delete") && pattern.match?(_1["address"].to_s) }
+    end
+
     private
 
     def instance(address)

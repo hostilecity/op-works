@@ -1,7 +1,8 @@
 module Runs
   # Opens a change's pull request and plans it (P2-APPROVE-APPLY, FR-S.2, FR-2.4): writes the generated files on a new
   # branch from main (Generated::Writer refuses anything else), pushes it, opens the pull request, and plans its head.
-  # Read-only on infrastructure. The change then waits for approval with this run's plan. For a change merged but not
+  # Read-only on infrastructure. The change then waits for approval with this run's plan: of each root it applies, for a
+  # tenant's first change (the host root and the network project, ADR 0021). For a change merged but not
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
   class ProposeJob < RunJob
     include TerraformWork
@@ -31,11 +32,7 @@ module Runs
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
 
-          root = project_root(workspace, change.project)
-          refuse_bound_values!(workspace, root)
-          plan = terraform_plan(log, workspace, root)
-          refuse_protected!(plan, change.project)
-          refuse_unexpected_plan!(plan, change)
+          plan = plan_change(log, workspace, change)
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
@@ -58,11 +55,7 @@ module Runs
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
-        root = project_root(workspace, change.project)
-        refuse_bound_values!(workspace, root)
-        plan = terraform_plan(log, workspace, root)
-        refuse_protected!(plan, change.project)
-        refuse_unexpected_plan!(plan, change)
+        plan = plan_change(log, workspace, change)
         run.update_columns(summary: plan.summary)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} Main, with the change merged, waits for approval.")
@@ -86,7 +79,7 @@ module Runs
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
 
     def refuse_unexpected!(change, operation, target, result)
       return if EXPECTED.fetch(change.kind).include?(result)
@@ -99,13 +92,15 @@ module Runs
         "retire" => "#{path} isn't on main: #{name} was already retired",
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
-        "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change"
+        "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
+        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
     end
 
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
+        "#{"Planned and applied in #{change.roots.map { "`tf-config/projects/#{_1}`" }.join(', then ')} (ADR 0021).\n\n" if change.kind == 'tenant'}" \
         "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

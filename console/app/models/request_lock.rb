@@ -20,7 +20,7 @@ module RequestLock
       yield
     end || nil
   rescue ActiveRecord::RecordNotUnique
-    form.errors.add(:base, "Another change for this instance was opened just now: open it from Activity, or try again.")
+    form.errors.add(:base, form.respond_to?(:conflict_message) ? form.conflict_message : "Another change for this instance was opened just now: open it from Activity, or try again.")
     nil
   end
 end
