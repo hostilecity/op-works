@@ -39,9 +39,9 @@ case "${1:-}" in
     api GET interfaces/assignment/get | save assignment-model ;;
   assign)
     device=${2:?device, e.g. vlan02} name=${3:?name, e.g. t_scratch1} cidr=${4:?gateway/prefix, e.g. 10.27.192.1/28}
-    # Field names as config.xml has them for an interface; assignment-model shows the model's real ones. If add_item
-    # refuses these, edit them to match, and record both the request and the answer.
-    body=$(printf '{"interface":{"device":"%s","descr":"%s","enable":"1","ipaddr":"%s","subnet":"%s"}}' "$device" "$name" "${cidr%/*}" "${cidr#*/}")
+    # The 26.7 model's own field names (spike-out/assignments.json, 2026-12-11): the device is "if", a static address
+    # is type4 "staticv4" with ipaddr as address/prefix. config.xml's names (device, ipaddr + subnet) were refused.
+    body=$(printf '{"interface":{"if":"%s","descr":"%s","enable":"1","type4":"staticv4","ipaddr":"%s"}}' "$device" "$name" "$cidr")
     echo "request: $body" | tee "$out/assign-$name-request.txt"
     start=$(date +%s)
     api POST interfaces/assignment/add_item "$body" | save "assign-$name"
