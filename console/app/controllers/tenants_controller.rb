@@ -23,24 +23,28 @@ class TenantsController < ApplicationController
   end
 
   # The owner unassigned the interface by hand, after OPNsense refused the worker: a run checks it, then the deletion
-  # goes on.
+  # goes on. If the key couldn't read enough to check it, a second confirmation (unchecked) goes on without the check.
   def unassigned
     return redirect_to(project_tenant_path(@project), alert: "Tenant #{@project} isn't waiting for its interface to be unassigned.") unless unassign_by_hand?
 
-    run = Runs.start!(job_type: "tenant_unassign", parameters: { project: @project, step: "verify" }, actor: Current.operator)
-    redirect_to run_path(run), notice: "Checking that #{@tenant.interface_name} is unassigned."
+    step = unchecked_hand_step? ? "confirm" : "verify"
+    run = Runs.start!(job_type: "tenant_unassign", parameters: { project: @project, step: }, actor: Current.operator)
+    redirect_to run_path(run), notice: step == "confirm" ? "Going on with #{@tenant.interface_name} unassigned, as you confirmed." : "Checking that #{@tenant.interface_name} is unassigned."
   end
 
   private
 
   def load_tenant
-    @project = params[:project].to_s
-    @tenant = Tenant.find_by(project: @project)
-    return redirect_to(root_path, alert: "#{@project.presence || 'That project'} has no tenant.") unless @tenant
+    @project = params[:project].to_s.first(64)
+    @tenant = Tenant.find_by(project: @project) if Projects.vm.include?(@project)
+    return redirect_to(root_path, alert: "#{Projects.vm.include?(@project) ? @project : 'That project'} has no tenant.") unless @tenant
 
     @deletion = TenantDeletion.new(tenant: @tenant)
   end
 
   def unassign_by_hand? = @tenant.state == "deleting" && @tenant.deletion_step == :unassign && @tenant.note.present? && !@tenant.unassigning?
   helper_method :unassign_by_hand?
+
+  def unchecked_hand_step? = @tenant.note.to_s.start_with?(Runs::TenantUnassignJob::UNCHECKED)
+  helper_method :unchecked_hand_step?
 end

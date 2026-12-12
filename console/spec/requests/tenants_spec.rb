@@ -75,6 +75,15 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(response).to redirect_to(project_tenant_path("fleet"))
     expect(flash[:alert]).to eq("Tenant fleet isn't waiting for its interface to be unassigned.")
 
+    Run.where(job_type: "tenant_unassign").update_all(state: "cancelled")
+    tenant.update!(note: "#{Runs::TenantUnassignJob::UNCHECKED} OPNsense's key can't read its assignments or interfaces.")
+    get project_tenant_path("fleet")
+    expect(card.at_css("form[action='#{unassigned_project_tenant_path('fleet')}'] button").text).to eq("Confirm again: t_fleet is unassigned")
+    expect(card.text).to include("Continue deleting below: the worker tries the unassignment itself again")
+    post unassigned_project_tenant_path("fleet")
+    expect(Run.where(job_type: "tenant_unassign").order(:id).last.parameters).to eq("project" => "fleet", "step" => "confirm")
+    expect(flash[:notice]).to eq("Going on with t_fleet unassigned, as you confirmed.")
+
     ChangeRequest.delete_all
     Run.delete_all
     tenant.update!(state: "creating", note: nil)
@@ -87,6 +96,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     get project_tenant_path("fleet")
     expect(response).to redirect_to(root_path)
     expect(flash[:alert]).to eq("fleet has no tenant.")
+    get project_tenant_path("x" * 300) # never a project: not echoed
+    expect(flash[:alert]).to eq("That project has no tenant.")
   end
 
   it "links an instance in its tenant to the tenant's page" do

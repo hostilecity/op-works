@@ -6,6 +6,7 @@
 <% steps = { drop: "A change of the network project removes its rules, Kea subnet and alias from #{tenant.main_entry&.fetch('interface', nil) || 'its interface'}.",
              unassign: "The worker unassigns #{tenant.interface_name} in OPNsense and takes it out of Kea's interfaces.",
              remove: "A change removes its VLAN device (network project), then its port group (host root), under one approval.",
+             retry: "Its change ##{tenant.delete_change_request_id} is merged, but its apply stopped part way: Plan again it from its page, and approve the new plan.",
              clear: step == :clear ? "Nothing of it is on main: the row goes at once, and its changes' pull requests still open on GitHub are closed." :
                                      "The row goes, and its changes' pull requests still open on GitHub are closed." } %>
 <section class="card flex flex-col gap-3" id="delete" aria-labelledby="delete_heading">
@@ -21,12 +22,14 @@
     </p>
   <% end %>
   <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
-    <% %i[drop unassign remove clear].drop_while { _1 != step }.each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
+    <% (step == :retry ? %i[retry] : %i[drop unassign remove clear].drop_while { _1 != step }).each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
   </ol>
   <% if tenant.note.present? && tenant.state == "deleting" %>
     <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
     <% if unassign_by_hand? %>
-      <%= button_to "I've unassigned #{tenant.interface_name}", unassigned_project_tenant_path(tenant.project), class: "btn btn-outline self-start", form: { data: { turbo: false } } %>
+      <%= button_to unchecked_hand_step? ? "Confirm again: #{tenant.interface_name} is unassigned" : "I've unassigned #{tenant.interface_name}", unassigned_project_tenant_path(tenant.project),
+                    class: "btn btn-outline self-start", form: { data: { turbo: false } } %>
+      <p class="hint">Or, once OPNsense's key has Interfaces: Assignments, Continue deleting below: the worker tries the unassignment itself again.</p>
     <% end %>
   <% end %>
   <% if (refusal = deletion.refusal) %>
