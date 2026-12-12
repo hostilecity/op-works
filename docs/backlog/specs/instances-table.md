@@ -1,6 +1,6 @@
 # INSTANCES-TABLE: a clearer Instances list
 
-Implementation details for the GitHub issue with this key. Requirements: FR-1.2, FR-1.3. Mockups: `docs/mockups/console/instances-v2.html` (option A) and `instances-v2-grouped.html` (option B), with `instances-table.css`. The owner asked for a more professional table (2026-12-11).
+Implementation details for the GitHub issue with this key. Requirements: FR-1.2, FR-1.3. Mockup: `docs/mockups/console/instances-v2.html`, with `instances-table.css`. The owner asked for a more professional table (2026-12-11) and chose option A, attention first, over grouping by project (2026-12-12).
 
 ## Scope
 
@@ -15,7 +15,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.2,
   - Agent: as the instance file declares (Provisioned, No agent, or nothing when undeclared), with P1-AGENTS' links (Open in fleet-cmdb, Install guide). Live enrollment state stays with FLEET-STATE.
   - A row menu, a disclosure button with `aria-expanded`: Resize, Change services and Retire, as the instance page allows them (Retire and shrinking hidden for a protected instance).
 - **Needs attention** shows each `InstancesHelper#instance_signals` signal at level `:warn` or `:fail`, never `:ok` or `:none`, as a chip reading the rail's label and value ("Configuration: 2 differences", "Services: check failed", "Disk: 84% used"), linking to the tab that explains it. Warn chips are amber and fail chips red, each with a hidden "Warning" or "Failure" word. A row with any chip, or a status at `:warn` or `:fail`, gets a coloured left edge (red if any is a failure) and counts as needing attention.
-- **Order:** option A sorts by attention, then name (said under the table). Name, Status and Size headers sort instead when chosen, with `aria-sort` on that header only. **Option B** groups by project when no project is chosen, each group a `<tbody>` headed by a `scope="rowgroup"` cell naming its tenant (or Legacy), with attention first within a group.
+- **Order:** option A sorts by attention, then name (said under the table). Name, Status and Size headers sort instead when chosen, with `aria-sort` on that header only.
 - **Phone (under 760px):** each row becomes a card: name and status, the chips (left out when there are none), size and address. OS, image, agent and the menu are on the instance page.
 - **Services and backups** no longer have columns: their problems show as chips, and their detail is on the instance page.
 
