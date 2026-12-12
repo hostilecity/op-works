@@ -513,6 +513,26 @@ RSpec.describe Integrations::Check do
       expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
     end
 
+    it "fails anything beyond it, named in no list: an allowlist" do
+      soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Network", "Host.Config.NetService", "Host.Local.ManageUserGroups", "Datastore.Browse", "System.View"))
+      expect(results.last).to eq([ false, "Has more access than it needs: Host.Config.NetService, Host.Local.ManageUserGroups, Datastore.Browse (NFR-1)" ])
+    end
+
+    it "on a standalone host, asks about the network privilege as needed and its own forbidden list (HasPrivilegeOnEntity)" do
+      stub_request(:post, sdk).with(body: /<vim25:Login>/).to_return(status: 200, headers: { "Content-Type" => "text/xml", "Set-Cookie" => 'vmware_soap_session="52a1"; Path=/' },
+                                                                    body: envelope(%(<LoginResponse xmlns="urn:vim25"><returnval><key>52a1-key</key></returnval></LoginResponse>)))
+      stub_request(:post, sdk).with(body: /<vim25:FetchUserPrivilegeOnEntities>/).to_return(status: 500, headers: { "Content-Type" => "text/xml" },
+                                                                                            body: envelope("<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>The operation is not supported on the object.</faultstring></soapenv:Fault>"))
+      listed = %w[Host.Config.Network Host.Config.Firmware System.Read]
+      stub_request(:post, sdk).with(body: %r{<vim25:RetrievePropertiesEx>.*<vim25:pathSet>privilegeList</vim25:pathSet>}).to_return(status: 200, headers: { "Content-Type" => "text/xml" },
+        body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>privilegeList</name><val>#{listed.map { "<AuthorizationPrivilege><privId>#{_1}</privId></AuthorizationPrivilege>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+      asked = [ *described_class::NEEDED, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ]
+      has = soap("HasPrivilegeOnEntity", body: envelope(%(<HasPrivilegeOnEntityResponse xmlns="urn:vim25">#{asked.map { "<returnval>#{_1 == 'Host.Config.Network'}</returnval>" }.join}</HasPrivilegeOnEntityResponse>)))
+      expect(results.last(2)).to eq([ [ true, "Holds Host.Config.Network, which tenants' port groups need" ], [ true, "Can't manage VMs, change other host configuration or change permissions" ] ])
+      expect(a_request(:post, sdk).with(body: %r{#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
+      expect(has).to have_been_requested
+    end
+
     it "fails an account that lacks it, or can also manage VMs or other host configuration" do
       soap("FetchUserPrivilegeOnEntities", body: privileges("Host.Config.Storage", "VirtualMachine.Inventory.Create", "System.Read"))
       expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Host.Config.Network" ],

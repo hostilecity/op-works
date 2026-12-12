@@ -152,6 +152,16 @@ RSpec.describe Runs::PlanJob do
       expect(terraform_plan["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to include("tf-config/generated/tenants.tfvars")
       expect(terraform_plan["env"]).to include("TF_VAR_vsphere_password" => net_password)
       expect(terraform_plan["env"].values).not_to include(vsphere_password, cloudflare_token)
+      expect(lines(run).join("\n")).not_to include(net_password) # masked
+    end
+
+    it "never gives a VM project's plan the networking account, set up or not" do
+      save("vsphere_network", { server: "esxi.lan", user: "op-works-net" }, net_password)
+      run = plan("fleet")
+      described_class.perform_now(run.id)
+      terraform_plan = calls.find { _1["args"].first == "plan" }
+      expect(terraform_plan["env"]["TF_VAR_vsphere_password"]).to eq(vsphere_password)
+      expect(terraform_plan["env"].values.join(" ") + terraform_plan["args"].join(" ")).not_to include(net_password, "op-works-net")
     end
 
     it "fails before Terraform runs when the host networking integration isn't set up" do

@@ -60,7 +60,7 @@ module Integrations
                     hint: "For a self-signed host certificate: only this certificate is accepted.")
         ],
         secret: Secret.new(name: "password", label: "Password"),
-        checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and nothing that manages VMs or permissions" ]
+        checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and can't manage VMs, change other host configuration or change permissions" ]
       ),
       Provider.new(
         key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
