@@ -514,7 +514,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 ### NFR-1 Security
 
 - Least privilege per provider: a vSphere role limited to one folder and resource pool (with `Host.Config.Network` only on a separate ESXi account used for tenant port groups, ADR 0021), a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
-- Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker.
+- Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker. A change that plans more than one Terraform root (a tenant's first change, ADR 0021) gives each root only its own credential and a directory of its own; both run as the worker's one user, so main's reviewed code is trusted not to read across them, and that risk remains.
 - Standard Rails protections: CSRF, strict content security policy, secure cookies, Brakeman and bundler-audit in CI.
 
 ### NFR-2 Reliability and recovery
