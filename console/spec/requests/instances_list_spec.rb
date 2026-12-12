@@ -42,6 +42,8 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.css("tbody tr").map { _1["class"] }).to eq([ "row-warn", "row-fail", "row-fail", "" ])
     expect(page.text).to include("4 instances, 3 need attention", "Sorted by attention, then name.")
     expect(page.css("th[aria-sort]")).to be_empty
+    # The old list's note about later phases is gone: services and backups show as chips (owner, 2026-12-12).
+    expect(page.text).not_to include("fill in with their phases", "live enrollment is fleet-cmdb's to show")
   end
 
   it "shows each signal at warning or failure as a chip with the rail's words, its level in words, linking to its tab" do
