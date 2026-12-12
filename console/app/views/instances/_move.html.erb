@@ -26,6 +26,14 @@
         It has no egress and no grants from it, which OPNsense would match on the legacy network.
       </p>
     </div></div>
+    <% grants, neighbours = move.same_network %>
+    <% if grants.any? || neighbours.any? %>
+      <div class="notice-alert" role="note"><div class="flex flex-col gap-1">
+        <p><strong>Its legacy /24 stops being a shortcut.</strong> Until now traffic between <%= instance.name %> and the rest of <%= move.legacy_network %>'s /24 never crossed OPNsense. Once it moves, it does, and only a grant lets it through.</p>
+        <% if neighbours.any? %><p>VMs still on that /24, which reach it directly today: <%= neighbours.to_sentence %>. Grant from network <%= move.legacy_network %>, or from their tenants once they move, for what they need.</p><% end %>
+        <% if grants.any? %><p>Grants on <%= instance.name %> from network <%= move.legacy_network %> (<%= grants.to_sentence %>) were never enforced; from the move on they are the only way in from that /24. Check they cover what it needs.</p><% end %>
+      </div></div>
+    <% end %>
     <% if move.errors[:base].any? %>
       <div class="notice-alert" role="alert"><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>

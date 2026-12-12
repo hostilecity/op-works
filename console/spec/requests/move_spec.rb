@@ -32,6 +32,10 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
                                         "Grants to sandbox name its DNS record", "It has no egress and no grants from it")
     expect(card.at_css("form")["action"]).to eq(move_instance_path(sandbox))
     expect(card.at_css("label[for=confirm_move_name]").text).to eq("Type sandbox to confirm")
+    expect(card.text).not_to include("stops being a shortcut")
+    Instance.create!(project: "shadetree", name: "web", address: "module.web", in_git: true, in_state: true, network: "public")
+    get instance_path(sandbox, tab: "settings")
+    expect(card.text.squish).to include("Its legacy /24 stops being a shortcut.", "VMs still on that /24, which reach it directly today: web.")
 
     post move_instance_path(sandbox, confirm_name: "sandbx") # typed wrong: nothing is done, and only the move's form says so
     expect(response).to have_http_status(:unprocessable_content)
