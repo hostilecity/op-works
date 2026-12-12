@@ -39,7 +39,7 @@
     </li>
   <% end %>
 </ul>
-<nav class="flex gap-x-1 overflow-x-auto border-b border-line" aria-label="<%= @instance.name %>">
+<nav class="tab-bar" aria-label="<%= @instance.name %>">
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
   <% end %>
