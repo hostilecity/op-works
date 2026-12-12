@@ -50,6 +50,11 @@ Rails.application.routes.draw do
     get :sizes, on: :member
     post :change_access, on: :member
   end
+  # A project's tenant (ACCESS-SEGMENTS part 5): its state and Delete. The project's page (PROJECT-PAGES) will show the
+  # same card; until it exists, this is where it lives.
+  get "projects/:project/tenant" => "tenants#show", as: :project_tenant
+  post "projects/:project/tenant/delete" => "tenants#destroy", as: :delete_project_tenant
+  post "projects/:project/tenant/unassigned" => "tenants#unassigned", as: :unassigned_project_tenant
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
   resources :images, only: %i[index show create] do
     # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.

@@ -1,0 +1,43 @@
+<%# Delete a tenant (ACCESS-SEGMENTS part 5, ADR 0021 section 5): Delete a ready one, Cancel one stuck in the fallback, Clear a row left
+    creating, or go on with a deletion under way. A refusal is said in place of the button. %>
+<%# locals: (tenant:, deletion:) %>
+<% verb = { "ready" => "Delete", "awaiting_assignment" => "Cancel", "creating" => "Clear", "deleting" => "Continue deleting" }.fetch(tenant.state) %>
+<% step = deletion.next_step %>
+<% steps = { drop: "A change of the network project removes its rules, Kea subnet and alias from #{tenant.main_entry&.fetch('interface', nil) || 'its interface'}.",
+             unassign: "The worker unassigns #{tenant.interface_name} in OPNsense and takes it out of Kea's interfaces.",
+             remove: "A change removes its VLAN device (network project), then its port group (host root), under one approval.",
+             clear: step == :clear ? "Nothing of it is on main: the row goes at once, and its changes' pull requests still open on GitHub are closed." :
+                                     "The row goes, and its changes' pull requests still open on GitHub are closed." } %>
+<section class="card flex flex-col gap-3" id="delete" aria-labelledby="delete_heading">
+  <h2 id="delete_heading" class="text-base font-medium"><%= verb %> tenant <%= tenant.project %></h2>
+  <% if tenant.state == "deleting" %>
+    <p>Deleting<% if tenant.delete_change_request %>: <%= link_to "change ##{tenant.delete_change_request.id}", change_request_path(tenant.delete_change_request), class: "text-primary" %> (<%= tenant.delete_change_request.state.humanize(capitalize: false) %>)<% end %>. Next: <%= steps.fetch(step) %></p>
+  <% else %>
+    <p>
+      <%= { "ready" => "Takes the tenant away: its rules and DHCP, its OPNsense interface, its VLAN device and its port group.",
+            "awaiting_assignment" => "Gives up on the assignment OPNsense refused: what change 1 made goes again.",
+            "creating" => "Clears a tenant whose creation stopped: what its changes left on main goes again." }.fetch(tenant.state) %>
+      Its VLAN <%= tenant.vlan_id %> and <span class="font-mono text-xs"><%= tenant.cidr %></span> are free again once it's done.
+    </p>
+  <% end %>
+  <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
+    <% %i[drop unassign remove clear].drop_while { _1 != step }.each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
+  </ol>
+  <% if tenant.note.present? && tenant.state == "deleting" %>
+    <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
+    <% if unassign_by_hand? %>
+      <%= button_to "I've unassigned #{tenant.interface_name}", unassigned_project_tenant_path(tenant.project), class: "btn btn-outline self-start", form: { data: { turbo: false } } %>
+    <% end %>
+  <% end %>
+  <% if (refusal = deletion.refusal) %>
+    <p><%= status(:warn, "Can't #{verb.downcase} now") %></p>
+    <p class="hint"><%= refusal %></p>
+  <% else %>
+    <% if deletion.errors[:base].any? %>
+      <div class="notice-alert" role="alert"><% deletion.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+    <% end %>
+    <%= form_with url: delete_project_tenant_path(tenant.project), method: :post, data: { turbo: false } do %>
+      <%= render "shared/confirm_name", name: tenant.project, button: "#{verb} tenant #{tenant.project}", id: "confirm_tenant_name", action: "destroy" %>
+    <% end %>
+  <% end %>
+</section>
