@@ -8,11 +8,31 @@ class InstancesController < ApplicationController
   before_action :load_instance, only: %i[show resize retire check_services change_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire]
 
+  # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
+  # filters are query parameters, so a filtered list can be linked; the header's project chooser scopes it.
+  SHOWS = %w[attention stopped].freeze
+  SORTS = {
+    "name" => ->(row) { [ row.instance.name ] },
+    "status" => ->(row) { [ row.state.last ] },
+    # An instance without a known size sorts as smallest, as a whole (its cell shows "—").
+    "size" => ->(row) { row.instance.size ? [ row.instance.num_cpus.to_i, row.instance.memory_mb.to_i, row.instance.disk_gb.to_i ] : [ -1, -1, -1 ] }
+  }.freeze
+
   def index
-    @instances = Instance.current.in_project(helpers.current_project).order(:project, :name)
-    @observed_at = @instances.filter_map(&:observed_at).max
+    instances = Instance.current.in_project(helpers.current_project).to_a
+    @observed_at = instances.filter_map(&:observed_at).max
     @planning = planning(projects)
-    @drifted = @instances.count(&:drifted?)
+    rows = helpers.instance_rows(instances, planning: @planning)
+    @total = rows.size
+    @needing_attention = rows.count(&:attention?)
+    @filters = { q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
+                 show: params[:show].presence_in(SHOWS), sort: params[:sort].presence_in(SORTS.keys) }
+    @filters[:dir] = "desc" if @filters[:sort] && params[:dir] == "desc"
+    matching = rows.select { matches?(_1.instance) }
+    @counts = { nil => matching.size, "attention" => matching.count(&:attention?), "stopped" => matching.count(&:stopped?) }
+    shown = @filters[:show] ? matching.select { @filters[:show] == "stopped" ? _1.stopped? : _1.attention? } : matching
+    @rows = sorted(shown)
+    @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)
   end
 
   # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
@@ -147,6 +167,26 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def matches?(instance)
+    query = @filters[:q]&.downcase
+    return false if query && [ instance.name, instance.project, instance.dns_name, instance.ipv4 ].none? { _1.to_s.downcase.include?(query) }
+
+    case @filters[:os]
+    when nil then true
+    when "unknown" then ImageFamilies[instance.family].nil?
+    else instance.family == @filters[:os]
+    end
+  end
+
+  def sorted(rows)
+    return rows.sort_by { [ _1.attention? ? 0 : 1, _1.instance.name, _1.instance.project ] } unless @filters[:sort]
+
+    # Descending turns the chosen column round only: ties stay by name, then project, ascending.
+    key = SORTS.fetch(@filters[:sort])
+    sign = @filters[:dir] == "desc" ? -1 : 1
+    rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.project ] <=> [ b.instance.name, b.instance.project ]) }
+  end
 
   def start_backup_run(starter, started, busy)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?

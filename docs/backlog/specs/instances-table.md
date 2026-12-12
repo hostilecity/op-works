@@ -23,6 +23,13 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.2,
 
 - `instance_signals` reads services, backup checks and size samples per instance. Load them for the whole page in a few queries (by project and name), not per row, and keep a spec counting the queries.
 
+## As built
+
+- The count beside the title is the whole list in the chosen project; each segment's count is within the filter box and the OS select.
+- Status sorts by its word, Size by vCPU, then memory, then disk (unknown sizes first). Choosing a sorted header again reverses it.
+- The row menu's Resize reads "Resize (grow only)" for a protected instance, and Retire is left out for a protected instance and for one no longer in git (nothing left to remove). The menu opens beside its button, so the table's scrolling never clips it.
+- The page's signals come from four queries (services, backup checks, service checks, size samples), the same for one instance or many; the instance page reads its own the same way.
+
 ## Edge cases
 
 - **No signals yet** (a VM never checked): no chips; "Not checked yet" stays on the instance page.
