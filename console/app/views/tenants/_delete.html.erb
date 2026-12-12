@@ -21,9 +21,9 @@
       Its VLAN <%= tenant.vlan_id %> and <span class="font-mono text-xs"><%= tenant.cidr %></span> are free again once it's done.
     </p>
   <% end %>
-  <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
-    <% (step == :retry ? %i[retry] : %i[drop unassign remove clear].drop_while { _1 != step }).each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
-  </ol>
+  <% unless step == :retry %><ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
+    <% %i[drop unassign remove clear].drop_while { _1 != step }.each do |s| %><li<%= " aria-current=step".html_safe if s == step %>><%= steps.fetch(s) %></li><% end %>
+  </ol><% end %>
   <% if tenant.note.present? && tenant.state == "deleting" %>
     <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
     <% if unassign_by_hand? %>
