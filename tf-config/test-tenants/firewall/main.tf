@@ -24,7 +24,7 @@ provider "opnsense" {
 locals {
   # Each scratch tenant: its VLAN (from the protected tenant range, 2701-2799), its /28 (from the protected tenant block,
   # 10.27.192.0/20, clear of hand-made 10.27.N.0/24 networks such as the cameras' and wifi's), its gateway (the first
-  # address) and the DHCP pool (the 12 after it). Both ranges are a proposal to ADR 0021 the spike tests.
+  # address) and the DHCP pool (the 13 after it, up to the last usable address). Both ranges are a proposal to ADR 0021 the spike tests.
   tenants = {
     t_scratch1 = { vlan = 2701, net = "10.27.192.0/28", gateway = "10.27.192.1", pool = "10.27.192.2-10.27.192.14" }
     t_scratch2 = { vlan = 2702, net = "10.27.192.16/28", gateway = "10.27.192.17", pool = "10.27.192.18-10.27.192.30" }
