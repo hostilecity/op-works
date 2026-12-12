@@ -1,17 +1,21 @@
 # Move a VM into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html, Move to
-# tenant): a change of its project, approved like a request. Its generated file is written again with network tenant,
-# or, for a hand-written file (the VMs from before the console), an override beside it sets the network card's port
-# group (Generated::MoveFile), since the console never edits a hand-written file (ADR 0004). The apply changes the card
-# in place, restarts the guest, waits for its tenant address and applies its new DNS record (Runs::ApplyJob).
+# tenant): a change of its project, approved like a request, once its name is typed (ConfirmsName). Its generated file
+# is written again with network tenant. A hand-written file is converted to the generated form first, in a pull request
+# whose plan shows no changes (owner, 2026-12-12): the console never edits one (ADR 0004). The apply changes the card in
+# place, restarts the guest, waits for its tenant address and applies its new DNS record (Runs::ApplyJob).
 #
-# The console's own VM is refused: it runs the worker that would apply the move, and the restart would end that run
-# with its state and DNS half done. It moves last, by hand, until a resumable move is decided (ADR 0021 section 4).
+# The console's own VM is refused: it runs the worker that would apply the move, and the change would cut that run off
+# from ESXi, OPNsense, GitHub and the state bucket mid-apply. The owner moves it by hand, last, with the runbook
+# (RUNBOOK; owner, 2026-12-12).
 class MoveRequest
   include ActiveModel::Model
 
   # What may still hold a moved VM's old address, which the console can't change (the move's page and its run say so).
   HOLDERS = [ "fleet-cmdb's host record", "SSH known_hosts on machines that reach it by address",
               "Kamal hosts, and the GitHub variables TRUSTED_PROXIES and IMAGE_BUILD_HTTP, if they name it" ].freeze
+  # How the console's own VM moves (ADR 0021 section 4).
+  RUNBOOK = "docs/runbooks/move-console-to-tenant.md".freeze
+  RUNBOOK_URL = "https://github.com/hostilecity/op-works/blob/main/#{RUNBOOK}".freeze
 
   attr_reader :instance
 
@@ -33,6 +37,8 @@ class MoveRequest
   # Already in its tenant, as main has it.
   def moved? = Tenant.placed?(instance)
 
+  def console_vm? = self.class.console_vm?(instance)
+
   def generated_values
     return @generated_values if defined?(@generated_values)
 
@@ -45,13 +51,14 @@ class MoveRequest
     return "#{instance.project} has no tenant yet: create it on the project's page, then move #{instance.name} here." unless tenant
     return "#{instance.project}'s tenant isn't ready yet (#{tenant.state.humanize(capitalize: false)}): move #{instance.name} once it is." unless tenant.ready?
     return "#{instance.name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
-    if self.class.console_vm?(instance)
-      return "#{instance.name} runs the console's worker, which a move would cut off mid-run: it moves last, by hand with tf-config/bin/tf (ADR 0021 section 4)."
+    return "#{instance.name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand, last, with the runbook." if console_vm?
+    unless generated_values
+      return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{instance.name} here."
     end
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    return "#{instance.project}'s tenant is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?
+    return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first." if pending_access
 
-    nil
+    access_refusal || ("#{instance.project}'s tenant is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
   end
 
   # Its current address, which the move replaces.
@@ -62,28 +69,45 @@ class MoveRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      files = if generated_values
-        [ { "write" => generated_values.merge("network" => Generated::InstanceFile::TENANT) } ]
-      else
-        [ { "move" => { "name" => instance.name } } ]
-      end
-      ChangeRequest.propose!(project: instance.project, title: "Move #{instance.name} into tenant #{instance.project}", files:, actor:, kind: "move",
+      ChangeRequest.propose!(project: instance.project, title: "Move #{instance.name} into tenant #{instance.project}", actor:, kind: "move",
+                             files: [ { "write" => generated_values.merge("network" => Generated::InstanceFile::TENANT) } ],
                              audit: { "from" => old_address.to_s, "tenant" => tenant.cidr })
     end
   end
 
   private
 
-  # The VM's open change, on its file or on its move's override.
   def pending_change
     return @pending_change if defined?(@pending_change)
 
-    @pending_change = ChangeRequest.pending_for(instance) ||
-                      ChangeRequest.pending.find_by(target_path: Generated::MoveFile.path_for(instance.project, instance.name))
+    @pending_change = ChangeRequest.pending_for(instance)
+  end
+
+  def pending_access
+    return @pending_access if defined?(@pending_access)
+
+    @pending_access = ChangeRequest.pending_access(instance)
+  end
+
+  # Rules OPNsense matches on the VM's legacy interface and address, which would stop matching once it moves
+  # (modules/access): its egress, and grants from it on other VMs. Grants to it follow its DNS name.
+  def access_refusal
+    egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a.map { _1["alias"] }
+    if egress.any?
+      return "#{instance.name} has egress to #{egress.to_sentence}, a rule on its legacy network that would stop matching once it moves: " \
+             "stop it on the Access tab first."
+    end
+
+    granting = ChangeRequest.access_states.filter_map do |name, states|
+      name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
+    end
+    return nil if granting.empty?
+
+    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its legacy address and would stop once it moves: revoke them first."
   end
 
   def reset_checks
-    %i[@pending_change @generated_values].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@pending_change @pending_access @generated_values].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
     @tenant = nil
   end
 

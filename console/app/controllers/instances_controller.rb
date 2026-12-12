@@ -158,9 +158,11 @@ class InstancesController < ApplicationController
   end
 
   # Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): a change of the VM's project
-  # that puts its network card on the project's tenant.
+  # that puts its network card on the project's tenant, once the name is typed (it restarts the VM and changes its address).
   def move
     @move = MoveRequest.new(instance: @instance)
+    return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
+
     change = @move.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
