@@ -44,11 +44,15 @@ module Generated
       "opw_#{readable}_#{Digest::SHA256.hexdigest([ kind, *parts ].join('/'))[0, 6]}"
     end
 
-    def initialize(name:, state:)
+    # posture: the VM's tenant's, which limits its grants (ADR 0021 section 2); by default its tenant's row's, for a VM in
+    # a tenant. modules/access checks the same from the network project's local.tenant_access.
+    def initialize(name:, state:, posture: nil)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
 
       @name = name
-      @state = check(state.deep_stringify_keys)
+      state = state.deep_stringify_keys
+      @posture = posture || (state["tenant"].present? ? Tenant.find_by(project: state["tenant"].to_s)&.posture : nil)
+      @state = check(state)
     end
 
     def project = PROJECT
@@ -122,6 +126,7 @@ module Generated
       end
       grants = Array(state["grants"])
       grants.each { check_grant(_1, exposures, networks) }
+      check_posture(grants) if state["network"] == TENANT
       egress = Array(state["egress"])
       egress.each { check_egress(_1) }
       ids = (grants + egress).map { _1["id"] }
@@ -129,6 +134,14 @@ module Generated
 
       { "network" => state["network"], "tenant" => state["tenant"].presence, "host" => state["host"], "exposures" => exposures.sort.to_h { |k, v| [ k, { "ports" => Array(v["ports"]), "protocol" => v["protocol"] } ] },
         "grants" => grants, "egress" => egress }.reject { |key, value| key == "tenant" && value.nil? } # a legacy VM's state is as it was
+    end
+
+    def check_posture(grants)
+      accepted = AccessRequest.accepted_by(@posture)
+      refused = grants.reject { accepted.include?(_1["from"]) }
+      return if refused.empty? || @posture.nil?
+
+      raise ArgumentError, "a VM in a #{@posture} tenant takes no #{@posture == 'private' ? 'grants' : 'grants from the internet'}: #{refused.map { _1['id'] }.join(', ')}"
     end
 
     def check_grant(grant, exposures, networks)

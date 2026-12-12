@@ -107,4 +107,14 @@ RSpec.describe Generated::AccessFile do
     grant = described_class.new(name: "fleet", state: state.merge("grants" => [ { "id" => "g000003", "exposure" => "postgres", "from" => "tenant", "source" => "shadetree" } ]))
     expect(grant.body).to include("tenants       = local.tenant_access")
   end
+
+  it "refuses grants the VM's tenant's posture refuses, given or read from its tenant (review of #230)" do
+    tenant_state = { "network" => "tenant", "tenant" => "fleet", "host" => "fleet-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
+                     "grants" => [ { "id" => "g000004", "exposure" => "postgres", "from" => "internet", "wan_port" => 8443 } ], "egress" => [] }
+    expect { described_class.new(name: "fleet", state: tenant_state, posture: "protected") }.to raise_error(ArgumentError, "a VM in a protected tenant takes no grants from the internet: g000004")
+    expect(described_class.new(name: "fleet", state: tenant_state, posture: "public").state["grants"].size).to eq(1)
+    expect(described_class.new(name: "fleet", state: tenant_state).state["grants"].size).to eq(1) # no tenant row: nothing to read
+    Tenant.create!(project: "fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
+    expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "a VM in a private tenant takes no grants: g000004")
+  end
 end

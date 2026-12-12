@@ -19,7 +19,11 @@ module "tenant" {
 }
 
 # What access files need of each ready tenant (ADR 0021 section 3): its interface, where a grant from it and its
-# egress go, and its /28's alias, their source. Only tenants whose interface is assigned.
+# egress go, its /28's alias, their source, and its posture, which limits the grants into it. Only tenants whose
+# interface is assigned. Read from modules/tenant's outputs, so access rules depend on the tenant's own objects.
 locals {
-  tenant_access = { for project, t in var.tenants : project => { interface = t.interface, alias = "opw_${t.name}" } if t.interface != null }
+  tenant_access = {
+    for project, t in module.tenant : project => { interface = t.interface, alias = t.alias, posture = var.tenants[project].posture }
+    if var.tenants[project].interface != null
+  }
 }
