@@ -40,6 +40,16 @@ class VsphereGuestinfo
     end
   end
 
+  # Whether the guest takes its IPv4 address from DHCP, as its guest tools report it (guest.net's ipConfig): true when
+  # any card does, false when every card that says is static, nil when none says or no VM has that name. open-vm-tools
+  # on Linux often leaves it out.
+  def dhcp(vm_name)
+    session(vm_name) do |content, vm|
+      flags = properties(content, vm, "guest.net").xpath("//vim25:ipConfig/vim25:dhcp/vim25:ipv4/vim25:enable", NS).map { _1.text == "true" }
+      flags.empty? ? nil : flags.any?
+    end
+  end
+
   # Asks the VM's guest tools to restart the guest (RebootGuest, which needs VirtualMachine.Interact.Reset). Returns
   # false when no VM has that name; raises Error when the host refuses.
   def reboot(vm_name)

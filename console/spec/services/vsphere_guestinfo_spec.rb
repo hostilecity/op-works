@@ -73,4 +73,22 @@ RSpec.describe VsphereGuestinfo do
     expect(reader.reboot("gone")).to be(false)
     expect(reader.ipv4("gone")).to be_nil
   end
+
+  it "reads whether the guest takes its address from DHCP, as its guest tools report it (review of ACCESS-SEGMENTS part 3)" do
+    net = ->(*flags) do
+      cards = flags.map { %(<GuestNicInfo><ipConfig><dhcp><ipv4><enable>#{_1}</enable></ipv4></dhcp></ipConfig></GuestNicInfo>) }.join
+      soap("RetrievePropertiesEx", body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>guest.net</name><val>#{cards}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+    end
+    net.("true")
+    expect(reader.dhcp("sandbox")).to be(true)
+    expect(a_request(:post, sdk).with(body: %r{<vim25:pathSet>guest.net</vim25:pathSet>})).to have_been_made
+    net.("false", "true")
+    expect(reader.dhcp("sandbox")).to be(true)
+    net.("false")
+    expect(reader.dhcp("sandbox")).to be(false)
+    net.()
+    expect(reader.dhcp("sandbox")).to be_nil # the guest tools don't say
+    soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
+    expect(reader.dhcp("gone")).to be_nil
+  end
 end
