@@ -24,6 +24,9 @@ module Audit
     CHANGE_PROPOSED = "change_request.proposed"
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
+    CHANGE_SUPERSEDED = "change_request.superseded"
+    TENANT_DELETING = "tenant.deleting"
+    TENANT_DELETED = "tenant.deleted"
     INSTANCE_TYPE_ADDED = "instance_type.added"
     INSTANCE_TYPE_CHANGED = "instance_type.changed"
     INSTANCE_TYPE_REMOVED = "instance_type.removed"
@@ -56,6 +59,9 @@ module Audit
       CHANGE_PROPOSED => "Change proposed",
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",
+      CHANGE_SUPERSEDED => "Change superseded",
+      TENANT_DELETING => "Tenant deletion started",
+      TENANT_DELETED => "Tenant deleted",
       INSTANCE_TYPE_ADDED => "Size added",
       INSTANCE_TYPE_CHANGED => "Size changed",
       INSTANCE_TYPE_REMOVED => "Size removed",

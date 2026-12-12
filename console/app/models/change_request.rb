@@ -23,7 +23,9 @@
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
 class ChangeRequest < ApplicationRecord
-  STATES = %w[proposing waiting_for_approval applying applied rejected failed].freeze
+  # superseded: a tenant change merged but stuck (failed after its merge), replaced by its tenant's deletion, which
+  # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending.
+  STATES = %w[proposing waiting_for_approval applying applied rejected failed superseded].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
 
   belongs_to :plan_run, class_name: "Run", optional: true
@@ -34,7 +36,7 @@ class ChangeRequest < ApplicationRecord
   KINDS = %w[request resize retire agent_version services access tenant move].freeze
   # The kinds that change the network project's file, never a VM project's.
   NETWORK_KINDS = %w[access tenant].freeze
-  TENANT_STEPS = %w[create assign].freeze
+  TENANT_STEPS = %w[create assign drop remove].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
@@ -113,9 +115,18 @@ class ChangeRequest < ApplicationRecord
 
   # The Terraform roots the change plans and applies, in order (ADR 0021 section 5): a tenant's first change is the host
   # root's port group and then the network project's VLAN device; every other change is its project's alone.
-  def roots = kind == "tenant" && tenant_step == "create" ? [ Projects::HOST, Projects::NETWORK ] : [ project ]
+  #
+  # A tenant's removal (step remove) runs the other way: the network project first, its VLAN device, then the host root,
+  # its port group, so nothing on OPNsense is left using a VLAN ESXi no longer carries.
+  def roots
+    return [ project ] unless kind == "tenant"
 
-  # A tenant change's project, and its step: create (change 1) or assign (change 2, the interface set).
+    { "create" => [ Projects::HOST, Projects::NETWORK ], "remove" => [ Projects::NETWORK, Projects::HOST ] }.fetch(tenant_step, [ project ])
+  end
+
+  # A tenant change's project, and its step: create (change 1) or assign (change 2, the interface set); when deleting,
+  # drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its VLAN device
+  # and port group go).
   def tenant_project = kind == "tenant" ? files.first.dig("tenants", "project") : nil
 
   def tenant_step = kind == "tenant" ? files.first.dig("tenants", "step") : nil
@@ -378,6 +389,14 @@ class ChangeRequest < ApplicationRecord
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
   def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
 
+  # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged: only the worker
+  # holds GitHub's token. Nothing for a change with no pull request, merged, or still open. Returns the run, or nil.
+  def close_pull!(actor:)
+    return nil unless pr_number && !merged? && !pending? && !OPEN.include?(state)
+
+    Runs.start!(job_type: "pull_close", parameters: { change_request: id }, actor:)
+  end
+
   def plan_again!(actor:)
     self.class.transaction do
       lock!
@@ -452,8 +471,14 @@ class ChangeRequest < ApplicationRecord
 
   # A tenant change names its tenant, in the file, and its step.
   def tenant_file_matches
-    errors.add(:files, "must say which step of a tenant's creation this is") unless TENANT_STEPS.include?(tenant_step)
-    errors.add(:files, "must hold the tenant it's for") unless files.first.dig("tenants", "entries").any? { _1["project"] == tenant_project }
+    errors.add(:files, "must say which step of a tenant's creation or deletion this is") unless TENANT_STEPS.include?(tenant_step)
+    entry = files.first.dig("tenants", "entries").find { _1["project"] == tenant_project }
+    if tenant_step == "remove"
+      errors.add(:files, "must leave out the tenant it removes") if entry
+    else
+      errors.add(:files, "must hold the tenant it's for") unless entry
+      errors.add(:files, "must leave out the interface of the tenant it drops") if tenant_step == "drop" && entry && entry["interface"]
+    end
   end
 
   # An image retirement deleted (P3-PROMOTE): its OVA is gone, so a plan of the file would fail. propose! holds the image

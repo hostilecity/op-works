@@ -62,11 +62,21 @@ RSpec.describe TenantRequest do
     it "is the network project's, with one tenants file naming its tenant and step" do
       expect(change([ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => [ entry ] } } ]).errors).to be_empty
       expect(change([ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => [ entry ] } } ], project: "fleet").errors[:project]).to be_present
-      expect(change([ { "tenants" => { "project" => "fleet", "step" => "move", "entries" => [ entry ] } } ]).errors[:files]).to eq([ "must say which step of a tenant's creation this is" ])
+      expect(change([ { "tenants" => { "project" => "fleet", "step" => "move", "entries" => [ entry ] } } ]).errors[:files]).to eq([ "must say which step of a tenant's creation or deletion this is" ])
       expect(change([ { "tenants" => { "project" => "shadetree", "step" => "assign", "entries" => [ entry ] } } ]).errors[:files]).to eq([ "must hold the tenant it's for" ])
       expect(change([ { "agent_version" => "0.2.0" } ]).errors[:files]).to eq([ "must be one tenants file for a tenant" ])
       expect(change([ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => [ entry.merge("interface" => "lan") ] } } ]).errors[:files]).to eq([ "aren't generated files (ArgumentError)" ])
       expect(ChangeRequest.new(kind: "access", files: [ { "delete" => "x" } ]).then { [ _1.tenant_project, _1.tenant_step, _1.roots ] }).to eq([ nil, nil, [ nil ] ])
+    end
+
+    it "drops a tenant's interface, then removes it, the network project before the host root (part 5)" do
+      drop = change([ { "tenants" => { "project" => "fleet", "step" => "drop", "entries" => [ entry ] } } ])
+      expect(drop).to have_attributes(errors: be_empty, roots: [ "network" ])
+      expect(change([ { "tenants" => { "project" => "fleet", "step" => "drop", "entries" => [ entry.merge("interface" => "opt9") ] } } ]).errors[:files])
+        .to eq([ "must leave out the interface of the tenant it drops" ])
+      remove = change([ { "tenants" => { "project" => "fleet", "step" => "remove", "entries" => [] } } ])
+      expect(remove).to have_attributes(errors: be_empty, roots: %w[network host])
+      expect(change([ { "tenants" => { "project" => "fleet", "step" => "remove", "entries" => [ entry ] } } ]).errors[:files]).to eq([ "must leave out the tenant it removes" ])
     end
   end
 end

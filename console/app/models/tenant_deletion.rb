@@ -1,0 +1,104 @@
+# Delete a tenant (ACCESS-SEGMENTS part 5, ADR 0021 section 5, "Deleting"), from any state: a ready tenant, one stuck in
+# the fallback (Cancel), or a row left creating by a change 1 that failed after its merge, was rejected, or failed
+# unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the project's name (ConfirmsName).
+#
+# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; an access file that
+# names it (a VM in it, or a grant from it), on main or in an open change, since those files read its alias and
+# interface from modules/tenant; another tenant being created or deleted, an open change of the tenants file, or a run
+# assigning or unassigning an interface (one tenant at a time). A tenant change merged and stuck (failed after its
+# merge) is superseded: the deletion writes the tenants file again from main.
+#
+# Then Tenant#advance_deletion! takes the steps main still needs, in this order:
+#   drop:     a change of the network project taking out its interface: its rules, Kea subnet and alias go;
+#   unassign: a worker run unassigning its interface in OPNsense (unlock, del_item, reconfigure) and taking it out of
+#             Kea's interfaces (Runs::TenantUnassignJob);
+#   remove:   a change taking the tenant out of the file: its VLAN device (network project), then its port group (host
+#             root), under one approval;
+# and the row goes, freeing its VLAN ID and /28. A tenant main never held is cleared at once, and its changes' pull
+# requests still open on GitHub are closed by a worker run.
+class TenantDeletion
+  include ActiveModel::Model
+
+  attr_reader :tenant
+
+  validate :deletable
+
+  def initialize(tenant:)
+    @tenant = tenant
+    super()
+  end
+
+  # What the deletion will do from here, for the card: :drop, :unassign, :remove or :clear.
+  def next_step = tenant.deletion_step
+
+  # Why it can't be deleted now, or nil. Shown in place of the button.
+  def refusal
+    if (vms = in_it).any?
+      return "#{vms.to_sentence} #{vms.one? ? 'is' : 'are'} in tenant #{tenant.project}, or on the way there: retire #{vms.one? ? 'it' : 'them'} first."
+    end
+    if (files = naming).any?
+      return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.project}: revoke grants from it, " \
+             "and retire its VMs, first."
+    end
+    if (busy = Tenant.where.not(id: tenant.id).where.not(state: "ready").order(:project).first)
+      return "Tenant #{busy.project} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
+    end
+    if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
+      return "Change ##{open.id} for the tenants file is still open: approve or reject it first."
+    end
+    if (stuck = stuck_change) && stuck.tenant_project != tenant.project
+      return "Change ##{stuck.id} for tenant #{stuck.tenant_project} is merged but not applied: Plan again or finish it first."
+    end
+    return "A run is #{tenant.unassigning? ? 'unassigning' : 'assigning'} #{tenant.interface_name} now: wait for it to end." if tenant.assigning? || tenant.unassigning?
+
+    nil
+  end
+
+  # Under the request lock: a stuck change of this tenant is superseded, the tenant marked deleting, and the next step
+  # taken. Returns the change or run it started, or :cleared when the row went at once.
+  def submit!(actor:)
+    return nil unless valid?
+
+    RequestLock.hold(self) do
+      supersede!(actor)
+      Audit.record(actor:, action: Audit::Actions::TENANT_DELETING, target: tenant, changes: { "state" => [ tenant.state, "deleting" ] })
+      tenant.update!(state: "deleting", note: nil)
+      tenant.advance_deletion!(actor:)
+    end
+  end
+
+  def conflict_message = "Another tenant change was opened just now: open it from Activity, or try again."
+
+  private
+
+  def reset_checks
+    @stuck_change = nil
+    tenant.reload
+  end
+
+  # VMs in it as main has them, and requests and moves on their way there.
+  def in_it
+    placed = Tenant.placed_among(Instance.current.where(project: tenant.project).order(:name)).map(&:name)
+    (placed | ChangeRequest.pending.where(project: tenant.project, kind: %w[request move]).map(&:instance_name)).sort
+  end
+
+  # Access files that name it, on main or in an open change: a VM's in it, or one granting from it.
+  def naming
+    ChangeRequest.access_states.filter_map do |name, states|
+      name if states.any? { |s| s["tenant"] == tenant.project || s["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == tenant.project } }
+    end.sort
+  end
+
+  # A tenant change merged and stuck: failed after its merge, so it still holds the tenants file.
+  def stuck_change = (@stuck_change ||= ChangeRequest.pending.where(kind: "tenant").find_by(target_path: Generated::TenantsFile::PATH))
+
+  def supersede!(actor)
+    stuck = stuck_change or return
+    stuck.update!(state: "superseded", failure: "#{stuck.failure} Superseded by tenant #{tenant.project}'s deletion.".strip.first(1000))
+    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: stuck, changes: { "state" => %w[failed superseded] })
+  end
+
+  def deletable
+    reason = refusal and errors.add(:base, reason)
+  end
+end
