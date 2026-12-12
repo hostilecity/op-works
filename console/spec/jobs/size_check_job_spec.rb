@@ -31,7 +31,7 @@ RSpec.describe Runs::SizeCheckJob do
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "shadetree" } } } }.to_json)
     answer(report)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], callback: ENV.values_at("ANSIBLE_STDOUT_CALLBACK", "ANSIBLE_CALLBACK_RESULT_FORMAT", "ANSIBLE_DISPLAY_OK_HOSTS") }.to_json) }' -- "$(basename "$0")" "$@")
-    { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
+    { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
         rev-parse) echo "#{'a' * 40}" ;;

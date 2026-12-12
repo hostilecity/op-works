@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # Backup checks and restore tests (P5-RUNS, FR-5.4, AC-5.3) against stand-ins for git, ansible-inventory and
-# ansible-playbook, and a stubbed bucket. age is real: the dumps are encrypted to the bundle's identity.
+# ansible-playbook (which, like the real one, prints debug lines only when ok hosts are shown), and a stubbed bucket. age is real: the dumps are encrypted to the bundle's identity.
 RSpec.describe "Backup jobs" do
   let(:operator) { create(:operator) }
   let(:fake) { Pathname(Dir.mktmpdir) }
@@ -42,7 +42,7 @@ RSpec.describe "Backup jobs" do
     save("vm_access", { user: "engineer" }, ssh_key)
     save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], restore: ENV.select { |k, _| k.start_with?("OP_WORKS_RESTORE_") && k != "OP_WORKS_RESTORE_DUMPS" }, dumps: (Dir.children(ENV["OP_WORKS_RESTORE_DUMPS"]).sort.to_h { |n| [n, File.read(File.join(ENV["OP_WORKS_RESTORE_DUMPS"], n))] } if ENV["OP_WORKS_RESTORE_DUMPS"]) }.to_json) }' -- "$(basename "$0")" "$@")
-    { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
+    { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
         rev-parse) echo "#{'a' * 40}" ;;

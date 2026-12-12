@@ -71,7 +71,7 @@ RSpec.describe Runs::ServiceCheckJob do
     expect(playbook["vars"]["ansible_ssh_args"]).to include("UserKnownHostsFile=#{known_hosts}", "StrictHostKeyChecking=accept-new", "IdentitiesOnly=yes", "/cm-%C")
     expect(playbook["vars_mode"]).to eq(0o600)
     expect(playbook["dir"]).to end_with("/repo/ansible")
-    expect(playbook["env"]).to include("STG_DB_PASSWORD" => "staging-database-password", "ANSIBLE_REMOTE_USER" => "engineer", "ANSIBLE_HOST_KEY_CHECKING" => "True",
+    expect(playbook["env"]).to include("STG_DB_PASSWORD" => "staging-database-password", "ANSIBLE_REMOTE_USER" => "engineer", "ANSIBLE_HOST_KEY_CHECKING" => "True", "ANSIBLE_DISPLAY_OK_HOSTS" => "False",
                                            "ANSIBLE_COLLECTIONS_PATH" => Runs::AnsibleWork::COLLECTIONS_PATH, "ANSIBLE_COLLECTIONS_SCAN_SYS_PATH" => "False")
     expect([ playbook["key"], playbook["key_mode"] ]).to eq([ "#{ssh_key}\n", 0o600 ])
     expect(playbook["env"].keys).not_to include("GIT_CONFIG_VALUE_0") # GitHub's token is for git alone
