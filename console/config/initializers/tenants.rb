@@ -4,6 +4,6 @@
 Rails.application.config.after_initialize do
   Tenants.check_config!
   Tenants.check! # ACCESS-SEGMENTS: the posture ranges in config/console.yml
-  Tenants.check_rows! unless Rails.env.test?
+  Tenants.check_rows! unless Rails.env.test? # spec/support/tenants.rb makes the rows after boot
   Tenants.check_roots!
 end

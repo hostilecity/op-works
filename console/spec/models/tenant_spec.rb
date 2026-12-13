@@ -171,11 +171,12 @@ RSpec.describe Tenants do
     end
   end
 
-  it "refuses to boot on a database with no legacy tenants, except while a db: task runs" do
+  it "refuses to boot on a database with no legacy tenants, except for a rake task" do
     expect(described_class.check_rows!).to be(true)
     Tenant.where(legacy: true).delete_all
     expect { described_class.check_rows!(tasks: []) }.to raise_error(ArgumentError, /no legacy tenants: run bin\/rails db:seed/)
     expect(described_class.check_rows!(tasks: %w[db:prepare])).to be(true)
+    expect(described_class.check_rows!(tasks: %w[tailwindcss:build])).to be(true)
     allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::NoDatabaseError)
     expect(described_class.check_rows!(tasks: [])).to be(true)
   end

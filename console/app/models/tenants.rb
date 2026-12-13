@@ -87,9 +87,10 @@ module Tenants
 
   # At boot, once the database has the tenants table's new shape: it holds the legacy tenants' rows, which the rename's
   # migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads from
-  # schema.rb). Not while a db: task runs, since db:seed itself boots the app. tasks: the rake tasks being run.
+  # schema.rb). The server, the worker and a console are checked, not a rake task: db:seed itself boots the app, and so
+  # do tasks such as tailwindcss:build that need no rows. tasks: the rake tasks being run.
   def check_rows!(tasks: defined?(Rake.application) ? Rake.application.top_level_tasks : [])
-    return true if tasks.any? { _1.start_with?("db:") } || !renamed?
+    return true if tasks.any? || !renamed?
     raise ArgumentError, "the tenants table has no legacy tenants: run bin/rails db:seed (TENANT-RENAME)" unless Tenant.exists?(legacy: true)
 
     true
