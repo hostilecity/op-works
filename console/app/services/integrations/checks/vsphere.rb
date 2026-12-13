@@ -9,8 +9,10 @@ module Integrations
     # asked about what Terraform needs and every forbidden privilege the host lists, else the account's own permissions
     # on the host and the privileges of their roles.
     class Vsphere < Check
+      # VirtualMachine.Interact.Reset: the worker restarts a VM's guest after moving it into its tenant (ADR 0021
+      # section 4; owner, 2026-12-12).
       NEEDED = %w[VirtualMachine.Inventory.Create VirtualMachine.Inventory.Delete VirtualMachine.Config.AddNewDisk
-                  VirtualMachine.Interact.PowerOn Datastore.AllocateSpace Network.Assign Resource.AssignVMToPool].freeze
+                  VirtualMachine.Interact.PowerOn Datastore.AllocateSpace Network.Assign Resource.AssignVMToPool VirtualMachine.Interact.Reset].freeze
       FORBIDDEN = /\A(?:Host\.Config\.|Authorization\.|Global\.Settings\z|Global\.Licenses\z|Sessions\.TerminateSession\z)/
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage

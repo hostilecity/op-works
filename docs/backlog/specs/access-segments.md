@@ -52,7 +52,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 - **Legacy /24s and their interfaces** are never touched by Terraform. Retiring one is the owner's, once empty.
 - **The uplink isn't trunked** for a new VLAN ID: verification succeeds in OPNsense but the first VM gets no DHCP lease, and the run's page names the trunk as the likely cause.
 - **Lock-out guard:** no change may cut the console's network from OPNsense's API, GitHub or the state bucket.
-- **The console's own move** ends the run that starts it (the VM reboots): it's done last, from a runbook with `tf-config/bin/tf`, unless the move is made resumable (ADR 0021 section 4).
+- **The console's own move** ends the run that starts it (the VM reboots): it's done by hand, last, with `docs/runbooks/move-console-to-tenant.md` and `tf-config/bin/tf` (owner, 2026-12-12; ADR 0021 section 4).
 
 ## As built
 
@@ -72,6 +72,41 @@ Built in parts, one pull request each (#177).
   - Cancelling a tenant stuck in the fallback, removing its port group and VLAN device.
   - Clearing a tenant row stuck in `creating`: its change 1 failed after merging and was never planned again, or a change 1 failed unmerged in a way release didn't cover. Deleting must work from any of these states, not only from `ready`.
   - Closing a released change's pull request on GitHub: a change 1 rejected, or one whose propose run failed after opening its pull request, leaves it open today. Only the worker holds GitHub's token, so a worker run closes it.
+  - Refusing a tenant's delete while any access file names it (a grant from it, or a VM in it): `local.tenant_access` is built from `module.tenant`'s outputs (part 4's review), so those files would fail the network project's plan once its objects go.
+
+**Part 3: VMs in tenants.**
+
+- **Every root reads the tenants file.** A VM project declares `tenants` (name and interface only) and gives `modules/placement` its tenant's port group name (`tenant_port_group`) once the tenant's `interface` is set, so the port group exists before any VM root looks it up; `modules/placement` then outputs `tenant_network_id` (null before). `tf-config/bin/tf` passes the file to every root.
+- **Requests** go into the project's tenant: `InstanceFile` network `tenant` (`module.placement.tenant_network_id`), and the per-VM network picker is gone. The form's Project select lists every project, with those that can't take a VM disabled and the reason beside them (no tenant, not ready, full); reached by its address with such a project (`?project=`), the form says why before it is filled. It never reads the top bar's chooser. A tenant's VMs are counted from main (`Tenant.placed?`) plus requests and moves not applied yet, against 13.
+- **Move to tenant** is a card on the instance's Settings tab and a change of kind `move` on the VM's project, confirmed by typing the VM's name:
+  - The VM's generated file is written again with network `tenant`.
+  - **A hand-written file is converted first (owner, 2026-12-12):** a pull request of its own rewrites it in the generated form, and its plan shows no changes. Until then the move is refused with that reason. A plan records the network each instance file names (`Instance#network`) and, for a file byte for byte in the generated form, its values (`Instance#file_values`), so a converted file is resized, retired and moved like one the console wrote. No override files.
+  - The plan must update the VM in place, its network card's `network_id` and nothing else of its module: no replace, no drift, no DNS record. Planned again after an apply stopped part way, the VM may plan no change and its DNS record an update.
+  - The apply, in the same run: the in-place change, then a restart of the guest (`RebootGuest` over the vSphere API, which needs `VirtualMachine.Interact.Reset` on the VM account; owner, 2026-12-12; without it the run asks the owner to restart it by hand and waits all the same; a VM vSphere doesn't find stops the run), then up to 15 minutes for an address in the tenant's DHCP range (from guest tools), then a plan targeted at the VM's DNS record, which may change only that record, and its apply, under the project's apply lock. Anything else in that plan, no address, or vSphere unreadable stops the run with the change merged, for Plan again. Either way a plan refreshes the instances.
+  - The card and the run name what may still hold the old address (fleet-cmdb's host record, SSH known_hosts, Kamal hosts, `TRUSTED_PROXIES`, `IMAGE_BUILD_HTTP`). The run doesn't wait out the record's hour (owner, 2026-12-12): it logs when OPNsense's host alias will have followed.
+  - Refused: no tenant or not ready, a VM not created yet, a hand-written file, an open change on its file or its access, egress or grants from it (rules on its legacy interface, until part 4 rewrites the access file), a full tenant, and **the console's own VM** (`console_vm` in `config/console.yml`). The propose run refuses a VM whose guest tools report a static address, and warns when they don't say. While a move is open, its access, services and backups wait, and no grant is made from it.
+  - **The console's own VM moves by hand (owner, 2026-12-12):** its card links to `docs/runbooks/move-console-to-tenant.md`.
+- **Requests** never take the top bar's project: Request VM links carry none, a project that can't take a VM is never chosen for the operator, and Open pull request stays off until one that can is.
+- **Capacity** counts each VM once: one placed on main, and one on its way (a request or move not applied), never both.
+- **Access** for a VM already in its tenant is refused on its Access card until grants from tenants arrive (part 4).
+
+**Part 4: grants from tenants.**
+
+- **`modules/access`** takes `tenant` (a VM in its tenant: network `tenant`) and `tenants`, the network project's `local.tenant_access` (each ready tenant's interface and its /28's alias `opw_t_<project>`). A grant `from = "tenant"` is a pass rule on the source tenant's interface, from its alias, to the VM's host alias and ports. A VM in a tenant has its egress on its tenant's interface, from the tenant's alias. Legacy files are written as before: `tenant` and `tenants` appear only in a file that uses a tenant.
+- **Sources** (`AccessRequest`), for a VM in its tenant, by its posture (ADR 0021 section 2): public takes tenants, legacy /24s, legacy VMs and the internet; protected all but the internet; private nothing (its card says so, apart from the baseline's management flows). A VM on a legacy /24 takes every source as before, tenants included.
+  - Only ready tenants are offered. A grant from the VM's own tenant is refused with "Already allowed inside this tenant", and the form says so.
+  - A VM in a tenant is never a source: the form offers only VMs still on a legacy /24, and naming one in a tenant says to grant from its tenant.
+  - A grant from a VM that has since moved stays (its rule no longer matches its traffic) and is flagged on the card: grant from its tenant, then revoke it.
+- **Egress is per tenant.** It stays in each VM's access file, but for a VM in a tenant the rule is the tenant's. The card lists the egress the tenant's other VMs hold, each with the VM to stop it on, and refuses a duplicate.
+- **A moved VM's access file follows it.** Once a move is applied, the worker opens a change writing its access file as its tenant's (`AccessRequest.follow_move!`), so its egress becomes the tenant's rule; the Access card does the same with the VM's next change if that couldn't open. So part 3's refusal of a VM with egress is lifted, and the Move card says its egress follows it.
+- **Grants from a VM on other VMs** sit in those VMs' files, which no move rewrites, so a move is still refused while any names it as a source: grant from its tenant on each, revoke them, then move it (review of #229).
+- **Review of #230:**
+  - **Posture is enforced three times:** by the form, by `Generated::AccessFile` (given the tenant's posture), and by `modules/access`, whose `tenants` now carry `posture` (a protected tenant's VM takes no internet grant, a private one's none). `local.tenant_access` is built from `modules/tenant`'s `interface` and `alias` outputs, so access rules depend on the tenant's objects. `modules/access/tests/plan.tftest.hcl` covers tenant grants, tenant egress and the validations.
+  - **A move into a tenant** is refused while the VM holds a grant the tenant's posture refuses, naming what to revoke; `follow_move!` never copies such a grant, nor egress another VM of the tenant already holds. It logs when an open access change makes it wait.
+  - **An access change's plan** may change only `module.access_*`: anything else in the network project is main's to apply first, and a tenant object's removal is refused.
+  - **Tenant egress** is de-duplicated against open access changes too. Retiring a VM that holds some of its tenant's egress is a warning, on the card and in the run, not a refusal: the same egress can't be added on another VM while it holds it, so it's added again once the removal applies.
+  - A grant from the VM's own tenant, made before it moved there, is flagged: "Already allowed inside this tenant: revoke this".
+- **Not here:** the project's Access tab (in, out and inside the tenant) is PROJECT-PAGES (part 2).
 
 ## Test notes
 

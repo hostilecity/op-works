@@ -66,3 +66,68 @@ run "bad_alias" {
   }
   expect_failures = [var.host_alias]
 }
+
+# A VM in its tenant (ACCESS-SEGMENTS, ADR 0021 section 3): grants from a tenant and its egress are the tenants'.
+run "tenant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = {
+      fleet     = { interface = "opt9", alias = "opw_t_fleet", posture = "public" }
+      shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "protected" }
+    }
+    grants = [
+      { id = "g4", exposure = "postgres", from = "tenant", source = "shadetree" },
+      { id = "g3", exposure = "agent-api", from = "internet", wan_port = 8443 },
+    ]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.tenant_grants["g4"].interface.interface == toset(["opt10"]) && opnsense_firewall_filter.tenant_grants["g4"].filter.source.net == "opw_t_shadetree"
+    error_message = "A tenant grant is on the source tenant's interface, from its /28's alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.egress["e1"].interface.interface == toset(["opt9"]) && opnsense_firewall_filter.egress["e1"].filter.source.net == "opw_t_fleet"
+    error_message = "A VM in a tenant has its egress on the tenant's interface, from the tenant's alias."
+  }
+}
+
+run "tenant_without_network_tenant" {
+  command = plan
+  variables {
+    tenant  = "fleet"
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "public" } }
+  }
+  expect_failures = [var.tenant]
+}
+
+run "grant_from_a_tenant_not_ready" {
+  command = plan
+  variables {
+    grants = [{ id = "g4", exposure = "postgres", from = "tenant", source = "shadetree" }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "protected_tenant_takes_no_internet_grant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "protected" } }
+    grants  = [{ id = "g3", exposure = "agent-api", from = "internet", wan_port = 8443 }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_grant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "private" } }
+    grants  = [{ id = "g2", exposure = "agent-api", from = "network", source = "public" }]
+  }
+  expect_failures = [var.tenants]
+}

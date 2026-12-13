@@ -42,7 +42,8 @@ RSpec.describe "Console pages", :signed_in do
 
     expect(response.body).to include(%(<option selected="selected" value="shadetree">shadetree</option>))
     expect(response.body).to include(%(href="/images?project=shadetree"))
-    expect(response.body).to include(%(href="/instances/request?project=shadetree"))
+    expect(response.body).to include(%(href="/instances/request")) # the form never takes the top bar's project (review of ACCESS-SEGMENTS part 3)
+    expect(response.body).not_to include(%(href="/instances/request?project=shadetree"))
     nav = Nokogiri::HTML(response.body).at_css("nav[aria-label=Main]")
     expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Instances") # the query string doesn't lose the mark
   end
