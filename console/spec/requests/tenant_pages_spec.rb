@@ -128,7 +128,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(response).to have_http_status(:ok)
       expect(page.at_css("h1").text).to eq("fleet")
       expect(page.at_css("title").text).to eq("fleet (Legacy) · Homelab Cloud")
-      expect(page.at_css("main .pill.off[aria-hidden=true]").text).to eq("Legacy")
+      expect(page.at_css("main #legacy_tag.pill.off").text).to eq("Legacy")
+      expect(page.css(".dot-status").map(&:text)).not_to include("Legacy") # the tag is its state
       expect(facts).to eq("Network" => "Legacy protected /24, 10.27.0.0/24", "Terraform root" => "tf-config/projects/fleet", "State" => "projects/fleet", "VMs" => "2 left")
       expect(page.css("main a.btn").map { [ _1.text, _1["href"] ] }).to eq([ [ "Move VMs out", instance_path(sandbox, tab: "settings", anchor: "move_heading") ] ])
       expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil

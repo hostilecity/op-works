@@ -75,6 +75,9 @@ RSpec.describe Tenant do
     expect { insert({ key: "legacy/X", name: "X", legacy: true, root: "tf-config/projects/X", state_prefix: "projects/X" }) }
       .to raise_error(ActiveRecord::StatementInvalid, /tenants_name_shape/)
     expect(described_class.by_key("../x")).to be_nil
+    page = TenantPage.new(fleet)
+    expect([ page.state, page.current_change, page.vm_count, page.full?, page.refusal, page.rail?, page.retry_assignment? ]).to eq([ [ :off, "Legacy" ], nil, nil, false, nil, false, false ])
+    expect { TenantPage.new("legacy/fleet") }.to raise_error(ArgumentError, "a page needs a tenant")
   end
 
   it "lets a new tenant share a legacy tenant's name, as its network tenant, and counts the legacy one's VMs on its /28" do

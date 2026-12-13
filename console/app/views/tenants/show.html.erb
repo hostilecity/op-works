@@ -16,10 +16,11 @@
 <% end %>
 <% move_out = tenant_move_out_path(page) if tenant.legacy? %>
 <% content_for :actions do %>
-  <%= tenant_state(page) %>
   <% if tenant.legacy? %>
-    <span class="pill off" aria-hidden="true">Legacy</span>
+    <%# The Legacy tag is the header's state (mockup tenant-legacy.html), read with the heading. %>
+    <span class="pill off" id="legacy_tag">Legacy</span>
   <% else %>
+    <%= tenant_state(page) %>
     <span class="chip"><%= tenant.posture.capitalize %></span>
   <% end %>
   <span class="grow"></span>
