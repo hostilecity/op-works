@@ -65,6 +65,9 @@ group :test do
   gem "simplecov", require: false
   # Connection tests talk to providers over HTTPS; specs stub every request and allow no real one (P1-INTEGRATIONS)
   gem "webmock", require: false
+  # System specs (TOPBAR-BELL): a page in headless Chrome over the DevTools protocol, with no driver binary to install
+  gem "capybara", "~> 3.40"
+  gem "cuprite", "~> 1.0"
 end
 
 # Operator sign-in (P1-ACCESS, ADR 0006), as in fleet-cmdb: Google OAuth with a POST-only, CSRF-protected request
