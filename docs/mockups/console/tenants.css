@@ -1,0 +1,41 @@
+/* Tenant model mockups (ADR 0023): tenants*.html, tenant*.html, instance-move*.html. Builds on instance-page.css and
+   projects.css: a field's refusal, a step list for a move's run, and a small "files that move" table. No external
+   requests. */
+.ip .fld.bad{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
+.ip .err{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:12.5px;color:var(--bad)}
+.ip .err svg{flex:none;margin-top:1px}
+.ip .field{display:flex;flex-direction:column;gap:6px;max-width:420px}
+.ip .field label{font-weight:500;font-size:13.5px}
+.ip .hint{font-size:12.5px;color:var(--muted)}
+.ip .preview{font-size:12.5px;color:var(--muted)}
+.ip .preview .mono{color:var(--ink)}
+.ip .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+/* A move's steps (instance-move-run.html): a line down the left, a marker per step. */
+.ip ol.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.ip ol.steps > li{position:relative;padding:0 0 18px 34px}
+.ip ol.steps > li:last-child{padding-bottom:0}
+.ip ol.steps > li::before{content:"";position:absolute;left:10px;top:22px;bottom:0;width:2px;background:var(--rule)}
+.ip ol.steps > li:last-child::before{display:none}
+.ip ol.steps .mk{position:absolute;left:0;top:0;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:#eef1f4;color:var(--muted)}
+.ip ol.steps .done .mk,.ip ol.steps li.done > .mk{background:var(--ok-bg);color:var(--ok)}
+.ip ol.steps li.fail > .mk{background:var(--bad-bg);color:var(--bad)}
+.ip ol.steps li.run > .mk{background:#e8f0fe;color:var(--accent)}
+.ip ol.steps h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.ip ol.steps h3 .when{font-weight:400;font-size:12.5px;color:var(--muted)}
+.ip ol.steps ul.sub{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+.ip ol.steps ul.sub li{display:flex;gap:8px;align-items:baseline}
+.ip ol.steps ul.sub .dot{position:relative;top:-1px}
+.ip table.files td:first-child{white-space:nowrap}
+.ip .arrow{color:var(--muted);padding:0 4px}
+.ip .codebox{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media (max-width:760px){
+  .ip .two{grid-template-columns:1fr}
+  .ip table.files td:first-child{white-space:normal}
+}
+/* Long Terraform addresses and paths wrap on a phone instead of widening the page. */
+.ip table.files .mono,.ip ol.steps .mono,.ip .facts .mono,.ip .facts dd{overflow-wrap:anywhere}
+@media (max-width:760px){
+  .ip table.files thead{display:none}
+  .ip table.files tr{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-bottom:1px solid #eceff2}
+  .ip table.files td{border:0;padding:0}
+}

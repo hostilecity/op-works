@@ -1,6 +1,6 @@
 # ADR 0004: A vm module and generated per-instance files
 
-- Status: Proposed
+- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): the console also writes a new tenant's generated root files and a move's `import_*` and `removed_*` files, and may delete an emptied legacy tenant's whole root
 - Decision issue: DEC-04
 - Requirements: `FR-0.3`, `FR-1.2`, `FR-2.2`, `FR-2.4`, `AC-0.3`, `AC-1.1`
 
