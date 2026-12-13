@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed
+- Status: Proposed; [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) proposes one exception, pending the owner's decision: abandoning a half-imported move between tenants with `terraform state rm` of exactly its import addresses
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 

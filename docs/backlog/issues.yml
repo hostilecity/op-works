@@ -928,7 +928,7 @@
   spec: specs/tenant-rename.md
   goal: "The console, its code and docs say tenant; the four projects are legacy tenants keyed legacy/<name> by a one-time migration of every project-keyed column, so a new tenant may share a legacy tenant's name, and VM names are unique across tenants."
   done:
-  - "The owner has approved the mockups (tenants.html, tenant-legacy.html, tenant-request.html's name refusal) and the built pages' screenshots at desktop and phone widths."
+  - "The owner has approved the mockups (tenants.html, tenant-legacy.html, tenant-access/activity/backups.html, instances-project.html's Tenant filter, tenant-request.html's name refusal) and the built pages' screenshots."
   - "The migration rewrites every column and JSON key in the spec's table, refuses with a tenant row, a running run or a duplicate VM name, and leaves the audit log untouched with one tenants.renamed event; /projects paths redirect."
   - "A legacy tenant's page offers only Move VMs out (and Delete once LEGACY-TENANT-DELETE lands); Request VM refuses a name used in any tenant and names where."
   blocked_by: [PROJECT-PAGES]
@@ -956,7 +956,7 @@
   - "area:terraform"
   - "area:network"
   - "risk:high"
-  covers: [FR-6.7, FR-S.7, FR-2.4]
+  covers: [FR-6.7, FR-S.7, FR-2.4, NFR-1]
   spec: specs/tenant-create.md
   goal: "Create tenant takes a name and a posture, and change 1 writes the tenants file entry and a generated, empty VM root at tf-config/tenants/<name>/ (prefix tenants/<name>), planned with the host and network roots under one approval."
   done:
@@ -975,13 +975,13 @@
   - "area:network"
   - "security"
   - "risk:high"
-  covers: [FR-6.7, FR-S.1, NFR-1]
+  covers: [FR-6.7, FR-S.1, FR-S.2, FR-6.5, NFR-1]
   spec: specs/tenant-move.md
   goal: "A VM moves into another ready tenant in one reviewed change (import in the target root, removed in the source, network card switched, then its files and records moved), never recreated, each step resumable."
   done:
   - "A spike in tf-config/test-moves/ records the plans the move check allows; then the owner has approved instance-move.html and instance-move-run.html and the built pages' screenshots."
   - "The move check refuses every forbidden plan shape in the spec; Runs::Move specs cover each step's failure, resume, both roots' holds and the lock order."
-  - "On the homelab a throwaway VM moves from a legacy tenant into a scratch tenant and on into a second one, keeping its vSphere UUID and DNS name; the in-place move and its code are gone."
+  - "On the homelab a throwaway VM moves from a legacy tenant into a scratch tenant and on into a second one, keeping its vSphere UUID and DNS name; the in-place move's code is gone while Request VM's tenant placement stays."
   blocked_by: [TENANT-CREATE]
 
 - key: LEGACY-TENANT-DELETE
