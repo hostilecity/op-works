@@ -79,10 +79,10 @@ module Integrations
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
-          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where the tenants' state lives, ending in /")
+          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where state lives, ending in /: projects/ for legacy tenants' state (projects/<name>); new tenants' state is tenants/<name>")
         ],
         secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
-                           hint: "The key file's JSON, for an account limited to this prefix (NFR-1)"),
+                           hint: "The key file's JSON, for an account limited to projects/ and tenants/: it must reach both (NFR-1)"),
         checks: [ "Lists state under the prefix", "Refused a listing outside the prefix" ]
       ),
       Provider.new(
@@ -170,7 +170,7 @@ module Integrations
       when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
-      when :prefix then match(value, PREFIX, "must be a path ending in /, such as tenants/")
+      when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
       when :url then url(value)
       when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)
