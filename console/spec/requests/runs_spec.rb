@@ -56,6 +56,15 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(page.text).to include("The log starts when the worker picks this run up.")
   end
 
+  it "names a released tenant's unassignment run's tenant as plain text: there's no page to link to" do
+    run = make_run(job_type: "tenant_unassign", parameters: { "tenant" => "gone", "step" => "unassign" }, root: "gone", state: "succeeded")
+    get run_path(run)
+    expect(page.at_css("h1").text.squish).to eq("Tenant unassign ##{run.id} · gone")
+    details = page.at_css("section[aria-labelledby=details_heading]")
+    expect(details.text.squish).to include("Tenant gone")
+    expect(details.css("a")).to be_empty
+  end
+
   it "shows the newest lines of a long log, saying how many earlier ones are hidden, as an accessible log (review R71-12, R71-14)" do
     stub_const("RunsController::LOG_TAIL", 2)
     run = make_run(state: "running", started_at: 1.minute.ago)

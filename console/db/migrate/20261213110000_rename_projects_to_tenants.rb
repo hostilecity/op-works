@@ -7,8 +7,8 @@
 # Refused, changing nothing, while a tenant is part-way through a step (creating or deleting, or a tenant change open),
 # while any run is queued or running, while two current instances share a name, or while a row names a project that
 # isn't one of the four or a system root. The audit log isn't rewritten (FR-S.4): one tenants.renamed event records the
-# mapping. Down reverses it, refused once a tenant has been created since, a mapped tenant's root is written or a legacy
-# tenant is deleted.
+# mapping. Down reverses it, refused once a tenant has been created since (a mapped one deleted and made again included),
+# a mapped tenant's root is written, a change has moved VMs between roots (source_root) or a legacy tenant is deleted.
 #
 # Plain SQL throughout: the models change with this migration.
 class RenameProjectsToTenants < ActiveRecord::Migration[8.1]
@@ -102,14 +102,16 @@ class RenameProjectsToTenants < ActiveRecord::Migration[8.1]
     deleted = select_value("SELECT name FROM tenants WHERE legacy AND deleted_at IS NOT NULL ORDER BY id LIMIT 1")
     refuse!("Legacy tenant #{deleted} is deleted: its project can't come back.") if deleted
 
-    mapped = select_value("SELECT changeset -> 'mapped' FROM audit_events WHERE action = #{quote(RENAMED)} ORDER BY occurred_at DESC, id DESC LIMIT 1")
-    mapped = mapped ? JSON.parse(mapped).keys : []
-    created = select_values("SELECT key FROM tenants WHERE NOT legacy ORDER BY key") - mapped
+    # By when it was made, not by name: a mapped tenant deleted and created again has its old name and a new row.
+    renamed_at = select_value("SELECT max(occurred_at) FROM audit_events WHERE action = #{quote(RENAMED)}")
+    created = select_values("SELECT key FROM tenants WHERE NOT legacy #{"AND created_at > #{quote(renamed_at)}" if renamed_at} ORDER BY key")
     refuse!("Tenant #{created.join(', ')} was created since the rename: a project can't hold it.") if created.any?
     written = select_value("SELECT key FROM tenants WHERE NOT legacy AND root_written ORDER BY key LIMIT 1")
     refuse!("Tenant #{written}'s root is written: its project's row can't hold it.") if written
+    moved = select_value("SELECT id FROM change_requests WHERE source_root IS NOT NULL ORDER BY id LIMIT 1")
+    refuse!("Change ##{moved} moved a VM between roots: a project has no source root to record it.") if moved
 
-    mapped
+    select_values("SELECT key FROM tenants WHERE NOT legacy ORDER BY key")
   end
 
   PENDING = "state IN ('proposing', 'waiting_for_approval', 'applying') OR (state = 'failed' AND merge_sha IS NOT NULL)".freeze
@@ -203,7 +205,10 @@ class RenameProjectsToTenants < ActiveRecord::Migration[8.1]
     end
   end
 
-  # Down: the project of the VM a tenant-free alert key names: its current instance's, else its latest one's.
+  # Down: the project of the VM a tenant-free alert key names: its current instance's, else its latest retired one's.
+  # Ambiguous only when no current VM has the name and two retired ones in different projects did; the latest wins, and
+  # an alert about the other (resolved, since its VM is gone) gets the wrong project. Accepted: Up had already merged
+  # such keys into one.
   def tenant_of(vm)
     tenant = select_value("SELECT tenant FROM instances WHERE name = #{quote(vm)} ORDER BY (removed_at IS NULL) DESC, removed_at DESC NULLS FIRST, id DESC LIMIT 1")
     tenant&.delete_prefix("legacy/")

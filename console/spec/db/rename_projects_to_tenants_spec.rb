@@ -194,6 +194,21 @@ RSpec.describe RenameProjectsToTenants do
     expect(rows("SELECT key FROM alerts ORDER BY key").flatten).to eq([ "backups.fleet.web", "backups.lost" ])
   end
 
+  it "maps a tenant still awaiting its assignment, and rewrites a service apply's project and no pre-registration's" do
+    tenant!("shadetree", state: "awaiting_assignment", interface: nil)
+    instance!("shadetree", "shadetree")
+    apply = run!("service_apply", { "project" => "shadetree", "change_request" => 7 })
+    preregister = run!("fleet_preregister", { "change_request" => 7 }, project: nil)
+    before = snapshot(:project)
+    migration.migrate(:up)
+    expect(rows("SELECT key, legacy, state, root_written FROM tenants WHERE NOT legacy")).to eq([ [ "shadetree", false, "awaiting_assignment", false ] ])
+    expect(rows("SELECT id, root, parameters::text FROM runs ORDER BY id").map { [ _1, _2, json(_3) ] })
+      .to eq([ [ apply, "legacy/shadetree", { "tenant" => "legacy/shadetree", "change_request" => 7 } ], [ preregister, nil, { "change_request" => 7 } ] ])
+    migration.migrate(:down)
+    expect(snapshot(:project)).to eq(before)
+    expect(value("SELECT state FROM tenants WHERE project = 'shadetree'")).to eq("awaiting_assignment")
+  end
+
   describe "refusing, changing nothing" do
     def refused(message)
       expect { migration.migrate(:up) }.to raise_error(described_class::Refused, "TENANT-RENAME refused, nothing changed: #{message}")
@@ -232,6 +247,9 @@ RSpec.describe RenameProjectsToTenants do
       sql("UPDATE instances SET removed_at = now() WHERE project = 'shadetree'")
       run!("plan", { "project" => "elsewhere" })
       refused("elsewhere isn't one of the four projects (homealert, fleet, shadetree, platform) or a system root: nothing would know it after the rename.")
+      sql("DELETE FROM runs")
+      tenant!("elsewhere")
+      refused("elsewhere isn't one of the four projects (homealert, fleet, shadetree, platform) or a system root: nothing would know it after the rename.")
     end
   end
 
@@ -240,11 +258,20 @@ RSpec.describe RenameProjectsToTenants do
 
     def refused(message) = expect { migration.migrate(:down) }.to raise_error(described_class::Refused, "TENANT-RENAME refused, nothing changed: #{message}")
 
-    it "refuses once a tenant has been created since, a mapped tenant's root is written, a legacy tenant is deleted, or a run is busy" do
-      sql("INSERT INTO tenants (key, name, root, state_prefix, posture, vlan_id, subnet, state, created_at, updated_at) " \
-          "VALUES ('web', 'web', 'tf-config/tenants/web', 'tenants/web', 'public', 2801, '10.28.192.0/28', 'ready', now(), now())")
+    # Made after the rename: clock_timestamp(), since the example is one transaction and now() is when it began.
+    def new_tenant_row(name, vlan: 2801, subnet: "10.28.192.0/28")
+      sql("INSERT INTO tenants (key, name, root, state_prefix, posture, vlan_id, subnet, state, created_at, updated_at) VALUES (#{quote(name)}, #{quote(name)}, " \
+          "#{quote("tf-config/tenants/#{name}")}, #{quote("tenants/#{name}")}, 'public', #{vlan}, #{quote(subnet)}, 'ready', clock_timestamp(), clock_timestamp())")
+    end
+
+    it "refuses once a tenant has been created since, a VM moved between roots, a legacy tenant is deleted, or a run is busy" do
+      new_tenant_row("web")
       refused("Tenant web was created since the rename: a project can't hold it.")
       sql("DELETE FROM tenants WHERE key = 'web'")
+      moved = value("INSERT INTO change_requests (root, source_root, title, kind, files, state, requested_by_type, requested_by_label, target_path, created_at, updated_at) " \
+                    "VALUES ('legacy/fleet', 'legacy/shadetree', 'x', 'request', '[]', 'applied', 'system', 'system', 'tf-config/projects/fleet/instance_web.tf', now(), now()) RETURNING id")
+      refused("Change ##{moved} moved a VM between roots: a project has no source root to record it.")
+      sql("DELETE FROM change_requests")
       sql("UPDATE tenants SET deleted_at = now() WHERE key = 'legacy/homealert'")
       refused("Legacy tenant homealert is deleted: its project can't come back.")
       sql("UPDATE tenants SET deleted_at = NULL")
@@ -259,6 +286,18 @@ RSpec.describe RenameProjectsToTenants do
       migration.migrate(:up)
       sql("UPDATE tenants SET root_written = TRUE WHERE key = 'fleet'")
       refused("Tenant fleet's root is written: its project's row can't hold it.")
+    end
+
+    it "refuses once a mapped tenant has been deleted and created again under its name" do
+      migration.migrate(:down)
+      tenant!("fleet")
+      migration.migrate(:up)
+      sql("DELETE FROM tenants WHERE key = 'fleet'")
+      new_tenant_row("fleet")
+      refused("Tenant fleet was created since the rename: a project can't hold it.")
+      sql("DELETE FROM tenants WHERE key = 'fleet'") # deleted and not made again: down goes, with no tenant for fleet
+      migration.migrate(:down)
+      expect(value("SELECT count(*) FROM tenants")).to eq(0)
     end
   end
 end
