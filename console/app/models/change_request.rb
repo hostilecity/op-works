@@ -397,6 +397,9 @@ class ChangeRequest < ApplicationRecord
     Runs.start!(job_type: "pull_close", parameters: { change_request: id }, actor:)
   end
 
+  # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
+  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (approved_at IS NOT NULL AND pr_number IS NOT NULL)") }
+
   def plan_again!(actor:)
     self.class.transaction do
       lock!

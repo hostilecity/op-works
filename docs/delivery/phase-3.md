@@ -1,7 +1,7 @@
 # Phase 3 delivery note: the weekly hardened image
 
-**Status (2026-12-06):** built, reviewed and tested; **acceptance on the console VM is pending.** Two things must happen first:
-- each project has applied the #103 re-import;
+**Status (2026-12-12):** built, reviewed and tested; **acceptance on the console VM is pending.** Of the two things that must happen first, the re-import is done:
+- each project has applied the #103 re-import (done 2026-12-12 in fleet, homealert, platform and shadetree; the `reimport.tf` files are removed);
 - two Sunday builds have run.
 
 Every Phase 3 pull request had an independent review whose findings were fixed. The parts of AC-3.1 to AC-3.3 that automated tests can prove are recorded with their specs. The parts only the running console and the ESXi host can prove have a checklist, with a blank "Result" for each step. Phase 3 is accepted, and Phase 4 can start, once those are filled in.
@@ -89,7 +89,7 @@ The console still changes infrastructure only through pull requests, and applies
 
 ## Owner actions before acceptance
 
-1. **Apply the #103 re-import in each project from main on the laptop.** For each project:
+1. **Apply the #103 re-import in each project from main on the laptop.** Done 2026-12-12. For each project:
    - back up its state and snapshot its VMs;
    - plan, which should show only imports and forgets, with 0 to add, change or destroy;
    - apply.

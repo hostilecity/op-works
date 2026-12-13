@@ -84,9 +84,10 @@ jobs:
       - name: Check the image's Ruby is .ruby-version's
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
-      # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018).
-      - name: Install age
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+      # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018), and Chromium for the system
+      # specs (TOPBAR-BELL), which Cuprite drives headless.
+      - name: Install age and Chromium
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age chromium
 
       - name: Install the gems
         run: bundle install --jobs 4

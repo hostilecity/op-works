@@ -8,12 +8,19 @@ RSpec.describe Generated::InstanceFile do
     described_class.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true, **overrides)
   end
 
-  it "renders the shape the hand-written files have, so terraform fmt leaves it alone" do
-    hand_written = repo.join("tf-config/projects/fleet/instance_sandbox.tf").read
-    expect(sandbox.body).to eq(hand_written.sub(/\A(#[^\n]*\n)+\n/, ""))
-    lb = described_class.new(project: "platform", name: "lb", num_cpus: 1, memory_mb: 1024, disk_gb: 20, guest_id: "debian11_64Guest", network: "protected",
-                             dns_name: "lb", fleet_agent: true)
-    expect(lb.body).to eq(repo.join("tf-config/projects/platform/instance_lb.tf").read.sub(/\A(#[^\n]*\n)+\n/, "").sub('output "loadbalancer-ipv4"', 'output "lb-ipv4"'))
+  it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form" do
+    {
+      %w[fleet fleet] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
+      %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20, fleet_agent: false },
+      %w[homealert security] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
+      %w[platform console] => { network: "protected", num_cpus: 2, memory_mb: 4096, disk_gb: 60 },
+      %w[platform lb] => { network: "protected", num_cpus: 1, memory_mb: 1024, disk_gb: 20, dns_name: "lb", fleet_agent: false },
+      %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40, fleet_agent: false },
+      %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: false }
+    }.each do |(project, name), values|
+      file = described_class.new(project:, name:, guest_id: "debian11_64Guest", fleet_agent: true, **values)
+      expect(repo.join(file.path).read).to eq(file.content), file.path
+    end
     expect(sandbox.path).to eq("tf-config/projects/fleet/instance_sandbox.tf")
   end
 
@@ -61,7 +68,8 @@ RSpec.describe Generated::InstanceFile do
   it "tells an intact file from one edited by hand, one without the header, and none" do
     content = sandbox.content
     expect(Generated::Header.state(nil)).to eq(:absent)
-    expect(Generated::Header.state(repo.join("tf-config/projects/fleet/instance_sandbox.tf").read)).to eq(:not_generated)
+    expect(Generated::Header.state(repo.join("tf-config/projects/fleet/instance_sandbox.tf").read)).to eq(:intact) # converted
+    expect(Generated::Header.state("# Instance: sandbox (project fleet), hand-written\n\n#{sandbox.body}")).to eq(:not_generated)
     expect(Generated::Header.state(content.sub("memory      = 2048", "memory      = 4096"))).to eq(:edited)
     expect(Generated::Header.state(content + " ")).to eq(:edited)
     expect(Generated::Header.state(content.sub(/sha256:\h+/, "sha256:#{'0' * 64}"))).to eq(:edited)

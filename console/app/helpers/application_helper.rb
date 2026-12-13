@@ -22,7 +22,6 @@ module ApplicationHelper
     activity: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
-    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
     bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
@@ -43,14 +42,18 @@ module ApplicationHelper
 
   # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn or :fail.
   def status(kind, text)
+    tag.span(class: "inline-flex items-center gap-1.5 whitespace-nowrap") do
+      tag.svg(status_mark(kind), width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true") + text
+    end
+  end
+
+  # The shapes inside a status icon's 24-unit box: a tick, an exclamation mark in a circle, or a warning triangle.
+  def status_mark(kind)
     color = STATUS_COLORS.fetch(kind)
-    mark = case kind
+    case kind
     when :ok then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M7 12.5l3 3 7-7", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round")
     when :fail then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M12 7v6M12 16.5v.5", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round")
     when :warn then tag.path(d: "M12 2.5L22.5 20.5H1.5z", fill: color) + tag.path(d: "M12 9.5v5M12 17.3v.3", fill: "none", stroke: "#202124", "stroke-width": "2.2", "stroke-linecap": "round")
-    end
-    tag.span(class: "inline-flex items-center gap-1.5 whitespace-nowrap") do
-      tag.svg(mark, width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true") + text
     end
   end
 
