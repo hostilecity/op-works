@@ -39,6 +39,7 @@ RSpec.describe Tenant do
     expect { allocate("fleet", "private") }.to raise_error(ArgumentError, "tenant fleet already exists")
     expect { allocate("Nope", "private") }.to raise_error(ArgumentError)
     expect { allocate("host", "private") }.to raise_error(ActiveRecord::RecordInvalid, /Name is reserved/)
+    expect { allocate("legacy-fleet", "private") }.to raise_error(ActiveRecord::RecordInvalid, /Name is reserved/)
     expect { allocate("web", "secret") }.to raise_error(ArgumentError, /secret isn't a posture/)
   end
 
@@ -160,10 +161,22 @@ RSpec.describe Tenants do
     Dir.mktmpdir do |dir|
       repo = Pathname(dir)
       expect(described_class.check_roots!(repo:)).to be(true) # no tf-config: the web image
-      TenantRows::LEGACY.first(3).each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
+      Tenant::LEGACY_NAMES.first(3).each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
       expect { described_class.check_roots!(repo:) }.to raise_error(ArgumentError, "legacy tenant platform has no root folder (tf-config/projects/platform)")
     end
     allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::ConnectionNotEstablished)
-    expect(described_class.check_roots!).to be(true)
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "tf-config"))
+      expect(described_class.check_roots!(repo: Pathname(dir))).to be(true)
+    end
+  end
+
+  it "refuses to boot on a database with no legacy tenants, except while a db: task runs" do
+    expect(described_class.check_rows!).to be(true)
+    Tenant.where(legacy: true).delete_all
+    expect { described_class.check_rows!(tasks: []) }.to raise_error(ArgumentError, /no legacy tenants: run bin\/rails db:seed/)
+    expect(described_class.check_rows!(tasks: %w[db:prepare])).to be(true)
+    allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::NoDatabaseError)
+    expect(described_class.check_rows!(tasks: [])).to be(true)
   end
 end

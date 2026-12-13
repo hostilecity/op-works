@@ -1,19 +1,6 @@
 # The four legacy tenants, as TENANT-RENAME's migration leaves them (ADR 0023 point 7): the test database is loaded from
-# schema.rb, which has no rows, so they're made once for the suite, committed, and every example's transaction sees them.
-module TenantRows
-  LEGACY = %w[homealert fleet shadetree platform].freeze
-
-  module_function
-
-  def ensure_legacy!
-    LEGACY.each do |name|
-      Tenant.find_or_create_by!(key: "legacy/#{name}") do |tenant|
-        tenant.assign_attributes(name:, legacy: true, root: "tf-config/projects/#{name}", state_prefix: "projects/#{name}", root_written: true)
-      end
-    end
-  end
-end
-
+# schema.rb, which has no rows, so db/seeds.rb's are made once for the suite, committed, and every example's
+# transaction sees them.
 # A new tenant's row for a spec, ready unless told otherwise. root_written: whether its own root is on main.
 module TenantHelpers
   def new_tenant!(name, posture: "protected", vlan_id: nil, subnet: nil, state: "ready", root_written: false, **attributes)
@@ -25,6 +12,6 @@ module TenantHelpers
 end
 
 RSpec.configure do |config|
-  config.before(:suite) { TenantRows.ensure_legacy! }
+  config.before(:suite) { Tenant.ensure_legacy! }
   config.include TenantHelpers
 end

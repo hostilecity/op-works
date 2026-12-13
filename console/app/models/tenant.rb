@@ -17,8 +17,13 @@
 class Tenant < ApplicationRecord
   STATES = %w[creating awaiting_assignment ready deleting].freeze
   ASSIGN_STEPS = %w[assign verify].freeze
-  # Names no tenant may take (ADR 0023 point 3): the URL's legacy/ and new, and the system roots.
+  # Names no tenant may take (ADR 0023 point 3): the URL's legacy/ and new, and the system roots. Nor may one start
+  # with legacy-: Ansible's group for legacy/fleet is tenant_legacy_fleet, which a new tenant legacy-fleet would share.
   RESERVED = %w[legacy network host new].freeze
+  RESERVED_PREFIX = "legacy-".freeze
+  # The four former projects (TENANT-RENAME): the legacy tenants every console has, made by the rename's migration on
+  # an existing database and by db/seeds.rb on a new one.
+  LEGACY_NAMES = %w[homealert fleet shadetree platform].freeze
   # The network columns a legacy tenant never has.
   NETWORK_COLUMNS = %w[posture vlan_id subnet state vlan_device interface_identifier].freeze
 
@@ -37,6 +42,19 @@ class Tenant < ApplicationRecord
   scope :networked, -> { where(legacy: false) }
   # New tenants first, then legacy ones, each by name (mockup tenants.html).
   scope :ordered, -> { order(:legacy, :name) }
+
+  def self.reserved?(name) = RESERVED.include?(name) || name.to_s.start_with?(RESERVED_PREFIX)
+
+  # Makes the legacy tenants' rows as the rename's migration leaves them, where they're missing: idempotent, for
+  # db/seeds.rb (a database loaded from schema.rb has no rows). A deleted one stays deleted.
+  def self.ensure_legacy!
+    LEGACY_NAMES.each do |name|
+      key = Tenants::Roots.key_for(name, legacy: true)
+      find_or_create_by!(key:) do |tenant|
+        tenant.assign_attributes(name:, legacy: true, root: Tenants::Roots.path(key), state_prefix: Tenants::Roots.state_prefix(key), root_written: true)
+      end
+    end
+  end
 
   # A key's tenant, or nil (any string, checked first).
   def self.by_key(key) = Tenants::Roots::KEY.match?(key.to_s) ? find_by(key: key.to_s) : nil
@@ -278,7 +296,7 @@ class Tenant < ApplicationRecord
     if legacy?
       NETWORK_COLUMNS.each { errors.add(_1, "isn't a legacy tenant's: legacy tenants are never converted") unless self[_1].nil? }
     else
-      errors.add(:name, "is reserved") if RESERVED.include?(name)
+      errors.add(:name, "is reserved") if self.class.reserved?(name)
       errors.add(:posture, "must be one of #{Tenants::POSTURES.join(', ')}") unless Tenants::POSTURES.include?(posture)
       errors.add(:state, "must be one of #{STATES.join(', ')}") unless STATES.include?(state)
       errors.add(:vlan_id, "can't be blank") if vlan_id.nil?

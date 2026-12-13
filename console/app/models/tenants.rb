@@ -73,18 +73,33 @@ module Tenants
     true
   end
 
-  # At boot, once the database has the tenants table's new shape: each legacy tenant's root folder is in the checkout,
-  # where there is one (the web image has no tf-config; the worker's clone is checked again when it plans). repo: the
-  # repository's top directory.
+  # At boot, once the database has the tenants table's new shape: each legacy tenant's root folder is in the checkout.
+  # Development and CI only: the image has no tf-config/, so the web and worker containers skip it (the worker's clone
+  # is checked again when it plans). repo: the repository's top directory.
   def check_roots!(repo: Rails.root.join(".."))
-    return true unless Tenant.table_exists? && Tenant.column_names.include?("legacy") && repo.join("tf-config").directory?
+    return true unless repo.join("tf-config").directory? && renamed?
 
     missing = Tenant.current.where(legacy: true).order(:key).reject { repo.join(_1.root).directory? }
     raise ArgumentError, "legacy tenant #{missing.map(&:name).join(', ')} has no root folder (#{missing.map(&:root).join(', ')})" if missing.any?
 
     true
+  end
+
+  # At boot, once the database has the tenants table's new shape: it holds the legacy tenants' rows, which the rename's
+  # migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads from
+  # schema.rb). Not while a db: task runs, since db:seed itself boots the app. tasks: the rake tasks being run.
+  def check_rows!(tasks: defined?(Rake.application) ? Rake.application.top_level_tasks : [])
+    return true if tasks.any? { _1.start_with?("db:") } || !renamed?
+    raise ArgumentError, "the tenants table has no legacy tenants: run bin/rails db:seed (TENANT-RENAME)" unless Tenant.exists?(legacy: true)
+
+    true
+  end
+
+  # Whether the database is there and has the tenants table's new shape (TENANT-RENAME's migration run).
+  def renamed?
+    Tenant.table_exists? && Tenant.column_names.include?("legacy")
   rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError
-    true # no database yet (an image build, db:create): nothing to check
+    false # no database yet (an image build, db:create): nothing to check
   end
 
   def posture(name, s)

@@ -1,9 +1,5 @@
-# This file should ensure the existence of records required to run the application in every environment (production,
-# development, test). The code here should be idempotent so that it can be executed at any point in every environment.
-# The data can then be loaded with the bin/rails db:seed command (or created alongside the database with db:setup).
-#
-# Example:
-#
-#   ["Action", "Comedy", "Drama", "Horror"].each do |genre_name|
-#     MovieGenre.find_or_create_by!(name: genre_name)
-#   end
+# Records every console needs, whatever its environment: idempotent, so db:prepare (bin/setup, bin/docker-entrypoint) may
+# run it on any database. A new database is loaded from schema.rb, which has no rows.
+
+# The four legacy tenants (TENANT-RENAME, ADR 0023 point 7), as the rename's migration leaves an existing console's.
+Tenant.ensure_legacy!
