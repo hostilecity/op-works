@@ -1,6 +1,6 @@
 # TENANT-MOVE: move a VM into another tenant across Terraform states
 
-Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-S.1, FR-S.2, FR-6.5, NFR-1. Decision: [ADR 0023](../../decisions/0023-tenants-own-roots-cross-state-moves.md), point 5 (owner, 2026-12-13). It replaces ACCESS-SEGMENTS part 3's in-place "Move to tenant".
+Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-S.1, FR-S.2, FR-6.5, NFR-1. Decision: [ADR 0023](../../decisions/0023-tenants-own-roots-cross-state-moves.md), point 5 (owner, 2026-12-13). It replaces ACCESS-SEGMENTS part 3's in-place "Move to tenant". Blocked by VM-ONE-SHAPE (point 9): every VM, the moved one included, is in one module shape, so a move writes that shape. The owner's answers of 2026-12-13 are recorded below where they apply.
 
 Mockups (`docs/mockups/console/`, with `instance-page.css`, `projects.css` and `tenants.css`):
 
@@ -18,9 +18,10 @@ Before any console code, prove these in `tf-config/test-moves/`, with two roots 
 - **One apply imports and updates.** `terraform apply` of a saved plan imports a VM (`/ha-datacenter/vm/<name>`) and its record through `import` blocks and updates the VM's `network_interface` in place.
 - **A failed update keeps the import.** When that in-place update fails (for example, the target port group is removed before the apply), the imports stay in state. Record what `terraform state list` shows.
 - **A module-wide removed block only forgets.** `removed { from = module.x  lifecycle { destroy = false } }` plans only `forget`.
-- **The target plan is narrow.** After the import, the target plan shows only `network_interface` on the VM and `content` on the record, with `modules/vm/imported`.
-- **A `modules/vm` VM moves cleanly.** A VM requested with `modules/vm` (OVF, cloud-init, its record at `cloudflare_record.this[0]`) moves into `modules/vm/imported`'s `cloudflare_record.this`, with no disk or VM replacement.
-- **The abandon command.** `terraform state rm` of the import addresses after a failed first apply leaves the target state as it was before. This is for the owner's abandon decision.
+- **The target plan is narrow.** After the import, the target plan shows only `network_interface` on the VM and `content` on the record, in the one VM shape (VM-ONE-SHAPE).
+- **Both kinds of VM move cleanly.** A VM the console created (`disk_label = "disk0"`, an `ovf_path` in its source file) and an imported one (`"Hard disk 1"`) each import into the target at `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`, written without `ovf_path`. The disk's label in the new state is the file's, and there's no disk or VM replacement. VM-ONE-SHAPE's spike step 7 starts this.
+- **A disk grow after the move.** Resize's plan on the moved VM grows `disk[0].size` in place.
+- **The abandon command.** `terraform state rm` of the import addresses after a failed first apply leaves the target state as it was before.
 
 Record the plans in the issue.
 
@@ -51,15 +52,15 @@ Record the plans in the issue.
 
 - grants from its current tenant on other VMs, which no longer cover it;
 - egress its current tenant loses (`RetireRequest.egress_words`);
-- **egress the target's VMs gain:** each egress of the VM that the target doesn't already hold becomes a rule for the whole target tenant;
+- **egress the target's VMs gain:** each egress of the VM that the target doesn't already hold becomes a rule for the whole target tenant (a warning, not a refusal: owner, 2026-12-13);
 - VMs that reached it without crossing OPNsense (`MoveRequest#same_network`).
 
 **What the change writes.** It's a `ChangeRequest` of kind `move`, with `root` the target and `source_root` the source, in one commit:
 
 | Root | File | Content |
 |---|---|---|
-| target `tf-config/tenants/<t>/` | `instance_<vm>.tf` | `modules/vm/imported`'s shape from the VM's last values: the same name, size, `guest_id`, `dns_zone`, `dns_name` and `fleet_agent`, with `network = "tenant"` |
-| target | `import_<vm>.tf` | `import { to = module.<vm>.vsphere_virtual_machine.vm, id = "/ha-datacenter/vm/<vm>" }` and `import { to = module.<vm>.cloudflare_record.this, id = "<zone id>/<record id>" }`. The record's IDs are read from the source state (`terraform show -json` in a `plan` run) when the change is proposed: from `this[0]` for a VM made with `modules/vm`, or `this` for an imported one. |
+| target `tf-config/tenants/<t>/` | `instance_<vm>.tf` | the one VM shape (VM-ONE-SHAPE) from the VM's last values: the same name, size, `disk_label`, `guest_id`, `dns_zone`, `dns_name` and `fleet_agent`, with `network = "tenant"`. No `ovf_path`, `guestinfo` or cloud-init module: the VM is imported, not created. |
+| target | `import_<vm>.tf` | `import { to = module.<vm>.vsphere_virtual_machine.this, id = "/ha-datacenter/vm/<vm>" }` and `import { to = module.<vm>.cloudflare_record.this[0], id = "<zone id>/<record id>" }`. The record's IDs are read from the source state (`terraform show -json` in a `plan` run) at `module.<vm>.cloudflare_record.this[0]` when the change is proposed. A source state that still has VM-ONE-SHAPE's old addresses (not yet applied) is refused: "Apply <root> once to record VM-ONE-SHAPE's moves first." |
 | target | `instance_<vm>.services.yml` | moved from the source root, unchanged |
 | source | `instance_<vm>.tf`, `instance_<vm>.services.yml` | deleted |
 | source | `removed_<vm>.tf` | `removed { from = module.<vm>  lifecycle { destroy = false } }` |
@@ -72,7 +73,7 @@ Record the plans in the issue.
 
 `Runs::CombinedPlan` gives one summary and one fingerprint. `Runs::TerraformPlan` gains a move check that refuses anything but:
 
-- **target:** importing exactly those two addresses with those IDs; an update of `module.<vm>.vsphere_virtual_machine.vm` whose changed attributes are within `network_interface`; and an update of `module.<vm>.cloudflare_record.this` whose changed attribute is `content` (or `content` unknown);
+- **target:** importing exactly those two addresses with those IDs; an update of `module.<vm>.vsphere_virtual_machine.this` whose changed attributes are within `network_interface` (or no update, for a VM already on the target's port group); and an update of `module.<vm>.cloudflare_record.this[0]` whose changed attribute is `content` (or `content` unknown);
 - **source:** `forget` of addresses under `module.<vm>`;
 - **network:** for each egress of the VM, the rules this move adds or removes, and nothing else:
   - a create on the target's interface only for egress no other target VM holds;
@@ -80,6 +81,8 @@ Record the plans in the issue.
   - nothing on interfaces, aliases, Kea or another tenant's objects.
 
 ### Holds
+
+The owner accepted on 2026-12-13 that a move holds the target, source and network roots, so one move runs at a time and access changes wait.
 
 - **A `root_holds` table:** `root` (a root path, unique), `change_request_id`, `held_at`. The network project has no `tenants` row, so holds can't live on that table. A table keyed by root path covers tenant and system roots alike, and its unique index makes a second hold fail in the database.
 - **Taken at merge** for the target, the source and the network roots, in the merge's transaction, after the refusals are checked once more. They aren't taken at proposal, so a waiting review blocks nothing. They're released when step 5 commits, or when a Revert is applied.
@@ -94,24 +97,24 @@ Record the plans in the issue.
 
 On approval and merge, `Runs::ApplyJob` sees `kind == "move"` and runs `Runs::Move`. After each step it records `move_step` on the change, and each step's apply takes `TerraformLock` in the order source, target, network.
 
-The owner listed import, `removed`, switch and files as four steps. Import and switch are one apply here: a separate `terraform import` would write state outside a reviewed plan (ADR 0001), while the target's approved plan covers both (FR-S.2). The steps:
+The owner listed import, `removed`, switch and files as four steps. Import and switch are one apply here: a separate `terraform import` would write state outside a reviewed plan (ADR 0001), while the target's approved plan covers both (FR-S.2). The owner approved this order on 2026-12-13. The steps:
 
 1. **`target_applied`.** Re-plan the three roots from main and compare the fingerprint with the approved one. Apply the target's saved plan: the two imports and the card's move to the target port group.
 2. **`forgotten`.** Apply the source's saved plan, which only forgets `module.<vm>`.
 3. **`network_applied`.** Apply the network's saved plan, which moves the VM's egress rules. It runs before the restart, so the target's rules exist before the VM has an address there.
 4. **`addressed`, `dns`.**
-   - Restart the guest (`guest.reboot`, as today's `finish_move`).
+   - Restart the guest (`guest.reboot`, as today's `finish_move`), unless its guest already reports an address in the target's /28 (a VM of a mapped ADR 0021 tenant, already on its port group: see TENANT-RENAME).
    - Wait up to 15 minutes for a guest address inside the target's /28.
    - Run a plan targeted at the record, under the target's lock, as today's `dns`, and apply it.
 5. **`done`.** In one transaction:
-   - move the instance row, `instance_services`, `backup_checks`, `service_checks` and `size_samples` for `<vm>` to the target tenant;
+   - move the instance row (its `disk_label` and `guest_grows_disk` with it), `instance_services`, `backup_checks`, `service_checks` and `size_samples` for `<vm>` to the target tenant;
    - delete the three holds;
    - mark the change applied.
-6. **Tidy.** Propose a change deleting `import_<vm>.tf` and `removed_<vm>.tf`. Both roots must plan no changes. It's approved like any change. Whether an empty plan needs a second factor is an open question for the owner. Until it's applied, `RetireRequest` and `ResizeRequest` refuse the VM ("its move's tidy change (#64) is still open: apply it first"). Requests or moves of that name into either root are refused too.
+6. **Tidy.** Propose a change deleting `import_<vm>.tf` and `removed_<vm>.tf`. Both roots must plan no changes. The owner approves it without a second factor (owner, 2026-12-13): `ChangeRequest#approve!` skips the code for `kind: tidy` only, and refuses the approval if either plan isn't "No changes". Until it's applied, `RetireRequest` and `ResizeRequest` refuse the VM ("its move's tidy change (#64) is still open: apply it first"). Requests or moves of that name into either root are refused too.
 
 The run logs what may hold the old address (`MoveRequest::HOLDERS`) and when OPNsense's host alias will have followed the record.
 
-**Imported shape.** `ResizeRequest` refuses disk growth for any VM whose file uses `modules/vm/imported`: "fleet's disk is managed in vSphere: grow it there." `grows_in_guest?` is lost after a move. The resize form says so for a moved VM.
+**Resize after a move.** A moved VM is in the one shape, so Resize grows its disk like any VM's (owner, 2026-12-13): there's no refusal for moved or imported VMs. `guest_grows_disk` moves with the instance row, so the form still says whether its guest grows the filesystem by itself.
 
 ### Failure, resume, revert and abandon
 
@@ -125,10 +128,10 @@ The run logs what may hold the old address (`MoveRequest::HOLDERS`) and when OPN
 
   Each remaining plan must pass the move check. If main changed a held root (a hand merge), resume refuses and names the commit.
 - **Revert** is offered only after a failed step 1 whose target state holds nothing under `module.<vm>`. The worker checks with `terraform state list` under the target lock. Revert proposes a change restoring the target, source and access files as they were before the move. All three plans must show no changes, and its apply deletes the holds.
-- **Abandon (proposed; pending the owner's decision, since it's an exception to ADR 0001).**
+- **Abandon** (approved by the owner on 2026-12-13 as a console run; the one exception to ADR 0001).
   - **When it's offered:** after a failed step 1 that imported something, while vSphere still shows the card on the source port group. It's also the way out when the post-import plan keeps failing the move check.
-  - **What it does:** an `abandon` worker run (a new job type, with a second factor) runs `terraform state rm` of exactly the addresses in the merged `import_<vm>.tf` that the target state holds, under the target lock. Then Revert is offered.
-  - **Until the owner decides,** the change page shows the same command to run by hand from a workstation.
+  - **Who:** the owner starts it from the change page, with a second factor, confirmed by typing the VM's name.
+  - **What it does:** an `abandon` worker run (a new job type, ADR 0003) runs `terraform state rm` of exactly the addresses in the merged `import_<vm>.tf` that the target state holds, under the target lock, and nothing else. It logs `terraform state list` before and after, and audits the addresses. Then Revert is offered.
 - **Before the merge,** a waiting move is closed like any change, and its pull request is closed (`pull_close`).
 - **After step 2,** only Resume. The change page says how to put a VM back by hand: in vSphere, set the card back and restart; the target root's next plan will then want the card back. If its old tenant is a new tenant, it can also move back with a new move.
 
@@ -138,6 +141,7 @@ The run logs what may hold the old address (`MoveRequest::HOLDERS`) and when OPN
 - **The record's ID changes** only if someone recreates the record by hand between proposal and run. Step 1's plan then fails the move check (import of a missing ID). Abandon if anything was imported, then Revert, then propose again.
 - **fleet-cmdb:** the host is kept, since the name is the same. Its address updates when the agent next reports. It's listed among the holders.
 - **One move at a time:** every move holds the network project, so a second move waits.
+- **A VM of a mapped ADR 0021 tenant** (TENANT-RENAME): its file is in `tf-config/projects/<p>/` on tenant `<p>`'s port group, and it moves into tenant `<p>`. Step 1 imports with no card update, step 3's network plan is empty (its egress is already tenant `<p>`'s), and step 4 skips the restart since its address is already in the /28. The target-is-its-own-tenant refusal compares tenants (`legacy/<p>` and `<p>`), not port groups.
 
 ## Test notes
 

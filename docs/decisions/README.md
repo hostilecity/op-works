@@ -26,4 +26,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0020](0020-image-families-ubuntu-2604.md) | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's op-works baseline (proposed; amends 0005 and 0014) | UBI-SPIKE |
 | [0021](0021-tenants-one-vlan-each.md) | Tenants: each project is one VLAN with one /28, filtered only by OPNsense (proposed; amends 0016; partly superseded by 0023) | ACCESS-SEGMENTS-SPIKE |
 | [0022](0022-ubuntu-pro-per-vm.md) | Ubuntu Pro per VM, ESM only, attached after first boot (proposed; amends 0020) | UBI-PRO |
-| [0023](0023-tenants-own-roots-cross-state-moves.md) | Tenants replace projects: each with its own root; legacy tenants emptied by cross-state moves; DNS zone per VM (proposed; owner's decisions of 2026-12-13; partly supersedes 0021, amends 0004 and 0010) | TENANT-RENAME |
+| [0023](0023-tenants-own-roots-cross-state-moves.md) | Tenants replace projects: each with its own root; legacy tenants emptied by cross-state moves; DNS zone per VM (proposed; owner's decisions of 2026-12-13; partly supersedes 0021 and 0010, amends 0003 and 0004, one exception to 0001) | TENANT-RENAME |

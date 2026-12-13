@@ -21,7 +21,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">TENANT-MOVE (ADR 0023 point 5): a move's change page after approval, here failed at step 4 and waiting to resume. It's the same moment as <a href="tenants.html">tenants.html</a> and <a href="tenant.html">tenant.html</a>. Each step records when it finished. <strong>The owner's order changed:</strong> import and the card's switch are one apply of the target's reviewed plan (step 1), since a separate import would write state outside a reviewed plan. The egress rules move before the restart. <strong>Resume</strong> (with your authenticator code, like Plan again) starts a new apply run from the first step not done, after checking what's left against the move's plan rules. Revert and Abandon are the ways out of a failed step 1; the last panel lists the page's other states.</p>
+<p class="note">TENANT-MOVE (ADR 0023 point 5): a move's change page after approval, here failed at step 4 and waiting to resume. It's the same moment as <a href="tenants.html">tenants.html</a> and <a href="tenant.html">tenant.html</a>. Each step records when it finished. <strong>The owner's order changed:</strong> import and the card's switch are one apply of the target's reviewed plan (step 1), since a separate import would write state outside a reviewed plan. The egress rules move before the restart. <strong>Resume</strong> (with your authenticator code, like Plan again) starts a new apply run from the first step not done, after checking what's left against the move's plan rules. Revert and Abandon are the ways out of a failed step 1 (the owner approved Abandon as a console run on 2026-12-13); the last panel lists the page's other states.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="activity.html">Activity</a> / Change #63</nav>
 <div class="head">
  <div>
@@ -65,9 +65,9 @@
   <tr><td><span class="pill warn">Waiting for approval</span></td><td>The three roots' plans: fleet imports 2 and changes 2 in place; fleet (Legacy) forgets 2; network adds 1 rule and removes 1</td><td>Approve with a code; Close</td></tr>
   <tr><td><span class="pill">Applying, step 2 of 5</span></td><td>Steps live, as above, with the run's log</td><td>Nothing: wait</td></tr>
   <tr><td><span class="pill bad">Failed at step 1, nothing imported</span></td><td>Both states as they were; tenant fleet's state holds nothing of sandbox (checked)</td><td>Resume; or Revert, a change that puts the three roots' files back (all plans show no changes) and lifts the holds once applied</td></tr>
-  <tr><td><span class="pill bad">Failed at step 1, imported</span></td><td>sandbox is in both states, its card still on the legacy port group</td><td>Resume; or Abandon (proposed, awaiting the owner's decision): removes exactly the imported addresses from tenant fleet's state, with a code, then Revert. Until decided, the page shows the command to run by hand.</td></tr>
+  <tr><td><span class="pill bad">Failed at step 1, imported</span></td><td>sandbox is in both states, its card still on the legacy port group</td><td>Resume; or Abandon, which you start with a code and by typing sandbox: it removes exactly the imported addresses from tenant fleet's state, and nothing else, then offers Revert</td></tr>
   <tr><td><span class="pill bad">Failed at step 2 to 5</span></td><td>As above</td><td>Resume from that step</td></tr>
-  <tr><td><span class="pill">Applied</span></td><td>"sandbox is in tenant fleet at 10.27.192.3; OPNsense's alias follows by 15:20 UTC"</td><td>The tidy change (#64), which deletes the import and removed files; both plans show no changes. Until it's applied, sandbox can't be resized or retired.</td></tr>
+  <tr><td><span class="pill">Applied</span></td><td>"sandbox is in tenant fleet at 10.27.192.3; OPNsense's alias follows by 15:20 UTC"</td><td>The tidy change (#64), which deletes the import and removed files. Both plans show no changes, so you approve it without a code. Until it's applied, sandbox can't be resized or retired.</td></tr>
   </tbody></table>
  </section>
 </div>

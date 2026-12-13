@@ -21,7 +21,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">TENANT-MOVE (ADR 0023 point 5, owner, 2026-12-13): the Settings tab's <strong>Move to another tenant</strong>. It replaces "Move to tenant" in <a href="instance-v2-settings.html">instance-v2-settings.html</a>, which changed the network card in place within one root. The VM leaves its tenant's Terraform root for the target's without being recreated: one pull request, one approval, five steps in order (progress in <a href="instance-move-run.html">instance-move-run.html</a>). Here the VM fleet leaves legacy tenant fleet for the new tenant fleet. Drawn on 14 Dec, after move #63 (sandbox) and its tidy change were applied and ci became ready, so nothing holds these roots. The Size, Protection and Retire sections are unchanged.</p>
+<p class="note">TENANT-MOVE (ADR 0023 point 5, owner, 2026-12-13): the Settings tab's <strong>Move to another tenant</strong>. It replaces "Move to tenant" in <a href="instance-v2-settings.html">instance-v2-settings.html</a>, which changed the network card in place within one root. The VM leaves its tenant's Terraform root for the target's without being recreated: one pull request, one approval, five steps in order (progress in <a href="instance-move-run.html">instance-move-run.html</a>). Here the VM fleet leaves legacy tenant fleet for the new tenant fleet. Drawn on 14 Dec, after move #63 (sandbox) and its tidy change were applied and ci became ready, so nothing holds these roots. The Size, Protection and Retire sections are unchanged. <strong>Owner, 2026-12-13:</strong> every VM is written in one module shape (VM-ONE-SHAPE), so the moved file is the same shape as any other and Resize still grows its disk after the move.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / <a href="tenant-legacy.html">fleet<span class="sr"> (Legacy)</span></a> <span class="pill off" aria-hidden="true">Legacy</span></nav>
 <div class="head">
  <div>
@@ -53,13 +53,13 @@
   <tr><td>Address</td><td class="mono">10.28.0.14</td><td>The next free from fleet's DHCP, in <span class="mono">.2</span>–<span class="mono">.14</span></td></tr>
   <tr><td>Terraform root</td><td class="mono">tf-config/projects/fleet</td><td class="mono">tf-config/tenants/fleet</td></tr>
   <tr><td>DNS name</td><td class="mono">fleet-vm.hostilecity.net</td><td><span class="mono">fleet-vm.hostilecity.net</span>, unchanged: only its address changes</td></tr>
-  <tr><td>The VM itself</td><td colspan="2">The same VM, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address.</td></tr>
+  <tr><td>The VM itself</td><td colspan="2">The same VM, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address. Its size, disk included, changes through Resize afterwards, as before.</td></tr>
   </tbody></table>
  </section>
  <section class="sec" aria-labelledby="fl">
   <div class="sec-h"><h2 id="fl">What the pull request holds</h2></div>
   <table class="d files"><thead><tr><th>File</th><th>What it does</th></tr></thead><tbody>
-  <tr><td class="mono">tenants/fleet/instance_fleet.tf</td><td>fleet in its new root, on fleet's port group (written like the imported VMs)</td></tr>
+  <tr><td class="mono">tenants/fleet/instance_fleet.tf</td><td>fleet in its new root, on fleet's port group, in the one VM shape every VM has: same size, and its disk label <span class="mono">Hard disk 1</span> kept</td></tr>
   <tr><td class="mono">tenants/fleet/import_fleet.tf</td><td>Imports the VM and its DNS record into fleet's state, in the same apply that moves its card</td></tr>
   <tr><td class="mono">tenants/fleet/instance_fleet.services.yml</td><td>Its services and inputs, moved from the legacy root</td></tr>
   <tr><td class="mono">projects/fleet/instance_fleet.tf</td><td>Deleted, with its services file</td></tr>
