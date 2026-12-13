@@ -27,7 +27,7 @@ On the console, request it through Instances → Request VM:
 
 `runner` sits on protected with the console VM it deploys to.
 
-A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). Approve it only once the platform project's #103 re-import is applied. Each request opens a pull request; approving it merges and applies it.
+A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). (The platform project's #103 re-import, once a precondition here, was applied on 2026-12-12.) Each request opens a pull request; approving it merges and applies it.
 
 ## 2. Firewall (OPNsense)
 
