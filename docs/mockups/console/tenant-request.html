@@ -21,7 +21,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">VM-DNS-ZONE and TENANT-RENAME (ADR 0023 points 4, 6 and 8, owner, 2026-12-13): Request VM on a new tenant's page. The tenant is fixed and there's no network to choose: the VM joins the tenant's VLAN. Two things are new. The <strong>DNS zone</strong> is chosen per VM, from the zones the Cloudflare token reached at its last check; with more than one, none is preselected. The <strong>name</strong> must be unique across every tenant: it's the VM's vSphere name, hostname, fleet-cmdb host and access file name, so a duplicate is refused with where the existing VM lives. The other sections (operating system, size, image and services, backups, the fleet agent) are <a href="request.html">request.html</a> as approved.</p>
+<p class="note">VM-DNS-ZONE and TENANT-RENAME (ADR 0023 points 4, 6 and 8, owner, 2026-12-13): Request VM on a new tenant's page. The tenant is fixed and there's no network to choose: the VM joins the tenant's VLAN. Two things are new. The <strong>DNS zone</strong> is chosen per VM, from the zones the Cloudflare token reached at its last check; with more than one, none is preselected. The <strong>name</strong> must be unique across every tenant: it's the VM's vSphere name, hostname, fleet-cmdb host and access file name, so a duplicate is refused with where the existing VM lives. The other sections (operating system, size, image and services, backups, the fleet agent) are <a href="request.html">request.html</a> as approved. Drawn on 14 Dec, once move #63 is done and tenant fleet's root is no longer held.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / <a href="tenant.html">fleet</a> / Request VM</nav>
 <div class="head"><div><div class="title"><h1>Request a VM in fleet</h1><span class="tag">Protected</span></div>
 <p class="muted small" style="margin-top:4px">Into tenant fleet: VLAN 2701, <span class="mono">10.27.192.0/28</span>, 11 of 13 addresses left. Writes <span class="mono">tf-config/tenants/fleet/instance_&lt;name&gt;.tf</span> and opens a pull request.</p></div></div>
@@ -29,7 +29,7 @@
 <section class="sec" aria-labelledby="bs">
 <div class="sec-h"><h2 id="bs">Basics</h2></div>
 <div class="two">
-<div class="field"><label for="vm">Name</label><input id="vm" class="fld bad" value="fleet" aria-invalid="true" aria-describedby="vme"><span id="vme" class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>fleet is already a VM in tenant <a href="tenant-legacy.html">fleet</a> <span class="pill off">Legacy</span>. VM names are unique across all tenants, because the name is also the hostname, the fleet-cmdb host and the access file. Choose another name, or move that VM here from <a href="instance-move.html">its Settings tab</a>.</span></span></div>
+<div class="field"><label for="vm">Name</label><input id="vm" class="fld bad" value="fleet" aria-invalid="true" aria-describedby="vme"><span id="vme" class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>fleet is already a VM in tenant <a href="tenant-legacy.html">fleet<span class="sr"> (Legacy)</span></a> <span class="pill off" aria-hidden="true">Legacy</span>. VM names are unique across all tenants, because the name is also the hostname, the fleet-cmdb host and the access file. Choose another name, or move that VM here from <a href="instance-move.html">its Settings tab</a>.</span></span></div>
 <div class="field"><label for="zone">DNS zone</label><select id="zone" class="fld" aria-describedby="zone-hint"><option value="" selected>Choose a DNS zone</option><option>hostilecity.net</option><option>getshadetree.com</option></select><span id="zone-hint" class="hint">The zones the Cloudflare token reached at its last check (today 09:12). Fixed for the VM's life; moving it to another tenant keeps it.</span></div>
 </div>
 <p class="preview" style="margin-top:12px">DNS name: <span class="mono">&lt;name&gt;-vm.&lt;zone&gt;</span>, for example <span class="mono">fleet-api-vm.hostilecity.net</span></p>
@@ -38,7 +38,7 @@
 <div class="sec-h"><h2 id="ex">The same fields, filled in</h2></div>
 <div class="two">
 <div class="field"><label for="vm2">Name</label><input id="vm2" class="fld" value="fleet-api"><span class="hint">Free in every tenant and in DNS.</span></div>
-<div class="field"><label for="zone2">DNS zone</label><select id="zone2" class="fld"><option>hostilecity.net</option></select><span class="hint">The token reaches one zone here, so it's chosen for you.</span></div>
+<div class="field"><label for="zone2">DNS zone</label><select id="zone2" class="fld"><option value="">Choose a DNS zone</option><option selected>hostilecity.net</option><option>getshadetree.com</option></select><span class="hint">Chosen from the two zones the token reaches. With only one, it's chosen for you.</span></div>
 </div>
 <p class="preview" style="margin-top:12px">DNS name: <span class="mono">fleet-api-vm.hostilecity.net</span>. Address: the next free in <span class="mono">10.27.192.0/28</span> from fleet's DHCP.</p>
 </section>
@@ -52,7 +52,7 @@
 </ul>
 </section>
 </div>
-<div class="panel"><section class="sec"><p class="small muted">Operating system, Size, Image and services, Backups and Fleet agent follow here, unchanged from <a href="request.html">request.html</a>.</p><div class="btnrow"><button class="btn2 primary" disabled style="opacity:.5;cursor:not-allowed">Open pull request</button><a class="btn2" href="tenant.html">Cancel</a></div></section></div>
+<div class="panel"><section class="sec"><p class="small muted">Operating system, Size, Image and services, Backups and Fleet agent follow here, unchanged from <a href="request.html">request.html</a>.</p><div class="btnrow"><button type="button" class="btn2 primary" aria-disabled="true" aria-describedby="vme">Open pull request</button><a class="btn2" href="tenant.html">Cancel</a></div></section></div>
 </div>
 </main>
 </div>

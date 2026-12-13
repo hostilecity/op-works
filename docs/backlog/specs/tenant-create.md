@@ -6,7 +6,7 @@ Mockups (`docs/mockups/console/`):
 
 - `tenant-new.html`: name and posture, what it creates, and the refusals.
 - `tenant.html`: a new tenant's page, with Request VM and Delete.
-- `project-creating.html`: the creating state, kept as is with "Tenant" wording.
+- `tenant-creating.html`: the creating state, kept as is with "Tenant" wording.
 
 ## Scope
 

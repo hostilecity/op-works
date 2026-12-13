@@ -21,19 +21,19 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">TENANT-CREATE (ADR 0023 point 3, owner, 2026-12-13): a tenant is created from a <strong>name</strong> and a <strong>posture</strong>, nothing else. It's ADR 0021's two changes and an assignment, and change 1 also writes the tenant's generated, empty Terraform root. Tenants are database rows, so nothing restarts. The name may be a legacy tenant's (fleet here); it may not be a new tenant's. The last section shows how each refusal looks. Replaces the earlier <code>tenant-new.html</code>, which picked a project from <code>config/console.yml</code>.</p>
+<p class="note">TENANT-CREATE (ADR 0023 point 3, owner, 2026-12-13): a tenant is created from a <strong>name</strong> and a <strong>posture</strong>, nothing else. It's ADR 0021's two changes and an assignment, and change 1 also writes the tenant's generated, empty Terraform root. Tenants are database rows, so nothing restarts. The name may be a legacy tenant's (homealert here); it may not be a new tenant's. Drawn later the same day as <a href="tenants.html">tenants.html</a>, once ci is ready. The last panel shows each refusal, as other moments would. Replaces the earlier <code>tenant-new.html</code>, which picked a project from <code>config/console.yml</code>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / New</nav>
 <div class="head"><div><div class="title"><h1>Create tenant</h1></div></div></div>
 <div class="panel">
 <section class="sec" aria-labelledby="nm">
 <div class="sec-h"><h2 id="nm">Name</h2><span class="aside">Fixed for the tenant's life</span></div>
-<div class="field"><label for="tname">Tenant name</label><input id="tname" class="fld" value="fleet" aria-describedby="tname-hint tname-legacy"><span id="tname-hint" class="hint">Lower-case letters, digits and hyphens, starting with a letter; 24 at most. It names the VLAN's port group and OPNsense interface (<span class="mono">t_fleet</span>) and the root folder.</span></div>
-<div class="callout" id="tname-legacy" style="margin-top:12px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 11v6M12 7.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><p class="small"><strong>A legacy tenant is also called fleet.</strong> That's allowed: they're separate tenants with separate roots. Both show as fleet, and the legacy one carries a <span class="pill off">Legacy</span> tag. Its VMs (fleet) can move into this one from their Settings tabs once it's ready.</p></div></div>
+<div class="field"><label for="tname">Tenant name</label><input id="tname" class="fld" value="homealert" aria-describedby="tname-hint tname-legacy"><span id="tname-hint" class="hint">Lower-case letters, digits and hyphens, starting with a letter; 24 at most. It names the VLAN's port group and OPNsense interface (<span class="mono">t_homealert</span>) and the root folder.</span></div>
+<div class="callout" id="tname-legacy" style="margin-top:12px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 11v6M12 7.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><p class="small"><strong>A legacy tenant is also called homealert.</strong> That's allowed: they're separate tenants with separate roots. Both show as homealert, and the legacy one carries a <span class="pill off">Legacy</span> tag. Its VM, security, can move into this one from its Settings tab once it's ready.</p></div></div>
 </section>
 <section class="sec" aria-labelledby="ps">
 <div class="sec-h"><h2 id="ps">Posture</h2><span class="aside">Decides the addresses and what may reach it</span></div>
 <fieldset class="choice three"><legend class="sr">Posture</legend>
-<label class="opt off"><input type="radio" name="p" disabled><b>Public</b>Other tenants, legacy networks and the internet (port forwards) can be granted access.<span class="small">Full: every VLAN ID in 2801–2899 is taken</span></label>
+<label class="opt"><input type="radio" name="p"><b>Public</b>Other tenants, legacy networks and the internet (port forwards) can be granted access.</label>
 <label class="opt"><input type="radio" name="p" checked><b>Protected</b>Other tenants and legacy networks can be granted access; never the internet.</label>
 <label class="opt"><input type="radio" name="p"><b>Private</b>Nothing inbound from other tenants; outbound as granted.</label>
 </fieldset>
@@ -44,9 +44,9 @@
 <dl class="kv">
 <dt>VLAN</dt><dd><span class="mono">2703</span>, the next free in 2701–2799</dd>
 <dt>Subnet</dt><dd><span class="mono">10.27.192.32/28</span>: gateway <span class="mono">.33</span>, 13 VM addresses <span class="mono">.34</span>–<span class="mono">.46</span></dd>
-<dt>ESXi</dt><dd>Port group <span class="mono">t_fleet</span> on vSwitch0, rejecting promiscuous mode, MAC changes and forged transmits</dd>
-<dt>OPNsense</dt><dd>VLAN device on <span class="mono">igb1</span>, interface <span class="mono">t_fleet</span>, Kea DHCP for the /28, alias <span class="mono">opw_t_fleet</span>, protected posture rules and the baseline</dd>
-<dt>Terraform root</dt><dd><span class="mono">tf-config/tenants/fleet/</span>, state prefix <span class="mono">tenants/fleet</span>: <span class="mono">backend.tf</span>, <span class="mono">providers.tf</span> and <span class="mono">variables.tf</span>, generated by the console, with no VMs yet</dd>
+<dt>ESXi</dt><dd>Port group <span class="mono">t_homealert</span> on vSwitch0, rejecting promiscuous mode, MAC changes and forged transmits</dd>
+<dt>OPNsense</dt><dd>VLAN device on <span class="mono">igb1</span>, interface <span class="mono">t_homealert</span>, Kea DHCP for the /28, alias <span class="mono">opw_t_homealert</span>, protected posture rules and the baseline</dd>
+<dt>Terraform root</dt><dd><span class="mono">tf-config/tenants/homealert/</span>, state prefix <span class="mono">tenants/homealert</span>: <span class="mono">backend.tf</span>, <span class="mono">providers.tf</span> and <span class="mono">variables.tf</span>, generated by the console, with no VMs yet</dd>
 </dl>
 <h3 style="margin-top:16px">How it's made</h3>
 <ol class="small" style="margin:6px 0 0 20px;line-height:1.6">
@@ -60,14 +60,14 @@
 </div>
 <div class="panel">
 <section class="sec" aria-labelledby="rf">
-<div class="sec-h"><h2 id="rf">When it can't be created</h2><span class="aside">Each refusal, as the form shows it</span></div>
+<div class="sec-h"><h2 id="rf">When it can't be created</h2><span class="aside">Each refusal, as the form shows it at other moments</span></div>
 <div class="two">
 <div class="field"><label for="n2">Name taken by a new tenant</label><input id="n2" class="fld bad" value="web" aria-invalid="true" aria-describedby="n2e"><span id="n2e" class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>web is a tenant already (ready). A new name can match a legacy tenant's, never another new tenant's.</span></span></div>
 <div class="field"><label for="n3">Name not a DNS-style label</label><input id="n3" class="fld bad" value="Fleet DB" aria-invalid="true" aria-describedby="n3e"><span id="n3e" class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.</span></span></div>
 <div class="field"><label for="n4">Reserved name</label><input id="n4" class="fld bad" value="network" aria-invalid="true" aria-describedby="n4e"><span id="n4e" class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>network is reserved: it's the root that holds the console's OPNsense rules. legacy, host and new are reserved too.</span></span></div>
-<div class="field"><span style="font-weight:500;font-size:13.5px">Posture full</span><span class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>Public is full: every VLAN ID in 2801–2899 is taken. Delete a public tenant first, or choose protected or private.</span></span></div>
+<div class="field"><span style="font-weight:500;font-size:13.5px">Posture full (if all 99 public VLANs were taken)</span><span class="err"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg><span>Public is full: every VLAN ID in 2801–2899 is taken. Delete a public tenant first, or choose protected or private. The radio is off, with this reason beneath it.</span></span></div>
 </div>
-<div class="callout bad" style="margin-top:16px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><h3>One tenant at a time</h3><p class="small" style="margin-top:4px">Tenant ci is still being created (<a href="tenant-change.html">change #61</a>, waiting for its interface). Create the next one once it's ready. Open pull request is off until then.</p></div></div>
+<div class="callout bad" style="margin-top:16px"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><h3>One tenant at a time (earlier today, while ci was creating)</h3><p class="small" style="margin-top:4px">Tenant ci is still being created (<a href="tenant-change.html">change #61</a>, waiting for its interface). Create the next one once it's ready. Open pull request is off until then.</p></div></div>
 </section>
 </div>
 </div>

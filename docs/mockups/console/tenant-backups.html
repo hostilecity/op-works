@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="instance-page.css">
 <link rel="stylesheet" href="instances-table.css">
 <link rel="stylesheet" href="projects.css">
+<link rel="stylesheet" href="tenants.css">
 <link rel="stylesheet" href="topbar.css">
 </head>
 <body>
@@ -20,38 +21,35 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">PROJECT-PAGES: the Backups tab sums up each of fleet's VMs: its policy, the latest backup check and the last restore test, from <code>InstanceService</code> and <code>BackupCheck</code>. Policies, restores and tests stay on each VM's Backups tab, where each row links.</p>
+<p class="note">PROJECT-PAGES' Backups tab, for a tenant: per VM, its policy, its latest check and its last restore test, each linking to the VM's Backups tab. A VM moving in keeps its policy and history; they move to this tenant in the move's last step. The header and rail are a new tenant's, as <a href="tenant.html">tenant.html</a> (TENANT-RENAME, ADR 0023); renamed from <code>project-backups.html</code>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / fleet</nav>
 <div class="head">
  <div>
   <div class="title"><h1>fleet</h1><span class="state">Ready</span><span class="tag">Protected</span></div>
   <dl class="facts">
-   <div><dt>Tenant</dt><dd>VLAN <span class="mono">2701</span>, <span class="mono">10.27.192.0/28</span></dd></div>
-   <div><dt>Gateway</dt><dd class="mono">10.27.192.1</dd></div>
-   <div><dt>Since</dt><dd><a href="tenant-change.html">Change #38</a>, 9 Dec</dd></div>
-   <div><dt>Terraform root</dt><dd class="mono">tf-config/projects/fleet</dd></div>
+   <div><dt>Network</dt><dd>VLAN <span class="mono">2701</span>, <span class="mono">10.27.192.0/28</span>, gateway <span class="mono">.1</span></dd></div>
+   <div><dt>Terraform root</dt><dd class="mono">tf-config/tenants/fleet</dd></div>
+   <div><dt>State</dt><dd class="mono">tenants/fleet</dd></div>
+   <div><dt>Since</dt><dd><a href="tenant-change.html">Change #58</a>, 12 Dec</dd></div>
   </dl>
  </div>
- <div class="actions"><a class="btn2 primary" href="request.html">Request VM</a></div>
+ <div class="actions"><button type="button" class="btn2" aria-disabled="true" aria-describedby="held">Request VM</button></div>
 </div>
-<ul class="rail" aria-label="Project health">
- <li><a class="sig" href="tenant.html"><span class="k">VMs</span><span class="v">2 of 13</span><span class="s">1 still on the legacy /24</span></a></li>
- <li><a class="sig bad" href="tenant.html"><span class="k">Needs attention</span><span class="v">1 instance</span><span class="s">sandbox: services check failed</span></a></li>
- <li><a class="sig bad" href="project-activity.html"><span class="k">Changes</span><span class="v">2 need you</span><span class="s">#47 waiting; #31 apply failed</span></a></li>
- <li><a class="sig" href="project-access.html"><span class="k">Access</span><span class="v">2 grants in, 1 out</span><span class="s">Enforced by OPNsense</span></a></li>
- <li><a class="sig" href="project-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">1 of 2 VMs has a policy</span></a></li>
+<div class="callout bad" id="held"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><p class="small"><strong>Held by <a href="instance-move-run.html">move #63</a>,</strong> which failed at step 4: no new change opens on tenant fleet's root until it's resumed and done. Request VM (<a href="tenant-request.html">as drawn here</a>) opens then.</p></div></div>
+<div class="callout"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1967d2"/><path d="M12 11v6M12 7.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><p class="small"><strong>Not the same as <a href="tenant-legacy.html">fleet<span class="sr"> (Legacy)</span></a> <span class="pill off" aria-hidden="true">Legacy</span>.</strong> That's the former project fleet, with its own root in <span class="mono">tf-config/projects/fleet</span> and the VM fleet still on the legacy public /24. Move fleet in from its Settings tab when you're ready.</p></div></div>
+<ul class="rail" aria-label="Tenant health">
+ <li><a class="sig" href="tenant.html"><span class="k">VMs</span><span class="v">2 of 13</span><span class="s">sandbox moving in</span></a></li>
+ <li><a class="sig" href="tenant.html"><span class="k">Needs attention</span><span class="v">None</span><span class="s">2 VMs checked</span></a></li>
+ <li><a class="sig bad" href="tenant-activity.html"><span class="k">Changes</span><span class="v">1 needs you</span><span class="s">Move #63 failed at step 4</span></a></li>
+ <li><a class="sig" href="tenant-access.html"><span class="k">Access</span><span class="v">1 grant in, 2 out</span><span class="s">Enforced by OPNsense</span></a></li>
+ <li><a class="sig" href="tenant-backups.html"><span class="k">Backups</span><span class="v">Up to date</span><span class="s">1 of 2 VMs has a policy</span></a></li>
 </ul>
-<nav class="tabs" aria-label="Project"><a class="tab" href="tenant.html">VMs<span class=n aria-hidden=true>1</span><span class=sr> (1 needs attention)</span></a><a class="tab" href="project-access.html">Access</a><a class="tab" href="project-activity.html">Activity<span class=n aria-hidden=true>2</span><span class=sr> (2 need you)</span></a><a class="tab" href="project-backups.html" aria-current=page>Backups</a></nav>
-
-<div class="panel">
- <section class="sec" aria-labelledby="bk">
-  <div class="sec-h"><h2 id="bk">Backups by VM</h2><a class="aside" href="backups.html">All backups</a></div>
-  <table class="d stack"><thead><tr><th>VM</th><th>Policy</th><th>Latest check</th><th class="hide-sm">Restore test</th><th><span class="sr">Open</span></th></tr></thead><tbody>
-   <tr><td><a href="instance-v2-backups.html">sandbox</a></td><td>pg_dump, daily 03:00 UTC<br><span class="muted small mono">fleet_production</span></td><td><span class="dot" style="display:inline-block;margin-right:6px"></span>Up to date<br><span class="muted small">Last dump today 03:00, 412 MB · checked 06:10</span></td><td class="hide-sm">Passed Mon 06:40<br><span class="muted small">18 tables, 1.2 M rows</span></td><td style="text-align:right"><a class="small" href="instance-v2-backups.html">Backups tab</a></td></tr>
-   <tr><td><a href="instance-v2-backups.html">fleet</a></td><td class="muted">No policy</td><td class="muted">Not backed up</td><td class="hide-sm muted">None</td><td style="text-align:right"><a class="small" href="instance-v2-backups.html">Add a policy</a></td></tr>
-  </tbody></table>
- </section>
-</div>
+<nav class="tabs" aria-label="Tenant"><a class="tab" href="tenant.html">VMs</a><a class="tab" href="tenant-access.html">Access</a><a class="tab" href="tenant-activity.html">Activity<span class=n aria-hidden=true>1</span><span class=sr> (1 needs you)</span></a><a class="tab" href="tenant-backups.html" aria-current="page">Backups</a></nav>
+<div class="panel"><section class="sec" aria-labelledby="bv"><div class="sec-h"><h2 id="bv">Backups by VM</h2><a class="aside" href="backups.html">All backups</a></div>
+<table class="d stack"><thead><tr><th>VM</th><th>Policy</th><th>Latest check</th><th>Restore test</th><th><span class="sr">Open</span></th></tr></thead><tbody>
+<tr><td><a href="instance-v2-backups.html">fleet-db</a></td><td>pg_dump, daily 03:00 UTC<br><span class="muted small">fleet_production</span></td><td><span class="dot" style="display:inline-block;margin-right:6px"></span>Up to date<br><span class="muted small">Last dump today 03:00, 412 MB</span></td><td>Passed, Mon 06:40</td><td><a href="instance-v2-backups.html">Backups tab</a></td></tr>
+<tr><td><a href="instance-v2-backups.html">sandbox</a></td><td class="muted">No policy</td><td class="muted">Not backed up</td><td class="muted">None</td><td><a href="instance-v2-backups.html">Add a policy</a></td></tr>
+</tbody></table></section></div>
 </div>
 </main>
 </div>
