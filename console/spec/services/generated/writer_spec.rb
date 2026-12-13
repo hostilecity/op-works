@@ -45,8 +45,14 @@ RSpec.describe Generated::Writer do
     expect(File).to exist(at(file.path))
   end
 
-  it "never changes a file it didn't generate, such as the six VMs' hand-written ones" do
-    hand_written = Rails.root.join("../tf-config/projects/fleet/instance_sandbox.tf").read
+  it "never changes a file it didn't generate, such as the six VMs' hand-written ones before their conversion" do
+    hand_written = <<~HCL
+      # Instance: sandbox (project fleet)
+      # Hand-written in the shape the console will generate (ADR 0004). From P2-GENERATED on,
+      # instance_*.tf files are generated; do not hand-edit them then.
+
+      #{Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true).body.chomp}
+    HCL
     sandbox = Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true)
     File.write(at(sandbox.path), hand_written)
     expect { writer.write(sandbox) }.to raise_error(Generated::Refused) { |refused|
