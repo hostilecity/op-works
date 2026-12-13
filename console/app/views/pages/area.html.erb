@@ -1,5 +1,2 @@
 <% content_for :title, @title %>
-<% if current_project %>
-  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
-<% end %>
 <%= render "shared/empty", what: @what, phase: @phase %>

@@ -26,8 +26,8 @@
   </ol><% end %>
   <% if tenant.note.present? && tenant.state == "deleting" %>
     <div class="notice-alert" role="note"><p><%= tenant.note %></p></div>
-    <% if unassign_by_hand? %>
-      <%= button_to unchecked_hand_step? ? "Confirm again: #{tenant.interface_name} is unassigned" : "I've unassigned #{tenant.interface_name}", unassigned_project_tenant_path(tenant.project),
+    <% if unassign_by_hand?(tenant) %>
+      <%= button_to unchecked_hand_step?(tenant) ? "Confirm again: #{tenant.interface_name} is unassigned" : "I've unassigned #{tenant.interface_name}", unassigned_project_tenant_path(tenant.project),
                     class: "btn btn-outline self-start", form: { data: { turbo: false } } %>
       <p class="hint">Or, once OPNsense's key has Interfaces: Assignments, Continue deleting below: the worker tries the unassignment itself again.</p>
     <% end %>

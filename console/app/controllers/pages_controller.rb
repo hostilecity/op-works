@@ -8,9 +8,10 @@ class PagesController < ApplicationController
   }.freeze
 
   # Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): instances by state, what waits for approval and the newest
-  # runs, for the project chosen in the picker or every project, and the newest image. Backups wait for Phase 5.
+  # runs, for the project its own Project select names (PROJECT-PAGES) or every project, and the newest image. Backups
+  # wait for Phase 5.
   def overview
-    project = helpers.current_project
+    @project = project = helpers.project_filter
     runs = project ? Run.where(project:) : Run.all
     @instances = (project ? Instance.current.where(project:) : Instance.current).to_a
     @waiting = (project ? ChangeRequest.where(project:) : ChangeRequest.all).waiting.order(:id).to_a

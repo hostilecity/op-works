@@ -1,7 +1,7 @@
 # Images (P3-BUILD, FR-3.1, ADR 0020; mockup images.html): a card per image family, with its default and Build now, and
 # every family's builds, newest first, each with what it recorded and its log. Build now queues a family's build, as the
 # Sunday schedule does, unless that family's is already queued or running. Images serve every
-# project, so the project picker doesn't filter them.
+# project, so no Project select filters them (PROJECT-PAGES).
 class ImagesController < ApplicationController
   # Promoting is an approval (FR-S.2, FR-3.3): a fresh code every time, even inside the step-up window (R114-4).
   require_second_factor "promote_image", fresh: true, only: :promote

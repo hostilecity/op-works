@@ -374,6 +374,13 @@ class ChangeRequest < ApplicationRecord
     last && last.files.first["access"]&.fetch("state")
   end
 
+  # A project's changes (PROJECT-PAGES): its own root's, its tenant's (the network project's tenant changes naming it)
+  # and its VMs' access changes (the network project's, one file per VM name).
+  def self.for_project(project, names)
+    where(project:).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'project' = ?", project))
+                   .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
+  end
+
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.

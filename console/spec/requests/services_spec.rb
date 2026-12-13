@@ -43,8 +43,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
       expect(page.text).to include("Installed by cloud-init on first boot") if catalog.entries.values.any? { !_1.ansible? }
 
+      # Its own Project select (PROJECT-PAGES): where each is installed, in that project only; an unknown one is ignored.
       get services_path(project: "homealert")
-      expect(page.text).to include("Project: homealert")
+      expect(page.at_css("select#services_project option[selected]")["value"]).to eq("homealert")
+      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_nil
+      get services_path(project: "nope")
+      expect(page.at_css("select#services_project option[selected]").text).to eq("All projects")
+      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
     end
 
     it "says so when the recorded catalog no longer checks" do

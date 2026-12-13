@@ -1,0 +1,81 @@
+<%# Projects (PROJECT-PAGES, FR-6.7, FR-S.7; mockup projects.html, the approved tenants.html renamed): each project in
+    config/console.yml with its tenant or Legacy, the VMs still on the legacy /24s, and the room left in each posture. %>
+<% content_for :title, "Projects" %>
+<% content_for :actions do %>
+  <span class="grow"></span>
+  <% if TenantRequest.projects.any? %><%= link_to "Create tenant", new_tenant_path, class: "btn" %><% end %>
+<% end %>
+<p class="hint">A project is one Terraform root and, once it has one, its tenant: its own VLAN and /28 behind OPNsense. VMs in a tenant reach each other; anything else crosses OPNsense and needs a grant.</p>
+
+<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="projects_heading">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="projects_heading" class="text-base font-medium"><%= pluralize(@pages.size, "project") %>, <%= pluralize(@pages.count(&:tenant), "tenant") %></h2>
+    <span class="hint text-xs">VLANs and addresses from config/console.yml</span>
+  </div>
+  <div class="relative overflow-x-auto">
+    <table class="data-table min-w-[640px]">
+      <thead><tr><th scope="col">Project</th><th scope="col">Posture</th><th scope="col">VLAN</th><th scope="col">Subnet</th><th scope="col">VMs</th><th scope="col">State</th></tr></thead>
+      <tbody>
+        <% @pages.each do |page| %>
+          <% tenant = page.tenant %>
+          <tr>
+            <td class="whitespace-nowrap"><%= link_to page.name, project_path(page.name), class: "font-medium text-primary" %><% unless tenant %> <span class="chip">Legacy</span><% end %></td>
+            <% if tenant %>
+              <td><%= tenant.posture.capitalize %></td>
+              <td class="font-mono text-xs"><%= tenant.vlan_id %></td>
+              <td class="font-mono text-xs"><%= tenant.cidr %></td>
+              <td class="whitespace-nowrap"><meter class="vm-meter" min="0" max="<%= Tenants::VM_ADDRESSES %>" high="<%= Tenants::VM_ADDRESSES - 2 %>" value="<%= tenant.vm_count %>"></meter><%= tenant.vm_count %> of <%= Tenants::VM_ADDRESSES %></td>
+              <td><%= project_state(page) %><% if !tenant.ready? && (change = page.current_change) %>, <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %></td>
+            <% else %>
+              <% networks = page.legacy_networks %>
+              <td colspan="4" class="hint">Legacy<%= ", on the #{networks.to_sentence} /24" if networks.any? %> · <%= pluralize(page.instances.size, "VM") %></td>
+              <td><%= link_to "Create tenant", new_tenant_path(project: page.name), class: "text-primary" %></td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="move_heading">
+  <h2 id="move_heading" class="text-base font-medium">VMs to move</h2>
+  <p class="hint">VMs outside their project's tenant keep working. Move each from its Settings tab; it gets a new address. A legacy network is never changed by the console.</p>
+  <div class="relative overflow-x-auto">
+    <table class="data-table min-w-[640px]">
+      <thead><tr><th scope="col">Network</th><th scope="col">Subnet</th><th scope="col">VMs still here</th><th scope="col"><span class="sr-only">Next step</span></th></tr></thead>
+      <tbody>
+        <% Rails.configuration.x.console.fetch(:networks).each_key do |key| %>
+          <% network = key.to_s %>
+          <% groups = @pages.filter_map { |page| vms = page.to_move.select { page.legacy_network(_1) == network }; [ page, vms ] if vms.any? } %>
+          <tr>
+            <td><%= network.capitalize %></td>
+            <td class="font-mono text-xs whitespace-nowrap"><%= Tenants.legacy_subnet(network) || "—" %></td>
+            <td>
+              <% if groups.empty? %><span class="hint">None</span><% end %>
+              <% groups.each do |page, vms| %>
+                <span class="block">Project <%= page.name %>, <%= if page.tenant.nil? then "no tenant yet" elsif page.tenant.ready? then "which has a tenant" else "tenant #{page.state.last.downcase}" end %>:
+                  <%= safe_join(vms.map { link_to(_1.name, instance_path(_1, tab: "settings", anchor: "move_heading"), class: "text-primary") }, ", ") %></span>
+              <% end %>
+              <% if network == "protected" %><span class="block hint">And image builds, until an images tenant exists</span><% end %>
+            </td>
+            <td class="hint text-xs"><%= if groups.empty? then "Empty: retire it in OPNsense when you're ready"
+                                        elsif groups.any? { |_, vms| vms.any? { MoveRequest.console_vm?(_1) } } then "Move from each VM's Settings; the console last"
+                                        else "Move from each VM's Settings" end %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="room_heading">
+  <h2 id="room_heading" class="text-base font-medium">Room left</h2>
+  <% room = Tenant.room %>
+  <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
+    <% Tenants.postures.each do |name, posture| %>
+      <dt class="text-muted"><%= name.capitalize %></dt>
+      <dd><%= room.fetch(name) %> of <%= posture.vlans.count %> VLANs free (<%= posture.vlans.first %>–<%= posture.vlans.last %>), <span class="font-mono text-xs"><%= posture.pool %>/<%= posture.pool.prefix %></span></dd>
+    <% end %>
+  </dl>
+</section>

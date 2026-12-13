@@ -50,9 +50,13 @@ Rails.application.routes.draw do
     get :sizes, on: :member
     post :change_access, on: :member
   end
-  # A project's tenant (ACCESS-SEGMENTS part 5): its state and Delete. The project's page (PROJECT-PAGES) will show the
-  # same card; until it exists, this is where it lives.
-  get "projects/:project/tenant" => "tenants#show", as: :project_tenant
+  # Projects (PROJECT-PAGES, FR-6.7, FR-S.7; mockups projects.html, project*.html): each project in config/console.yml
+  # with its tenant, and a page per project, with tabs, where a VM request starts. An unknown name is a 404.
+  # Create tenant (ACCESS-SEGMENTS, mockup tenant-new.html) comes before the project's page, so it is never a name.
+  get "projects/tenant/new" => "tenants#new", as: :new_tenant
+  post "projects/tenant" => "tenants#create", as: :tenants
+  resources :projects, only: %i[index show], param: :name
+  # A tenant's deletion (ACCESS-SEGMENTS part 5): Delete, Cancel, Clear or Continue deleting, on the project's page.
   post "projects/:project/tenant/delete" => "tenants#destroy", as: :delete_project_tenant
   post "projects/:project/tenant/unassigned" => "tenants#unassigned", as: :unassigned_project_tenant
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.

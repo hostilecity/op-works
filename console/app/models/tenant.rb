@@ -31,13 +31,26 @@ class Tenant < ApplicationRecord
       raise ArgumentError, "#{project} already has a tenant" if exists?(project:)
 
       settings = Tenants.posture_for(posture)
-      vlan = (settings.vlans.to_a - where(vlan_id: settings.vlans).pluck(:vlan_id)).first or
-        raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
-      taken = pluck(:subnet).to_set { Tenants.cidr(_1, _1.prefix) }
-      subnet = settings.subnets.find { !taken.include?(Tenants.cidr(_1)) } or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
+      vlan, subnet = free_in(settings)
+      vlan or raise ArgumentError, "every #{posture} VLAN ID (#{settings.vlans.first}-#{settings.vlans.last}) is taken"
+      subnet or raise ArgumentError, "#{settings.pool}/#{settings.pool.prefix} has no free /28"
       create!(project:, posture:, vlan_id: vlan, subnet: Tenants.cidr(subnet), state: "creating")
     end
   end
+
+  # The posture's next free VLAN ID and /28 now, without holding them, for Create tenant's "What this creates"
+  # (mockup tenant-new.html): [vlan, subnet], or nil when either is used up. allocate! takes them under the lock.
+  def self.next_free(posture)
+    vlan, subnet = free_in(Tenants.posture_for(posture))
+    [ vlan, subnet ] if vlan && subnet
+  end
+
+  def self.free_in(settings)
+    vlan = (settings.vlans.to_a - where(vlan_id: settings.vlans).pluck(:vlan_id)).first
+    taken = pluck(:subnet).to_set { Tenants.cidr(_1, _1.prefix) }
+    [ vlan, settings.subnets.find { !taken.include?(Tenants.cidr(_1)) } ]
+  end
+  private_class_method :free_in
 
   # The tenants file's entries for every tenant held now: the ones on main, and the one being created. Only one tenant is
   # created at a time (TenantRequest), so no other change's tenant is in them.

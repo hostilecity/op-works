@@ -40,6 +40,13 @@ module Tenants
     { subnets: Array(r[:subnets]).map { IPAddr.new(_1.to_s) }, vlans: Array(r[:vlans]).map { Integer(_1.to_s, 10) } }
   end
 
+  # A legacy network's /24 (PROJECT-PAGES, Projects' VMs to move): the reserved /24 at the start of the /16 of the
+  # posture of its name (10.28.0.0/24 for public), or nil when none is reserved there.
+  def legacy_subnet(network)
+    sixteen = IPAddr.new("#{posture_for(network).pool}/16")
+    reserved[:subnets].find { _1.prefix == 24 && _1.to_i == sixteen.to_i }&.then { cidr(_1, 24) }
+  end
+
   def check!
     found = postures
     raise ArgumentError, "config/console.yml tenants.postures: exactly #{POSTURES.join(', ')}" unless found.keys.sort == POSTURES.sort

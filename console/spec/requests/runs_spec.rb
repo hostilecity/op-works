@@ -120,14 +120,17 @@ RSpec.describe "Runs", :signed_in, type: :request do
       expect(rows.size).to eq(1)
     end
 
-    it "keeps to the project in the picker: its runs and its instances only, and Clear keeps it" do
+    it "filters by its own Project select: its runs and its instances only, and Clear clears it (PROJECT-PAGES)" do
       make_run
       shadetree = make_run(project: "shadetree", parameters: { "project" => "shadetree" })
       get activity_path(project: "shadetree", state: "queued")
       expect(rows).to eq([ shadetree.title ])
       expect(page.css("select#instance option").map(&:text)).to eq([ "Any instance", "stg-shadetree" ])
-      expect(page.at_css("input[type=hidden][name=project]")["value"]).to eq("shadetree")
-      expect(page.css("main a[href='/activity?project=shadetree']").map(&:text)).to eq([ "Clear" ])
+      expect(page.at_css("input[type=hidden][name=project]")).to be_nil
+      expect(page.at_css("select#project option[selected]")["value"]).to eq("shadetree")
+      expect(page.css("form#run_filters a[href='/activity']").map(&:text)).to eq([ "Clear" ])
+      get activity_path(project: "shadetree")
+      expect(page.css("form#run_filters a[href='/activity']").map(&:text)).to eq([ "Clear" ]) # the project alone is a filter now
     end
 
     it "pages 50 at a time, newer and older, keeping the filters, and refreshes when a run changes" do

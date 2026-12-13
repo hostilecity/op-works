@@ -8,17 +8,17 @@
 
 <%= form_with url: activity_path, method: :get, id: "run_filters", class: "card flex flex-wrap items-end gap-3", data: { turbo_action: "replace" } do %>
   <% field = ->(label, &block) { tag.label(class: "flex flex-col gap-1 text-xs text-muted") { safe_join([ label, capture(&block) ]) } } %>
-  <%= hidden_field_tag :project, @list.project if @list.project %>
+  <%= field.("Project") { select_tag :project, project_filter_options(@list.project), class: "field-input w-44" } %>
   <%= field.("Type") { select_tag :type, options_for_select([ [ "Any type", "" ] ] + Runs.job_classes.keys.map { [ _1.humanize, _1 ] }, @list.type), class: "field-input w-44" } %>
   <%= field.("Instance") { select_tag :instance, options_for_select([ [ "Any instance", "" ] ] + @list.instance_options, @list.instance), class: "field-input w-52" } %>
   <%= field.("State") { select_tag :state, options_for_select([ [ "Any state", "" ] ] + RunsHelper::STATES.map { |value, (_, label)| [ label, value ] }, @list.state), class: "field-input w-48" } %>
   <button type="submit" class="btn">Apply</button>
-  <% if @list.filtered? %><%= link_to "Clear", activity_query_path(project: @list.project), class: "text-action" %><% end %>
+  <% if @list.filtered? %><%= link_to "Clear", activity_path, class: "text-action" %><% end %>
 <% end %>
 
 <% if @page.records.empty? %>
   <section class="card"><p><%= @list.filtered? ? "No runs match these filters." : "Every plan, apply, build and check appears here, with its log." %>
-    <% if @list.filtered? %><%= link_to "Clear", activity_query_path(project: @list.project), class: "text-primary" %><% end %></p></section>
+    <% if @list.filtered? %><%= link_to "Clear", activity_path, class: "text-primary" %><% end %></p></section>
 <% else %>
   <section class="card overflow-x-auto p-0">
     <table class="data-table min-w-[760px]">

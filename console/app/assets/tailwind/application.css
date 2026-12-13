@@ -146,5 +146,21 @@
     .inst-table .c-issues, .inst-table .c-size, .inst-table .c-addr { @apply col-span-2; }
     .inst-table .c-size { @apply text-left text-muted; }
     .inst-table .c-addr { @apply break-all; }
+    .inst-table .c-net { @apply col-span-2 whitespace-normal text-muted; }
+  }
+
+  /* Projects and a project's page (PROJECT-PAGES; mockups projects.html, project*.html with projects.css). */
+  .inst-table .c-net { @apply whitespace-nowrap; }
+  .tab-count { @apply ml-1.5 inline-block min-w-[18px] rounded-full bg-fail px-1.5 text-center text-[11px] leading-[18px] font-semibold text-white; }
+  .project-facts { @apply flex flex-wrap gap-x-8 gap-y-2 text-sm; }
+  .project-facts > div { @apply flex min-w-0 flex-col; }
+  .project-facts dt { @apply text-xs text-muted; }
+  .callout-warn { @apply flex items-start gap-3 rounded-lg border border-[#f9ab00] bg-[#fef7e0] px-4 py-3 text-ink; }
+  .callout-warn h2, .callout-warn h3 { @apply text-sm font-medium; }
+  .vm-meter { @apply mr-1.5 h-2 w-14 align-middle; }
+  .posture-choice { @apply flex rounded-lg border border-line bg-white px-5 py-4 flex-[1_1_200px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary; }
+  .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
+  @media (width < 760px) {
+    .tab-bar .tab-link { @apply px-2; }
   }
 }

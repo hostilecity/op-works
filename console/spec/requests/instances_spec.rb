@@ -42,7 +42,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect(rows.map(&:first)).to eq([ "lb" ])
     expect(page.text).to include("1 instance", "Planning platform.")
     expect(page.at_css("caption").text).to eq("Instances, platform")
-    expect(page.at_css("#instance_filters input[name=project]")["value"]).to eq("platform")
+    expect(page.at_css("#instance_filters select[name=project] option[selected]")["value"]).to eq("platform")
   end
 
   it "refuses a project that doesn't exist instead of meaning every project, and follows plan ends live (R76-10)" do

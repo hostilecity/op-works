@@ -90,8 +90,8 @@ module InstancesHelper
   # The Status cell: a dot and the state's words.
   def instance_status_dot(row) = tag.span(row.state.last, class: "dot-status dot-#{row.state.first}")
 
-  # Instances with these filters and changes, in the chosen project.
-  def instances_list_path(filters, **changes) = instances_path({ project: current_project }.merge(filters, changes).compact)
+  # Instances with these filters (the Project select's among them) and changes.
+  def instances_list_path(filters, **changes) = instances_path(filters.merge(changes).compact)
 
   # A header that sorts: ascending first, then descending; aria-sort only on the header chosen.
   def instances_sort_header(filters, key, label, css: nil)

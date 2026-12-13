@@ -158,7 +158,16 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(names).to eq(%w[lb])
     expect(page.css("tbody td.c-name .inst-sub")).to be_empty
     expect(page.css("nav.segmented a").first["href"]).to eq(instances_path(project: "platform", sort: "size"))
-    expect(page.css("#instance_filters input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("project" => "platform", "show" => "stopped", "sort" => "size")
+    expect(page.css("#instance_filters input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("show" => "stopped", "sort" => "size")
+    # The Project select in the filter row (PROJECT-PAGES; mockup instances-project.html), with the count naming the
+    # project and linking to its page, Request VM opening in it, and Clear.
+    expect(page.css("select#instance_project option").map(&:text)).to eq([ "All projects", *Projects.vm ])
+    expect(page.at_css("select#instance_project option[selected]")["value"]).to eq("platform")
+    expect(page.text.squish).to include("1 instance in platform, 1 needs attention · platform's page")
+    expect(page.at_css("a[href='#{project_path('platform')}']").text).to eq("platform's page")
+    expect(page.at_css("a[href='#{new_vm_request_path(project: 'platform')}']").text).to eq("Request VM")
+    expect(page.at_css("form#instance_filters a[href='#{instances_path}']").text).to eq("Clear")
+    expect(page.at_css("#instance_filter")["placeholder"]).to eq("Filter by name or address")
   end
 
   it "sorts by name, status or size when a header is chosen, saying so with aria-sort on that header only" do

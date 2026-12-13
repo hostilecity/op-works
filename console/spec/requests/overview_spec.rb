@@ -59,7 +59,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(page.at_css("meta[name='turbo-refresh-scroll']")["content"]).to eq("preserve")
   end
 
-  it "keeps to the project in the picker, and Refresh plans it and comes back here" do
+  it "filters by its own Project select, and Refresh plans it and comes back here (PROJECT-PAGES)" do
     instance("a")
     instance("b", project: "shadetree")
     run(state: "waiting_for_approval")
@@ -69,6 +69,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(tile("Waiting for you")).to include("0 Nothing waits")
     expect(page.css("tbody tr td:first-child a").map(&:text)).to eq([ shadetree.title ])
     expect(page.css("main a[href='/activity?project=shadetree']").map(&:text)).to eq([ "All activity →" ])
+    expect(page.at_css("select#overview_project option[selected]")["value"]).to eq("shadetree")
+    expect(page.at_css("a[href='#{new_vm_request_path(project: 'shadetree')}']").text).to include("Request VM")
     Run.update_all(state: "succeeded")
     expect { post refresh_instances_path(project: "shadetree", from: "overview") }.to change(Run, :count).by(1)
     expect(response).to redirect_to(root_path(project: "shadetree"))

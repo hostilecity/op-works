@@ -1,0 +1,70 @@
+# A project's Access tab (PROJECT-PAGES; mockup project-access.html): read-only, from main's access files in the network
+# project, as AccessRequest#current reads one VM's (the last merged access change of each file). Grants change on the
+# VM they're about, from its Access tab.
+#
+# In: each port the project's VMs expose and who may reach it. Out: other projects' VMs whose grants name the project's
+# tenant, or one of its VMs still on a legacy /24, as a source; and the project's outbound aliases (egress).
+class ProjectAccess
+  # One port a VM of the project exposes: the exposure's name, its ports and protocol, and the grants on it.
+  Inbound = Data.define(:instance, :exposure, :ports, :protocol, :grants)
+  # A grant on another project's VM that names this project's tenant or one of its VMs (instance: that other VM), or an
+  # alias the project may reach (instance: the VM whose file holds it). change: the change that last wrote that file.
+  Outbound = Data.define(:instance, :name, :exposure, :ports, :protocol, :grant, :egress, :change)
+
+  attr_reader :project
+
+  def initialize(project:, instances:)
+    @project = project
+    @instances = instances
+  end
+
+  def inbound
+    @inbound ||= @instances.flat_map do |vm|
+      state = states.dig(vm.name, :state) or next []
+      state["exposures"].sort.map do |exposure, e|
+        Inbound.new(instance: vm, exposure:, ports: Array(e["ports"]).join(", "), protocol: e["protocol"].to_s.downcase,
+                    grants: state["grants"].select { _1["exposure"] == exposure })
+      end
+    end
+  end
+
+  def outbound_grants
+    @outbound_grants ||= begin
+      names = @instances.map(&:name)
+      others = Instance.current.where.not(name: names).index_by(&:name)
+      states.sort.flat_map do |name, held|
+        next [] if names.include?(name)
+
+        held[:state]["grants"].select { (_1["from"] == "tenant" && _1["source"] == project) || (_1["from"] == "instance" && names.include?(_1["source"])) }.map do |grant|
+          e = held[:state]["exposures"].fetch(grant["exposure"], {})
+          Outbound.new(instance: others[name], name:, exposure: grant["exposure"], ports: Array(e["ports"]).join(", "), protocol: e["protocol"].to_s.downcase,
+                       grant:, egress: nil, change: held[:change])
+        end
+      end
+    end
+  end
+
+  def egress
+    @egress ||= @instances.flat_map do |vm|
+      held = states[vm.name] or next []
+      held[:state]["egress"].map do |e|
+        Outbound.new(instance: vm, name: vm.name, exposure: nil, ports: e["ports"].to_s, protocol: e["protocol"].to_s.downcase, grant: nil, egress: e, change: held[:change])
+      end
+    end
+  end
+
+  def grants_in = inbound.sum { _1.grants.size }
+
+  def grants_out = outbound_grants.size + egress.size
+
+  private
+
+  # Each VM's access file as main has it, by VM name: its state and the change that wrote it. A file the last change
+  # deleted has none.
+  def states
+    @states ||= ChangeRequest.merged_newest_first.where(kind: "access").to_a.uniq(&:target_path).each_with_object({}) do |change, held|
+      state = change.files.first["access"]&.fetch("state")
+      held[change.instance_name] = { state:, change: } if state
+    end
+  end
+end
