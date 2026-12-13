@@ -1,6 +1,6 @@
 # Phase 3 delivery note: the weekly hardened image
 
-**Status (2026-12-06):** built, reviewed and tested; **acceptance on the console VM is pending.** Two things must happen first:
+**Status (2026-12-12):** built, reviewed and tested; **acceptance on the console VM is pending.** Of the two things that must happen first, the re-import is done:
 - each project has applied the #103 re-import (done 2026-12-12 in fleet, homealert, platform and shadetree; the `reimport.tf` files are removed);
 - two Sunday builds have run.
 
