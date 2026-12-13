@@ -458,6 +458,13 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     Tenant.find_by!(key: "legacy/homealert").update!(deleted_at: Time.current)
     get legacy_tenant_path("homealert")
     expect(response).to have_http_status(:not_found)
+    # Only the path picks the legacy tenant: ?legacy=1 on a new tenant's path is ignored.
+    get tenant_path("homealert", legacy: "1")
+    expect(response).to have_http_status(:not_found)
+    tenant("homealert", vlan: 2702, subnet: "10.27.192.16/28")
+    get tenant_path("homealert", legacy: "1")
+    expect(page.at_css("h1").text.squish).to eq("homealert")
+    expect(page.at_css("#legacy_tag")).to be_nil
   end
 
   describe "the old /projects paths (TENANT-RENAME)" do
@@ -491,6 +498,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
         expect(page.at_css("main").text.squish).to include("This form is from before tenants replaced projects, so nothing was done.")
       end
       expect(page.at_css("main a[href='#{legacy_tenant_path('shadetree')}']").text).to eq("Open the tenant's page")
+      post "/projects/tenant", params: { posture: "protected" }
+      expect(response).to have_http_status(:gone)
+      expect(page.at_css("main a[href='#{new_tenant_path}']").text).to eq("Open Create tenant")
+      expect(Tenant.networked.count).to eq(1)
       expect(Run.count).to eq(0)
       expect(ChangeRequest.count).to eq(0)
     end

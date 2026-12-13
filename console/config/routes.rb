@@ -72,6 +72,7 @@ Rails.application.routes.draw do
   # rename mapped it to, else to the legacy tenant. Their POST actions answer 410 Gone, with a link.
   get "projects" => "old_paths#tenants"
   get "projects/tenant/new" => "old_paths#new_tenant"
+  post "projects/tenant" => "old_paths#gone"
   get "projects/:name/tenant" => "old_paths#network", constraints: { name: /#{tenant_name}/ }
   get "projects/:name/tenant/*rest" => "old_paths#network", constraints: { name: /#{tenant_name}/ }, format: false
   post "projects/:name/tenant/*rest" => "old_paths#gone", constraints: { name: /#{tenant_name}/ }, format: false

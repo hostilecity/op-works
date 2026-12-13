@@ -11,9 +11,9 @@ class TenantsController < ApplicationController
   end
 
   # /tenants/<name> is the new tenant of that name, /tenants/legacy/<name> the legacy one: any other is a 404, and nothing
-  # else is ever read as one.
+  # else is ever read as one. Which one is the route's to say, never the query string's (?legacy=1).
   def show
-    key = Tenants::Roots.key_for(params[:name].to_s, legacy: params[:legacy] == "1")
+    key = Tenants::Roots.key_for(params[:name].to_s, legacy: request.path_parameters[:legacy] == "1")
     tenant = Tenant.current.by_key(key) or raise ActionController::RoutingError, "no tenant #{key.first(64)}"
 
     load_tenant_page(tenant)
