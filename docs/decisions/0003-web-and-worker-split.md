@@ -1,6 +1,6 @@
 # ADR 0003: Web and worker split; catalog-only jobs
 
-- Status: Proposed
+- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): job parameters name a tenant or root, not a project; a move runs inside `apply`; one new job type, `abandon`, for a half-imported move (approved by the owner, 2026-12-13)
 - Decision issue: DEC-03
 - Requirements: `FR-S.1`, `FR-S.5`, `FR-1.1`, `AC-1.3`, `NFR-1`
 

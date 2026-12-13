@@ -1,5 +1,7 @@
 # ACCESS-SEGMENTS: tenants, one VLAN and /28 per project
 
+> **2026-12-13, ADR 0023:** a tenant is now its own row and root, legacy tenants are never converted, and part 3's in-place "Move to tenant" is replaced by a cross-state move (TENANT-MOVE). Create tenant takes a name, not a project (TENANT-CREATE). The rest stands.
+
 Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-6.6, AC-6.5, OQ-9. Decision: [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md). Builds on ACCESS-SEGMENTS-SPIKE (findings on #176) and DHCP-KEA.
 
 ## Scope

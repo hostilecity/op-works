@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fleet, Settings: move to another tenant · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="instances-table.css">
+<link rel="stylesheet" href="projects.css">
+<link rel="stylesheet" href="tenants.css">
+<link rel="stylesheet" href="topbar.css">
+</head>
+<body>
+<div style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">TENANT-MOVE (ADR 0023 point 5, owner, 2026-12-13): the Settings tab's <strong>Move to another tenant</strong>. It replaces "Move to tenant" in <a href="instance-v2-settings.html">instance-v2-settings.html</a>, which changed the network card in place within one root. The VM leaves its tenant's Terraform root for the target's without being recreated: one pull request, one approval, five steps in order (progress in <a href="instance-move-run.html">instance-move-run.html</a>). Here the VM fleet leaves legacy tenant fleet for the new tenant fleet. Drawn on 14 Dec, after move #63 (sandbox) and its tidy change were applied and ci became ready, so nothing holds these roots. The Size, Protection and Retire sections are unchanged. <strong>Owner, 2026-12-13:</strong> every VM is written in one module shape (VM-ONE-SHAPE), so the moved file is the same shape as any other and Resize still grows its disk after the move.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / <a href="tenant-legacy.html">fleet<span class="sr"> (Legacy)</span></a> <span class="pill off" aria-hidden="true">Legacy</span></nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>fleet</h1><span class="state">Running</span><span class="tag">fleet (Legacy)</span></div>
+  <dl class="facts">
+   <div><dt>Address</dt><dd><span class="mono">fleet-vm.hostilecity.net</span>, <span class="mono">10.28.0.14</span></dd></div>
+   <div><dt>Size, as vSphere reports</dt><dd>1 vCPU, 2 GB memory, 20 GB disk</dd></div>
+   <div><dt>Operating system</dt><dd>Debian 13</dd></div>
+   <div><dt>Network</dt><dd>Legacy public /24</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><a class="btn2" href="instance-v2-services.html">Change services</a></div>
+</div>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="instance-v2-services.html">Services</a><a class="tab" href="instance-v2-access.html">Access</a><a class="tab" href="instance-v2-backups.html">Backups</a><a class="tab" href="instance-move.html" aria-current="page">Settings</a></nav>
+<div class="panel"><section class="sec"><p class="small muted">Size and Protection, as <a href="instance-v2-settings.html">instance-v2-settings.html</a>.</p></section></div>
+<div class="panel">
+ <section class="sec" aria-labelledby="mv">
+  <div class="sec-h"><h2 id="mv">Move to another tenant</h2><span class="aside">One pull request, approved like a request</span></div>
+  <p class="small">fleet is in legacy tenant fleet, on the legacy public /24, where OPNsense can't filter traffic between it and its neighbours. Legacy tenants are emptied this way: the VM keeps its name, its disk and its DNS name, and gets an address in the target's /28.</p>
+  <div class="field" style="margin-top:14px"><label for="tgt">Target tenant</label>
+  <select id="tgt" class="fld" aria-describedby="tgt-hint"><option selected>fleet: protected, 10.27.192.0/28, 11 addresses left</option><option>web: public, 10.28.192.0/28, 2 addresses left</option><option>ci: protected, 10.27.192.16/28, 13 addresses left</option></select>
+  <span class="hint" id="tgt-hint">New tenants that are ready. One being created, being deleted or full is listed but can't be chosen, with its state. Legacy tenants never take VMs.</span></div>
+ </section>
+ <section class="sec" aria-labelledby="ch">
+  <div class="sec-h"><h2 id="ch">What changes</h2></div>
+  <table class="d stack"><thead><tr><th>Of fleet</th><th>Now</th><th>After the move</th></tr></thead><tbody>
+  <tr><td>Tenant</td><td>fleet<span class="sr"> (Legacy)</span> <span class="pill off" aria-hidden="true">Legacy</span></td><td>fleet</td></tr>
+  <tr><td>Subnet</td><td>Legacy public /24, <span class="mono">10.28.0.0/24</span></td><td>VLAN 2701, <span class="mono">10.27.192.0/28</span> (protected)</td></tr>
+  <tr><td>Address</td><td class="mono">10.28.0.14</td><td>The next free from fleet's DHCP, in <span class="mono">.2</span>–<span class="mono">.14</span></td></tr>
+  <tr><td>Terraform root</td><td class="mono">tf-config/projects/fleet</td><td class="mono">tf-config/tenants/fleet</td></tr>
+  <tr><td>DNS name</td><td class="mono">fleet-vm.hostilecity.net</td><td><span class="mono">fleet-vm.hostilecity.net</span>, unchanged: only its address changes</td></tr>
+  <tr><td>The VM itself</td><td colspan="2">The same VM, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address. Its size, disk included, changes through Resize afterwards, as before.</td></tr>
+  </tbody></table>
+ </section>
+ <section class="sec" aria-labelledby="fl">
+  <div class="sec-h"><h2 id="fl">What the pull request holds</h2></div>
+  <table class="d files"><thead><tr><th>File</th><th>What it does</th></tr></thead><tbody>
+  <tr><td class="mono">tenants/fleet/instance_fleet.tf</td><td>fleet in its new root, on fleet's port group, in the one VM shape every VM has: same size, and its disk label <span class="mono">Hard disk 1</span> kept</td></tr>
+  <tr><td class="mono">tenants/fleet/import_fleet.tf</td><td>Imports the VM and its DNS record into fleet's state, in the same apply that moves its card</td></tr>
+  <tr><td class="mono">tenants/fleet/instance_fleet.services.yml</td><td>Its services and inputs, moved from the legacy root</td></tr>
+  <tr><td class="mono">projects/fleet/instance_fleet.tf</td><td>Deleted, with its services file</td></tr>
+  <tr><td class="mono">projects/fleet/removed_fleet.tf</td><td>Takes the VM out of the legacy state without destroying it (<span class="mono">destroy = false</span>)</td></tr>
+  <tr><td class="mono">projects/network/access_fleet.tf</td><td>Its egress becomes tenant fleet's: a new rule for <span class="mono">github_web</span> (443/tcp); none for <span class="mono">smtp_relay</span> (587/tcp), which fleet already allows. Both rules leave fleet (Legacy).</td></tr>
+  </tbody></table>
+  <p class="small muted" style="margin-top:8px">Its backup policy and history, service checks and size history move with it in the console. Its backups in the bucket are kept by its name, so nothing moves there.</p>
+ </section>
+ <section class="sec" aria-labelledby="st">
+  <div class="sec-h"><h2 id="st">How it runs</h2><span class="aside">Both tenants' roots and the network project are held until it's done</span></div>
+  <ol class="small" style="margin:0 0 0 20px;line-height:1.7">
+  <li><strong>Apply tenant fleet's root:</strong> import the VM and its record, and move its card to fleet's port group. One reviewed plan does both.</li>
+  <li><strong>Forget</strong> in fleet (Legacy)'s root, without destroying anything.</li>
+  <li><strong>Move its egress rules</strong> (network project), before it has its new address.</li>
+  <li><strong>Restart</strong>, wait for its new address, then update its DNS record.</li>
+  <li><strong>Move its records</strong> in the console: services, backup policy and history.</li>
+  </ol>
+  <p class="small muted" style="margin-top:8px">If a step fails, the move stops there and you resume it from that step. Nothing else can open or apply on the three roots meanwhile, so one move runs at a time.</p>
+ </section>
+ <section class="sec" aria-labelledby="wn">
+  <div class="sec-h"><h2 id="wn">Before you move it</h2></div>
+  <div class="callout"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L22.5 20.5H1.5z" fill="#d29b00"/><path d="M12 9.5v5M12 17.3v.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg><div><h3>Its address changes from 10.28.0.14</h3><p class="small" style="margin-top:4px">Update anything that holds the old address once it's done:</p><ul class="small" style="margin:4px 0 0 18px"><li>fleet-cmdb's host record (it follows when the agent next reports)</li><li>SSH known_hosts on machines that reach it by address</li><li>Kamal hosts, and the GitHub variables <span class="mono">TRUSTED_PROXIES</span> and <span class="mono">IMAGE_BUILD_HTTP</span>, if they name it</li></ul><p class="small" style="margin-top:6px">Grants to fleet follow its DNS name. OPNsense's host alias catches up within the record's hour.</p><p class="small" style="margin-top:6px"><strong>fleet-db and sandbox gain fleet's egress.</strong> A tenant's egress is one rule for all its VMs, so once fleet moves, every VM in tenant fleet may reach <span class="mono">github_web</span> on 443/tcp.</p><p class="small" style="margin-top:6px"> security and shadetree share the legacy public /24 with it today and reach it directly; after the move they cross OPNsense and need a grant.</p></div></div>
+ </section>
+ <section class="sec">
+  <div class="codebox"><label for="cn" class="small">Type <span class="mono">fleet</span> to confirm</label><input id="cn" class="fld" value="fleet" style="width:160px"><a class="btn2 primary" href="instance-move-run.html">Open pull request</a></div>
+ </section>
+</div>
+<div class="panel">
+ <section class="sec" aria-labelledby="rf">
+  <div class="sec-h"><h2 id="rf">When it can't move</h2><span class="aside">Shown in place of the button</span></div>
+  <div class="callout bad"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><p class="small"><strong>console runs the console's worker,</strong> which the move would cut off mid-run. The owner moves it by hand with <a href="#">the runbook</a> (being rewritten for moves between tenants).</p></div></div>
+  <ul class="small" style="margin:12px 0 0 18px;line-height:1.7">
+  <li>"Tenant fleet (Legacy)'s root is held by move #63 (sandbox): resume or finish it first."</li>
+  <li>"Change #52 is open on the network project: finish it first." (any open change on the source, the target or the network project)</li>
+  <li>"The tidy change of move #63 (#64) is still open: apply it first."</li>
+  <li>"fleet's guest tools report a static address: it wouldn't take one from fleet's DHCP."</li>
+  <li>"fleet owns volumes, which don't move with it yet."</li>
+  <li>"Tenant fleet is protected, which takes no grants from the internet: revoke web 443/tcp from the internet on the Access tab first."</li>
+  <li>"fleet is the source of grants on stg-shadetree, rules that match its legacy address and would stop once it moves: grant from tenant fleet on each, revoke these, then move it."</li>
+  <li>"fleet is powered off: start it first, since the move waits for its new address."</li>
+  </ul>
+ </section>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

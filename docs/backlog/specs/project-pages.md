@@ -1,5 +1,7 @@
 # PROJECT-PAGES: Projects pages in place of the global project chooser
 
+> **2026-12-13, ADR 0023:** Projects becomes Tenants (TENANT-RENAME): `projects.html`, `project.html` and `project-legacy.html` are replaced by `tenants.html`, `tenant.html` and `tenant-legacy.html`; `project-access.html`, `project-activity.html`, `project-backups.html` and `project-creating.html` are renamed `tenant-*.html`; and a legacy tenant's page offers only Move VMs out. The page structure, tabs and filters stand.
+
 Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-S.7, FR-1.2. Decision: [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md) (a project is its tenant one to one; no platform tenant; the three existing /24s are legacy). Builds on ACCESS-SEGMENTS, whose Tenants page, Create tenant and Move to tenant it renames and links. The owner decided this on 2026-12-12.
 
 Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `instances-table.css` and `topbar.css`):

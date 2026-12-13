@@ -26,7 +26,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 - Application deploys, application runtime secrets, and linking app repositories. Shadetree, fleet-cmdb and other apps keep their own GitHub Actions deploys; deploys may be revisited later as a separate decision.
 - Application-specific cloud config (for example Shadetree's SES mailer, email routing and Cloudflare email Worker). It lives in the application's own repository and is run there by hand (FR-0.5).
 - Free-form commands. No screen accepts a shell command, script, playbook path or Terraform snippet.
-- Editing hand-written Terraform (each project's `providers.tf`, `backend.tf` and shared lookups). The console owns generated files only (DEC-04).
+- Editing hand-written Terraform (each legacy tenant's `providers.tf`, `backend.tf` and shared lookups). The console owns generated files only (DEC-04); the one exception is deleting an emptied legacy tenant's whole root (DEC-23).
 
 ## 2. Design principles
 
@@ -46,7 +46,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 | Console web | Rails 8.1, Hotwire, Tailwind | Screens, request forms, approvals, audit log. No provider credentials |
 | Console database | PostgreSQL | Instances' observed state, runs, approvals, images, services, backups, audit |
 | Worker | Same image as web, own container, Solid Queue | Runs plan, apply, image build, service check and apply, backup apply, restore test. Holds credentials |
-| Terraform | `tf-config/` with a shared `vm` module and one root per project, `tf-config/projects/<project>/`, each with its own state (DEC-10) | VMs and their DNS records |
+| Terraform | `tf-config/` with a shared `vm` module and one root per tenant, each with its own state: `tf-config/tenants/<tenant>/` for tenants the console creates, `tf-config/projects/<name>/` for the four legacy tenants (DEC-10, DEC-23) | VMs and their DNS records |
 | Packer | `images/` | Weekly image builds, one per family: Debian 13 from its netinst ISO, Ubuntu 26.04 LTS from its live-server ISO (DEC-20) |
 | Ansible | `ansible/roles/` | The service catalog |
 | fleet-cmdb | Separate app | Agent enrollment and inventory (through its operator API, DEC-08); CIS results stay there |
@@ -60,10 +60,15 @@ Stack (proposed, DEC-02): Ruby 3.4 and Rails 8.1, PostgreSQL, Solid Queue, Solid
 console/              # the Rails app (Phase 1)
 tf-config/
   modules/vm/         # one module replacing the copied VM blocks (Phase 0)
-  projects/
-    <project>/        # one Terraform root and state per project (DEC-10)
+  tenants/
+    <tenant>/         # one Terraform root and state per tenant (DEC-10, DEC-23), all generated
+      backend.tf providers.tf variables.tf   # written when the tenant is created
       instance_*.tf   # generated, one file per instance; the console owns these
+  projects/
+    <legacy>/         # the four legacy tenants' roots, emptied by moves, then deleted (DEC-23)
+      instance_*.tf   # generated
       *.tf            # hand-written (backend, providers, shared lookups)
+    network/ host/    # the system roots: OPNsense (DEC-16) and ESXi port groups (DEC-21); not tenants
 images/               # Packer templates and the hardening role (Phase 0, Phase 3)
 ansible/roles/        # the service catalog (Phase 4)
 docs/
@@ -84,7 +89,7 @@ docs/
 
 ### Deployment assumptions
 
-- The console runs on its own VM, `console`, in the platform project, deployed from the Packer image like any new VM. It is defined by hand in Terraform and marked protected (FR-1.2), so the console can never plan its own destruction. (OQ-4, answered 2026-11-25)
+- The console runs on its own VM, `console`, in the legacy platform tenant, deployed from the Packer image like any new VM. It is defined by hand in Terraform and marked protected (FR-1.2), so the console can never plan its own destruction. (OQ-4, answered 2026-11-25)
 - The dashboard is published through the existing Cloudflare tunnel with Cloudflare Access in front, like fleet-cmdb. The worker is never reachable from the tunnel.
 - The worker reaches vSphere, the VMs over SSH, GitHub, Cloudflare, the GCS state bucket and the backup providers. Nothing reaches the worker.
 - This repository is private (checked 2026-11-22), so pull requests may name real hosts.
@@ -97,7 +102,7 @@ docs/
 - Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, and `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
 - A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
-- Only one `apply` runs at a time against the Terraform root (Terraform's state lock is the backstop, not the mechanism).
+- Only one `apply` runs at a time against a Terraform root (Terraform's state lock is the backstop, not the mechanism). A move between tenants holds the target's, the source's and the network project's roots from its merge until it's done, and nothing else applies on them meanwhile, so one move runs at a time (owner, 2026-12-13, DEC-23).
 
 ### FR-S.2 Approvals
 
@@ -123,17 +128,21 @@ docs/
 - Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
 - fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister` and `hosts:retire`, and not `hosts:reenroll`, without writing anything. (ADR 0015)
 
-### FR-S.7 Projects
+### FR-S.7 Tenants
 
-- A project groups VMs for one purpose. Each project is one Terraform root, `tf-config/projects/<project>/`, with its own state (a prefix in the state bucket), its own DNS zone, an Ansible inventory group, and an optional capacity quota inside the host total. (DEC-10)
-- The first projects: **homealert** (`security`), **fleet** (`fleet`, `sandbox`), **shadetree** (`shadetree`, `stg-shadetree`), **platform** (`lb`, which runs cloudflared and the GitHub runner, and later the console's own VM).
-- Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a project, and every list filters by it in its own filters (a Project select whose value is a query parameter, never carried to other pages), and each project has its own page (PROJECT-PAGES, owner, 2026-12-12). Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the project.
-- A project picks its DNS zone; the A record is `<name>-vm.<zone>` unless the instance sets another name. The Cloudflare token covers each project's zone (NFR-1).
-- Plans and applies run per project, so a plan for one project cannot change another's resources.
+Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in the console's screens, code and docs.
+
+- A tenant groups VMs for one purpose. Each tenant is one Terraform root with its own state (a prefix in the state bucket), an Ansible inventory group, and an optional capacity quota inside the host total. (DEC-10)
+- **Legacy tenants** are the four former projects: **homealert** (`security`), **fleet** (`fleet`, `sandbox`), **shadetree** (`shadetree`, `stg-shadetree`) and **platform** (`lb`, which runs cloudflared and the GitHub runner, and the console's own VM). Their roots stay at `tf-config/projects/<name>/` with state prefix `projects/<name>`. They never get a VLAN and never take a new VM; their VMs leave one at a time by moving into another tenant, and an emptied legacy tenant can be deleted, which removes its root (DEC-23).
+- **New tenants** are created from the console with a name and a posture (FR-6.7). Each gets a generated root at `tf-config/tenants/<name>/` with state prefix `tenants/<name>`. Tenants are database rows, so creating one needs no restart.
+- **Names.** A new tenant may share a legacy tenant's name: internally a legacy tenant's key is `legacy/<name>` and a new one's the plain name. Both show the name, and a legacy one carries a Legacy tag. Their pages are `/tenants/<name>` and `/tenants/legacy/<name>`. VM names are unique across all tenants.
+- Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a tenant, and every list filters by it in its own filters (a Tenant select whose value is a query parameter, never carried to other pages), and each tenant has its own page (PROJECT-PAGES, owner, 2026-12-12). Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the tenant.
+- The DNS zone is chosen per VM, independent of its tenant: each instance file names its zone, and the A record is `<name>-vm.<zone>` unless the instance sets another name. A move between tenants doesn't change it. The Cloudflare token covers every zone in use (NFR-1, DEC-23).
+- Plans and applies run per tenant root, so a plan for one tenant cannot change another's resources; a move between two tenants is one reviewed change that plans each root with its own credentials.
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no project picker, since each project has its own page and each list its own Project filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Projects, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Services, Backups, Activity; Projects became Tenants, DEC-23), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -162,6 +171,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The single `tf-config/` root is split into one root per project (FR-S.7) by moving state, not by recreating anything: each VM and its DNS record leave the old state and enter their project's state, with backups of both states taken first. (DEC-10)
 - `instance_sandbox.tf` moves into `tf-config/projects/fleet/`.
+- These project roots are now the legacy tenants' (FR-S.7, DEC-23); their paths and state prefixes are kept.
 
 ### FR-0.5 Application config leaves this repository
 
@@ -191,7 +201,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
 - Each instance shows drift: a difference between git, state and vSphere is flagged with what differs.
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
-- The six VMs that exist today are moved into the `vm` module and generated files in their project's root (FR-0.4), each with a plan that shows no changes.
+- The six VMs that exist today are moved into the `vm` module and generated files in their legacy tenant's root (FR-0.4), each with a plan that shows no changes.
 
 ### FR-1.3 Agents
 
@@ -227,23 +237,24 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, environment, network, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**. The network is public (the default), protected or private: `console.yml`'s networks, each a port group and subnet `modules/placement` looks up (#50).
+- The form takes name, DNS zone, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**. It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
 - When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0015)
-- The name must be a valid hostname, unique, and not already in DNS.
-- Submitting writes `tf-config/projects/<project>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
+- The name must be a valid hostname, unique across all tenants (a duplicate is refused with the tenant the existing VM is in), and not already in DNS. A VM's name is its vSphere name, hostname, fleet-cmdb host and access file name (DEC-23).
+- Submitting writes `tf-config/tenants/<tenant>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
 - On approval the console merges the pull request and the worker applies it (FR-S.2).
 - The token is never shown: it is stored sealed to the worker until the apply, passed to Terraform as a sensitive variable, written only into the VM's user data, and then deleted. It never appears in git, the plan output, logs or the browser. If the apply is not approved before the token expires, the console asks fleet-cmdb for a new one (for a merged change) or the request is made again. A pre-registration that fails (fleet-cmdb down or refusing) fails the change before any pull request, says why, and can be tried again.
 
 ### FR-2.3 Resize and retire
 
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
+- Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
 - Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
 ### FR-2.4 Generated files
 
 - Generated files carry a header saying so and a checksum of their content. If a generated file was edited by hand, the console refuses to overwrite it and shows the difference.
-- The console never edits a file it did not generate.
+- The console never edits a file it did not generate. Besides instance files, it generates a new tenant's `backend.tf`, `providers.tf` and `variables.tf`, and a move's `import_<name>.tf` and `removed_<name>.tf`. It deletes an emptied legacy tenant's whole root, hand-written files included, only when that root's state is empty and through a pull request the owner approves, and nothing else it didn't write (DEC-23).
 
 ### Phase 2 acceptance criteria
 
@@ -293,7 +304,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-4.2 Install and drift
 
-- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/projects/<project>/instance_<name>.services.yml`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
+- An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/tenants/<tenant>/instance_<name>.services.yml`, or a legacy tenant's `tf-config/projects/<name>/`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 
@@ -385,18 +396,18 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
 - A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
-- Traffic between two VMs on one subnet never reaches OPNsense, so each project becomes a tenant with its own VLAN (FR-6.7, ADR 0021); OPNsense is the only enforcement. (OQ-9)
+- Traffic between two VMs on one subnet never reaches OPNsense, so VMs live in tenants with their own VLANs (FR-6.7, ADR 0021, DEC-23); OPNsense is the only enforcement. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
 
-### FR-6.7 Tenants: one VLAN per project (planned)
+### FR-6.7 Tenants: one VLAN each (planned)
 
-- A tenant is a project with one VLAN, one /28 and one posture (public, protected or private), per [ADR 0021](decisions/0021-tenants-one-vlan-each.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants (owner, 2026-12-08).
-- Postures are address pools: public `10.28.192.0/20` (VLAN IDs 2801–2899), protected `10.27.192.0/20` (2701–2799), private `10.29.192.0/20` (2901–2999), set in `config/console.yml` (proposed, ADR 0021). Today's public, protected and private /24s are legacy (owner, 2026-12-08 and 2026-12-12): no new VM is made on one, and every VM there, console and lb included, moves into its project's tenant by hand.
-- Creating a tenant is two change requests and an assignment (ADR 0021 section 5): the first, approved once, makes the ESXi port group and the OPNsense VLAN device; the worker then assigns the interface through OPNsense's API (the homelab runs 26.7.7; a verified hand step only if the API refuses); the second adds Kea DHCP, the tenant's alias, posture rules and the baseline. One tenant is created at a time. Deleting runs the other way, from any state, once nothing uses the tenant: its rules, then its OPNsense interface, then its VLAN device and port group.
+- A new tenant has one VLAN, one /28, one posture (public, protected or private) and its own Terraform root, per [ADR 0021](decisions/0021-tenants-one-vlan-each.md) and [ADR 0023](decisions/0023-tenants-own-roots-cross-state-moves.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants (owner, 2026-12-08).
+- Postures are address pools: public `10.28.192.0/20` (VLAN IDs 2801–2899), protected `10.27.192.0/20` (2701–2799), private `10.29.192.0/20` (2901–2999), set in `config/console.yml` (proposed, ADR 0021). Today's public, protected and private /24s are legacy (owner, 2026-12-08 and 2026-12-12), and so are the four legacy tenants on them (FR-S.7): no new VM is made on one, a legacy tenant is never converted to a VLAN (owner, 2026-12-13), and every VM there, console and lb included, moves into a new tenant.
+- Creating a tenant takes a name and a posture. It is two change requests and an assignment (ADR 0021 section 5): the first, approved once, makes the ESXi port group and the OPNsense VLAN device and writes the tenant's generated, empty VM root (`tf-config/tenants/<name>/`, state prefix `tenants/<name>`), whose plan shows no changes; the worker then assigns the interface through OPNsense's API (a verified hand step only if the API refuses); the second adds Kea DHCP, the tenant's alias, posture rules and the baseline. It's refused for a name a non-legacy tenant has, a reserved name, or a full posture. One tenant is created at a time. Deleting runs the other way, from any state, once nothing uses the tenant: its rules, then its OPNsense interface, then its VLAN device, port group and VM root. An emptied legacy tenant is deleted with its root in one change (DEC-23).
 - Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources are proposed: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound, apart from the baseline's management flows.
-- A legacy VM moves into its tenant by an edit on its page, which gives it a new address (owner, 2026-12-08): the change, a restart, its tenant address, then its DNS record. A hand-written instance file is converted to the generated form first, in a pull request whose plan shows no changes. The console's own VM moves by hand with a runbook (owner, 2026-12-12; ADR 0021 section 4).
-- A VM is requested only into its project's ready tenant, with an address left; the form has no network to choose.
-- Projects lists each project with its tenant (posture, VLAN, /28, VMs against 13, state) or Legacy, the VMs still on the legacy /24s and the room left in each posture. Each project has a page with its tenant, a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). Request VM starts there, refused with the reason while the tenant is creating, deleting or missing; Create tenant and the tenant's Delete start there too.
+- A VM moves into another ready new tenant from its Settings tab, which gives it a new address in that tenant's /28 and keeps its name and DNS name. The move crosses states in one reviewed change, run in order: one apply of the target root's reviewed plan imports the VM and switches its network card to the target's port group; then `removed { destroy = false }` in the source root; then its egress rules move; then a restart and the new address; then its records move with it (owner, 2026-12-13). A half-imported move can be abandoned by a console run the owner starts with a second factor, which removes exactly its import addresses from the target's state, then reverted (DEC-23). The VM is never recreated, and a failed step is resumed from where it stopped (DEC-23). This replaces the in-place move of ADR 0021 section 4. A hand-written instance file is converted to the generated form first, in a pull request whose plan shows no changes. The console's own VM moves by hand with a runbook (owner, 2026-12-12).
+- A VM is requested only into a ready new tenant with an address left, from that tenant's page; the form has no network to choose.
+- Tenants lists every tenant, new and legacy (a legacy one tagged Legacy, even when a new tenant has its name), with posture, VLAN, /28, VMs against 13 and state, or for a legacy tenant the legacy /24s its VMs are on; then the VMs still on the legacy /24s and the room left in each posture. Each tenant has a page with a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). A new tenant's page holds Request VM and its Delete; a legacy tenant's page holds only "Move VMs out" and, once empty, Delete.
 
 ### Access policy acceptance criteria
 
@@ -516,8 +527,8 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 
 ### NFR-1 Security
 
-- Least privilege per provider: a vSphere role limited to one folder and resource pool (with `Host.Config.Network` only on a separate ESXi account used for tenant port groups, ADR 0021), a Cloudflare token limited to the zones in use, a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefix.
-- Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker. A change that plans more than one Terraform root (a tenant's first change, ADR 0021) gives each root only its own credential and a directory of its own; both run as the worker's one user, so main's reviewed code is trusted not to read across them, and that risk remains.
+- Least privilege per provider: a vSphere role limited to one folder and resource pool (with `Host.Config.Network` only on a separate ESXi account used for tenant port groups, ADR 0021), a Cloudflare token limited to the zones in use (Zone Read, to look a zone up by name, and DNS Edit, DEC-23), a GitHub credential limited to this repository (contents and pull requests), and a state-bucket account for its prefixes (`projects/` and `tenants/`, DEC-23).
+- Only merged commits on `main` reach the worker's apply path; pull-request code from forks never runs on the worker. A change that plans more than one Terraform root (a tenant's first change, ADR 0021; a move between tenants, which plans both VM roots and the network project, DEC-23) gives each root only its own credentials and a directory of its own; both run as the worker's one user, so main's reviewed code is trusted not to read across them, and that risk remains.
 - Standard Rails protections: CSRF, strict content security policy, secure cookies, Brakeman and bundler-audit in CI.
 
 ### NFR-2 Reliability and recovery
@@ -554,7 +565,7 @@ The owner asked for these on 2026-12-07, outside the console's phases. See [ADR 
 | OQ-6 | vSphere licensing and API limits for Packer and Terraform were not researched. | Phase 0 |
 | OQ-7 | What is the product called? | none |
 | OQ-8 | **Answered.** 2026-12-06: `browningluke/opnsense` 0.26.0, pinned, which has filter rules, aliases and port forwards. 2026-12-08: the firewall runs OPNsense 26.7.7, so internet grants can manage port forwards through its destination NAT API, and tenants can assign interfaces through its assignment API (ADR 0021). | ACCESS-POLICIES |
-| OQ-9 | **Answered 2026-12-08:** enforced by OPNsense only, never by firewall rules inside VMs or Docker (the images' static nftables baseline stays). Each project is a tenant with its own VLAN and /28, so flows between tenants cross OPNsense; VMs in one tenant reach each other (FR-6.7, ADR 0021). | ACCESS-SEGMENTS |
+| OQ-9 | **Answered 2026-12-08:** enforced by OPNsense only, never by firewall rules inside VMs or Docker (the images' static nftables baseline stays). Each tenant has its own VLAN and /28 (DEC-23: the former projects are legacy tenants, emptied into new ones), so flows between tenants cross OPNsense; VMs in one tenant reach each other (FR-6.7, ADR 0021). | ACCESS-SEGMENTS |
 | OQ-10 | Open: whether `hashicorp/vsphere` creates, attaches, detaches and grows a standalone `vsphere_virtual_disk` on standalone ESXi (no vCenter), alongside the OVF deploy, and keeps it when the VM is replaced. | VOLUMES-SPIKE |
 | OQ-11 | Open: which vSphere guest ID this ESXi host accepts for Ubuntu 26.04 (expected `ubuntu64Guest`). It refuses Debian's newer IDs (OQ-5). | UBI-SPIKE |
 | OQ-12 | **Answered 2026-12-08:** keep `minisign` in the Ubuntu image even if it is only in universe; first-boot enrollment needs it, and fleet-cmdb showing its flaws as Pro-only fixes is accepted. | UBI-HARDEN |
@@ -581,7 +592,7 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-07 | restic backups with write-only VM keys and a worker-held prune key; Object Lock later | [0007](decisions/0007-backups-with-restic.md) |
 | DEC-08 | The agent is opt-in per VM and needs a fleet-cmdb pre-registration token, which the console now gets through fleet-cmdb's operator API (ADR 0015) | [0008](decisions/0008-agent-enrollment-through-fleet-cmdb.md), [0015](decisions/0015-console-uses-fleet-cmdb-operator-api.md) |
 | DEC-09 | Services are Ansible roles with closed input schemas; desired services live in git | [0009](decisions/0009-service-catalog-from-ansible-roles.md) |
-| DEC-10 | One Terraform root and state per project; application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
+| DEC-10 | One Terraform root and state per project (now per tenant, DEC-23); application config lives with the application | [0010](decisions/0010-one-terraform-root-per-project.md) |
 | DEC-11 | The console deploys with Kamal: web behind kamal-proxy, worker without a proxy, runs never interrupted | [0011](decisions/0011-console-deploys-with-kamal.md) |
 | DEC-16 | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own | [0016](decisions/0016-access-policies-in-opnsense.md) |
 | DEC-17 | Persistent volumes are virtual disks an instance owns, mounted at /srv/<name> and kept across rebuilds | [0017](decisions/0017-persistent-volumes.md) |
@@ -590,3 +601,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-20 | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's baseline | [0020](decisions/0020-image-families-ubuntu-2604.md) |
 | DEC-21 | Tenants: each project is one VLAN with one /28, filtered only by OPNsense | [0021](decisions/0021-tenants-one-vlan-each.md) |
 | DEC-22 | Ubuntu Pro per VM, ESM only, attached after first boot | [0022](decisions/0022-ubuntu-pro-per-vm.md) |
+| DEC-23 | Tenants replace projects, each with its own root; legacy tenants are emptied by cross-state moves; the DNS zone is per VM | [0023](decisions/0023-tenants-own-roots-cross-state-moves.md) |

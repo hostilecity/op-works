@@ -916,3 +916,115 @@
   - "The header's project chooser is gone and nothing reads current_project; Instances, Activity, Overview and Services filter by a Project select whose value is a query parameter; Backups' placeholder loses its chip."
   - "Request VM starts on a project's page and is refused, with the reason and a link, while its tenant is creating or missing; request specs cover each tab and each refusal."
   blocked_by: [ACCESS-SEGMENTS]
+
+- key: TENANT-RENAME
+  title: "FR-S.7: \"project\" becomes \"tenant\"; legacy tenants keyed legacy/<name>"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:ansible"
+  - "risk:high"
+  covers: [FR-S.7, FR-S.6, FR-S.4]
+  spec: specs/tenant-rename.md
+  goal: "The console, its code and docs say tenant; the four projects are legacy tenants keyed legacy/<name> by a one-time migration of every project-keyed column, so a new tenant may share a legacy tenant's name, and VM names are unique across tenants."
+  done:
+  - "The owner has approved the mockups (tenants.html, tenant-legacy.html, tenant-access/activity/backups.html, instances-project.html's Tenant filter, tenant-request.html's name refusal) and the built pages' screenshots."
+  - "The migration rewrites every column and JSON key in the spec's table, refuses with a tenant row, a running run or a duplicate VM name, and leaves the audit log untouched with one tenants.renamed event; /projects paths redirect."
+  - "A legacy tenant's page offers only Move VMs out (and Delete once LEGACY-TENANT-DELETE lands); Request VM refuses a name used in any tenant and names where."
+  blocked_by: [PROJECT-PAGES]
+
+- key: VM-DNS-ZONE
+  title: "FR-S.7, FR-2.2: the DNS zone is per VM, looked up by name; no-change conversion"
+  milestone: 8
+  labels:
+  - "area:terraform"
+  - "area:console"
+  covers: [FR-S.7, FR-2.2, NFR-1]
+  spec: specs/vm-dns-zone.md
+  goal: "Each instance file names its DNS zone, the vm modules look it up with the cloudflare_zone data source, the roots' cloudflare_zone_id goes, and Request VM offers the zones the Cloudflare token reaches."
+  done:
+  - "The owner has approved tenant-request.html's DNS zone select and the built form's screenshots."
+  - "One pull request converts every root, its files written by the console's generator, and each of the four VM roots plans with no changes on it."
+  - "The Cloudflare check proves Zone Read and DNS Edit per zone and records the zones Request VM offers."
+  blocked_by: []
+
+- key: TENANT-CREATE
+  title: "FR-6.7: create a tenant with a name and posture, its VLAN and its own generated root"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:terraform"
+  - "area:network"
+  - "risk:high"
+  covers: [FR-6.7, FR-S.7, FR-2.4, NFR-1]
+  spec: specs/tenant-create.md
+  goal: "Create tenant takes a name and a posture, and change 1 writes the tenants file entry and a generated, empty VM root at tf-config/tenants/<name>/ (prefix tenants/<name>), planned with the host and network roots under one approval."
+  done:
+  - "The owner has approved tenant-new.html and tenant.html and the built pages' screenshots; every refusal in the spec is covered by a request spec."
+  - "On the homelab a scratch tenant is created beside a legacy tenant of the same name, a VM is requested into it, and both are deleted, the root's files with them."
+  - "The state bucket integration takes projects/ and tenants/ as prefixes and its check proves both, and refuses outside them."
+  blocked_by: [TENANT-RENAME, VM-DNS-ZONE, ACCESS-SEGMENTS]
+
+- key: VM-ONE-SHAPE
+  title: "FR-2.3: one VM module shape for created, imported and moved VMs; disks grow through Terraform"
+  milestone: 8
+  labels:
+  - "area:terraform"
+  - "area:console"
+  - "risk:high"
+  covers: [FR-2.3, FR-2.2, FR-2.4]
+  spec: specs/vm-one-shape.md
+  goal: "Every VM, created, imported or moved, calls one modules/vm with a per-VM disk label and ovf_deploy used only at creation, so Terraform grows CPU, memory and disk the same way for each."
+  done:
+  - "A spike in tf-config/test-shapes/ proves a no-change conversion of a created and of an imported VM, and an in-place disk grow on each with the same vSphere UUID; the plans are in the issue."
+  - "One pull request converts every instance file with the console's generator, each VM root plans only moves, and modules/vm/imported is gone."
+  - "Resize grows an imported VM's disk on the homelab; the plan disk check refuses a relabel, a delete or an added disk."
+  blocked_by: [VM-DNS-ZONE]
+
+- key: TENANT-MOVE
+  title: "FR-6.7: move a VM into another tenant across Terraform states, replacing the in-place move"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7, FR-S.1, FR-S.2, FR-6.5, NFR-1]
+  spec: specs/tenant-move.md
+  goal: "A VM moves into another ready tenant in one reviewed change (import in the target root, removed in the source, network card switched, then its files and records moved), never recreated, each step resumable."
+  done:
+  - "A spike in tf-config/test-moves/ records the plans the move check allows; then the owner has approved instance-move.html and instance-move-run.html and the built pages' screenshots."
+  - "The move check refuses every forbidden plan shape in the spec; Runs::Move specs cover each step's failure, resume, both roots' holds and the lock order."
+  - "On the homelab a throwaway VM moves from a legacy tenant into a scratch tenant and on into a second one, keeping its vSphere UUID and DNS name; the in-place move's code is gone while Request VM's tenant placement stays."
+  blocked_by: [TENANT-CREATE, VM-ONE-SHAPE]
+
+- key: LEGACY-TENANT-DELETE
+  title: "FR-6.7: delete an emptied legacy tenant and its root"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:terraform"
+  - "risk:high"
+  covers: [FR-6.7, FR-2.4]
+  spec: specs/legacy-tenant-delete.md
+  goal: "An emptied legacy tenant is deleted in one change that removes its whole root folder, refused while it has a VM, a pending change, any state or a non-empty plan."
+  done:
+  - "The owner has approved tenant-legacy.html's Delete card and the built card's screenshots in its refused and ready states."
+  - "Only this change kind may remove a legacy root, only whole; the deleted tenant keeps its name and Legacy tag in runs, changes and audit."
+  blocked_by: [TENANT-MOVE]
+
+- key: CONSOLE-MOVE-RUNBOOK
+  title: "FR-6.7: rewrite the console's move-to-tenant runbook for a cross-state move"
+  milestone: 8
+  labels:
+  - "area:ops"
+  - "area:terraform"
+  covers: [FR-6.7, NFR-2]
+  spec: specs/console-move-runbook.md
+  goal: "docs/runbooks/move-console-to-tenant.md moves the console's VM from legacy/platform into a new tenant by hand with the same import, removed, switch and file steps as a console move, with checks and a rollback at each step."
+  done:
+  - "The runbook is dry-run on a stand-in VM in tf-config/test-moves/ and the log is attached to the issue."
+  - "The console's Settings tab links to the rewritten runbook, and the owner has reviewed it."
+  blocked_by: [TENANT-MOVE]

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change #63: move sandbox into tenant fleet · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="instances-table.css">
+<link rel="stylesheet" href="projects.css">
+<link rel="stylesheet" href="tenants.css">
+<link rel="stylesheet" href="topbar.css">
+</head>
+<body>
+<div style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">TENANT-MOVE (ADR 0023 point 5): a move's change page after approval, here failed at step 4 and waiting to resume. It's the same moment as <a href="tenants.html">tenants.html</a> and <a href="tenant.html">tenant.html</a>. Each step records when it finished. <strong>The owner's order changed:</strong> import and the card's switch are one apply of the target's reviewed plan (step 1), since a separate import would write state outside a reviewed plan. The egress rules move before the restart. <strong>Resume</strong> (with your authenticator code, like Plan again) starts a new apply run from the first step not done, after checking what's left against the move's plan rules. Revert and Abandon are the ways out of a failed step 1 (the owner approved Abandon as a console run on 2026-12-13); the last panel lists the page's other states.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="activity.html">Activity</a> / Change #63</nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>Move sandbox into tenant fleet</h1><span class="state" style="background:var(--bad-bg);color:var(--bad)">Failed at step 4</span></div>
+  <dl class="facts">
+   <div><dt>From</dt><dd><a href="tenant-legacy.html">fleet<span class="sr"> (Legacy)</span></a> <span class="pill off" aria-hidden="true">Legacy</span>, <span class="mono">tf-config/projects/fleet</span></dd></div>
+   <div><dt>To</dt><dd><a href="tenant.html">fleet</a>, <span class="mono">tf-config/tenants/fleet</span></dd></div>
+   <div><dt>Pull request</dt><dd><a href="#">#241</a>, merged 14:01</dd></div>
+   <div><dt>Approved</dt><dd>ryan@example.com, 14:00, one plan over three roots</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2 primary" href="#resume">Resume</a></div>
+</div>
+<div class="callout bad"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c62828"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><div><h3>sandbox got no address in 10.27.192.0/28 within 15 minutes</h3><p class="small" style="margin-top:4px">Its network card is on <span class="mono">t_fleet</span>, its egress rules are tenant fleet's, and it restarted at 14:05, but its guest tools still report no address. It's in tenant fleet's state alone: fleet (Legacy)'s root forgot it in step 2. Check fleet's Kea subnet on OPNsense and the VM's console in ESXi, then resume: the worker waits again, then updates its DNS record. Nothing is rolled back automatically.</p></div></div>
+<div class="panel">
+ <section class="sec" aria-labelledby="sp">
+  <div class="sec-h"><h2 id="sp">Steps</h2><span class="aside">Run #1418, started 14:01 by the approval</span></div>
+  <ol class="steps">
+  <li class="done"><span class="mk" aria-hidden="true">&#10003;</span><h3>1. Apply tenant fleet's root <span class="when">14:02</span></h3><ul class="sub"><li><span class="dot "></span><span>Imported <span class="mono">module.sandbox.vsphere_virtual_machine.vm</span> and <span class="mono">module.sandbox.cloudflare_record.this</span></span></li><li><span class="dot "></span><span>Moved its card to <span class="mono">t_fleet</span>, in the same apply, as approved</span></li></ul></li>
+  <li class="done"><span class="mk" aria-hidden="true">&#10003;</span><h3>2. Forget in fleet (Legacy)'s root <span class="when">14:03</span></h3><ul class="sub"><li><span class="dot "></span><span>Forgot 2 resources; destroyed nothing</span></li></ul></li>
+  <li class="done"><span class="mk" aria-hidden="true">&#10003;</span><h3>3. Move its egress rules <span class="when">14:04</span></h3><ul class="sub"><li><span class="dot "></span><span><span class="mono">smtp_relay</span> 587/tcp: added on <span class="mono">t_fleet</span>, removed from the legacy public /24</span></li></ul></li>
+  <li class="fail"><span class="mk" aria-hidden="true">!</span><h3>4. Restart, address, DNS <span class="when">failed 14:20</span></h3><ul class="sub"><li><span class="dot "></span><span>Restarted, 14:05</span></li><li><span class="dot bad"></span><span>No address in <span class="mono">10.27.192.0/28</span> after 15 minutes</span></li><li><span class="dot off"></span><span>DNS record: not started; it still holds <span class="mono">10.28.0.22</span></span></li></ul></li>
+  <li class=""><span class="mk" aria-hidden="true">5</span><h3>5. Move its records <span class="when">not started</span></h3><ul class="sub"><li><span class="dot off"></span><span>Its services, backup policy and history move to tenant fleet</span></li></ul></li>
+  </ol>
+ </section>
+ <section class="sec" aria-labelledby="hd">
+  <div class="sec-h"><h2 id="hd">Held until it's done</h2></div>
+  <p class="small">This move holds three roots: <span class="mono">tf-config/projects/fleet</span>, <span class="mono">tf-config/tenants/fleet</span> and <span class="mono">tf-config/projects/network</span>. Other changes on them can't open or apply, and refresh plans still run. Another move waits until this one is done.</p>
+ </section>
+ <section class="sec" aria-labelledby="resume">
+  <div class="sec-h"><h2 id="resume">Resume from step 4</h2></div>
+  <p class="small">Waits up to 15 minutes for sandbox's address, applies its DNS record, then moves its records. Each remaining plan must match the move's rules, or the run stops before applying it.</p>
+  <div class="codebox" style="margin-top:12px"><label for="totp" class="small">Authenticator code</label><input id="totp" class="fld" inputmode="numeric" autocomplete="one-time-code" placeholder="6 digits" style="width:120px"><a class="btn2 primary" href="#">Resume</a></div>
+  <p class="small muted" style="margin-top:10px">Revert and Abandon aren't offered: they're only for a failed step 1, and sandbox is in tenant fleet's state alone now. To put it back on the legacy /24 by hand: in ESXi, set its card back to the public port group and restart it. A legacy tenant takes no VMs back, so it stays in tenant fleet's root, whose next plan will want the card back on <span class="mono">t_fleet</span>.</p>
+ </section>
+</div>
+<div class="panel">
+ <section class="sec" aria-labelledby="ot">
+  <div class="sec-h"><h2 id="ot">This page in its other states</h2></div>
+  <table class="d stack"><thead><tr><th>State</th><th>Header</th><th>What it offers</th></tr></thead><tbody>
+  <tr><td><span class="pill warn">Waiting for approval</span></td><td>The three roots' plans: fleet imports 2 and changes 2 in place; fleet (Legacy) forgets 2; network adds 1 rule and removes 1</td><td>Approve with a code; Close</td></tr>
+  <tr><td><span class="pill">Applying, step 2 of 5</span></td><td>Steps live, as above, with the run's log</td><td>Nothing: wait</td></tr>
+  <tr><td><span class="pill bad">Failed at step 1, nothing imported</span></td><td>Both states as they were; tenant fleet's state holds nothing of sandbox (checked)</td><td>Resume; or Revert, a change that puts the three roots' files back (all plans show no changes) and lifts the holds once applied</td></tr>
+  <tr><td><span class="pill bad">Failed at step 1, imported</span></td><td>sandbox is in both states, its card still on the legacy port group</td><td>Resume; or Abandon, which you start with a code and by typing sandbox: it removes exactly the imported addresses from tenant fleet's state, and nothing else, then offers Revert</td></tr>
+  <tr><td><span class="pill bad">Failed at step 2 to 5</span></td><td>As above</td><td>Resume from that step</td></tr>
+  <tr><td><span class="pill">Applied</span></td><td>"sandbox is in tenant fleet at 10.27.192.3; OPNsense's alias follows by 15:20 UTC"</td><td>The tidy change (#64), which deletes the import and removed files. Both plans show no changes, so you approve it without a code. Until it's applied, sandbox can't be resized or retired.</td></tr>
+  </tbody></table>
+ </section>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # ADR 0010: One Terraform root per project; application config lives with the application
 
-- Status: Proposed
+- Status: Proposed; naming and the per-root DNS zone superseded by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): projects are now tenants, the four below are legacy tenants whose roots keep these paths, new tenants are `tf-config/tenants/<name>/`, and the DNS zone is per VM
 - Decision issue: DEC-10
 - Requirements: `FR-S.7`, `FR-0.4`, `FR-0.5`, `FR-1.2`, `AC-0.4`, `AC-0.5`
 
