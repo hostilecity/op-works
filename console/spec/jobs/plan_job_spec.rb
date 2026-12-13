@@ -98,13 +98,13 @@ RSpec.describe Runs::PlanJob do
   end
 
   it "records the values of an instance file in the generated form in main's checkout, and the network each file names (review of #229)" do
-    values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
     json = JSON.parse(file_fixture("plan_fleet.json").read)
     literal = ->(value) { { "constant_value" => value } }
     json["configuration"]["root_module"]["module_calls"]["sandbox"]["expressions"] = {
-      "name" => literal.("sandbox"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+      "name" => literal.("sandbox"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"),
       "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement" ] }
     }
     fake.join("plan.json").write(json.to_json)
@@ -124,14 +124,14 @@ RSpec.describe Runs::PlanJob do
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
       %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
-      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by every root: a VM project finds its tenant's port group (ADR 0021)
+      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # not for a legacy VM project, which no longer declares it (ADR 0023)
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
     run = plan
     described_class.perform_now(run.id)
     args = calls.find { _1["args"].first == "plan" }["args"]
     files = args.grep(/\A-var-file=/)
-    # The fleet agent version the console sets comes after the shared values (ADR 0013), then the tenants file.
-    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/generated/tenants.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
+    # The fleet agent version the console sets comes after the shared values (ADR 0013).
+    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
     expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
     expect(run.reload.agent_version).to eq("0.2.0") # what Settings, Fleet agent shows as on main (FR-1.5)
   end

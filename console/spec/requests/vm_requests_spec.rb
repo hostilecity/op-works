@@ -23,6 +23,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     # A VM is made only in its project's ready tenant (ADR 0021).
     Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9")
     Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10")
+    cloudflare_checked!("example.net") # one zone: chosen for the operator (VM-DNS-ZONE)
   end
 
   it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
@@ -61,7 +62,59 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
                                     "fleet_agent = false", "fleet_token         = null")
     expect(file.content).not_to include("variable ")
+    expect(file.content).to include(%(dns_zone    = "example.net"))
+    expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+  end
+
+  describe "the DNS zone (VM-DNS-ZONE, mockup tenant-request.html)" do
+    def zone_options = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
+
+    it "chooses the one zone Cloudflare's last check reached, and shows the name the VM will have" do
+      get new_vm_request_path(project: "fleet")
+      expect(zone_options).to eq([ [ "example.net", "example.net", true ] ])
+      expect(page.at_css("#vm_request_dns_zone_hint").text).to include("The zones the Cloudflare token reached at its last check (", "a resize or a move keeps it")
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.example.net")
+      ask(check: true)
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("stg-fleet-vm.example.net")
+    end
+
+    it "chooses none of several, refuses a request without one or with one the check didn't reach, and writes the one chosen" do
+      cloudflare_checked!("example.net", "getshadetree.com")
+      get new_vm_request_path(project: "fleet")
+      expect(zone_options).to eq([ [ "", "Choose a DNS zone", false ], [ "example.net", "example.net", false ], [ "getshadetree.com", "getshadetree.com", false ] ])
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.<zone>")
+      ask
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#vm_request_dns_zone_error").text).to eq("Choose a DNS zone")
+      expect(page.at_css("#vm_request_dns_zone")["aria-invalid"]).to eq("true")
+      ask(dns_zone: "elsewhere.org")
+      expect(page.at_css("#vm_request_dns_zone_error").text).to eq("elsewhere.org isn't a zone the Cloudflare token reached at its last check: choose another")
+      expect(ChangeRequest.count).to eq(0)
+      ask(dns_zone: "getshadetree.com")
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone    = "getshadetree.com"))
+    end
+
+    it "refuses the form, with a link to the integration, until Cloudflare passes a check" do
+      integration = Integration.for("cloudflare")
+      integration.update_columns(last_check_state: nil, check_results: [])
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("select#vm_request_dns_zone")).to be_nil
+      expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare isn't checked yet: run its connection test in Settings, Integrations.")
+      expect(page.at_css("#vm_request_dns_zone_error a")["href"]).to eq(edit_integration_path("cloudflare"))
+      expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_present
+      ask
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(ChangeRequest.count).to eq(0)
+
+      integration.update_columns(last_check_state: "failed", last_checked_at: Time.current)
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare's last connection test failed")
+      # A token saved after the last passing check isn't the one it checked.
+      cloudflare_checked!("example.net").update_columns(last_checked_at: 1.day.ago)
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("select#vm_request_dns_zone")).to be_nil
+    end
   end
 
   it "makes the VM in its project's tenant, offering only projects whose tenant is ready, and says why the others can't (ACCESS-SEGMENTS)" do

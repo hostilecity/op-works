@@ -14,7 +14,7 @@ RSpec.describe Generated::Writer do
   let(:writer) { described_class.new(@root) }
 
   def file(**overrides)
-    Generated::InstanceFile.new(project: "fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", **overrides)
+    Generated::InstanceFile.new(project: "fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net", **overrides)
   end
 
   def at(path) = File.join(@root, path)
@@ -51,9 +51,9 @@ RSpec.describe Generated::Writer do
       # Hand-written in the shape the console will generate (ADR 0004). From P2-GENERATED on,
       # instance_*.tf files are generated; do not hand-edit them then.
 
-      #{Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true).body.chomp}
+      #{Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "example.net", fleet_agent: true).body.chomp}
     HCL
-    sandbox = Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true)
+    sandbox = Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "example.net", fleet_agent: true)
     File.write(at(sandbox.path), hand_written)
     expect { writer.write(sandbox) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:not_generated)

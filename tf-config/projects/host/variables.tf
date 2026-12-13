@@ -43,11 +43,6 @@ variable "tenants" {
 # shared.tfvars and the fleet agent file set these for every project; this one doesn't use them, and declares them so
 # Terraform doesn't warn.
 
-variable "cloudflare_zone_id" {
-  type    = string
-  default = null
-}
-
 variable "admin_ssh_public_keys" {
   type    = list(string)
   default = []

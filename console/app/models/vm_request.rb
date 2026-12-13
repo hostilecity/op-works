@@ -6,6 +6,9 @@
 #
 # The VM is made in its project's tenant (ACCESS-SEGMENTS, ADR 0021): the project needs a ready tenant with an address
 # left, and there's no network to choose. No new VM is made on a legacy /24.
+#
+# Its record's DNS zone is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
+# passing check reached (Integrations::Cloudflare), and kept for the VM's life: resizes and moves never offer it.
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -17,6 +20,7 @@ class VmRequest
 
   attribute :project, :string
   attribute :name, :string
+  attribute :dns_zone, :string
   attribute :size, :string # an InstanceType id, or "custom"
   attribute :vcpus, :integer
   attribute :memory_gb, :integer
@@ -27,6 +31,7 @@ class VmRequest
   validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) }, message: "isn't a project" }
   validate :tenant_has_room
   validate :name_is_free
+  validate :dns_zone_is_offered
   validate :size_is_known
   validate :fleet_cmdb_set_up_for_agent
   validate :image_is_set
@@ -45,6 +50,18 @@ class VmRequest
 
   def name = super.to_s.strip.downcase
 
+  # The zones the form offers, or nil when Cloudflare hasn't passed a check (Integrations::Cloudflare.refusal says why).
+  def zones = (@zones ||= Integrations::Cloudflare.zones&.map(&:name))
+
+  # The zone the form shows chosen: the one asked for, else the only one offered. With more, none is.
+  def chosen_zone = dns_zone.presence || (zones.first if zones&.one?)
+
+  # When Cloudflare's last check ran, which the zones are from.
+  def zones_checked_at = Integration.for("cloudflare").last_checked_at
+
+  # The VM's DNS name as the form previews it.
+  def dns_preview = "#{name.presence || '<name>'}-vm.#{chosen_zone || '<zone>'}"
+
   def capacity = (@capacity ||= Capacity.new)
 
   def capacity_result
@@ -59,7 +76,7 @@ class VmRequest
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
+                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
       ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
     end
   end
@@ -97,6 +114,7 @@ class VmRequest
   def reset_checks
     super if defined?(super)
     @tenant = nil
+    @zones = nil
   end
 
   def tenant_has_room
@@ -112,6 +130,14 @@ class VmRequest
 
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
+  end
+
+  # One of the zones Cloudflare's last passing check reached: the module looks it up by name, which that check proved.
+  def dns_zone_is_offered
+    return errors.add(:dns_zone, Integrations::Cloudflare.refusal) unless zones
+    return errors.add(:dns_zone, "Choose a DNS zone") if chosen_zone.nil?
+
+    errors.add(:dns_zone, "#{chosen_zone} isn't a zone the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
   end
 
   # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0015).

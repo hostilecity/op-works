@@ -47,7 +47,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
                         "grants" => [ { "id" => "g000003", "exposure" => "postgres", "from" => "tenant", "source" => "fleet" } ], "egress" => [] })
     get instance_path(sandbox, tab: "access") # granted from fleet before sandbox moved there: needless now
     expect(card.text).to include("Already allowed inside this tenant: revoke this")
-    fleet.update!(file_values: { "name" => "fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true },
+    fleet.update!(file_values: { "name" => "fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true },
                   observed_at: Time.current)
     get instance_path(fleet, tab: "settings") # retiring fleet takes the tenant's egress it holds
     expect(page.at_css("section#retire").text.squish).to include("Tenant fleet loses egress to smtp_relay on 587/tcp: fleet's access file holds it for the whole tenant.")

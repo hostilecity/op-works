@@ -5,10 +5,11 @@ RSpec.describe Generated::InstanceFile do
   let(:repo) { Rails.root.join("..") }
 
   def sandbox(**overrides)
-    described_class.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true, **overrides)
+    described_class.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net",
+                        fleet_agent: true, **overrides)
   end
 
-  it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form" do
+  it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form with their zone" do
     {
       %w[fleet fleet] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
       %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20, fleet_agent: false },
@@ -18,7 +19,7 @@ RSpec.describe Generated::InstanceFile do
       %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40, fleet_agent: false },
       %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: false }
     }.each do |(project, name), values|
-      file = described_class.new(project:, name:, guest_id: "debian11_64Guest", fleet_agent: true, **values)
+      file = described_class.new(project:, name:, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net", fleet_agent: true, **values)
       expect(repo.join(file.path).read).to eq(file.content), file.path
     end
     expect(sandbox.path).to eq("tf-config/projects/fleet/instance_sandbox.tf")
@@ -41,10 +42,19 @@ RSpec.describe Generated::InstanceFile do
       { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
       { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
       { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,
-      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/
+      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: nil } => /DNS zone name/,
+      { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/
     }.each do |overrides, message|
       expect { sandbox(**overrides) }.to raise_error(ArgumentError, message), overrides.inspect
     end
+  end
+
+  it "names the record's zone by name, with a checksum that doesn't move (VM-DNS-ZONE)" do
+    expect(sandbox.body).to include(%(  dns_zone    = "hostilecity.net"\n))
+    expect(sandbox.body).not_to include("zone_id")
+    expect(sandbox(dns_zone: "getshadetree.com").body).to include(%(dns_zone    = "getshadetree.com"))
+    # The checksum the conversion committed for sandbox: a generator change that moves it would rewrite every file.
+    expect(sandbox(fleet_agent: false).content[/sha256:(\h+)/, 1]).to eq("f2a2961187aedaa01cd1d2bb68aa52c391de0b257a027db068ce31198b35812f")
   end
 
   it "joins the network console.yml offers, as modules/placement names it, else public or protected (#50)" do

@@ -11,7 +11,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   let(:change) do
     ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_run:, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40,
                           pr_number: 7, branch: "console/change-1",
-                          files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } ],
+                          files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/d.ova" } } ],
                           **ChangeRequest.requested_by(operator))
   end
 

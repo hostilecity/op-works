@@ -47,8 +47,14 @@ resource "vsphere_virtual_machine" "vm" {
   }
 }
 
+# The record's zone, by the name the instance file gives (VM-DNS-ZONE). Neither has a count: the record stays at
+# cloudflare_record.this until VM-ONE-SHAPE moves every imported VM to modules/vm.
+data "cloudflare_zone" "this" {
+  name = var.dns_zone
+}
+
 resource "cloudflare_record" "this" {
-  zone_id = var.zone_id
+  zone_id = data.cloudflare_zone.this.id
   name    = coalesce(var.dns_name, "${var.name}-vm")
   content = vsphere_virtual_machine.vm.default_ip_address
   type    = "A"

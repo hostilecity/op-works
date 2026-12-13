@@ -5,14 +5,14 @@ RSpec.describe MoveRequest do
   let(:operator) { create(:operator) }
   # Converted to the generated form by hand: its values come from main, as the last plan found them.
   let(:converted) do
-    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
   end
   let(:sandbox) do
     Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public", file_values: converted,
                      observed_at: Time.current)
   end
   let(:values) do
-    { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => false,
+    { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => false,
       "image_ovf" => "/rails/storage/images/d.ova" }
   end
 

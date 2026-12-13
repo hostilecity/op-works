@@ -222,7 +222,7 @@ RSpec.describe Runs::ApplyJob do
 
   it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
     token = "fleet_prereg_#{'t' * 40}"
-    change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+    change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                            "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ])
     requested = fleet_plan_with("stg-fleet", "create")
     plan_json(requested)

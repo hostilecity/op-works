@@ -98,14 +98,28 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "#{api}/user/tokens/verify").with(headers: { "Authorization" => "Bearer #{credential}" })
         .to_return(json({ success: true, result: { status: "active", expires_on: "2027-06-30T00:00:00Z" } }))
       stub_request(:get, %r{/dns_records}).to_return(json({ result: [] }))
+      # Looked up by name, as modules/vm's cloudflare_zone data source does (VM-DNS-ZONE).
+      stub_request(:get, %r{/zones\?name=}).to_return { |request| json({ result: [ { name: (name = request.uri.query_values["name"]), id: "id-#{name}" } ] }) }
     end
 
-    it "passes a token that sees exactly the projects' zones, over several pages" do
+    it "passes a token that sees exactly the projects' zones, over several pages, and records each zone it reads DNS in" do
       zones("homealert.app", pages: 2)
       zones("hostilecity.com", pages: 2, page: 2)
       expect(results).to eq([ [ true, "The token is active, until 2027-06-30" ], [ true, "Reads DNS in homealert.app" ], [ true, "Reads DNS in hostilecity.com" ],
                               [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 6, 30))
+      expect(outcome.results.filter_map { _1["zone"] }).to eq([ { "name" => "homealert.app", "id" => "id-homealert.app" }, { "name" => "hostilecity.com", "id" => "id-hostilecity.com" } ])
+      expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
+    end
+
+    it "fails a zone it can't look up by name: the token lacks Zone Read, which every plan needs" do
+      zones("homealert.app", "hostilecity.com")
+      stub_request(:get, "#{api}/zones?name=homealert.app").to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
+      stub_request(:get, "#{api}/zones?name=hostilecity.com").to_return(json({ result: [] }))
+      expect(results.drop(1)).to eq([ [ false, "Can't look zone homealert.app up by name: give the token Zone Read" ],
+                                      [ false, "Can't look zone hostilecity.com up by name: give the token Zone Read" ],
+                                      [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
+      expect(outcome.results.filter_map { _1["zone"] }).to be_empty
     end
 
     it "fails a missing zone, a zone without DNS access, and every extra zone" do

@@ -21,11 +21,6 @@ variable "cloudflare_api_token" {
   sensitive = true
 }
 
-variable "cloudflare_zone_id" {
-  description = "This project's DNS zone (FR-S.7). Every project uses hostilecity.net for now."
-  type        = string
-}
-
 # For VMs created from the Packer image with cloud-init: the console VM, and the Phase 0 spike VMs.
 
 variable "admin_user" {
@@ -53,14 +48,4 @@ variable "vsphere_allow_unverified_ssl" {
   description = "Skip checking the ESXi host's certificate. True for hand runs as before; the console's worker always sets false and trusts the pinned certificate instead (ADR 0012)."
   type        = bool
   default     = true
-}
-
-# Tenants (ACCESS-SEGMENTS, ADR 0021), from tf-config/generated/tenants.tfvars: this project's port group, by name.
-variable "tenants" {
-  description = "Tenants by project; only the name and interface are read here."
-  type = map(object({
-    name      = string
-    interface = optional(string)
-  }))
-  default = {}
 }

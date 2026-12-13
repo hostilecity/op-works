@@ -17,12 +17,13 @@ cmd="${1:-}"
 case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
-    # Later files win: shared values, the fleet agent version the console sets (ADR 0013), the tenants file (ADR 0021),
-    # then the project's own (given again so it beats them), then the credentials.
+    # Later files win: shared values, the fleet agent version the console sets (ADR 0013), the tenants file (ADR 0021)
+    # for the host and network roots, which alone declare it (ADR 0023), then the project's own (given again so it beats
+    # them), then the credentials.
     shared="-var-file=$here/shared.tfvars"
     agent_vars="-var-file=$here/generated/fleet_agent.tfvars"
     tenant_vars="-var-file=$here/generated/tenants.tfvars"
-    [ -f "$here/generated/tenants.tfvars" ] || tenant_vars="-var-file=/dev/null"
+    case "$project" in host|network) [ -f "$here/generated/tenants.tfvars" ] || tenant_vars="-var-file=/dev/null" ;; *) tenant_vars="-var-file=/dev/null" ;; esac
     project_vars="-var-file=$root/terraform.auto.tfvars"
     local_vars="-var-file=$here/terraform.tfvars"
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"

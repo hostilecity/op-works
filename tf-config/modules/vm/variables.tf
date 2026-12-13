@@ -65,9 +65,14 @@ variable "guestinfo" {
   sensitive = true
 }
 
-variable "zone_id" {
-  description = "Cloudflare zone for the A record."
+variable "dns_zone" {
+  description = "The Cloudflare zone of the A record, by name (as hostilecity.net). Null only without the record (dns_record false)."
   type        = string
+
+  validation {
+    condition     = var.dns_zone != null || !var.dns_record
+    error_message = "dns_zone names the record's zone, as hostilecity.net: it may be null only when dns_record is false."
+  }
 }
 
 variable "dns_name" {

@@ -44,7 +44,8 @@ module Integrations
 
     def checks = raise(NotImplementedError)
 
-    def passed(text) = record(true, text)
+    # fields: what the check found, kept with its result (a Cloudflare zone's name and ID).
+    def passed(text, fields = {}) = record(true, text, fields)
 
     def failed(text) = record(false, text)
 
@@ -54,10 +55,10 @@ module Integrations
       raise Stop
     end
 
-    def record(ok, text)
+    def record(ok, text, fields = {})
       text = @log.mask(text.to_s)
       @log.console("#{ok ? 'OK' : 'FAILED'}: #{text}")
-      @results << { "ok" => ok, "text" => text }
+      @results << { "ok" => ok, "text" => text, **fields }
       @beat.call
     end
 

@@ -10,9 +10,7 @@ provider "cloudflare" {
   api_token = var.cloudflare_api_token
 }
 
+# A legacy tenant's root (ADR 0023): its VMs are on the legacy networks, and it never gets a tenant's port group.
 module "placement" {
   source = "../../modules/placement"
-
-  # The tenant's port group once its interface is assigned (ADR 0021); VMs in the tenant use tenant_network_id.
-  tenant_port_group = try(var.tenants["homealert"].interface, null) == null ? null : var.tenants["homealert"].name
 }

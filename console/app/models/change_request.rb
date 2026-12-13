@@ -336,7 +336,14 @@ class ChangeRequest < ApplicationRecord
   # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
   # A plan that read main after the last merge is newer than that change's values, so its reading wins.
   # last: the instance's last merged change, when the caller has read it already (Tenant.placed_among).
+  # Values from before VM-DNS-ZONE have no dns_zone, and can't render a file now: nil until a plan reads the converted file.
   def self.generated_values(instance, last: last_merged(instance))
+    values = last_generated_values(instance, last:)
+    values if values&.key?("dns_zone")
+  end
+
+  # The same, from before VM-DNS-ZONE too: what Generated::DnsZoneConversion renders again with the zone.
+  def self.last_generated_values(instance, last: last_merged(instance))
     seen_since = last.nil? || (instance.observed_at && instance.observed_at > last.merged_at)
     return instance.file_values if seen_since && instance.instance_file && instance.file_values
     return last.files.first["write"] if last && last.kind != "retire"
