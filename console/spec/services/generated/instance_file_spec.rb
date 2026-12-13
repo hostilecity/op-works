@@ -11,12 +11,12 @@ RSpec.describe Generated::InstanceFile do
   it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form" do
     {
       %w[fleet fleet] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
-      %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
+      %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20, fleet_agent: false },
       %w[homealert security] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
       %w[platform console] => { network: "protected", num_cpus: 2, memory_mb: 4096, disk_gb: 60 },
-      %w[platform lb] => { network: "protected", num_cpus: 1, memory_mb: 1024, disk_gb: 20, dns_name: "lb" },
-      %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40 },
-      %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40 }
+      %w[platform lb] => { network: "protected", num_cpus: 1, memory_mb: 1024, disk_gb: 20, dns_name: "lb", fleet_agent: false },
+      %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40, fleet_agent: false },
+      %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: false }
     }.each do |(project, name), values|
       file = described_class.new(project:, name:, guest_id: "debian11_64Guest", fleet_agent: true, **values)
       expect(repo.join(file.path).read).to eq(file.content), file.path
