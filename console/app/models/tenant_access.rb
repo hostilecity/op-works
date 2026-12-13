@@ -1,20 +1,21 @@
-# A project's Access tab (PROJECT-PAGES; mockup project-access.html): read-only, from main's access files in the network
-# project, as AccessRequest#current reads one VM's (the last merged access change of each file). Grants change on the
+# A tenant's Access tab (PROJECT-PAGES, TENANT-RENAME; mockup tenant-access.html): read-only, from main's access files
+# in the network project, as AccessRequest#current reads one VM's (the last merged access change of each file). Grants change on the
 # VM they're about, from its Access tab.
 #
-# In: each port the project's VMs expose and who may reach it. Out: other projects' VMs whose grants name the project's
-# tenant, or one of its VMs still on a legacy /24, as a source; and the project's outbound aliases (egress).
-class ProjectAccess
-  # One port a VM of the project exposes: the exposure's name, its ports and protocol, and the grants on it.
+# In: each port the tenant's VMs expose and who may reach it. Out: other tenants' VMs whose grants name this tenant (a
+# new one) or one of its VMs still on a legacy /24 as a source; and the tenant's outbound aliases (egress).
+class TenantAccess
+  # One port a VM of the tenant exposes: the exposure's name, its ports and protocol, and the grants on it.
   Inbound = Data.define(:instance, :exposure, :ports, :protocol, :grants)
-  # A grant on another project's VM that names this project's tenant or one of its VMs (instance: that other VM), or an
-  # alias the project may reach (instance: the VM whose file holds it). change: the change that last wrote that file.
+  # A grant on another tenant's VM that names this tenant or one of its VMs (instance: that other VM), or an alias the
+  # tenant may reach (instance: the VM whose file holds it). change: the change that last wrote that file.
   Outbound = Data.define(:instance, :name, :exposure, :ports, :protocol, :grant, :egress, :change)
 
-  attr_reader :project
+  attr_reader :tenant
 
-  def initialize(project:, instances:)
-    @project = project
+  # tenant: the Tenant. A grant names a new tenant as a source by its key; a legacy tenant is never one.
+  def initialize(tenant:, instances:)
+    @tenant = tenant
     @instances = instances
   end
 
@@ -35,7 +36,7 @@ class ProjectAccess
       states.sort.flat_map do |name, held|
         next [] if names.include?(name)
 
-        held[:state]["grants"].select { (_1["from"] == "tenant" && _1["source"] == project) || (_1["from"] == "instance" && names.include?(_1["source"])) }.map do |grant|
+        held[:state]["grants"].select { (_1["from"] == "tenant" && !tenant.legacy? && _1["source"] == tenant.key) || (_1["from"] == "instance" && names.include?(_1["source"])) }.map do |grant|
           e = held[:state]["exposures"].fetch(grant["exposure"], {})
           Outbound.new(instance: others[name], name:, exposure: grant["exposure"], ports: Array(e["ports"]).join(", "), protocol: e["protocol"].to_s.downcase,
                        grant:, egress: nil, change: held[:change])

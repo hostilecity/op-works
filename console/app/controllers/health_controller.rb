@@ -1,6 +1,6 @@
 # /health (P1-DEPLOY, NFR-3): what an operator or a monitor needs to know the console is working, as JSON. 200 when
 # the database answers and the worker has beaten recently, 503 otherwise. /up stays the bare liveness check that
-# kamal-proxy uses. Shows no names, no secrets and nothing per project; it needs no sign-in.
+# kamal-proxy uses. Shows no names, no secrets and nothing per tenant; it needs no sign-in.
 class HealthController < ApplicationController
   allow_unauthenticated_access
 

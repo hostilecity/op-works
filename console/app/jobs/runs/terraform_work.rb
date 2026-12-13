@@ -48,10 +48,10 @@ module Runs
     def secrets_for(run)
       @roots = roots_for(run)
       open_integrations!
-      providers = @roots.map do |project|
-        if Projects.network?(project)
+      providers = @roots.map do |key|
+        if Tenants::Roots.network?(key)
           Integrations::Checks::Opnsense.secrets(@credentials["opnsense"], "opnsense_api_key") # key and secret apart too (R128-6)
-        elsif Projects.host?(project)
+        elsif Tenants::Roots.host?(key)
           { "vsphere_network_password" => @credentials["vsphere_network"] }
         else
           { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
@@ -63,14 +63,14 @@ module Runs
 
     private
 
-    # The Terraform roots the run plans: its project's. A change's run plans the change's (ChangeRequestWork).
-    def roots_for(run) = [ run.project ]
+    # The Terraform roots (keys) the run plans: its own. A change's run plans the change's (ChangeRequestWork).
+    def roots_for(run) = [ run.root ]
 
     # The integrations a root needs: the network project OPNsense's, the host root the ESXi host networking account, and
-    # a VM project vSphere's and Cloudflare's.
-    def needed_for(project)
-      return self.class::NETWORK_NEEDED if Projects.network?(project)
-      return self.class::HOST_NEEDED if Projects.host?(project)
+    # a tenant's root vSphere's and Cloudflare's.
+    def needed_for(key)
+      return self.class::NETWORK_NEEDED if Tenants::Roots.network?(key)
+      return self.class::HOST_NEEDED if Tenants::Roots.host?(key)
 
       self.class::NEEDED
     end
@@ -134,12 +134,18 @@ module Runs
       sha
     end
 
-    def project_root(workspace, project)
-      root = workspace.join("repo/tf-config/projects", project)
-      raise Runs::Failure.new("error", "the repository has no project #{project} (tf-config/projects/#{project})") unless root.directory?
+    # The root's folder in the clone, from its key (Tenants::Roots.path): a legacy tenant's tf-config/projects/<name>, a
+    # new tenant's tf-config/tenants/<name>, or a system root's.
+    def root_dir(workspace, key)
+      path = Tenants::Roots.path(key)
+      root = workspace.join("repo", path)
+      raise Runs::Failure.new("error", "the repository has no root #{Tenants::Roots.label(key)} (#{path})") unless root.directory?
 
       root
     end
+
+    # The key of a root folder in the clone: the inverse of root_dir.
+    def root_key(workspace, root) = Tenants::Roots.key_at(root.relative_path_from(workspace.join("repo")).to_s)
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
@@ -152,17 +158,17 @@ module Runs
       raise Runs::Failure.new("error", "#{found.to_sentence} is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
     end
 
-    # Terraform's environment for one root (project), with that root's credential and no other's. nil: a VM root (an
+    # Terraform's environment for one root (its key), with that root's credential and no other's. nil: a VM root (an
     # image build's test boot).
-    def terraform_env(workspace, project = nil)
-      provider = if Projects.network?(project) then opnsense_env(workspace)
-      elsif Projects.host?(project) then host_env(workspace)
+    def terraform_env(workspace, key = nil)
+      provider = if Tenants::Roots.network?(key) then opnsense_env(workspace)
+      elsif Tenants::Roots.host?(key) then host_env(workspace)
       else vm_env(workspace)
       end
       base_env(workspace).merge(
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
         "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"]
-      ).merge(provider).merge(Projects.without_vms?(project) ? {} : extra_terraform_env)
+      ).merge(provider).merge(Tenants::Roots.without_vms?(key) ? {} : extra_terraform_env)
     end
 
     def vm_env(workspace)
@@ -181,12 +187,12 @@ module Runs
       { "TF_VAR_opnsense_api_key" => key, "TF_VAR_opnsense_api_secret" => secret }.merge(trust_opnsense(workspace, @integrations["opnsense"].settings))
     end
 
-    # Where the credentials go, after every var file (review R76-2): only a VM project declares vSphere's, and an
+    # Where the credentials go, after every var file (review R76-2): only a tenant's root declares vSphere's, and an
     # undeclared -var is an error (review R128-8).
-    def destination_vars(project)
-      return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if Projects.network?(project)
+    def destination_vars(key)
+      return [ "-var=opnsense_url=#{@integrations['opnsense'].settings.fetch('url')}" ] if Tenants::Roots.network?(key)
 
-      vsphere = @integrations[Projects.host?(project) ? "vsphere_network" : "vsphere"].settings
+      vsphere = @integrations[Tenants::Roots.host?(key) ? "vsphere_network" : "vsphere"].settings
       [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
 
@@ -199,12 +205,12 @@ module Runs
     # Returns the parsed plan.
     # target: one resource address to plan alone (-target), for a move's DNS record (Runs::ApplyJob).
     def terraform_plan(log, workspace, root, lock: false, target: nil)
-      project = root.basename.to_s
-      env = terraform_env(workspace, project)
+      key = root_key(workspace, root)
+      env = terraform_env(workspace, key)
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *("-target=#{target}" if target), *var_files(workspace, root), *destination_vars(project) ], env:, chdir: root.to_s, allow_failure: true)
+                          *("-target=#{target}" if target), *var_files(workspace, root), *destination_vars(key) ], env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 
       json = workspace.join("plan.json")
@@ -218,13 +224,13 @@ module Runs
 
     # Applies root/plan.tfplan, the saved plan, exactly as planned, holding Terraform's state lock.
     def terraform_apply(log, workspace, root)
-      terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root.basename.to_s), chdir: root.to_s)
+      terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root_key(workspace, root)), chdir: root.to_s)
     end
 
     # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the roots the
-    # console runs (ADR 0021), then the project's own again so they win (review R76-2). The worker's -var flags come after.
+    # console runs (ADR 0021), then the root's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
-      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Projects.reads_tenants?(root.basename.to_s)
+      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Tenants::Roots.reads_tenants?(root_key(workspace, root).to_s)
       [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
         .compact.select(&:file?).map { "-var-file=#{_1}" }
     end

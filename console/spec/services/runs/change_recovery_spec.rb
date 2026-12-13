@@ -6,12 +6,12 @@ RSpec.describe "Runs.recover_interrupted! and changes" do
   # One pending change per file: each change here retires its own.
   def change(state, **attributes)
     @changes = (@changes || 0) + 1
-    ChangeRequest.create!(project: "fleet", title: "Old", files: [ { "delete" => "tf-config/projects/fleet/instance_old#{@changes}.tf" } ], kind: "retire", state:,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Old", files: [ { "delete" => "tf-config/projects/fleet/instance_old#{@changes}.tf" } ], kind: "retire", state:,
                           **ChangeRequest.requested_by(operator), **attributes)
   end
 
   def stopped(job_type, change)
-    Run.create!(job_type:, project: "fleet", parameters: { "project" => "fleet", "change_request" => change.id }, state: "running",
+    Run.create!(job_type:, root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }, state: "running",
                 heartbeat_at: 1.hour.ago, started_at: 1.hour.ago, **Run.starter_columns(operator))
   end
 
@@ -20,7 +20,7 @@ RSpec.describe "Runs.recover_interrupted! and changes" do
     applying = change("applying", approved_plan_hash: "f" * 64, approved_at: Time.current, pr_number: 7, merge_sha: "c" * 40)
     stopped("propose", proposing)
     stopped("apply", applying)
-    plan = Run.create!(job_type: "plan", project: "fleet", parameters: { "project" => "fleet" }, state: "running", heartbeat_at: 1.hour.ago, **Run.starter_columns(operator))
+    plan = Run.create!(job_type: "plan", root: "legacy/fleet", parameters: { "root" => "legacy/fleet" }, state: "running", heartbeat_at: 1.hour.ago, **Run.starter_columns(operator))
     expect(Runs.recover_interrupted!).to eq(3)
     expect(proposing.reload).to have_attributes(state: "failed", failure: include("Interrupted: the worker stopped"))
     expect(applying.reload).to have_attributes(state: "failed", plan_again?: true)

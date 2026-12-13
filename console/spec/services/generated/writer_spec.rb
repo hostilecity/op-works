@@ -1,12 +1,12 @@
 require "rails_helper"
 
-# The writer (P2-GENERATED, FR-2.4): only instance_*.tf in a project's folder, never over a file edited by hand or one
+# The writer (P2-GENERATED, FR-2.4): only instance_*.tf in a current tenant's root, never over a file edited by hand or one
 # the console didn't generate, and the difference when it refuses.
 RSpec.describe Generated::Writer do
   around do |example|
     Dir.mktmpdir do |dir|
       @root = dir
-      Rails.configuration.x.console.fetch(:projects).each { FileUtils.mkdir_p(File.join(dir, "tf-config/projects", _1)) }
+      Tenants::Roots.vm.each { FileUtils.mkdir_p(File.join(dir, Tenants::Roots.path(_1))) }
       example.run
     end
   end
@@ -14,7 +14,7 @@ RSpec.describe Generated::Writer do
   let(:writer) { described_class.new(@root) }
 
   def file(**overrides)
-    Generated::InstanceFile.new(project: "fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", **overrides)
+    Generated::InstanceFile.new(tenant: "legacy/fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", **overrides)
   end
 
   def at(path) = File.join(@root, path)
@@ -51,9 +51,9 @@ RSpec.describe Generated::Writer do
       # Hand-written in the shape the console will generate (ADR 0004). From P2-GENERATED on,
       # instance_*.tf files are generated; do not hand-edit them then.
 
-      #{Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true).body.chomp}
+      #{Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true).body.chomp}
     HCL
-    sandbox = Generated::InstanceFile.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true)
+    sandbox = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true)
     File.write(at(sandbox.path), hand_written)
     expect { writer.write(sandbox) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:not_generated)
@@ -74,7 +74,7 @@ RSpec.describe Generated::Writer do
     expect(writer.delete(file.path)).to eq(:absent)
   end
 
-  it "never writes or deletes outside instance_*.tf files in a project's folder (AC: FR-2.4)" do
+  it "never writes or deletes outside instance_*.tf files in a current tenant's root (AC: FR-2.4)" do
     outside = %w[
       tf-config/projects/fleet/providers.tf tf-config/projects/fleet/instance_x.tf.bak tf-config/projects/fleet/dns.tf
       tf-config/projects/elsewhere/instance_x.tf tf-config/projects/fleet/../platform/instance_x.tf tf-config/projects/fleet/sub/instance_x.tf
@@ -103,20 +103,20 @@ RSpec.describe Generated::Writer do
       expect(File.read(target)).to eq("keep")
     end
     FileUtils.rm_rf(at("tf-config/projects/platform"))
-    expect { writer.write(file(project: "platform")) }.to raise_error(Generated::Refused, %r{tf-config/projects/platform is not a folder})
+    expect { writer.write(file(tenant: "legacy/platform")) }.to raise_error(Generated::Refused, %r{tf-config/projects/platform is not a folder})
   end
 
-  it "refuses a name another file of the project already declares, as a module or its output (review R87-1)" do
+  it "refuses a name another file of the root already declares, as a module or its output (review R87-1)" do
     File.write(at("tf-config/projects/platform/spike.tf"), "module \"spike\" {\n  source = \"../../modules/vm\"\n}\n")
     File.write(at("tf-config/projects/platform/instance_lb.tf"), "output \"loadbalancer-ipv4\" {\n  value = module.lb.ipv4\n}\n")
     File.write(at("tf-config/projects/platform/notes.md"), "module \"other\" {")
-    expect { writer.write(file(project: "platform", name: "spike")) }.to raise_error(Generated::Refused) { |refused|
+    expect { writer.write(file(tenant: "legacy/platform", name: "spike")) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:conflict)
       expect(refused.message).to eq("A name this file declares for spike is already declared in tf-config/projects/platform/spike.tf: pick another name.")
     }
-    expect { writer.write(file(project: "platform", name: "loadbalancer")) }.to raise_error(Generated::Refused, /already declared in .*instance_lb.tf/)
-    expect(writer.write(file(project: "platform", name: "other"))).to eq(:created)
-    expect(writer.write(file(project: "platform", name: "other", num_cpus: 2))).to eq(:updated) # its own file is no conflict
+    expect { writer.write(file(tenant: "legacy/platform", name: "loadbalancer")) }.to raise_error(Generated::Refused, /already declared in .*instance_lb.tf/)
+    expect(writer.write(file(tenant: "legacy/platform", name: "other"))).to eq(:created)
+    expect(writer.write(file(tenant: "legacy/platform", name: "other", num_cpus: 2))).to eq(:updated) # its own file is no conflict
   end
 
   it "refuses when the file or its folder changes between the check and the rename (review R87-3)" do
@@ -187,7 +187,7 @@ RSpec.describe Generated::Writer do
       expect { writer.write(version.("0.4.0")) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:edited) }
     end
 
-    it "still refuses any other path outside a project's instance files, never deletes the version file, and won't follow a link" do
+    it "still refuses any other path outside a tenant's instance files, never deletes the version file, and won't follow a link" do
       expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /tf-config\/generated\/fleet_agent.tfvars and tf-config\/generated\/tenants.tfvars, not/)
       expect { writer.delete(Generated::AgentVersionFile::PATH) }.to raise_error(Generated::Refused, /never deletes/) # review R106-10
       FileUtils.mkdir_p(at("elsewhere"))

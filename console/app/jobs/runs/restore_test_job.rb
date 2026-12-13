@@ -10,19 +10,19 @@ module Runs
     job_type "restore_test"
     READS_REPORTS = true
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :instance, :name
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 12.hours
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 12.hours
     # Downloads, age and the play together stay under the lock's duration (review R158-9).
     ANSIBLE_TIMEOUT = 5.hours
 
     MARKER = "OP_WORKS_RESTORE_TEST ".freeze
 
     def execute(run, log)
-      project, name = run.parameters.values_at("project", "instance")
+      tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        host = ansible_host(log, workspace, project, name)
+        host = ansible_host(log, workspace, tenant, name)
         inputs = backup_inputs!
         env = inputs["method"] == "pg_dump" ? { "OP_WORKS_RESTORE_DUMPS" => fetch_dumps(log, workspace, name, inputs["databases"]).to_s } : {}
         recap = playbook(log, workspace, host, env, check: false, file: "restore_test.yml")
@@ -58,7 +58,7 @@ module Runs
     end
 
     def record!(run, state, method, **values)
-      BackupCheck.create!(project: run.project, name: run.parameters.fetch("instance"), kind: "restore_test", run:, state:, backup_method: method,
+      BackupCheck.create!(tenant: run.root, name: run.parameters.fetch("instance"), kind: "restore_test", run:, state:, backup_method: method,
                           checked_at: Time.current, **values)
     end
   end

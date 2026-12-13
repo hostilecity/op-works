@@ -21,13 +21,15 @@ def generated(body):
 
 
 class RepositoryTest(unittest.TestCase):
-    def test_groups_hosts_by_service_and_project(self):
+    def test_groups_hosts_by_service_and_tenant(self):
         listing = inventory.inventory()
         # Every PostgreSQL host has Docker; lb has Docker alone, for the Actions runner until #50.
         self.assertEqual(sorted(listing["docker"]["hosts"]), sorted(listing["postgres"]["hosts"] + ["lb.hostilecity.net"]))
         self.assertIn("stg-shadetree-vm.hostilecity.net", listing["postgres"]["hosts"])
         self.assertNotIn("sandbox-vm.hostilecity.net", listing["docker"]["hosts"])
-        self.assertIn("lb.hostilecity.net", listing["project_platform"]["hosts"])
+        self.assertIn("lb.hostilecity.net", listing["tenant_legacy_platform"]["hosts"])
+        self.assertEqual(listing["_meta"]["hostvars"]["lb.hostilecity.net"]["instance_tenant"], "legacy/platform")
+        self.assertFalse(any(group.startswith(("tenant_legacy_network", "tenant_legacy_host")) for group in listing))
         stg = listing["_meta"]["hostvars"]["stg-shadetree-vm.hostilecity.net"]
         self.assertEqual(stg["postgres_app_databases"], ["shadetree_staging", "shadetree_staging_cache", "shadetree_staging_queue", "shadetree_staging_cable"])
         self.assertEqual(stg["postgres_app_password"], "{{ lookup('env', 'SHADETREE_STAGING_DB_PASSWORD') }}")
@@ -114,20 +116,41 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("keep_full: 4", "keep_full: true")), "valid count")
 
     def test_main_refuses_cleanly(self):
-        original = inventory.PROJECTS
-        project = self.dir / "fleet"
-        project.mkdir()
+        original = inventory.TF_CONFIG
+        project = self.dir / "projects" / "fleet"
+        project.mkdir(parents=True)
         (project / "instance_xy.tf").write_text('module "x" {}\n')
         (project / "instance_xy.services.yml").write_text(generated("docker: [unclosed\n"))
-        inventory.PROJECTS = self.dir
+        inventory.TF_CONFIG = self.dir
         try:
             self.assertEqual(inventory.main(["inventory.py", "--list"]), 1)
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_project": "fleet"})
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet"})
         finally:
-            inventory.PROJECTS = original
+            inventory.TF_CONFIG = original
+
+    def test_a_legacy_and_a_new_tenant_of_one_name(self):
+        """TENANT-RENAME: fleet and legacy/fleet are two tenants, two groups; the system roots hold no hosts."""
+        original = inventory.TF_CONFIG
+        for root, vm in (("tenants/fleet", "web"), ("tenants/my-app", "api"), ("projects/fleet", "sandbox"), ("projects/network", "nope"), ("projects/host", "nope2")):
+            (self.dir / root).mkdir(parents=True)
+            (self.dir / root / f"instance_{vm}.tf").write_text('module "x" {}\n')
+        inventory.TF_CONFIG = self.dir
+        try:
+            listing = inventory.inventory()
+            self.assertEqual(listing["tenant_fleet"]["hosts"], ["web-vm.hostilecity.net"])
+            self.assertEqual(listing["tenant_my_app"]["hosts"], ["api-vm.hostilecity.net"])
+            self.assertEqual(listing["tenant_legacy_fleet"]["hosts"], ["sandbox-vm.hostilecity.net"])
+            hostvars = listing["_meta"]["hostvars"]
+            self.assertEqual({host: v["instance_tenant"] for host, v in hostvars.items()},
+                             {"web-vm.hostilecity.net": "fleet", "api-vm.hostilecity.net": "my-app", "sandbox-vm.hostilecity.net": "legacy/fleet"})
+            (self.dir / "projects/fleet/instance_web.tf").write_text('module "x" {}\n')
+            with self.assertRaisesRegex(inventory.Refused, "web-vm.hostilecity.net is already fleet's"):
+                inventory.inventory()
+        finally:
+            inventory.TF_CONFIG = original
 
     def test_refuses_inputs_outside_the_catalog(self):
         base = "app_user: a\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"

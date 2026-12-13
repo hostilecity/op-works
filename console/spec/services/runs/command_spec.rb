@@ -3,7 +3,7 @@ require "rails_helper"
 # Runs::Command's own edges (P1-IMPORT; reviews R76-9, R76-12): output kept out of the log, and a tool that can't start.
 RSpec.describe Runs::Command do
   let(:operator) { create(:operator) }
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "running", **Run.starter_columns(operator)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator)) }
   let(:log) { RunLog.new(run) }
   let(:dir) { Pathname(Dir.mktmpdir) }
 

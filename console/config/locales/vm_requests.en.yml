@@ -3,7 +3,7 @@ en:
     attributes:
       vm_request:
         name: "Name"
-        project: "Project"
+        tenant: "Tenant"
         size: "Size"
         vcpus: "vCPU"
         memory_gb: "Memory"

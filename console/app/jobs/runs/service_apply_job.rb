@@ -2,15 +2,15 @@ module Runs
   # Applies an approved services change (P4-INSTALL, FR-4.2, FR-S.2; ADR 0009): merges its pull request once Infra CI
   # passed on the approved head (ApplyJob#merge!), then runs Ansible from main against the instance, but only if main's
   # services file and ansible/ tree are the ones approved (ServicesPlan). Otherwise a new approval is needed and nothing
-  # is applied. Afterwards a plan of the project records the new services, and a check shows where the instance stands.
+  # is applied. Afterwards a plan of its tenant's root records the new services, and a check shows where the instance stands.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
 
     job_type "service_apply"
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[applying]
-    validate_parameters { |values| { "change_request" => "is for another project" } unless ChangeRequest.find(values["change_request"]).project == values["project"] }
+    validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
     def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super }
@@ -27,7 +27,7 @@ module Runs
           file = workspace.join("repo", change.target_path)
           content = file.file? ? file.read : ""
           tree = ansible_tree(log, workspace)
-          host = ansible_host(log, workspace, change.project, change.instance_name)
+          host = ansible_host(log, workspace, change.root, change.instance_name)
           env = secret_env(log)
           if ServicesPlan.for(content, tree, nil).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
@@ -52,11 +52,11 @@ module Runs
 
     private
 
-    # The project's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
+    # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
     # so a failure to start them is only logged.
     def follow_up(change, log)
-      Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM)
-      Runs.check_services!(project: change.project, name: change.instance_name, actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
+      Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start the plan and check that follow an apply (#{e.class.name.demodulize}); Refresh on Instances, and Check now, start them.")
     end

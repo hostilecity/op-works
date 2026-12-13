@@ -17,7 +17,7 @@ RSpec.describe "Deploy pause", type: :request do
   def body = JSON.parse(response.body)
 
   it "pauses, shows the pause, and resumes, recording each in the audit log" do
-    Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, state: "running", **Run.starter_columns(operator))
+    Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, state: "running", **Run.starter_columns(operator))
     post deploy_pause_path, params: { revision: "abc1234" }, headers:, as: :json
     expect(response).to have_http_status(:ok)
     expect(body).to include("paused" => true, "revision" => "abc1234", "running" => { "plan" => 1 })

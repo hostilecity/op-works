@@ -7,13 +7,13 @@ RSpec.describe "Move change jobs" do
   include_context "terraform stand-ins"
 
   let(:merge_sha) { "c" * 40 }
-  let!(:tenant) { Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
+  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true) }
   # Converted to the generated form by hand (owner, 2026-12-12): the last plan found its values in main's file.
   let(:converted) do
     { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
   end
   let!(:sandbox) do
-    Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public",
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public",
                      file_values: converted, observed_at: Time.current)
   end
   let(:guest) { instance_double(VsphereGuestinfo, reboot: true, dhcp: true) }
@@ -54,7 +54,7 @@ RSpec.describe "Move change jobs" do
                                                                  %{show) n=$(( $(cat "#{fake}/shows" 2>/dev/null || echo 0) + 1 )); echo "$n" > "#{fake}/shows"; } +
                                                                  %(if [ -f "#{fake}/show_$n.json" ]; then cat "#{fake}/show_$n.json"; else cat "#{fake}/plan.json"; fi ;;)))
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
-    fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(project: "fleet", **converted.symbolize_keys).content)
+    fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **converted.symbolize_keys).content)
     plan_json(move_plan)
     show(3, dns_plan) # propose's show, the apply's, then the DNS plan's
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
@@ -95,40 +95,40 @@ RSpec.describe "Move change jobs" do
   it "writes a converted file again with the tenant's port group, restarts the VM, waits for its tenant address and applies its DNS record" do
     allow(Runs::TerraformLock).to receive(:hold).and_call_original
     change = proposed
-    expect(change).to have_attributes(kind: "move", state: "waiting_for_approval", title: "Move sandbox into tenant fleet",
+    expect(change).to have_attributes(kind: "move", state: "waiting_for_approval", title: "Move sandbox onto tenant fleet's network",
                                       paths: [ "tf-config/projects/fleet/instance_sandbox.tf" ], instance_name: "sandbox")
     expect(change.file_operations.sole.last.content).to include(%(source = "../../modules/vm/imported"), "network_id  = module.placement.tenant_network_id")
     expect(tool_calls("git", "add").sole["args"].last).to eq("tf-config/projects/fleet/instance_sandbox.tf")
     expect(guest).to have_received(:dhcp).with("sandbox")
 
-    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
                           files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "protected", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
                                                                                      "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     change = applied(change)
     expect(change.state).to eq("applied")
     expect(tool_calls("terraform", "apply").size).to eq(2) # the network card, then the DNS record
     follow = ChangeRequest.where(kind: "access").order(:id).last
-    expect(follow).to have_attributes(state: "proposing", title: "sandbox's access follows it into tenant fleet")
+    expect(follow).to have_attributes(state: "proposing", title: "sandbox's access follows it onto tenant fleet")
     expect(follow.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet")
-    expect(lines(change.apply_run).join("\n")).to include("Change ##{follow.id} moves sandbox's access rules into tenant fleet: its egress becomes the tenant's.")
+    expect(lines(change.apply_run).join("\n")).to include("Change ##{follow.id} moves sandbox's access rules onto tenant fleet: its egress becomes the tenant's.")
     expect(tool_calls("terraform", "plan").last["args"]).to include("-target=module.sandbox.cloudflare_record.this")
-    expect(Runs::TerraformLock).to have_received(:hold).with("fleet").twice # the apply's, then the DNS plan and apply's
+    expect(Runs::TerraformLock).to have_received(:hold).with("legacy/fleet").twice # the apply's, then the DNS plan and apply's
     expect(guest).to have_received(:reboot).with("sandbox").once
     log = lines(change.apply_run).join("\n")
     expect(log).to include("Restarting sandbox so it asks the tenant's DHCP for an address.", "sandbox has 10.27.192.2 on tenant fleet's 10.27.192.0/28.",
                            "Applied sandbox's DNS record.", "Update anything that still holds 10.27.0.22: fleet-cmdb's host record", "TRUSTED_PROXIES")
-    expect(Run.where(job_type: "plan", project: "fleet").count).to eq(1) # the refresh, started once
+    expect(Run.where(job_type: "plan", root: "legacy/fleet").count).to eq(1) # the refresh, started once
     expect(Tenant.placed?(sandbox)).to be(true)
-    expect(MoveRequest.new(instance: sandbox).refusal).to eq("sandbox is in tenant fleet.")
+    expect(MoveRequest.new(instance: sandbox).refusal).to eq("sandbox is on tenant fleet's network.")
   end
 
   it "moves a VM whose file the console generated, its record counted" do
     values = { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => false,
                "image_ovf" => "/rails/storage/images/d.ova" }
-    stg = Instance.create!(project: "fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, ipv4: "10.27.0.30")
-    ChangeRequest.create!(project: "fleet", title: "Request stg", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
+    stg = Instance.create!(tenant: "legacy/fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, ipv4: "10.27.0.30")
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request stg", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
                           files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
-    fake.join("files/tf-config/projects/fleet/instance_stg.tf").write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
+    fake.join("files/tf-config/projects/fleet/instance_stg.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
     plan_json(move_plan("stg"))
     show(3, move_plan("stg", vm: :none).merge("resource_changes" => [ record_change("stg", index: "[0]") ]))
     allow(guest).to receive(:ipv4).and_return("10.27.192.3")
@@ -143,12 +143,12 @@ RSpec.describe "Move change jobs" do
 
   it "says when an open access change keeps the access file from following yet (review of #230)" do
     change = proposed
-    open = ChangeRequest.propose!(project: "network", title: "x", kind: "access", actor: operator,
+    open = ChangeRequest.propose!(root: "network", title: "x", kind: "access", actor: operator,
                                   files: [ { "access" => { "name" => "sandbox", "state" => { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [],
                                                                                              "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     change = applied(change)
     expect(change.state).to eq("applied")
-    expect(lines(change.apply_run)).to include("Change ##{open.id} for sandbox's access is open, so its access file isn't moved into tenant fleet yet: its Access card does it with its next change.")
+    expect(lines(change.apply_run)).to include("Change ##{open.id} for sandbox's access is open, so its access file isn't moved onto tenant fleet yet: its Access card does it with its next change.")
   end
 
   it "keeps the move applied when its access change can't open" do
@@ -179,7 +179,7 @@ RSpec.describe "Move change jobs" do
                                       failure: "sandbox has no address on 10.27.192.0/28 after 0 minutes: check that its network uses DHCP, not a static address, " \
                                                "that the uplink carries VLAN 2701 and that Kea serves t_fleet, then Plan again")
     expect(tool_calls("terraform", "apply").size).to eq(1)
-    expect(Run.where(job_type: "plan", project: "fleet").count).to eq(1) # the network card moved: the instances are read again
+    expect(Run.where(job_type: "plan", root: "legacy/fleet").count).to eq(1) # the network card moved: the instances are read again
 
     # Plan again: the card has moved, so the VM plans no change, and its record is still to update (review of part 3).
     other = { "address" => "module.fleet.vsphere_virtual_machine.this", "module_address" => "module.fleet", "mode" => "managed", "type" => "vsphere_virtual_machine",
@@ -207,15 +207,15 @@ RSpec.describe "Move change jobs" do
     expect(change.state).to eq("applied")
     expect(lines(change.apply_run).join("\n")).to include("sandbox's DNS record already has its new address.")
 
-    stg = Instance.create!(project: "fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, network: "public", file_values: converted.merge("name" => "stg"))
-    fake.join("files/tf-config/projects/fleet/instance_stg.tf").write(Generated::InstanceFile.new(project: "fleet", **converted.merge("name" => "stg").symbolize_keys).content)
+    stg = Instance.create!(tenant: "legacy/fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, network: "public", file_values: converted.merge("name" => "stg"))
+    fake.join("files/tf-config/projects/fleet/instance_stg.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **converted.merge("name" => "stg").symbolize_keys).content)
     plan_json(move_plan("stg"))
     FileUtils.rm_f(fake.join("shows"))
     answer("head", main_sha)
     moving = proposed(stg)
     tenant.update!(state: "deleting")
     moving = applied(moving)
-    expect(moving).to have_attributes(state: "failed", failure: "fleet has no ready tenant any more: stg's network card moved, but nothing else was done")
+    expect(moving).to have_attributes(state: "failed", failure: "fleet (Legacy) has no ready tenant's network any more: stg's network card moved, but nothing else was done")
   end
 
   it "refuses a plan that replaces the VM, changes more of it than its card, changes more of its module, or doesn't move it" do

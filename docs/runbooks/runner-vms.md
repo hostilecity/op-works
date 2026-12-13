@@ -21,13 +21,15 @@ Until it runs, lb's runner carries `op-works-deploy` (#117). This runbook ends w
 
 On the console, request it through Instances → Request VM:
 
-| Name | Project | Network | Size | Disk | Fleet agent |
+| Name | Tenant | Network | Size | Disk | Fleet agent |
 |---|---|---|---|---|---|
-| `runner` | platform | Protected | 2 vCPU, 4 GB | 40 GB | yes |
+| `runner` | platform (Legacy) | Protected | 2 vCPU, 4 GB | 40 GB | yes |
 
 `runner` sits on protected with the console VM it deploys to.
 
-A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). (The platform project's #103 re-import, once a precondition here, was applied on 2026-12-12.) Each request opens a pull request; approving it merges and applies it.
+Since TENANT-RENAME (ADR 0023), a legacy tenant such as platform takes no new VMs: Request VM offers only a new tenant whose root is written (TENANT-CREATE). Until then, a new runner waits for such a tenant; the steps below still hold for the VM and its services once it's requested there.
+
+A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). (Legacy tenant platform's #103 re-import, once a precondition here, was applied on 2026-12-12.) Each request opens a pull request; approving it merges and applies it.
 
 ## 2. Firewall (OPNsense)
 
@@ -58,7 +60,7 @@ From a laptop checkout of main, once its instance file is merged:
 
 ```
 cd console
-bin/rails services:write PROJECT=platform NAME=runner SERVICES='{"docker":{},"github_runner":{"repository":"hostilecity/op-works","labels":["op-works-deploy"],"registration_token":{"secret":"RUNNER_REGISTRATION_TOKEN"}}}'
+bin/rails services:write TENANT=legacy/platform NAME=runner SERVICES='{"docker":{},"github_runner":{"repository":"hostilecity/op-works","labels":["op-works-deploy"],"registration_token":{"secret":"RUNNER_REGISTRATION_TOKEN"}}}'
 ```
 
 Commit it through a pull request. It names the token variable; it never holds a token.

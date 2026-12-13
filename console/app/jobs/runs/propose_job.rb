@@ -11,7 +11,7 @@ module Runs
     job_type "propose"
     CHANGE_STATE = "proposing"
     parameter :change_request, :change_request, state: %w[proposing]
-    limits_concurrency to: 1, key: ->(run_id) { "plan:#{Run.find(run_id).project}" }, duration: 2.hours
+    limits_concurrency to: 1, key: ->(run_id) { "plan:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 2.hours
 
     def execute(run, log)
       change = change_request(run)
@@ -118,7 +118,7 @@ module Runs
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
-        "#{"Planned and applied in #{change.roots.map { "`tf-config/projects/#{_1}`" }.join(', then ')} (ADR 0021).\n\n" if change.kind == 'tenant'}" \
+        "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021).\n\n" if change.kind == 'tenant'}" \
         "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

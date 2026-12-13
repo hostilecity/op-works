@@ -1,6 +1,6 @@
 # The top bar's bell (TOPBAR-BELL, FR-1.4, FR-S.6; mockups topbar-bell.html, topbar-bell-empty.html): what waits on the
 # owner now, read on each page load from what the console already records. Nothing is stored or marked read: an item goes
-# once what caused it is dealt with. Every project's items, each saying its project. One query for each source, however
+# once what caused it is dealt with. Every tenant's items, each saying its tenant (a legacy one with its Legacy tag). One query for each source, however
 # many items; no worker calls, no Terraform, nothing read from GitHub or fleet-cmdb.
 module NeedsYouHelper
   # An approval whose fleet-cmdb token window ends within this long is listed under its deadline.
@@ -10,10 +10,10 @@ module NeedsYouHelper
   QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build].freeze
 
   # One thing that needs the owner. level: :warn, :fail or :wait (a change waiting, which is neither); title: the bold
-  # line; project: whose it is, or nil; detail: the line under it, or nil; chips: [level, words] for an instance; href:
+  # line; tenant: whose it is (a tenant's key, or a system root), or nil; detail: the line under it, or nil; chips: [level, words] for an instance; href:
   # where it's acted on; action: the link's words beside it.
-  Item = Data.define(:level, :title, :project, :detail, :chips, :href, :action) do
-    def initialize(project: nil, detail: nil, chips: [], **rest) = super
+  Item = Data.define(:level, :title, :tenant, :detail, :chips, :href, :action) do
+    def initialize(tenant: nil, detail: nil, chips: [], **rest) = super
   end
 
   Group = Data.define(:key, :title, :items)
@@ -60,11 +60,11 @@ module NeedsYouHelper
   private
 
   # A tenant whose interface OPNsense refused to assign (ADR 0021 section 5's fallback): the owner assigns it by hand and
-  # enters its identifier on the project's page (PROJECT-PAGES).
+  # enters its identifier on the tenant's page (PROJECT-PAGES).
   def needs_you_tenants
-    Tenant.where(state: "awaiting_assignment").order(:project).map do |tenant|
-      Item.new(level: :warn, title: "Tenant #{tenant.project}: assign #{tenant.interface_name} by hand", project: tenant.project,
-               detail: "OPNsense refused the assignment", href: project_path(tenant.project, anchor: "assign"), action: "Assign")
+    Tenant.networked.where(state: "awaiting_assignment").order(:key).map do |tenant|
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: assign #{tenant.interface_name} by hand", tenant: tenant.key,
+               detail: "OPNsense refused the assignment", href: tenant_path(tenant.name, anchor: "assign"), action: "Assign")
     end
   end
 
@@ -79,7 +79,7 @@ module NeedsYouHelper
       safe_join([ tag.span("approve by #{clock(change.approve_by)}, in #{distance_of_time_in_words(now, change.approve_by)},", class: "bell-due"),
                   " after which the token must be requested again" ])
     end
-    Item.new(level: expired ? :fail : :warn, title: change.audit_label, project: change.project, detail:,
+    Item.new(level: expired ? :fail : :warn, title: change.audit_label, tenant: change.root, detail:,
              href: change_request_path(change), action: "Review")
   end
 
@@ -88,7 +88,7 @@ module NeedsYouHelper
   def needs_you_plan_ready_at(change) = change.plan_run&.finished_at || change.updated_at
 
   def needs_you_waiting_item(change)
-    Item.new(level: :wait, title: change.audit_label, project: change.project, detail: "plan ready since #{clock(needs_you_plan_ready_at(change))}",
+    Item.new(level: :wait, title: change.audit_label, tenant: change.root, detail: "plan ready since #{clock(needs_you_plan_ready_at(change))}",
              href: change_request_path(change), action: "Review")
   end
 
@@ -97,7 +97,7 @@ module NeedsYouHelper
   def needs_you_failed_applies
     ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
       failed_at = change.apply_run&.finished_at || change.updated_at
-      Item.new(level: :fail, title: change.audit_label, project: change.project, detail: "apply failed #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
+      Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "apply failed #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
                href: change_request_path(change), action: "Plan again")
     end
   end
@@ -107,21 +107,21 @@ module NeedsYouHelper
   SUPERSEDED = <<~SQL.squish.freeze
     EXISTS (SELECT 1 FROM runs later WHERE later.job_type = runs.job_type AND later.id > runs.id
             AND (later.parameters = runs.parameters
-                 OR (runs.job_type = 'restore' AND later.project = runs.project AND later.parameters->>'instance' = runs.parameters->>'instance')))
+                 OR (runs.job_type = 'restore' AND later.root = runs.root AND later.parameters->>'instance' = runs.parameters->>'instance')))
   SQL
-  # A run naming an instance that's gone from main, or a project no longer configured, has nothing left to act on.
+  # A run naming an instance that's gone from main, or a root no longer the console's, has nothing left to act on.
   GONE = <<~SQL.squish.freeze
     (runs.parameters ? 'instance' AND NOT EXISTS (SELECT 1 FROM instances WHERE instances.removed_at IS NULL
-                                                  AND instances.project = runs.project AND instances.name = runs.parameters->>'instance'))
+                                                  AND instances.tenant = runs.root AND instances.name = runs.parameters->>'instance'))
   SQL
 
   # Failed runs not yet superseded, newest first. A run naming a change is left out: a pending change has its own item
   # (approval, or Apply failed), and an ended one has nothing left to act on.
   def needs_you_failed_runs
     Run.where(state: "failed").where.not(job_type: QUIET_JOB_TYPES).where.not("runs.parameters ? 'change_request'")
-       .where.not(SUPERSEDED).where.not(GONE).where("runs.project IS NULL OR runs.project IN (?)", Projects.terraform)
+       .where.not(SUPERSEDED).where.not(GONE).where("runs.root IS NULL OR runs.root IN (?)", [ *Tenants::Roots.tenants, *Tenants::Roots::SYSTEM ])
        .order(id: :desc).map do |run|
-      Item.new(level: :fail, title: "#{run.job_type.humanize} ##{run.id}", project: run.project,
+      Item.new(level: :fail, title: "#{run.job_type.humanize} ##{run.id}", tenant: run.root,
                detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log")
     end
   end
@@ -132,14 +132,14 @@ module NeedsYouHelper
   def needs_you_instance_groups
     instances = Instance.current.to_a
     sources = instance_signal_sources(instances, disks_only: true)
-    restore_tests = BackupCheck.latest_by_instance("restore_test", projects: instances.map(&:project).uniq, names: instances.map(&:name).uniq)
-    backups = instances.sort_by { [ _1.name, _1.project ] }.flat_map do |instance|
-      key = [ instance.project, instance.name ]
+    restore_tests = BackupCheck.latest_by_instance("restore_test", tenants: instances.map(&:tenant).uniq, names: instances.map(&:name).uniq)
+    backups = instances.sort_by { [ _1.name, _1.tenant ] }.flat_map do |instance|
+      key = [ instance.tenant, instance.name ]
       next [] unless sources.services[key]&.backup_policy?
 
       [ sources.backup_checks[key], restore_tests[key] ].compact.filter_map { needs_you_backup_item(instance, _1) }
     end
-    attention = instance_rows(instances, sources:).sort_by { [ _1.instance.name, _1.instance.project ] }.filter_map { needs_you_instance_item(_1) }
+    attention = instance_rows(instances, sources:).sort_by { [ _1.instance.name, _1.instance.tenant ] }.filter_map { needs_you_instance_item(_1) }
     [ Group.new(key: "backups", title: "Backups", items: backups), Group.new(key: "instances", title: "Instances needing attention", items: attention) ]
   end
 
@@ -148,7 +148,7 @@ module NeedsYouHelper
     return unless level
 
     title = check.kind == "restore_test" ? "restore test failed" : BACKUP_TITLES.fetch(check.state)
-    Item.new(level:, title: "#{instance.name}: #{title}", project: instance.project, detail: [ check.summary.presence, clock(check.checked_at) ].compact.join(", "),
+    Item.new(level:, title: "#{instance.name}: #{title}", tenant: instance.tenant, detail: [ check.summary.presence, clock(check.checked_at) ].compact.join(", "),
              href: instance_path(instance, tab: "backups"), action: "Backups")
   end
 
@@ -161,7 +161,7 @@ module NeedsYouHelper
     return if chips.empty?
 
     first = signals.first
-    Item.new(level: chips.any? { _1.first == :fail } ? :fail : :warn, title: row.instance.name, project: row.instance.project, chips:,
+    Item.new(level: chips.any? { _1.first == :fail } ? :fail : :warn, title: row.instance.name, tenant: row.instance.tenant, chips:,
              href: first ? instance_path(row.instance, tab: first.tab, anchor: first.anchor) : instance_path(row.instance), action: "Open")
   end
 end

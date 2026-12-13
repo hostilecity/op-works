@@ -2,7 +2,7 @@
     adds it to Kea's interfaces by hand, then enters the identifier OPNsense gave it and the worker checks it (verify).
     Try again repeats the assignment over the API, once the key has the privilege. %>
 <%# locals: (tenant:, verify:) %>
-<%= form_with url: assign_project_tenant_path(tenant.project), method: :post, id: "assign", class: "flex flex-col gap-2", data: { turbo: false } do %>
+<%= form_with url: assign_tenant_path(tenant.name), method: :post, id: "assign", class: "flex flex-col gap-2", data: { turbo: false } do %>
   <% if verify %>
     <div class="flex flex-col gap-1">
       <label for="assign_interface" class="font-medium">Identifier OPNsense gave it</label>

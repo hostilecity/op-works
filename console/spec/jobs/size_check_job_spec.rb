@@ -28,7 +28,7 @@ RSpec.describe Runs::SizeCheckJob do
   before do
     save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
     save("vm_access", { user: "engineer" }, ssh_key)
-    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "shadetree" } } } }.to_json)
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "shadetree" } } } }.to_json)
     answer(report)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], callback: ENV.values_at("ANSIBLE_STDOUT_CALLBACK", "ANSIBLE_CALLBACK_RESULT_FORMAT", "ANSIBLE_DISPLAY_OK_HOSTS") }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
@@ -48,7 +48,7 @@ RSpec.describe Runs::SizeCheckJob do
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
   def check
-    run = Runs.check_sizes!(project: "shadetree", name: "shadetree", actor: operator)
+    run = Runs.check_sizes!(tenant: "legacy/shadetree", name: "shadetree", actor: operator)
     described_class.perform_now(run.id)
     run.reload
   end

@@ -13,8 +13,8 @@
     <% end %>
   </p>
   <% if policy.applied? %>
-    <% status_check = BackupCheck.latest(instance.project, instance.name, "status") %>
-    <% restore = BackupCheck.latest(instance.project, instance.name, "restore_test") %>
+    <% status_check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
+    <% restore = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
     <div class="flex flex-col gap-1">
       <p><%= backup_check_status(status_check, "Not checked yet: backups are checked daily.") %><% if status_check&.run %> <span class="hint">· <%= link_to "checked #{time_ago_in_words(status_check.checked_at)} ago", run_path(status_check.run), class: "text-primary" %></span><% end %></p>
       <% if status_check&.problems.present? %><ul class="list-disc pl-6 text-sm"><% status_check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
@@ -89,7 +89,7 @@
         <span>Optional. The weekly restore test counts these tables' rows in the restored copy, in each database that has them.</span>
       </label>
       <div><button type="submit" class="btn">Apply policy</button></div>
-      <p class="hint">Opens a pull request that changes the backup_agent service in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.project, instance.name) %></span>, checked by Ansible and applied once you approve it. How long pg_dump backups are kept is the bucket's lifecycle rules on <span class="font-mono">pgdump/daily/</span>, <span class="font-mono">weekly/</span> and <span class="font-mono">monthly/</span> (docs/runbooks/console-setup.md).</p>
+      <p class="hint">Opens a pull request that changes the backup_agent service in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.tenant, instance.name) %></span>, checked by Ansible and applied once you approve it. How long pg_dump backups are kept is the bucket's lifecycle rules on <span class="font-mono">pgdump/daily/</span>, <span class="font-mono">weekly/</span> and <span class="font-mono">monthly/</span> (docs/runbooks/console-setup.md).</p>
     <% end %>
   <% end %>
 </section>

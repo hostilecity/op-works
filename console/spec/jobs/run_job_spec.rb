@@ -6,7 +6,7 @@ require "rails_helper"
 RSpec.describe RunJob do
   let(:operator) { create(:operator) }
   let(:secret) { "s3cr3t-vsphere-p@ss" }
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", secret_names: [ "vsphere_password" ], **Run.starter_columns(operator)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", secret_names: [ "vsphere_password" ], **Run.starter_columns(operator)) }
   let(:workspace) { Dir.mktmpdir }
 
   after { FileUtils.remove_entry(workspace) }
@@ -262,7 +262,7 @@ RSpec.describe RunJob do
     executes { |command| command.run(%w[git --version], chdir: workspace) }
     Runs::PlanJob.perform_now(run.id)
     expect { Runs::PlanJob.perform_now(run.id) }.not_to(change { run.reload.log_lines.count })
-    cancelled = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, state: "cancelled", **Run.starter_columns(operator))
+    cancelled = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, state: "cancelled", **Run.starter_columns(operator))
     Runs::PlanJob.perform_now(cancelled.id)
     expect(cancelled.reload.log_lines).to be_empty
   end
@@ -311,7 +311,7 @@ RSpec.describe RunJob do
 
     it "leaves a run another worker is still running alone, and finished or queued runs too" do
       run.update_columns(heartbeat_at: now - 20.seconds)
-      queued = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, **Run.starter_columns(operator))
+      queued = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, **Run.starter_columns(operator))
       expect(Runs.recover_interrupted!(now:)).to eq(0)
       expect([ run.reload.state, queued.reload.state ]).to eq(%w[running queued])
     end

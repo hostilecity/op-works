@@ -5,19 +5,19 @@ require "rails_helper"
 RSpec.describe "Runs.refresh_plans! under concurrency" do
   self.use_transactional_tests = false
 
-  after { Run.where(job_type: "plan", project: "fleet").delete_all }
+  after { Run.where(job_type: "plan", root: "legacy/fleet").delete_all }
 
-  it "starts one plan for a project when four callers refresh it at once" do
+  it "starts one plan of a root when four callers refresh it at once" do
     gate = Concurrent::CountDownLatch.new(1)
     threads = Array.new(4) do
       Thread.new do
         gate.wait
-        ActiveRecord::Base.connection_pool.with_connection { Runs.refresh_plans!(projects: [ "fleet" ], actor: Audit::SYSTEM).size }
+        ActiveRecord::Base.connection_pool.with_connection { Runs.refresh_plans!(roots: [ "legacy/fleet" ], actor: Audit::SYSTEM).size }
       end
     end
     gate.count_down
 
     expect(threads.map(&:value).sort).to eq([ 0, 0, 0, 1 ])
-    expect(Run.where(job_type: "plan", project: "fleet").count).to eq(1)
+    expect(Run.where(job_type: "plan", root: "legacy/fleet").count).to eq(1)
   end
 end

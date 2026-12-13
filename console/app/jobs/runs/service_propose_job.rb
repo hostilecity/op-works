@@ -9,15 +9,15 @@ module Runs
 
     job_type "service_propose"
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[proposing]
-    validate_parameters { |values| { "change_request" => "is for another project" } unless ChangeRequest.find(values["change_request"]).project == values["project"] }
+    validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 4.hours # longer than its commands' timeouts together
 
     # One Ansible run per instance at a time, whichever job runs it.
     def self.ansible_key(run_id)
       run = Run.find(run_id)
-      "ansible:#{run.project}:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
+      "ansible:#{ChangeRequest.find(run.parameters.fetch('change_request')).instance_name}"
     end
 
     def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super }
@@ -64,7 +64,7 @@ module Runs
     def check(change, run, log, workspace)
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
-      host = ansible_host(log, workspace, change.project, change.instance_name)
+      host = ansible_host(log, workspace, change.root, change.instance_name)
       recap = playbook(log, workspace, host, secret_env(log), check: true)
       summary = check_summary(recap)
       run.update_columns(summary:)

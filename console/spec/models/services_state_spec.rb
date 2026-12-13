@@ -29,21 +29,21 @@ RSpec.describe "Services state" do
   end
 
   describe InstanceService do
-    let(:instance) { Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true) }
+    let(:instance) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true) }
 
     it "names its file, its secret inputs' variables and its latest check" do
-      row = described_class.create!(project: "fleet", name: "fleet", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
+      row = described_class.create!(tenant: "legacy/fleet", name: "fleet", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
                                     services: { "docker" => {}, "postgres" => { "app_user" => "cmdb", "app_password" => { "secret" => "CMDB_DB" }, "x" => [ "a" ] } })
       expect(described_class.for(instance)).to eq(row)
       expect([ row.path, row.any?, row.secret_names ]).to eq([ "tf-config/projects/fleet/instance_fleet.services.yml", true, [ "CMDB_DB" ] ])
-      run = Run.create!(job_type: "service_check", parameters: {}, project: "fleet", **Run.starter_columns(operator))
-      old = ServiceCheck.create!(project: "fleet", name: "fleet", run:, state: "drifted", changed_tasks: 2, checked_at: 2.hours.ago)
-      new = ServiceCheck.create!(project: "fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: 1.hour.ago)
+      run = Run.create!(job_type: "service_check", parameters: {}, root: "legacy/fleet", **Run.starter_columns(operator))
+      old = ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "drifted", changed_tasks: 2, checked_at: 2.hours.ago)
+      new = ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: 1.hour.ago)
       expect(ServiceCheck.latest_for(instance)).to eq(new)
-      other = ServiceCheck.create!(project: "fleet", name: "sandbox", run:, state: "failed", checked_at: 3.hours.ago)
-      expect(ServiceCheck.latest_by_instance(projects: [ "fleet" ], names: %w[fleet sandbox])).to eq([ "fleet", "fleet" ] => new, [ "fleet", "sandbox" ] => other)
+      other = ServiceCheck.create!(tenant: "legacy/fleet", name: "sandbox", run:, state: "failed", checked_at: 3.hours.ago)
+      expect(ServiceCheck.latest_by_instance(tenants: [ "legacy/fleet" ], names: %w[fleet sandbox])).to eq([ "legacy/fleet", "fleet" ] => new, [ "legacy/fleet", "sandbox" ] => other)
       expect(old).to be_persisted
-      expect(described_class.new(project: "fleet", name: "x", state: "odd", commit_sha: "a" * 40, synced_at: Time.current)).not_to be_valid
+      expect(described_class.new(tenant: "legacy/fleet", name: "x", state: "odd", commit_sha: "a" * 40, synced_at: Time.current)).not_to be_valid
     end
   end
 

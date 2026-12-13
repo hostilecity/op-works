@@ -5,7 +5,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
   def make_run(**attributes)
-    Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator), **attributes)
+    Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator), **attributes)
   end
 
   it "lists the newest runs first on Activity, with their state, starter and duration" do
@@ -36,7 +36,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(page.at_css("h1").text).to eq(run.title)
     expect(page.at_css("#run_#{run.id}_header").text.squish).to include("Running", "Started")
     details = page.css("section[aria-labelledby=details_heading] dt").map(&:text).zip(page.css("section[aria-labelledby=details_heading] dd").map { _1.text.squish }).to_h
-    expect(details).to include("Job type" => "plan", "Project" => "fleet", "Secrets" => "vsphere_password", "Commit" => "a1b2c3d4e5f6",
+    expect(details).to include("Job type" => "plan", "Root" => "fleet (Legacy) Legacy", "Secrets" => "vsphere_password", "Commit" => "a1b2c3d4e5f6",
                                "Worker" => "console-worker:42", "Started by" => "operator@example.com")
     expect(page.css("#run_#{run.id}_log li").map(&:text)).to eq([ "connecting with [vsphere_password]", "$ terraform plan" ])
     expect(response.body).not_to include("hunter22")
@@ -46,7 +46,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
 
   it "shows why a run failed, a link to an apply's plan, and an empty log plainly" do
     plan = make_run(state: "succeeded")
-    run = make_run(job_type: "apply", parameters: { "project" => "fleet", "plan_run" => plan.id }, state: "failed", failure_reason: "exit_status", exit_status: 1,
+    run = make_run(job_type: "apply", parameters: { "root" => "legacy/fleet", "plan_run" => plan.id }, state: "failed", failure_reason: "exit_status", exit_status: 1,
                    started_at: 2.minutes.ago, finished_at: 1.minute.ago)
     get run_path(run)
     expect(page.at_css("#run_#{run.id}_header").text.squish).to include("Failed: exit status", "A command exited with an error (exit status 1).", "took 1m 0s")
@@ -81,26 +81,26 @@ RSpec.describe "Runs", :signed_in, type: :request do
   describe "filters (P1-OVERVIEW, FR-1.4; mockup activity.html)" do
     def rows = page.css("tbody tr td:first-child").map { _1.text.squish }
 
-    def instance(project, name) = Instance.create!(project:, name:, address: "module.#{name}", in_git: true, in_state: true)
+    def instance(tenant, name) = Instance.create!(tenant:, name:, address: "module.#{name}", in_git: true, in_state: true)
 
     before do
-      instance("fleet", "sandbox")
-      instance("shadetree", "stg-shadetree")
+      instance("legacy/fleet", "sandbox")
+      instance("legacy/shadetree", "stg-shadetree")
     end
 
     it "filters by type, state and instance, keeping filters in a short, bookmarkable address" do
       plan = make_run(state: "succeeded")
       failed = make_run(state: "failed", failure_reason: "exit_status")
-      check = make_run(job_type: "integration_check", project: nil, parameters: { "provider" => "vsphere" })
-      named = make_run(job_type: "service_check", parameters: { "project" => "fleet", "instance" => "sandbox" })
-      other = make_run(project: "shadetree", parameters: { "project" => "shadetree" })
+      check = make_run(job_type: "integration_check", root: nil, parameters: { "provider" => "vsphere" })
+      named = make_run(job_type: "service_check", parameters: { "tenant" => "legacy/fleet", "instance" => "sandbox" })
+      other = make_run(root: "legacy/shadetree", parameters: { "root" => "legacy/shadetree" })
       get activity_path(type: "plan")
       expect(rows).to eq([ other, failed, plan ].map(&:title))
       get activity_path(type: "plan", state: "failed")
       expect(rows).to eq([ failed.title ])
-      get activity_path(instance: "fleet/sandbox")
+      get activity_path(instance: "legacy/fleet/sandbox")
       expect(rows).to eq([ named, failed, plan ].map(&:title))
-      expect(page.at_css("select#instance option[selected]").text).to eq("sandbox (fleet)")
+      expect(page.at_css("select#instance option[selected]").text).to eq("sandbox (fleet (Legacy))")
       get activity_path(type: "integration_check")
       expect(rows).to eq([ check.title ])
       get activity_path(type: "plan", instance: "", state: "")
@@ -109,10 +109,10 @@ RSpec.describe "Runs", :signed_in, type: :request do
 
     it "ignores values it doesn't know, and says when nothing matches, with a Clear link" do
       make_run(state: "succeeded")
-      get activity_path(project: "nowhere") # an unknown project would mean every one: said, as on Instances (PROJECT-PAGES)
+      get activity_path(tenant: "nowhere") # an unknown tenant would mean every one: said, as on Instances (PROJECT-PAGES)
       expect(response).to redirect_to(activity_path)
-      expect(flash[:alert]).to eq("There is no project nowhere.")
-      get activity_path(type: "rm -rf", state: "gone", instance: "fleet/nobody")
+      expect(flash[:alert]).to eq("There is no tenant nowhere.")
+      get activity_path(type: "rm -rf", state: "gone", instance: "legacy/fleet/nobody")
       expect(rows.size).to eq(1)
       expect(%w[type instance state].map { page.css("select##{_1} option[selected]").size }).to eq([ 0, 0, 0 ])
       expect(page.css("main a").map(&:text)).not_to include("Clear")
@@ -123,17 +123,18 @@ RSpec.describe "Runs", :signed_in, type: :request do
       expect(rows.size).to eq(1)
     end
 
-    it "filters by its own Project select: its runs and its instances only, and Clear clears it (PROJECT-PAGES)" do
+    it "filters by its own Tenant select: its runs and its instances only, and Clear clears it (PROJECT-PAGES)" do
       make_run
-      shadetree = make_run(project: "shadetree", parameters: { "project" => "shadetree" })
-      get activity_path(project: "shadetree", state: "queued")
+      shadetree = make_run(root: "legacy/shadetree", parameters: { "root" => "legacy/shadetree" })
+      get activity_path(tenant: "legacy/shadetree", state: "queued")
       expect(rows).to eq([ shadetree.title ])
       expect(page.css("select#instance option").map(&:text)).to eq([ "Any instance", "stg-shadetree" ])
-      expect(page.at_css("input[type=hidden][name=project]")).to be_nil
-      expect(page.at_css("select#project option[selected]")["value"]).to eq("shadetree")
+      expect(page.at_css("input[type=hidden][name=tenant]")).to be_nil
+      expect(page.at_css("select#tenant option[selected]")["value"]).to eq("legacy/shadetree")
+      expect(page.css("select#tenant option").map(&:text)).to eq([ "All tenants", "fleet (Legacy)", "homealert (Legacy)", "platform (Legacy)", "shadetree (Legacy)" ])
       expect(page.css("form#run_filters a[href='/activity']").map(&:text)).to eq([ "Clear" ])
-      get activity_path(project: "shadetree")
-      expect(page.css("form#run_filters a[href='/activity']").map(&:text)).to eq([ "Clear" ]) # the project alone is a filter now
+      get activity_path(tenant: "legacy/shadetree")
+      expect(page.css("form#run_filters a[href='/activity']").map(&:text)).to eq([ "Clear" ]) # the tenant alone is a filter now
     end
 
     it "pages 50 at a time, newer and older, keeping the filters, and refreshes when a run changes" do

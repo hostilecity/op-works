@@ -14,7 +14,7 @@ RSpec.describe Runs::FleetRetireJob do
   end
   let(:host_id) { 245 }
   let(:change) do
-    ChangeRequest.create!(project: "fleet", title: "Retire sandbox (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
+    ChangeRequest.create!(root: "legacy/fleet", title: "Retire sandbox in fleet (Legacy)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
                           fleet_host_id: host_id, **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.reload.fleet_run }
@@ -37,19 +37,19 @@ RSpec.describe Runs::FleetRetireJob do
   # Another run for the change, as a retry starts one.
   def again
     change.update_columns(fleet_state: "retiring")
-    change.update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: change.id }, actor: operator))
+    change.update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: change.id }, actor: operator))
     described_class.perform_now(change.fleet_run_id)
   end
 
   it "is a catalog job for an applied retire only, never one whose VM may still exist" do
     expect(change.reload).to have_attributes(fleet_state: "retiring")
-    expect(run).to have_attributes(job_type: "fleet_retire", parameters: { "project" => "fleet", "change_request" => change.id })
-    request = ChangeRequest.create!(project: "fleet", title: "R", state: "applied", files: [ sandbox ], **ChangeRequest.requested_by(operator))
-    expect { Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: request.id }, actor: operator) }
+    expect(run).to have_attributes(job_type: "fleet_retire", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id })
+    request = ChangeRequest.create!(root: "legacy/fleet", title: "R", state: "applied", files: [ sandbox ], **ChangeRequest.requested_by(operator))
+    expect { Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: request.id }, actor: operator) }
       .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is a request, not a retire") }
     %w[proposing waiting_for_approval failed rejected].each do |state|
       change.update_columns(state:)
-      expect { Runs.start!(job_type: "fleet_retire", parameters: { project: "fleet", change_request: change.id }, actor: operator) }
+      expect { Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: change.id }, actor: operator) }
         .to raise_error(Runs::Refused) { expect(_1.errors["change_request"]).to start_with("is #{state.humanize(capitalize: false)}, not applied") }
     end
     change.update_columns(state: "applied")
@@ -57,9 +57,9 @@ RSpec.describe Runs::FleetRetireJob do
   end
 
   it "copies the host its request pre-registered when the retire opens" do
-    request = ChangeRequest.create!(project: "fleet", title: "Request sandbox", state: "applied", files: [ sandbox ], merge_sha: "c" * 40, merged_at: 1.day.ago,
+    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request sandbox", state: "applied", files: [ sandbox ], merge_sha: "c" * 40, merged_at: 1.day.ago,
                                     fleet_host_id: 412, **ChangeRequest.requested_by(operator))
-    instance = Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
+    instance = Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
     expect(instance.instance_file).to eq(request.target_path)
     retire = RetireRequest.new(instance:).submit!(actor: operator)
     expect(retire.fleet_host_id).to eq(412)
@@ -130,12 +130,12 @@ RSpec.describe Runs::FleetRetireJob do
     described_class.perform_now(run.id)
     expect(change.reload.fleet_state).to eq("retire_failed")
 
-    again = ChangeRequest.create!(project: "shadetree", title: "Request sandbox again", state: "waiting_for_approval", files: [ sandbox ], fleet_host_id: 900,
+    again = ChangeRequest.create!(root: "legacy/shadetree", title: "Request sandbox again", state: "waiting_for_approval", files: [ sandbox ], fleet_host_id: 900,
                                   **ChangeRequest.requested_by(operator))
     expect(change.fleet_retire_again?).to be(false)
     expect(change.retire_fleet_host!(actor: operator, again: true)).to be(false)
     again.update!(state: "applied", merge_sha: "d" * 40, merged_at: Time.current)
-    Instance.create!(project: "shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
+    Instance.create!(tenant: "legacy/shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
     expect(change.retire_fleet_host!(actor: operator, again: true)).to be(false)
     expect(Run.where(job_type: "fleet_retire").count).to eq(1)
 

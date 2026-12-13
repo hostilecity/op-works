@@ -7,9 +7,9 @@ RSpec.describe "Changes", :signed_in, type: :request do
   let!(:totp_secret) { enrol_second_factor(operator).first }
 
   before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) } }
-  let(:plan_run) { Run.create!(job_type: "propose", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded", summary: "2 to add, 0 to change, 0 to destroy.", **Run.starter_columns(operator)) }
+  let(:plan_run) { Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", summary: "2 to add, 0 to change, 0 to destroy.", **Run.starter_columns(operator)) }
   let(:change) do
-    ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_run:, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_run:, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40,
                           pr_number: 7, branch: "console/change-1",
                           files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } ],
                           **ChangeRequest.requested_by(operator))
@@ -20,7 +20,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   def approve(code: totp_code(totp_secret), plan_hash: change.plan_hash) = post approve_change_request_path(change), params: { second_factor_code: code, plan_hash: }
 
   it "shows the plan, the generated file, the pull request and the approval form with its code box" do
-    plan_run.update!(parameters: { "project" => "fleet", "change_request" => change.id }) # as propose! starts it
+    plan_run.update!(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }) # as propose! starts it
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
     expect(page.text).to include("Waiting for your approval", "2 to add, 0 to change, 0 to destroy.", "tf-config/projects/fleet/instance_stg-fleet.tf", "generated",
@@ -45,7 +45,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "applying", approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_base_sha: "a" * 40,
                                              approved_by_label: operator.email)
     apply = change.apply_run
-    expect(apply).to have_attributes(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(apply).to have_attributes(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
     expect(AuditEvent.find_by!(action: "change_request.approved").changeset).to eq("plan_hash" => "f" * 64, "commit" => "b" * 40, "pull_request" => 7)
     get change_request_path(change)
     expect(page.text).to include("Approved: merging and applying", "Approved by #{operator.email}")
@@ -55,7 +55,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   end
 
   it "links the newest run first: a second apply, not the first plan (the change page kept pointing at the plan)" do
-    first_apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "failed",
+    first_apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "failed",
                               failure_reason: "exit_status", summary: "Apply failed.", **Run.starter_columns(operator))
     change.update!(state: "applying", apply_run: first_apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_base_sha: "a" * 40,
                    approved_by_label: operator.email, approved_at: Time.current)
@@ -63,7 +63,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Apply failed.")
     expect(page.at_css("a[href='#{run_path(first_apply)}']").text).to start_with("Latest run:")
 
-    second_apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "running",
+    second_apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
                                **Run.starter_columns(operator))
     change.update!(apply_run: second_apply)
     get change_request_path(change)
@@ -71,17 +71,17 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Its full log →" ])
     expect(change.latest_run).to eq(second_apply)
 
-    replan = Run.create!(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "running",
+    replan = Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
                          **Run.starter_columns(operator)) # Plan again: attached to the change only when it finishes
     get change_request_path(change)
     expect(page.at_css("a[href='#{run_path(replan)}']").text).to eq("Latest run: #{replan.title} →")
-    Run.create!(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id + 1 }, project: "fleet", state: "running",
+    Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id + 1 }, root: "legacy/fleet", state: "running",
                 **Run.starter_columns(operator)) # another change's
     expect(change.latest_run).to eq(replan)
   end
 
   it "shows no Apply card when the apply's own plan waits for approval again (main moved)" do
-    apply = Run.create!(job_type: "apply", parameters: { "project" => "fleet", "change_request" => change.id }, project: "fleet", state: "waiting_for_approval",
+    apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "waiting_for_approval",
                         summary: "1 to change.", **Run.starter_columns(operator))
     change.update!(apply_run: apply, plan_run: apply)
     get change_request_path(change)
@@ -116,14 +116,14 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("merged but not applied", "terraform apply exited with status 1")
     post plan_again_change_request_path(change)
     expect(change.reload.state).to eq("proposing")
-    expect(Run.last).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(Run.last).to have_attributes(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
   end
 
   it "links a run to its change, and says what a proposing change is doing" do
     change.update!(state: "proposing", plan_run: nil)
     get change_request_path(change)
     expect(page.text).to include("Opening the pull request and planning it", "The plan appears here", "Approval opens once the plan is made.")
-    run = Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: change.id }, actor: operator)
+    run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
     expect(page.at_css("a[href='#{change_request_path(change)}']").text).to eq("Change ##{change.id}")
   end
@@ -180,7 +180,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(page.css("input#fleet_token")).to be_empty # nothing to paste
       post request_token_change_request_path(change)
       expect(change.reload).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", fleet_run: Run.last)
-      expect(Run.last).to have_attributes(job_type: "fleet_preregister", parameters: { "project" => "fleet", "change_request" => change.id })
+      expect(Run.last).to have_attributes(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id })
       get change_request_path(change)
       expect(page.text).to include("Pre-registering the host in fleet-cmdb", "Fleet preregister run ##{Run.last.id}")
       post request_token_change_request_path(change)
@@ -205,7 +205,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
                             fleet_note: "fleet-cmdb couldn't be reached: couldn't reach fleet.example.lan (ECONNREFUSED)")
       get change_request_path(change)
       expect(page.text).to include("Couldn't pre-register", "couldn't reach fleet.example.lan", "Pre-register again below, or make a new request.")
-      other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "proposing"))
+      other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "proposing"))
       post request_token_change_request_path(change)
       expect(change.reload.state).to eq("failed")
       other.update!(state: "rejected")
@@ -217,7 +217,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       change.update_columns(state: "proposing")
       change.failed!(from: "proposing", message: "GitHub wouldn't open the pull request")
       expect(change.reload.token_box).to be_nil
-      kept = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
+      kept = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
                                                                                                                                                         "approved_plan_hash" => "f" * 64, "approved_at" => Time.current, "pr_number" => 8))
       kept.seal_token!("fleet_prereg_#{'k' * 40}")
       kept.failed!(from: "applying", message: "interrupted around the merge")
@@ -230,7 +230,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   describe "a retired VM's fleet-cmdb host (ADR 0015)" do
     let(:retire) do
-      ChangeRequest.create!(project: "fleet", title: "Retire sandbox (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
+      ChangeRequest.create!(root: "legacy/fleet", title: "Retire sandbox in fleet (Legacy)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ],
                             **ChangeRequest.requested_by(operator))
     end
 
@@ -264,7 +264,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       get change_request_path(retire)
       expect(page.text).to include("Not checked in fleet-cmdb", "Retire in fleet-cmdb again")
 
-      Instance.create!(project: "shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
+      Instance.create!(tenant: "legacy/shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
       get change_request_path(retire)
       expect(page.text).to include("sandbox is an instance or a change again, so the console won't retire this host from here")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty

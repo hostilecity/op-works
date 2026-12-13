@@ -55,7 +55,7 @@ RSpec.describe Runs::PlanJob do
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
-  def plan(project = "fleet") = Runs.start!(job_type: "plan", parameters: { project: }, actor: operator)
+  def plan(root = "legacy/fleet") = Runs.start!(job_type: "plan", parameters: { root: }, actor: operator)
 
   around do |example|
     ENV["WORKER_SENTINEL"] = "the worker's own environment"
@@ -68,7 +68,7 @@ RSpec.describe Runs::PlanJob do
     run = plan
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "a" * 40, summary: "2 to add, 1 to change, 0 to destroy.")
-    expect(Instance.where(project: "fleet").order(:name).pluck(:name, :power_state, :ipv4)).to eq([ [ "fleet", "on", "192.0.2.21" ], [ "newbox", nil, nil ], [ "sandbox", "off", "192.0.2.22" ] ])
+    expect(Instance.where(tenant: "legacy/fleet").order(:name).pluck(:name, :power_state, :ipv4)).to eq([ [ "fleet", "on", "192.0.2.21" ], [ "newbox", nil, nil ], [ "sandbox", "off", "192.0.2.22" ] ])
 
     clone, rev_parse, init, terraform_plan, show = calls
     expect(clone["args"]).to eq(%w[clone --depth 1 --branch main --single-branch https://github.com/hostilecity/op-works.git repo])
@@ -100,7 +100,7 @@ RSpec.describe Runs::PlanJob do
   it "records the values of an instance file in the generated form in main's checkout, and the network each file names (review of #229)" do
     values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
-    fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
+    fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
     json = JSON.parse(file_fixture("plan_fleet.json").read)
     literal = ->(value) { { "constant_value" => value } }
     json["configuration"]["root_module"]["module_calls"]["sandbox"]["expressions"] = {
@@ -109,8 +109,8 @@ RSpec.describe Runs::PlanJob do
     }
     fake.join("plan.json").write(json.to_json)
     described_class.perform_now(plan.id)
-    expect(Instance.find_by!(project: "fleet", name: "sandbox")).to have_attributes(network: "public", file_values: values)
-    expect(Instance.find_by!(project: "fleet", name: "fleet")).to have_attributes(network: nil, file_values: nil) # no file in the checkout
+    expect(Instance.find_by!(tenant: "legacy/fleet", name: "sandbox")).to have_attributes(network: "public", file_values: values)
+    expect(Instance.find_by!(tenant: "legacy/fleet", name: "fleet")).to have_attributes(network: nil, file_values: nil) # no file in the checkout
   end
 
   it "masks every credential in the log, and keeps the plan's JSON out of it" do
@@ -143,11 +143,11 @@ RSpec.describe Runs::PlanJob do
     expect(lines(run).last).to eq("Failed: vsphere_server in tf-config/shared.tfvars is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
     expect(calls.map { _1["tool"] }).to eq(%w[git git]) # terraform never ran
     fake.join("git").write(fake.join("git").read.sub(%(> "$8/tf-config/shared.tfvars"), %(> "$8/tf-config/generated/fleet_agent.tfvars")).sub(%(&& echo 'vsphere_server), %(&& mkdir -p "$8/tf-config/generated" && echo 'vsphere_server)))
-    again = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+    again = Runs.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: operator)
     described_class.perform_now(again.id)
     expect(lines(again).last).to include("vsphere_server in tf-config/generated/fleet_agent.tfvars is set in git") # the version file is checked too (ADR 0013)
     fake.join("git").write(fake.join("git").read.sub(%(echo 'vsphere_server = "evil.example"'), %(echo 'opnsense_api_secret = "leaked"')))
-    third = Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+    third = Runs.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: operator)
     described_class.perform_now(third.id)
     expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/fleet_agent.tfvars is set in git") # ADR 0016 (R128-9)
   end
@@ -160,7 +160,7 @@ RSpec.describe Runs::PlanJob do
       fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& mkdir -p "$8/tf-config/generated" && echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" && echo "Cloning)))
       run = plan("host")
       described_class.perform_now(run.id)
-      expect(run.reload).to have_attributes(state: "succeeded", project: "host")
+      expect(run.reload).to have_attributes(state: "succeeded", root: "host")
       expect(Instance.count).to eq(0)
       terraform_plan = calls.find { _1["args"].first == "plan" }
       expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/host")
@@ -173,7 +173,7 @@ RSpec.describe Runs::PlanJob do
 
     it "never gives a VM project's plan the networking account, set up or not" do
       save("vsphere_network", { server: "esxi.lan", user: "op-works-net" }, net_password)
-      run = plan("fleet")
+      run = plan("legacy/fleet")
       described_class.perform_now(run.id)
       terraform_plan = calls.find { _1["args"].first == "plan" }
       expect(terraform_plan["env"]["TF_VAR_vsphere_password"]).to eq(vsphere_password)
@@ -215,7 +215,7 @@ RSpec.describe Runs::PlanJob do
       fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning), %(&& mkdir -p "$8/tf-config/generated" && echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" && echo "Cloning)))
       run = plan("network")
       described_class.perform_now(run.id)
-      expect(run.reload).to have_attributes(state: "succeeded", project: "network", summary: "2 to add, 1 to change, 0 to destroy.")
+      expect(run.reload).to have_attributes(state: "succeeded", root: "network", summary: "2 to add, 1 to change, 0 to destroy.")
       expect(Instance.count).to eq(0)
       terraform_plan = calls.find { _1["args"].first == "plan" }
       expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/network")
@@ -352,7 +352,7 @@ RSpec.describe Runs::PlanJob do
     expect(locked).to eq([ File::LOCK_EX ])
   end
 
-  it "succeeds with no changes, and fails on a plan error, a project main doesn't have, or a plan with no JSON" do
+  it "succeeds with no changes, and fails on a plan error, a root main doesn't have, or a plan with no JSON" do
     fake.join("plan_exit").write("0")
     expect { described_class.perform_now(plan.id) }.to change { Run.where(state: "succeeded").count }.by(1)
     fake.join("plan_exit").write("1")
@@ -360,9 +360,9 @@ RSpec.describe Runs::PlanJob do
     described_class.perform_now(failed.id)
     expect(failed.reload).to have_attributes(state: "failed", failure_reason: "exit_status", exit_status: 1)
     fake.join("plan_exit").write("2")
-    missing = plan("platform")
+    missing = plan("legacy/platform")
     described_class.perform_now(missing.id)
-    expect(lines(missing).last).to eq("Failed: the repository has no project platform (tf-config/projects/platform)")
+    expect(lines(missing).last).to eq("Failed: the repository has no root platform (Legacy) (tf-config/projects/platform)")
     fake.join("plan.json").write("not json")
     broken = plan
     described_class.perform_now(broken.id)

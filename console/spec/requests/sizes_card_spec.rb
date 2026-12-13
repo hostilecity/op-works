@@ -2,7 +2,7 @@ require "rails_helper"
 
 # An instance's Sizes card (P5-SIZES, FR-5.5, AC-5.4; mockup instance-backups.html) and its CSV.
 RSpec.describe "Instance sizes", :signed_in, type: :request do
-  let!(:instance) { Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true) }
+  let!(:instance) { Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true) }
 
   before { freeze_time } # a check's samples share one time
 
@@ -11,7 +11,7 @@ RSpec.describe "Instance sizes", :signed_in, type: :request do
   def card = page.at_css("section[aria-labelledby=sizes_heading]")
 
   def sample(kind, subject, bytes, days_ago, capacity: nil)
-    SizeSample.create!(project: "shadetree", name: "shadetree", kind:, subject:, bytes:, capacity:, taken_at: days_ago.days.ago)
+    SizeSample.create!(tenant: "legacy/shadetree", name: "shadetree", kind:, subject:, bytes:, capacity:, taken_at: days_ago.days.ago)
   end
 
   it "says when nothing is measured yet" do

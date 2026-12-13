@@ -1,8 +1,8 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Request a VM (ACCESS-SEGMENTS): Open pull request stays off while no project that can take a VM is chosen. The
-// server refuses such a project again, so without script only that check applies. A project fixed by the page that
-// opened the form (PROJECT-PAGES) has no select: nothing to check.
+// Request a VM (ACCESS-SEGMENTS, TENANT-RENAME): Open pull request stays off while no tenant that can take a VM is
+// chosen. The server refuses such a tenant again, so without script only that check applies. A tenant fixed by the page
+// that opened the form has no select: nothing to check.
 export default class extends Controller {
   static targets = ["select", "submit"]
 

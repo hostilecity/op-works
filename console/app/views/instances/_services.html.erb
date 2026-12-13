@@ -9,7 +9,7 @@
     <% end %>
   </div>
   <% if row.nil? %>
-    <p class="hint">Not recorded yet: the next plan of <%= instance.project %> records what main says.</p>
+    <p class="hint">Not recorded yet: the next plan of <%= instance.tenant_label %> records what main says.</p>
   <% elsif row.state == "edited" %>
     <p><%= status(:warn, "Its services file isn't the console's, or was edited since") %></p>
     <p class="hint font-mono text-xs break-all"><%= row.path %>: <%= row.problem %></p>
@@ -84,7 +84,7 @@
         </fieldset>
       <% end %>
       <div><button type="submit" class="btn">Open pull request</button></div>
-      <p class="hint">Opens a pull request that writes <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.project, instance.name) %></span>, checks it with Ansible against <%= instance.name %>, and waits for your approval. Approving merges it and applies it with Ansible.</p>
+      <p class="hint">Opens a pull request that writes <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.tenant, instance.name) %></span>, checks it with Ansible against <%= instance.name %>, and waits for your approval. Approving merges it and applies it with Ansible.</p>
     <% end %>
   <% end %>
 </section>

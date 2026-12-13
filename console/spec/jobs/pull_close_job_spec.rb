@@ -6,8 +6,8 @@ RSpec.describe Runs::PullCloseJob do
   let(:token) { "github_pat_#{'g' * 40}" }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works/pulls/42" }
   let(:change) do
-    ChangeRequest.create!(project: "network", title: "Create tenant fleet", kind: "tenant", state: "rejected", pr_number: 42,
-                          files: [ { "tenants" => { "project" => "fleet", "step" => "remove", "entries" => [] } } ], **ChangeRequest.requested_by(operator))
+    ChangeRequest.create!(root: "network", title: "Create tenant fleet", kind: "tenant", state: "rejected", pr_number: 42,
+                          files: [ { "tenants" => { "tenant" => "fleet", "step" => "remove", "entries" => [] } } ], **ChangeRequest.requested_by(operator))
   end
 
   before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) } }

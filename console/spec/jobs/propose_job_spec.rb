@@ -5,7 +5,7 @@ RSpec.describe Runs::ProposeJob do
   include_context "terraform stand-ins"
 
   let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } }
-  let!(:change) { ChangeRequest.propose!(project: "fleet", title: "Add stg-fleet", files: [ write ], actor: operator) }
+  let!(:change) { ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet", files: [ write ], actor: operator) }
   let(:run) { Run.find_by!(job_type: "propose") }
   before { plan_json(fleet_plan_with("stg-fleet", "create")) } # the change requests stg-fleet
   let!(:pull) do
@@ -51,7 +51,7 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "refuses a plan that destroys a protected instance, before anything can be approved" do
-    Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
     json = fleet_plan_with("stg-fleet", "create")
     json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
                                   "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[delete create], "before" => {}, "after" => {} } }
@@ -92,7 +92,7 @@ RSpec.describe Runs::ProposeJob do
     expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: "c" * 40)
 
     change.update!(state: "applied")
-    other = ChangeRequest.propose!(project: "fleet", title: "Again", files: [ write ], actor: operator)
+    other = ChangeRequest.propose!(root: "legacy/fleet", title: "Again", files: [ write ], actor: operator)
     other.update!(state: "failed", pr_number: 43, approved_head_sha: "b" * 40, approved_at: Time.current)
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/43").to_return(status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json)
     other.plan_again!(actor: operator)
@@ -104,8 +104,8 @@ RSpec.describe Runs::ProposeJob do
     change.update!(state: "rejected") # the let!'s change for the same file
     token = "fleet_prereg_#{'t' * 40}"
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
-    other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
+    other = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
     other.seal_token!(token)
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 43, html_url: "x" }.to_json)
     FileUtils.rm_f(fake.join("calls"))
@@ -120,8 +120,8 @@ RSpec.describe Runs::ProposeJob do
   it "fails the change when the worker can't open the token" do
     change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
-    other = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
+    other = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: other.id }, actor: operator) # as its pre-registration does (ADR 0015)
     other.update_columns(token_box: "not a box".b, token_saved_at: Time.current)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(other.reload).to have_attributes(state: "failed")
@@ -131,15 +131,15 @@ RSpec.describe Runs::ProposeJob do
   it "never plans a requested VM without its token, and requests only new files (review R89-1, R89-6)" do
     change.update!(state: "rejected") # the let!'s change for the same file
     requested = { "write" => write["write"].merge("name" => "stg-fleet", "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") }
-    tokenless = ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
-    Runs.start!(job_type: "propose", parameters: { project: "fleet", change_request: tokenless.id }, actor: operator) # as its pre-registration does (ADR 0015)
+    tokenless = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet", files: [ requested ], actor: operator)
+    Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: tokenless.id }, actor: operator) # as its pre-registration does (ADR 0015)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(tokenless.reload).to have_attributes(state: "failed", failure: "the fleet-cmdb token for fleet_token_stg_fleet isn't held any more: get a new one on the change's page")
 
-    existing = Generated::InstanceFile.new(project: "fleet", name: "stg-two", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", image_ovf: "/rails/storage/images/d.ova")
+    existing = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "stg-two", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", image_ovf: "/rails/storage/images/d.ova")
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     fake.join("files", existing.path).write(existing.content) # the console's own file, already on main
-    again = ChangeRequest.propose!(project: "fleet", title: "Request stg-two", files: [ { "write" => requested["write"].merge("name" => "stg-two", "fleet_agent" => false) } ], actor: operator)
+    again = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-two", files: [ { "write" => requested["write"].merge("name" => "stg-two", "fleet_agent" => false) } ], actor: operator)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(again.reload).to have_attributes(state: "failed", failure: "tf-config/projects/fleet/instance_stg-two.tf is already on main: stg-two exists or was requested before")
     expect(tool_calls("git", "push")).to be_empty
@@ -151,7 +151,7 @@ RSpec.describe Runs::ProposeJob do
     file = change.file_operations.sole.last
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     propose = lambda do |kind, files|
-      proposed = ChangeRequest.propose!(project: "fleet", title: kind, files:, actor: operator, kind:)
+      proposed = ChangeRequest.propose!(root: "legacy/fleet", title: kind, files:, actor: operator, kind:)
       described_class.perform_now(Run.where(job_type: "propose").last.id)
       proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? } # one pending change per file
     end
@@ -182,7 +182,7 @@ RSpec.describe Runs::ProposeJob do
 
   describe "a fleet agent version change (FR-1.5, ADR 0013)" do
     let(:path) { Generated::AgentVersionFile::PATH }
-    let(:project) { ChangeRequest.agent_version_project }
+    let(:root) { Tenants::Roots.path(ChangeRequest.agent_version_root) }
     let(:quiet) do # main's instances, none changing
       json = JSON.parse(file_fixture("plan_fleet.json").read)
       json.dig("configuration", "root_module", "module_calls").delete("newbox")
@@ -190,7 +190,7 @@ RSpec.describe Runs::ProposeJob do
     end
 
     def propose(version)
-      proposed = ChangeRequest.propose!(project:, title: "Fleet agent #{version}", files: [ { "agent_version" => version } ], kind: "agent_version", actor: operator)
+      proposed = ChangeRequest.propose!(root: ChangeRequest.agent_version_root, title: "Fleet agent #{version}", files: [ { "agent_version" => version } ], kind: "agent_version", actor: operator)
       described_class.perform_now(Run.where(job_type: "propose").last.id)
       proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? }
     end
@@ -198,7 +198,7 @@ RSpec.describe Runs::ProposeJob do
     before do
       change.update!(state: "rejected")
       FileUtils.mkdir_p(fake.join("files/tf-config/generated"))
-      FileUtils.mkdir_p(fake.join("files/tf-config/projects", project))
+      FileUtils.mkdir_p(fake.join("files", root))
       fake.join("files", path).write(Generated::AgentVersionFile.new(version: "0.1.1").content)
     end
 
@@ -208,7 +208,7 @@ RSpec.describe Runs::ProposeJob do
       run = Run.where(job_type: "propose").last
       expect(tool_calls("git", "add").last["args"]).to eq([ "add", "--", path ])
       expect(lines(run).join("\n")).to include("Updated #{path}")
-      expect(tool_calls("terraform", "plan").last["dir"]).to end_with("/repo/tf-config/projects/#{project}")
+      expect(tool_calls("terraform", "plan").last["dir"]).to end_with("/repo/#{root}")
     end
 
     it "shows a plan with other changes for review, since nothing is applied, and refuses a version main already sets" do

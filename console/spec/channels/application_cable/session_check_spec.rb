@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe ApplicationCable::SessionCheck, type: :channel do
   let(:operator) { create(:operator) }
   let(:session_and_token) { OperatorSession.start!(operator) }
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator)) }
 
   before { OperatorAllowlistEntry.allow!(operator.email) }
 

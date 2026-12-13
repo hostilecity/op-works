@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The Ansible inventory, generated from instances (P4-ROLES, FR-4.3, ADR 0009).
 
-Each tf-config/projects/<project>/instance_<name>.tf is a host; its services and their inputs are in
-instance_<name>.services.yml beside it, a file the console generates (FR-2.4). The same script serves the console's
+Each instance_<name>.tf in a tenant's root is a host (TENANT-RENAME, ADR 0023): a new tenant's root is
+tf-config/tenants/<name>/, a legacy tenant's tf-config/projects/<name>/ (the system roots network and host hold no VMs).
+Its services and their inputs are in instance_<name>.services.yml beside it, a file the console generates (FR-2.4). The same script serves the console's
 worker and break-glass runs from a laptop:
 
     ansible-playbook -i inventory.py playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --check --diff
 
-Every service is a group named after its role, and every project is a group named project_<project>. Each input becomes
+Every service is a group named after its role, and every tenant is a group: tenant_<name> for a new tenant and
+tenant_legacy_<name> for a legacy one, a hyphen written as an underscore (tenant names never hold one, so no two
+collide). The host variable instance_tenant is the tenant's key, as the console names it: <name> or legacy/<name>. Each input becomes
 the role variable <role>_<input>. A secret input names an environment variable, never its value: the run reads it from
 there (a laptop's shell, or the worker, which sets it from the console).
 """
@@ -44,7 +47,9 @@ except ImportError:
     os.execv(python, [python, __file__, *sys.argv[1:]])
 
 ANSIBLE = Path(__file__).resolve().parent
-PROJECTS = ANSIBLE.parent / "tf-config" / "projects"
+TF_CONFIG = ANSIBLE.parent / "tf-config"
+# The roots under tf-config/projects/ that aren't tenants: OPNsense's rules and the tenants' port groups, no VMs.
+SYSTEM_ROOTS = {"network", "host"}
 ROLES = ANSIBLE / "roles"
 # The hostilecity.net zone (tf-config/shared.tfvars): each VM's record is <dns_name>.<DOMAIN>, modules/vm's default
 # dns_name being <name>-vm.
@@ -158,20 +163,35 @@ def host_vars(path, services, entries):
     return found, list(services)
 
 
+def instance_files():
+    """[(tenant key, group, instance file)]: new tenants' roots, then legacy tenants', each in name order."""
+    found = []
+    for kind, legacy in (("tenants", False), ("projects", True)):
+        for tf in sorted((TF_CONFIG / kind).glob("*/instance_*.tf")):
+            tenant = tf.parent.name
+            if legacy and tenant in SYSTEM_ROOTS:
+                continue
+            key = f"legacy/{tenant}" if legacy else tenant
+            found.append((key, f"tenant_{'legacy_' if legacy else ''}{tenant.replace('-', '_')}", tf))
+    return found
+
+
 def inventory():
     entries = catalog()
     groups, hostvars = {}, {}
-    for tf in sorted(PROJECTS.glob("*/instance_*.tf")):
+    for key, group, tf in instance_files():
         match = INSTANCE.match(tf.name)
         if not match:
             continue
-        project, name = tf.parent.name, match["name"]
+        name = match["name"]
         dns = DNS_NAME.search(tf.read_text())
         host = f"{dns['dns'] if dns else name + '-vm'}.{DOMAIN}"
-        groups.setdefault(f"project_{project}", []).append(host)
+        if host in hostvars:  # VM names are unique across tenants (ADR 0023 point 8): two files of one name is a mistake
+            raise Refused(f"{tf}: {host} is already {hostvars[host]['instance_tenant']}'s")
+        groups.setdefault(group, []).append(host)
         services = tf.with_name(f"instance_{name}.services.yml")
         found, roles = host_vars(services, body(services), entries) if services.exists() else ({}, [])
-        hostvars[host] = {"instance_name": name, "instance_project": project, **found}
+        hostvars[host] = {"instance_name": name, "instance_tenant": key, **found}
         for role in roles:
             groups.setdefault(role, []).append(host)
     listing = {group: {"hosts": hosts} for group, hosts in groups.items()}

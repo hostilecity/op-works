@@ -42,7 +42,7 @@ module Runs
       [ values, errors ]
     end
 
-    KINDS = %i[project terraform_project name choice change_request identifier utc_time].freeze
+    KINDS = %i[tenant root name choice change_request identifier utc_time].freeze
     IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
     UTC_TIME = /\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/
 
@@ -50,10 +50,10 @@ module Runs
 
     def check(spec, value)
       case spec.kind
-      when :project
-        Rails.configuration.x.console.fetch(:projects).include?(value) ? [ value, nil ] : [ nil, "is not a project" ]
-      when :terraform_project # a VM project, or the network project (ADR 0016)
-        Projects.terraform.include?(value) ? [ value, nil ] : [ nil, "is not a project" ]
+      when :tenant # a current tenant's key (TENANT-RENAME): legacy/fleet, or fleet for a new tenant
+        Tenants::Roots::KEY.match?(value.to_s) && Tenants::Roots.tenants.include?(value) ? [ value, nil ] : [ nil, "is not a tenant" ]
+      when :root # a tenant's root that is written, or a system root: network (ADR 0016) or host (ADR 0021)
+        Tenants::Roots.terraform.include?(value) ? [ value, nil ] : [ nil, "is not a Terraform root" ]
       when :name
         value.is_a?(String) && value.match?(NAME) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and hyphens, starting with a letter" ]
       when :choice

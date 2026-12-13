@@ -17,7 +17,7 @@ RSpec.describe "services tasks" do
   after { FileUtils.rm_rf(root) }
 
   def run(env)
-    env = { "ROOT" => root.to_s, "PROJECT" => "platform", "NAME" => "runner", "SERVICES" => runner.to_json }.merge(env)
+    env = { "ROOT" => root.to_s, "TENANT" => "legacy/platform", "NAME" => "runner", "SERVICES" => runner.to_json }.merge(env)
     saved = env.keys.index_with { ENV[_1] }
     env.each { ENV[_1] = _2 }
     output = StringIO.new
@@ -37,7 +37,7 @@ RSpec.describe "services tasks" do
   end
 
   it "refuses an instance with no file, a file edited by hand, and services the catalog refuses" do
-    expect { run("NAME" => "ghost") }.to raise_error(SystemExit).and output(/No instance ghost in platform/).to_stderr
+    expect { run("NAME" => "ghost") }.to raise_error(SystemExit).and output(%r{No instance ghost in legacy/platform}).to_stderr
     root.join("tf-config/projects/platform/instance_runner.services.yml").write("docker: {}\n")
     expect { run({}) }.to raise_error(SystemExit).and output(/edited by hand/).to_stderr
     expect { run("NAME" => "other", "SERVICES" => '{"github_runner":{}}') }.to raise_error(SystemExit).and output(/Refused: /).to_stderr

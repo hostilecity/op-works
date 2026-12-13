@@ -59,7 +59,7 @@ class BackupPolicy
   def submit!(actor:)
     return nil unless valid?
 
-    change = @request.submit!(actor:, title: "Backups on #{instance.name} (#{instance.project}): #{summary}")
+    change = @request.submit!(actor:, title: "Backups on #{instance.name} in #{instance.tenant_label}: #{summary}")
     @request.errors.each { errors.add(:base, label(_1.message)) } unless change
     change
   end

@@ -14,10 +14,10 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 
 ## What is here (Phase 1, P1-APP)
 
-- The console's layout from the approved mockups (FR-S.6): top bar with the project picker (FR-S.7) and search, the left navigation (a scrolling row at phone width), page headers with text actions, and status shown as an icon plus words (`ApplicationHelper#status`).
+- The console's layout from the approved mockups (FR-S.6): top bar with the bell and the account menu (TOPBAR-BELL; no tenant picker: each list filters by tenant, FR-S.7), the left navigation (a scrolling row at phone width), page headers with text actions, and status shown as an icon plus words (`ApplicationHelper#status`).
 - The six areas, each with an empty state that names the phase that fills it.
 - A strict content security policy: same-origin only, no inline scripts or event handlers, no web fonts (NFR-1).
-- Projects are listed in `config/console.yml` and match `tf-config/projects/<name>/`.
+- Tenants are rows in the `tenants` table (TENANT-RENAME, ADR 0023): the four legacy tenants, keyed `legacy/<name>`, keep their roots at `tf-config/projects/<name>/`; a new tenant's root is `tf-config/tenants/<name>/`. `config/console.yml` no longer lists them, and the boot check refuses a leftover `projects:` key.
 - Image families (Debian 13, Ubuntu 26.04) are in `config/image_families.yml` (ADR 0020). Enable a family only once its template is in `images/` and its builds pass their gates; the console refuses at boot to enable a family it can't build yet.
 
 ## Ready for Kamal (ADR 0011)

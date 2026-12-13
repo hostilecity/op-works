@@ -50,10 +50,12 @@ module Alerts
     # A filesystem expected to fill within 30 days at its 90-day rate (P5-SIZES, AC-5.4). One alert per filesystem; one
     # that stops filling, or whose instance is gone, is resolved.
     def check_sizes(now)
-      raised = SizeSample.filling(now:).map do |project, name, fs|
-        key = "sizes.#{project}.#{name}.#{Digest::SHA256.hexdigest(fs.subject).first(16)}" # a long or dotted mount can't collide (R157-10)
+      # Keyed by the VM's name alone: VM names are unique across tenants (ADR 0023 point 8), and a key that named the tenant
+      # would change when the VM moves out of a legacy tenant (TENANT-RENAME).
+      raised = SizeSample.filling(now:).map do |tenant, name, fs|
+        key = "sizes.#{name}.#{Digest::SHA256.hexdigest(fs.subject).first(16)}" # a long or dotted mount can't collide (R157-10)
         Alerts.raise!(key:, now:, subject: "#{name}: #{fs.subject} fills by about #{fs.full_at.utc.to_date.iso8601}",
-                      body: "#{fs.subject} on #{name} (#{project}) holds #{fs.latest.bytes} of #{fs.latest.capacity} bytes and grew #{fs.change} bytes " \
+                      body: "#{fs.subject} on #{name} (#{Tenants::Roots.label(tenant)}) holds #{fs.latest.bytes} of #{fs.latest.capacity} bytes and grew #{fs.change} bytes " \
                             "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See #{name}'s Sizes card.")
         key
       end
@@ -66,18 +68,18 @@ module Alerts
     # couldn't run, or its latest restore test failed. An instance that loses its policy, or goes, is resolved.
     def check_backups(now)
       raised = []
-      InstanceService.where(state: "generated").where("services ? 'backup_agent'").pluck(:project, :name).each do |project, name|
-        next unless Instance.current.exists?(project:, name:)
+      InstanceService.where(state: "generated").where("services ? 'backup_agent'").pluck(:tenant, :name).each do |tenant, name|
+        next unless Instance.current.exists?(tenant:, name:)
 
-        status = BackupCheck.latest(project, name, "status")
+        status = BackupCheck.latest(tenant, name, "status")
         if status && status.state.in?(%w[problem failed])
-          raised << key = "backups.#{project}.#{name}"
+          raised << key = "backups.#{name}"
           Alerts.raise!(key:, now:, subject: "#{name}: backups need attention", body: "#{status.summary}\n\n#{status.problems.map { "- #{_1}" }.join("\n")}\n\nSee #{name}'s Backups card.".squeeze("\n"))
         end
-        test = BackupCheck.latest(project, name, "restore_test")
+        test = BackupCheck.latest(tenant, name, "restore_test")
         next unless test&.state == "failed"
 
-        raised << key = "restore_test.#{project}.#{name}"
+        raised << key = "restore_test.#{name}"
         Alerts.raise!(key:, now:, subject: "#{name}: its restore test failed", body: "#{test.summary}\n\nSee the run's log from #{name}'s Backups card.")
       end
       Alert.open.where("key LIKE 'backups.%' OR key LIKE 'restore_test.%'").where.not(key: raised).find_each do |alert|

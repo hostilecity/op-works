@@ -7,14 +7,14 @@ RSpec.describe "Instances", :signed_in, type: :request do
   def rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
 
   def instance(**attributes)
-    Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", num_cpus: 2,
+    Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", num_cpus: 2,
                      memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", os: "Debian 13",
                      observed_at: Time.utc(2026, 12, 4, 14, 2), **attributes)
   end
 
-  it "lists each project's instances with status, size, address, OS and protection, and when they were observed" do
+  it "lists each tenant's instances with status, size, address, OS and protection, and when they were observed" do
     instance(family: "debian13")
-    instance(project: "platform", name: "lb", address: "module.lb", num_cpus: 1, memory_mb: 1024, disk_gb: 20, protected: true, dns_name: "lb.example.net")
+    instance(tenant: "legacy/platform", name: "lb", address: "module.lb", num_cpus: 1, memory_mb: 1024, disk_gb: 20, protected: true, dns_name: "lb.example.net")
     instance(name: "sandbox", address: "module.sandbox", power_state: "off", memory_mb: 1536, ipv4: nil)
     instance(name: "newbox", address: "module.newbox", in_state: false, power_state: nil, num_cpus: nil, ipv4: nil, dns_name: nil, os: nil)
     instance(name: "orphan", address: "module.orphan", in_git: false, power_state: "suspended")
@@ -23,50 +23,53 @@ RSpec.describe "Instances", :signed_in, type: :request do
     instance(name: "gone", address: "module.gone", removed_at: Time.current)
     get instances_path
     expect(response).to have_http_status(:ok)
-    expect(rows.map(&:first)).to eq([ "newbox fleet", "orphan fleet", "paused fleet", "sandbox fleet", "unknown fleet", "fleet fleet",
-                                      "lb Protected: can't be retired or shrunk platform" ])
-    expect(rows[5]).to eq([ "fleet fleet", "Running", "None", "2 vCPU, 4 GB memory, 40 GB disk", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Change services Retire" ])
+    expect(rows.map(&:first)).to eq([ "newbox fleet (Legacy) Legacy", "orphan fleet (Legacy) Legacy", "paused fleet (Legacy) Legacy", "sandbox fleet (Legacy) Legacy",
+                                      "unknown fleet (Legacy) Legacy", "fleet fleet (Legacy) Legacy", "lb Protected: can't be retired or shrunk platform (Legacy) Legacy" ])
+    expect(rows[5]).to eq([ "fleet fleet (Legacy) Legacy", "Running", "None", "2 vCPU, 4 GB memory, 40 GB disk", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Change services Retire" ])
     expect(rows.map(&:second)).to eq([ "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running", "Running" ])
     expect(page.css("tbody .c-status span").map { _1["class"] }).to eq(%w[warn warn warn fail warn ok ok].map { "dot-status dot-#{_1}" })
     expect(rows[3][3..4]).to eq([ "2 vCPU, 1.5 GB memory, 40 GB disk", "fleet-vm.example.net No IP while stopped" ])
     expect(rows[0][3..5]).to eq([ "—", "—", "Unknown" ])
     expect(page.at_css("tbody tr:last-child .inst-lock svg[aria-hidden='true']")).to be_present
-    expect(page.text).to include("7 instances, 5 need attention", "Observed from vSphere by each project's last plan, 4 Dec 14:02 UTC.")
+    expect(page.text).to include("7 instances, 5 need attention", "Observed from vSphere by each root's last plan, 4 Dec 14:02 UTC.")
   end
 
-  it "scopes the list to the chosen project, and says when a project is planning" do
+  it "scopes the list to the chosen tenant, and says when its root is planning" do
     instance
-    instance(project: "platform", name: "lb", address: "module.lb")
-    Run.create!(job_type: "plan", parameters: { "project" => "platform" }, project: "platform", **Run.starter_columns(operator))
-    get instances_path(project: "platform")
+    instance(tenant: "legacy/platform", name: "lb", address: "module.lb")
+    Run.create!(job_type: "plan", parameters: { "root" => "legacy/platform" }, root: "legacy/platform", **Run.starter_columns(operator))
+    get instances_path(tenant: "legacy/platform")
     expect(rows.map(&:first)).to eq([ "lb" ])
-    expect(page.text).to include("1 instance", "Planning platform.")
-    expect(page.at_css("caption").text).to eq("Instances, platform")
-    expect(page.at_css("#instance_filters select[name=project] option[selected]")["value"]).to eq("platform")
+    expect(page.text).to include("1 instance in platform (Legacy) Legacy", "Planning platform (Legacy).")
+    expect(page.at_css("caption").text).to eq("Instances, platform (Legacy)")
+    expect(page.at_css("#instance_filters select[name=tenant] option[selected]")["value"]).to eq("legacy/platform")
+    expect(page.at_css("main a[href='#{legacy_tenant_path('platform')}']").text).to eq("platform (Legacy)'s page")
   end
 
-  it "refuses a project that doesn't exist instead of meaning every project, and follows plan ends live (R76-10)" do
-    expect { post refresh_instances_path(project: "nope") }.not_to change(Run, :count)
+  it "refuses a tenant that doesn't exist instead of meaning every tenant, and follows plan ends live (R76-10)" do
+    expect { post refresh_instances_path(tenant: "nope") }.not_to change(Run, :count)
     expect(response).to redirect_to(instances_path)
-    expect(flash[:alert]).to eq("There is no project nope.")
+    expect(flash[:alert]).to eq("There is no tenant nope.")
     get instances_path
     expect(page.at_css("turbo-cable-stream-source")["signed-stream-name"]).to eq(Turbo::StreamsChannel.signed_stream_name(:instances))
   end
 
   it "says how to fill the list when there are no instances yet" do
     get instances_path
-    expect(page.text).to include("Refresh starts a plan for each project")
+    expect(page.text).to include("Refresh starts a plan of each tenant's root")
     expect(page.css("form[action='#{refresh_instances_path}']")).to be_present
   end
 
-  it "refreshes with a plan for each project not already planning, or for the chosen one" do
-    Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "running", **Run.starter_columns(operator))
+  it "refreshes with a plan of each written tenant root not already planning, or of the chosen one" do
+    new_tenant!("web") # its root isn't written: nothing to plan
+    Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator))
     expect { post refresh_instances_path }.to change(Run, :count).by(3)
-    expect(Run.where(state: "queued").pluck(:project)).to contain_exactly("homealert", "shadetree", "platform")
-    expect(flash[:notice]).to eq("Planning homealert, shadetree, and platform. This page reloads when each plan ends.")
-    expect { post refresh_instances_path(project: "shadetree") }.not_to change(Run, :count)
-    expect(flash[:notice]).to eq("Each project is already planning.")
-    expect(response).to redirect_to(instances_path(project: "shadetree"))
+    expect(Run.where(state: "queued").pluck(:root)).to contain_exactly("legacy/homealert", "legacy/shadetree", "legacy/platform")
+    expect(flash[:notice]).to eq("Planning homealert (Legacy), platform (Legacy), and shadetree (Legacy). This page reloads when each plan ends.")
+    expect { post refresh_instances_path(tenant: "legacy/shadetree") }.not_to change(Run, :count)
+    expect(flash[:notice]).to eq("Each root is already planning.")
+    expect(response).to redirect_to(instances_path(tenant: "legacy/shadetree"))
+    expect { post refresh_instances_path(tenant: "web") }.not_to change(Run, :count)
   end
 
   describe "drift (P1-DRIFT, mockup instance.html)" do
@@ -83,7 +86,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
     end
 
     it "tells a hand change in vSphere apart from a merged change not applied yet, with the plan that saw them" do
-      run = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded", **Run.starter_columns(operator))
+      run = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(operator))
       drifted = instance(drift: [ memory, cpus, { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.this", "setting" => "Other settings", "names" => %w[comment tags] },
                                    { "kind" => "outside", "resource" => "module.fleet.cloudflare_record.www", "setting" => "Whole resource", "change" => "Deleted outside Terraform" } ],
                          last_plan_run: run, guest_id: "other5xLinux64Guest")
@@ -128,12 +131,12 @@ RSpec.describe "Instances", :signed_in, type: :request do
 
     it "refreshes the instance's project from its page and comes back to it, and hides removed instances" do
       shown = instance
-      Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator))
+      Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator))
       get instance_path(shown)
       expect(page.text).to include("planning now")
       expect(page.at_css("turbo-cable-stream-source")).to be_present
       Run.update_all(state: "succeeded")
-      expect { post refresh_instances_path(project: "fleet", instance_id: shown.id) }.to change(Run, :count).by(1)
+      expect { post refresh_instances_path(tenant: "legacy/fleet", instance_id: shown.id) }.to change(Run, :count).by(1)
       expect(response).to redirect_to(instance_path(shown))
       get instance_path(instance(name: "gone", address: "module.gone", removed_at: Time.current))
       expect(response).to have_http_status(:not_found)

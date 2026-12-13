@@ -6,17 +6,17 @@
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
-  <% project = @filters[:project] %>
-  <span class="text-muted"><%= pluralize(@total, "instance") %><%= " in #{project}" if project %><%= ", #{@needing_attention} #{@needing_attention == 1 ? 'needs' : 'need'} attention" if @needing_attention.positive? %><% if project %> · <%= link_to "#{project}'s page", project_path(project), class: "text-primary" %><% end %></span>
+  <% tenant = @filters[:tenant] %>
+  <span class="text-muted"><%= pluralize(@total, "instance") %><% if tenant %> in <%= tenant_label(tenant) %><% end %><%= ", #{@needing_attention} #{@needing_attention == 1 ? 'needs' : 'need'} attention" if @needing_attention.positive? %><% if tenant %> · <%= link_to safe_join([ Tenants::Roots.label(tenant), "'s page" ]), tenant_page_path(tenant), class: "text-primary" %><% end %></span>
   <span class="grow"></span>
-  <%= button_to refresh_instances_path(project:), class: "btn-outline gap-2", form_class: "inline" do %>
+  <%= button_to refresh_instances_path(tenant:), class: "btn-outline gap-2", form_class: "inline" do %>
     <%= icon(:refresh, size: 16) %>Refresh
   <% end %>
-  <%# Filtered to one project, a request opens in it (refused there if its tenant isn't ready); else the form's own Project select. %>
-  <%= link_to "Request VM", new_vm_request_path(project:), class: "btn" %>
+  <%# Filtered to one tenant, a request opens in it (refused there if it can't take a VM); else the form's own Tenant select. %>
+  <%= link_to "Request VM", new_vm_request_path(tenant:), class: "btn" %>
 <% end %>
 <% if @total.zero? %>
-  <%= render "shared/empty", what: "Every VM in each project's Terraform root, with its state, size and address. Refresh starts a plan for each project, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
+  <%= render "shared/empty", what: "Every VM in each tenant's Terraform root, with its state, size and address. Refresh starts a plan of each tenant's root, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
 <% else %>
   <%= form_with url: instances_path, method: :get, id: "instance_filters", class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
     <% @filters.slice(:show, :sort, :dir).compact.each do |name, value| %>
@@ -25,7 +25,7 @@
     <label class="list-search">
       <%= icon(:search, size: 16) %>
       <span class="sr-only">Filter instances</span>
-      <%= search_field_tag :q, @filters[:q], placeholder: @filters[:project] ? "Filter by name or address" : "Filter by name, address or project", id: "instance_filter" %>
+      <%= search_field_tag :q, @filters[:q], placeholder: @filters[:tenant] ? "Filter by name or address" : "Filter by name, address or tenant", id: "instance_filter" %>
     </label>
     <nav class="segmented" aria-label="Show">
       <% [ [ nil, "All" ], [ "attention", "Needs attention" ], [ "stopped", "Stopped" ] ].each do |show, label| %>
@@ -33,8 +33,8 @@
       <% end %>
     </nav>
     <label>
-      <span class="sr-only">Project</span>
-      <%= select_tag :project, project_filter_options(@filters[:project]), id: "instance_project", class: "list-select", data: { action: "change->autosubmit#submit" } %>
+      <span class="sr-only">Tenant</span>
+      <%= select_tag :tenant, tenant_filter_options(@filters[:tenant]), id: "instance_tenant", class: "list-select", data: { action: "change->autosubmit#submit" } %>
     </label>
     <label>
       <span class="sr-only">Operating system</span>
@@ -42,14 +42,14 @@
                      data: { action: "change->autosubmit#submit" } %>
     </label>
     <noscript><%= submit_tag "Filter", name: nil, class: "btn-outline" %></noscript>
-    <% if @filters.slice(:project, :q, :os, :show).compact.any? %><%= link_to "Clear", instances_path, class: "text-action" %><% end %>
+    <% if @filters.slice(:tenant, :q, :os, :show).compact.any? %><%= link_to "Clear", instances_path, class: "text-action" %><% end %>
   <% end %>
-  <%= render "table", rows: @rows, images: @images, caption: [ "Instances", @filters[:project] ].compact.join(", "), project: @filters[:project], filters: @filters,
-                      empty: safe_join([ "No instances match. ", link_to("Show all", instances_path(project: @filters[:project]), class: "text-primary") ]) %>
+  <%= render "table", rows: @rows, images: @images, caption: [ "Instances", @filters[:tenant]&.then { Tenants::Roots.label(_1) } ].compact.join(", "), tenant: @filters[:tenant], filters: @filters,
+                      empty: safe_join([ "No instances match. ", link_to("Show all", instances_path(tenant: @filters[:tenant]), class: "text-primary") ]) %>
   <div class="flex flex-wrap justify-between gap-2 text-xs text-muted">
     <span><%= @filters[:sort] ? "Sorted by #{@filters[:sort]}, #{@filters[:dir] == 'desc' ? 'descending' : 'ascending'}." : "Sorted by attention, then name." %>
-      <% if @filters[:sort] %><%= link_to "Sort by attention", instances_path(@filters.slice(:project, :q, :os, :show).compact), class: "text-primary" %><% end %>
-      <%= @observed_at ? "Observed from vSphere by each project's last plan, #{clock(@observed_at)}." : "Not observed yet." %><%= " Planning #{@planning.to_sentence}." if @planning.any? %></span>
+      <% if @filters[:sort] %><%= link_to "Sort by attention", instances_path(@filters.slice(:tenant, :q, :os, :show).compact), class: "text-primary" %><% end %>
+      <%= @observed_at ? "Observed from vSphere by each root's last plan, #{clock(@observed_at)}." : "Not observed yet." %><%= " Planning #{@planning.map { Tenants::Roots.label(_1) }.to_sentence}." if @planning.any? %></span>
     <span>Health from the last checks: configuration (plan), services, backups, disk.</span>
   </div>
 <% end %>

@@ -5,7 +5,7 @@ RSpec.describe Generated::InstanceFile do
   let(:repo) { Rails.root.join("..") }
 
   def sandbox(**overrides)
-    described_class.new(project: "fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true, **overrides)
+    described_class.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true, **overrides)
   end
 
   it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form" do
@@ -17,8 +17,8 @@ RSpec.describe Generated::InstanceFile do
       %w[platform lb] => { network: "protected", num_cpus: 1, memory_mb: 1024, disk_gb: 20, dns_name: "lb", fleet_agent: false },
       %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40, fleet_agent: false },
       %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: false }
-    }.each do |(project, name), values|
-      file = described_class.new(project:, name:, guest_id: "debian11_64Guest", fleet_agent: true, **values)
+    }.each do |(tenant, name), values|
+      file = described_class.new(tenant: "legacy/#{tenant}", name:, guest_id: "debian11_64Guest", fleet_agent: true, **values)
       expect(repo.join(file.path).read).to eq(file.content), file.path
     end
     expect(sandbox.path).to eq("tf-config/projects/fleet/instance_sandbox.tf")
@@ -37,7 +37,7 @@ RSpec.describe Generated::InstanceFile do
 
   it "refuses values that could break out of the file or aren't the module's" do
     {
-      { project: "elsewhere" } => /unknown project/, { name: "Sandbox" } => /lowercase DNS label/, { name: "a\"b" } => /lowercase DNS label/,
+      { tenant: "elsewhere" } => /unknown tenant/, { tenant: "fleet" } => /unknown tenant/, { name: "Sandbox" } => /lowercase DNS label/, { name: "a\"b" } => /lowercase DNS label/,
       { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
       { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
       { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,

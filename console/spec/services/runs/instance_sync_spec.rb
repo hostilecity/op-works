@@ -3,22 +3,23 @@ require "rails_helper"
 # Recording a plan's instances (P1-IMPORT).
 RSpec.describe Runs::InstanceSync do
   let(:operator) { create(:operator) }
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator)) }
   let(:plan) { Runs::TerraformPlan.parse(file_fixture("plan_fleet.json").read) }
 
-  def sync(project: "fleet", with: plan) = described_class.new(run:, project:, plan: with, now: Time.current).call
+  def sync(tenant: "legacy/fleet", with: plan) = described_class.new(run:, tenant:, plan: with, now: Time.current).call
 
-  it "gives the OS only to the six imported VMs, by project, and reloads open Instances pages (R76-10, R76-11)" do
+  it "gives the OS only to the six imported VMs, by tenant, and reloads open Instances pages (R76-10, R76-11)" do
     expect { sync }.to have_enqueued_job(Turbo::Streams::BroadcastStreamJob).with(Turbo::StreamsChannel.send(:stream_name_from, :instances), content: a_string_including("refresh"))
     expect(Instance.order(:name).pluck(:name, :os)).to eq([ [ "fleet", "Debian 13" ], [ "newbox", nil ], [ "sandbox", "Debian 13" ] ])
-    sync(project: "homealert")
-    expect(Instance.where(project: "homealert").pluck(:os)).to all(be_nil) # fleet and sandbox aren't homealert's
+    Instance.update_all(removed_at: Time.current) # names are unique among current instances (ADR 0023 point 8)
+    sync(tenant: "legacy/homealert")
+    expect(Instance.where(tenant: "legacy/homealert").pluck(:os)).to all(be_nil) # fleet and sandbox aren't homealert's
   end
 
   it "records each instance, giving those already in state the imported OS" do
     freeze_time do
       expect(sync).to eq(3)
-      fleet = Instance.find_by!(project: "fleet", name: "fleet")
+      fleet = Instance.find_by!(tenant: "legacy/fleet", name: "fleet")
       expect(fleet).to have_attributes(in_git: true, in_state: true, power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21",
                                        dns_name: "fleet-vm.example.net", os: "Debian 13", observed_at: Time.current, last_plan_run: run, protected: false)
       expect(Instance.find_by!(name: "newbox")).to have_attributes(in_state: false, planned_action: "create", os: nil)
@@ -54,8 +55,8 @@ RSpec.describe Runs::InstanceSync do
 
   it "protects the console's own VM when it first sees it" do
     json = { "configuration" => { "root_module" => { "module_calls" => { "console" => { "source" => "../../modules/vm" }, "lb" => { "source" => "../../modules/vm" } } } } }
-    sync(project: "platform", with: Runs::TerraformPlan.new(json))
-    expect(Instance.where(project: "platform").pluck(:name, :protected).to_h).to eq("console" => true, "lb" => false)
+    sync(tenant: "legacy/platform", with: Runs::TerraformPlan.new(json))
+    expect(Instance.where(tenant: "legacy/platform").pluck(:name, :protected).to_h).to eq("console" => true, "lb" => false)
   end
 
   it "records the network main's file names, and the values of a file in the generated form, byte for byte (review of ACCESS-SEGMENTS part 3)" do
@@ -68,27 +69,27 @@ RSpec.describe Runs::InstanceSync do
     Dir.mktmpdir do |repo|
       path = Pathname(repo).join("tf-config/projects/fleet/instance_fleet.tf")
       FileUtils.mkdir_p(path.dirname)
-      path.write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
-      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "public", file_values: values)
       expect(Instance.find_by!(name: "sandbox")).to have_attributes(network: nil, file_values: nil)
 
       path.write(path.read.sub("Don't edit", "Do not edit")) # the header changed: not the console's form
-      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet").file_values).to be_nil
 
-      path.write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content.sub("memory      = 2048", "memory      = 2048 # by hand"))
-      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content.sub("memory      = 2048", "memory      = 2048 # by hand"))
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet").file_values).to be_nil # the body differs from what the console would write
 
       call["expressions"]["guest_id"] = literal.("Bad guest")
-      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet").file_values).to be_nil # not values the console could write
 
       call["expressions"]["guest_id"] = literal.("debian11_64Guest")
       call["expressions"]["network_id"] = { "references" => [ "module.placement.tenant_network_id", "module.placement" ] }
       path.delete
-      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "tenant", file_values: nil)
     end
   end

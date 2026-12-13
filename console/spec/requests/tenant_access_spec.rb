@@ -4,11 +4,11 @@ require "rails_helper"
 RSpec.describe "Tenant access", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
-  let!(:fleet_tenant) { Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
-  let!(:shadetree_tenant) { Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10") }
-  let!(:sandbox) { Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, dns_name: "sandbox-vm.hostilecity.net") }
-  let!(:fleet) { Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, dns_name: "fleet-vm.hostilecity.net") }
-  let!(:lb) { Instance.create!(project: "platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net") }
+  let!(:fleet_tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
+  let!(:shadetree_tenant) { new_tenant!("shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10") }
+  let!(:sandbox) { Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, dns_name: "sandbox-vm.hostilecity.net") }
+  let!(:fleet) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, dns_name: "fleet-vm.hostilecity.net") }
+  let!(:lb) { Instance.create!(tenant: "legacy/platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net") }
 
   def page = Nokogiri::HTML(response.body)
 
@@ -18,7 +18,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
   def moved(instance) = instance.update!(network: "tenant")
 
   def access(name, state)
-    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
                           files: [ { "access" => { "name" => name, "state" => state } } ], **ChangeRequest.requested_by(operator))
   end
 

@@ -9,15 +9,17 @@
 #                         waits for a new approval
 #   applied, rejected, failed
 #
-# files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "tf-config/projects/<p>/instance_<n>.tf" }],
+# root: the Terraform root it plans first (Tenants::Roots): a tenant's key, or network for an access or tenant change.
+# files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "<root>/instance_<n>.tf" }],
 # as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. An
 # agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). A
 # services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
-# A tenant change writes [{ "tenants" => { "project" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
+# A tenant change writes [{ "tenants" => { "tenant" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
-# network project, under one approval of both plans; step assign, the network project alone. A move puts a VM into its
-# project's tenant (ADR 0021 section 4): its generated file written again with network tenant ([{ "write" => ... }]).
+# network project, under one approval of both plans; step assign, the network project alone. A move puts a VM on the
+# port group of its legacy tenant's namesake (ADR 0021 section 4, a tenant mapped by TENANT-RENAME): its generated file
+# written again with network tenant ([{ "write" => ... }]). source_root: the root a TENANT-MOVE moves a VM out of.
 # A hand-written file is converted to the generated form first, in a pull request of its own.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
@@ -34,16 +36,16 @@ class ChangeRequest < ApplicationRecord
   belongs_to :fleet_run, class_name: "Run", optional: true
 
   KINDS = %w[request resize retire agent_version services access tenant move].freeze
-  # The kinds that change the network project's file, never a VM project's.
+  # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access tenant].freeze
   TENANT_STEPS = %w[create assign drop remove].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
-  # The project an agent_version change plans, the first configured: the file is read by every project, but creates or
-  # changes no resource in any (modules/vm ignores guestinfo after creation), so one project's plan, which must show no
-  # changes, stands for all.
-  def self.agent_version_project = Rails.configuration.x.console.fetch(:projects).first
+  # The root an agent_version change plans: the console VM's tenant's root (console.yml console_vm), which always exists
+  # while the console runs. The file is read by every root, but creates or changes no resource in any (modules/vm ignores
+  # guestinfo after creation), so one root's plan, which must show no changes, stands for all.
+  def self.agent_version_root = Rails.configuration.x.console.fetch(:console_vm).fetch(:tenant).to_s
   # Where the change's fleet-cmdb host stands (ADR 0015). A request with the agent: registering, registered or
   # register_failed. An applied retire: retiring, then retired, absent (no such host), by_hand (not the console's to
   # retire) or retire_failed. nil: fleet-cmdb has no part in it.
@@ -54,8 +56,9 @@ class ChangeRequest < ApplicationRecord
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
-  # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a VM project's.
-  validates :project, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Projects::NETWORK ] : Rails.configuration.x.console.fetch(:projects) } }
+  # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
+  validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }
+  validates :source_root, inclusion: { in: ->(_) { Tenants::Roots.vm } }, allow_nil: true
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
@@ -90,7 +93,7 @@ class ChangeRequest < ApplicationRecord
   def file_operations
     files.map do |file|
       if file.key?("write")
-        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(project:)) ]
+        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: root)) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       elsif file.key?("tenants")
@@ -101,9 +104,9 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String)
-          [ :write, Generated::ServicesFile::Rendered.new(project:, name: values.fetch("name"), content: values["content"]) ]
+          [ :write, Generated::ServicesFile::Rendered.new(tenant: root, name: values.fetch("name"), content: values["content"]) ]
         else
-          [ :write, Generated::ServicesFile.new(project:, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
+          [ :write, Generated::ServicesFile.new(tenant: root, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
         end
       else
         [ :delete, file.fetch("delete") ]
@@ -114,20 +117,20 @@ class ChangeRequest < ApplicationRecord
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # The Terraform roots the change plans and applies, in order (ADR 0021 section 5): a tenant's first change is the host
-  # root's port group and then the network project's VLAN device; every other change is its project's alone.
+  # root's port group and then the network project's VLAN device; every other change is its own root's alone.
   #
   # A tenant's removal (step remove) runs the other way: the network project first, its VLAN device, then the host root,
   # its port group, so nothing on OPNsense is left using a VLAN ESXi no longer carries.
   def roots
-    return [ project ] unless kind == "tenant"
+    return [ root ] unless kind == "tenant"
 
-    { "create" => [ Projects::HOST, Projects::NETWORK ], "remove" => [ Projects::NETWORK, Projects::HOST ] }.fetch(tenant_step, [ project ])
+    { "create" => [ Tenants::Roots::HOST, Tenants::Roots::NETWORK ], "remove" => [ Tenants::Roots::NETWORK, Tenants::Roots::HOST ] }.fetch(tenant_step, [ root ])
   end
 
-  # A tenant change's project, and its step: create (change 1) or assign (change 2, the interface set); when deleting,
-  # drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its VLAN device
-  # and port group go).
-  def tenant_project = kind == "tenant" ? files.first.dig("tenants", "project") : nil
+  # A tenant change's tenant (its key), and its step: create (change 1) or assign (change 2, the interface set); when
+  # deleting, drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its
+  # VLAN device and port group go).
+  def tenant_key = kind == "tenant" ? files.first.dig("tenants", "tenant") : nil
 
   def tenant_step = kind == "tenant" ? files.first.dig("tenants", "step") : nil
 
@@ -137,7 +140,7 @@ class ChangeRequest < ApplicationRecord
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
-  def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a project")
+  def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
   # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
   # just after the worker got it from fleet-cmdb, and also by the expiry fleet-cmdb gave, whichever comes first, since
@@ -189,7 +192,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Starts the pre-registration run. Returns false when there is nothing to do, or, for a change not merged yet, when its
-  # name has been taken since it failed, in any project: by an instance or another change (review R107-B2). Checked
+  # name has been taken since it failed, in any tenant: by an instance or another change (review R107-B2). Checked
   # under the request lock, as Request a VM checks it.
   def request_token!(actor:)
     self.class.transaction(requires_new: true) do
@@ -216,7 +219,7 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Whether an instance or another change holding its name (ChangeRequest.holding), in any project, has it now.
+  # Whether an instance or another change holding its name (ChangeRequest.holding), in any tenant, has it now.
   def name_in_use?
     Instance.current.exists?(name: instance_name) ||
       self.class.holding.where.not(id:).where("target_path LIKE ?", "%/#{self.class.sanitize_sql_like("instance_#{instance_name}.tf")}").exists?
@@ -250,7 +253,7 @@ class ChangeRequest < ApplicationRecord
         next false
       end
       update!(fleet_state: "retiring", fleet_note: nil)
-      update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { project:, change_request: id }, actor:))
+      update!(fleet_run: Runs.start!(job_type: "fleet_retire", parameters: { tenant: root, change_request: id }, actor:))
       true
     end
   end
@@ -267,16 +270,20 @@ class ChangeRequest < ApplicationRecord
   # agent the fleet-cmdb pre-registration, which starts the propose run once it has the token (ADR 0015). Raises
   # ActiveRecord::RecordInvalid or Runs::Refused with nothing created.
   # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
-  def self.propose!(project:, title:, files:, actor:, kind: "request", audit: {})
+  # The parameter a kind's propose and apply runs name the root by: root for Terraform's (which may plan
+  # the network project), tenant for Ansible's.
+  def self.root_parameter(kind) = PROPOSE_JOB[kind] == "propose" ? :root : :tenant
+
+  def self.propose!(root:, title:, files:, actor:, kind: "request", audit: {})
     transaction do
       Image.lock_use!
-      change = create!(project:, title:, files:, kind:, **requested_by(actor))
+      change = create!(root:, title:, files:, kind:, **requested_by(actor))
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
       if change.token_variable
         change.start_preregistration!(actor:)
       else
-        Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { project:, change_request: change.id }, actor:)
+        Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { root_parameter(kind) => root, change_request: change.id }, actor:)
       end
       change
     end
@@ -284,7 +291,7 @@ class ChangeRequest < ApplicationRecord
 
   def start_preregistration!(actor:)
     update!(fleet_state: "registering", fleet_note: nil)
-    update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { project:, change_request: id }, actor:))
+    update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { tenant: root, change_request: id }, actor:))
   end
 
   # The newest run started for this change (a plan, an apply or a fleet-cmdb step), which the page links first. Found by
@@ -309,7 +316,7 @@ class ChangeRequest < ApplicationRecord
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
-      run = Runs.start!(job_type: APPLY_JOB[kind], parameters: { project:, change_request: id }, actor:)
+      run = Runs.start!(job_type: APPLY_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       update!(apply_run: run)
       Audit.record(actor:, action: Audit::Actions::CHANGE_APPROVED, target: self,
                    changes: { "plan_hash" => plan_hash, "commit" => head_sha, "pull_request" => pr_number })
@@ -330,7 +337,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
-  # when it merged, or what the project's last plan found in main's file, when it is in the generated form
+  # when it merged, or what its root's last plan found in main's file, when it is in the generated form
   # (Instance#file_values) and read after that merge: a hand-written file converted in a pull request whose plan shows
   # no changes, for one. nil for a hand-written file, and after a retire until a plan finds a file by that name again. Resize and Move write them
   # again with the new size or network (P2-RESIZE-RETIRE, R91-3).
@@ -374,10 +381,10 @@ class ChangeRequest < ApplicationRecord
     last && last.files.first["access"]&.fetch("state")
   end
 
-  # A project's changes (PROJECT-PAGES): its own root's, its tenant's (the network project's tenant changes naming it)
-  # and its VMs' access changes (the network project's, one file per VM name).
-  def self.for_project(project, names)
-    where(project:).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'project' = ?", project))
+  # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, its network's (the network project's tenant
+  # changes naming it) and its VMs' access changes (the network project's, one file per VM name).
+  def self.for_tenant(key, names)
+    where(root: key).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ?", key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
   end
 
@@ -413,7 +420,7 @@ class ChangeRequest < ApplicationRecord
       next false unless plan_again?
 
       update!(state: "proposing", failure: nil)
-      Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { project:, change_request: id }, actor:)
+      Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
     end
   end
@@ -448,7 +455,7 @@ class ChangeRequest < ApplicationRecord
       next file unless file["services"].is_a?(Hash)
 
       values = file["services"].except("content")
-      rendered = Generated::ServicesFile.new(project:, name: values["name"], services: values["services"].to_h, catalog: services_catalog)
+      rendered = Generated::ServicesFile.new(tenant: root, name: values["name"], services: values["services"].to_h, catalog: services_catalog)
       { "services" => values.merge("content" => rendered.content) }
     end
   rescue ServiceCatalog::Invalid, ArgumentError, NoMethodError, TypeError => e
@@ -473,7 +480,7 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
     return errors.add(:files, "must be one instance file for a move") if kind == "move" && shape != [ [ "write" ] ]
-    return errors.add(:files, "must put the VM in its project's tenant for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
+    return errors.add(:files, "must put the VM on its tenant's port group for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
@@ -482,7 +489,7 @@ class ChangeRequest < ApplicationRecord
   # A tenant change names its tenant, in the file, and its step.
   def tenant_file_matches
     errors.add(:files, "must say which step of a tenant's creation or deletion this is") unless TENANT_STEPS.include?(tenant_step)
-    entry = files.first.dig("tenants", "entries").find { _1["project"] == tenant_project }
+    entry = files.first.dig("tenants", "entries").find { _1["tenant"] == tenant_key }
     if tenant_step == "remove"
       errors.add(:files, "must leave out the tenant it removes") if entry
     else
@@ -514,7 +521,7 @@ class ChangeRequest < ApplicationRecord
         next
       end
       match = Generated::Writer::PATH.match(target.to_s)
-      errors.add(:files, "can delete only #{project}'s instance files") unless match && match[:project] == project
+      errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size
   rescue ArgumentError, KeyError, NoMethodError, TypeError => e

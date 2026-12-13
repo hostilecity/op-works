@@ -16,13 +16,13 @@
   <span class="grow"></span>
   <%= link_to "Resize", instance_path(@instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline" %>
   <%= link_to "Change services", instance_path(@instance, tab: "services", anchor: "change_services_heading"), class: "btn-outline" %>
-  <%= button_to refresh_instances_path(project: @instance.project, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
+  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
 <% end %>
 <% values = ChangeRequest.generated_values(@instance) %>
 <dl class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
-  <div class="flex flex-col"><dt class="hint text-xs">Project</dt><dd><%= @instance.project %></dd></div>
+  <div class="flex flex-col"><dt class="hint text-xs">Tenant</dt><dd><%= tenant_label(@instance.tenant, link: true, class: "text-primary") %></dd></div>
   <div class="flex min-w-0 flex-col"><dt class="hint text-xs">Address</dt><dd class="font-mono text-xs break-all leading-5"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(", ").presence || "None yet" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Size, <%= @instance.in_state ? "as vSphere reports" : "as the plan declares" %></dt><dd><%= @instance.size || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>

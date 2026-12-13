@@ -6,12 +6,12 @@ RSpec.describe "Overview", :signed_in, type: :request do
 
   def tile(label) = page.at_css("section[aria-label='#{label}']").text.squish
 
-  def instance(name, project: "fleet", **attributes)
-    Instance.create!(project:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", **attributes)
+  def instance(name, tenant: "legacy/fleet", **attributes)
+    Instance.create!(tenant:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", **attributes)
   end
 
-  def run(project: "fleet", **attributes)
-    Run.create!(job_type: "plan", parameters: { "project" => project }, project:, **Run.starter_columns(Audit::SYSTEM), **attributes)
+  def run(root: "legacy/fleet", **attributes)
+    Run.create!(job_type: "plan", parameters: { "root" => root }, root:, **Run.starter_columns(Audit::SYSTEM), **attributes)
   end
 
   it "counts instances by state with the drifted ones, and says when there are none" do
@@ -37,13 +37,13 @@ RSpec.describe "Overview", :signed_in, type: :request do
     get root_path
     expect(tile("Waiting for you")).to include("0 Nothing waits for your approval")
     changes = Array.new(4) do |i|
-      ChangeRequest.create!(project: "fleet", title: "Change #{i}", state: "waiting_for_approval", files: [ { "delete" => "tf-config/projects/fleet/instance_vm#{i}.tf" } ], kind: "retire",
+      ChangeRequest.create!(root: "legacy/fleet", title: "Change #{i}", state: "waiting_for_approval", files: [ { "delete" => "tf-config/projects/fleet/instance_vm#{i}.tf" } ], kind: "retire",
                             **ChangeRequest.requested_by(operator))
     end
     get root_path
     expect(tile("Waiting for you")).to eq("Waiting for you4 Change ##{changes[0].id}: Change 0 Change ##{changes[1].id}: Change 1 Change ##{changes[2].id}: Change 2 and 1 more")
     expect(page.css("section[aria-label='Waiting for you'] a").pluck("href")).to eq(changes.first(3).map { change_request_path(_1) })
-    get root_path(project: "shadetree")
+    get root_path(tenant: "legacy/shadetree")
     expect(tile("Waiting for you")).to start_with("Waiting for you0")
   end
 
@@ -59,25 +59,25 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(page.at_css("meta[name='turbo-refresh-scroll']")["content"]).to eq("preserve")
   end
 
-  it "filters by its own Project select, and Refresh plans it and comes back here (PROJECT-PAGES)" do
+  it "filters by its own Tenant select, and Refresh plans it and comes back here (PROJECT-PAGES)" do
     instance("a")
-    instance("b", project: "shadetree")
+    instance("b", tenant: "legacy/shadetree")
     run(state: "waiting_for_approval")
-    shadetree = run(project: "shadetree")
-    get root_path(project: "shadetree")
+    shadetree = run(root: "legacy/shadetree")
+    get root_path(tenant: "legacy/shadetree")
     expect(tile("Instances")).to start_with("Instances1 1 running")
     expect(tile("Waiting for you")).to include("0 Nothing waits")
     expect(page.css("tbody tr td:first-child a").map(&:text)).to eq([ shadetree.title ])
-    expect(page.css("main a[href='/activity?project=shadetree']").map(&:text)).to eq([ "All activity →" ])
-    expect(page.at_css("select#overview_project option[selected]")["value"]).to eq("shadetree")
-    get root_path(project: "nope")
+    expect(page.css("main a[href='/activity?tenant=legacy%2Fshadetree']").map(&:text)).to eq([ "All activity →" ])
+    expect(page.at_css("select#overview_tenant option[selected]")["value"]).to eq("legacy/shadetree")
+    get root_path(tenant: "nope")
     expect(response).to redirect_to(root_path)
-    expect(flash[:alert]).to eq("There is no project nope.")
-    get root_path(project: "shadetree")
-    expect(page.at_css("a[href='#{new_vm_request_path(project: 'shadetree')}']").text).to include("Request VM")
+    expect(flash[:alert]).to eq("There is no tenant nope.")
+    get root_path(tenant: "legacy/shadetree")
+    expect(page.at_css("a[href='#{new_vm_request_path(tenant: 'legacy/shadetree')}']").text).to include("Request VM")
     Run.update_all(state: "succeeded")
-    expect { post refresh_instances_path(project: "shadetree", from: "overview") }.to change(Run, :count).by(1)
-    expect(response).to redirect_to(root_path(project: "shadetree"))
+    expect { post refresh_instances_path(tenant: "legacy/shadetree", from: "overview") }.to change(Run, :count).by(1)
+    expect(response).to redirect_to(root_path(tenant: "legacy/shadetree"))
   end
 
   it "shows the newest image built, with its age (P3-BUILD)" do

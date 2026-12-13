@@ -17,7 +17,7 @@ RSpec.describe Integrations::Catalog do
     expect(clean("cloudflare", { "zones" => "bad_zone, x" }).last).to eq("zones" => "bad_zone, x are not domains")
     expect(clean("cloudflare", { "zones" => "nope" }).last).to eq("zones" => "nope is not a domain")
     expect(clean("cloudflare", { "zones" => " , " }).last).to eq("zones" => "can't be blank")
-    expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects" }).last).to eq("prefix" => "must be a path ending in /, such as projects/")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects" }).last).to eq("prefix" => "must be a path ending in /, such as tenants/")
     expect(clean("state_bucket", { "bucket" => "A", "prefix" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
     expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan", "certificate_sha256" => nil)
     expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x", "certificate_sha256" => nil)

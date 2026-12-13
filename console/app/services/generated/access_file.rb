@@ -3,19 +3,18 @@ module Generated
   # a call of modules/access with what it exposes, who may reach each exposure, and the OPNsense aliases it may reach
   # outbound, with the generated header (FR-2.4). Written so terraform fmt leaves it as it is.
   #
-  # A VM in its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 3) has network "tenant" and "tenant" => its project:
+  # A VM on a tenant's network (ACCESS-SEGMENTS, ADR 0021 section 3) has network "tenant" and "tenant" => that tenant's name:
   # its egress is its tenant's, from the tenant's /28 on the tenant's interface. A grant may come from a tenant
-  # ("from" => "tenant", "source" => its project), as a rule on that tenant's interface. Both read the network
-  # project's local.tenant_access, passed only to files that use a tenant, so a legacy VM's file is as it was.
+  # ("from" => "tenant", "source" => its name), as a rule on that tenant's interface. Both read
+  # the network project's local.tenant_access, passed only to files that use a tenant, so a legacy VM's file is as it was.
   #
-  # state: { "network" => ..., "tenant" => project (network tenant only), "host" => DNS name,
+  # state: { "network" => ..., "tenant" => a new tenant's name (network tenant only), "host" => DNS name,
   #          "exposures" => { name => { "ports" => ["5432"], "protocol" => "TCP" } },
   #          "grants" => [ { "id" => "g1a2b3c", "exposure" => name, "from" => "instance"|"network"|"internet",
   #                          "source" => instance or network, "source_host" => ..., "source_network" => ..., "wan_port" => 8443,
   #                          "reason" => text } ],
   #          "egress" => [ { "id" => "e1a2b3c", "alias" => name, "ports" => "443", "protocol" => "TCP", "reason" => text } ] }
   class AccessFile
-    PROJECT = "network".freeze
     PATH = %r{\Atf-config/projects/network/access_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\z}
     NAME = InstanceFile::NAME
     HOST = /\A(?=.{1,253}\z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\z/
@@ -51,11 +50,9 @@ module Generated
 
       @name = name
       state = state.deep_stringify_keys
-      @posture = posture || (state["tenant"].present? ? Tenant.find_by(project: state["tenant"].to_s)&.posture : nil)
+      @posture = posture || (state["tenant"].present? ? Tenant.networked.find_by(key: state["tenant"].to_s)&.posture : nil)
       @state = check(state)
     end
-
-    def project = PROJECT
 
     def path = self.class.path_for(name)
 
@@ -112,7 +109,7 @@ module Generated
       if (state["network"] == TENANT) != state["tenant"].present?
         raise ArgumentError, "a VM in a tenant names its tenant, and only such a VM does"
       end
-      raise ArgumentError, "tenant must be a project name" if state["tenant"] && !Tenants::PROJECT_NAME.match?(state["tenant"].to_s)
+      raise ArgumentError, "tenant must be a new tenant's name" if state["tenant"] && !Tenants::Roots::NAME.match?(state["tenant"].to_s)
       raise ArgumentError, "host must be a DNS name" unless HOST.match?(state["host"].to_s)
 
       exposures = state.fetch("exposures", {})
@@ -158,7 +155,7 @@ module Generated
       when "network"
         raise ArgumentError, "grant #{grant['id']}'s source must be one of #{networks.join(', ')}" unless networks.include?(grant["source"])
       when "tenant"
-        raise ArgumentError, "grant #{grant['id']}'s source must be a tenant's project" unless Tenants::PROJECT_NAME.match?(grant["source"].to_s)
+        raise ArgumentError, "grant #{grant['id']}'s source must be a new tenant's name" unless Tenants::Roots::NAME.match?(grant["source"].to_s)
       when "internet"
         spec = exposures.fetch(grant["exposure"])
         raise ArgumentError, "an internet grant needs one port, not a range or list" unless spec["ports"].size == 1 && !spec["ports"].first.include?(":")

@@ -69,10 +69,10 @@ RSpec.describe Generated::AccessFile do
       { "grants" => [ { "id" => "x", "exposure" => "postgres", "from" => "network", "source" => "public" } ] } => "a grant needs an id",
       { "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "network", "source" => "public" } ] } => "grant g000009 is for \"web\", which isn't exposed",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "moon" } ] } => "grant g000009 must be from instance, network, tenant, internet",
-      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "tenant", "source" => "Bad Name" } ] } => "grant g000009's source must be a tenant's project",
+      { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "tenant", "source" => "Bad Name" } ] } => "grant g000009's source must be a new tenant's name",
       { "tenant" => "fleet" } => "a VM in a tenant names its tenant, and only such a VM does",
       { "network" => "tenant" } => "a VM in a tenant names its tenant, and only such a VM does",
-      { "network" => "tenant", "tenant" => "Bad Name" } => "tenant must be a project name",
+      { "network" => "tenant", "tenant" => "Bad Name" } => "tenant must be a new tenant's name",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "network", "source" => "public", "reason" => "x" * 201 } ] } => "grant g000009's reason is too long",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "Bad" } ] } => "grant g000009's source must be an instance name",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "ci", "source_host" => "x" } ] } => "grant g000009's source host must be a DNS name",
@@ -114,7 +114,7 @@ RSpec.describe Generated::AccessFile do
     expect { described_class.new(name: "fleet", state: tenant_state, posture: "protected") }.to raise_error(ArgumentError, "a VM in a protected tenant takes no grants from the internet: g000004")
     expect(described_class.new(name: "fleet", state: tenant_state, posture: "public").state["grants"].size).to eq(1)
     expect(described_class.new(name: "fleet", state: tenant_state).state["grants"].size).to eq(1) # no tenant row: nothing to read
-    Tenant.create!(project: "fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
+    new_tenant!("fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
     expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "a VM in a private tenant takes no grants: g000004")
   end
 end

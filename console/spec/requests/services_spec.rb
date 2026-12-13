@@ -6,18 +6,18 @@ RSpec.describe "Services", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
-  let!(:fleet) { Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true) }
-  let!(:sandbox) { Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true) }
+  let!(:fleet) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true) }
+  let!(:sandbox) { Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true) }
 
   def page = Nokogiri::HTML(response.body)
 
   def record(name, state: "generated", services: {}, problem: nil)
-    InstanceService.create!(project: "fleet", name:, state:, services:, problem:, commit_sha: "a" * 40, synced_at: Time.current)
+    InstanceService.create!(tenant: "legacy/fleet", name:, state:, services:, problem:, commit_sha: "a" * 40, synced_at: Time.current)
   end
 
   def checked(name, state, changed = nil)
-    run = Run.create!(job_type: "service_check", parameters: { "project" => "fleet", "instance" => name }, project: "fleet", state: "succeeded", **Run.starter_columns(operator))
-    ServiceCheck.create!(project: "fleet", name:, run:, state:, changed_tasks: changed, checked_at: Time.current)
+    run = Run.create!(job_type: "service_check", parameters: { "tenant" => "legacy/fleet", "instance" => name }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(operator))
+    ServiceCheck.create!(tenant: "legacy/fleet", name:, run:, state:, changed_tasks: changed, checked_at: Time.current)
   end
 
   def vm_access!
@@ -43,13 +43,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
       expect(page.text).to include("Installed by cloud-init on first boot") if catalog.entries.values.any? { !_1.ansible? }
 
-      # Its own Project select (PROJECT-PAGES): where each is installed, in that project only; an unknown one is ignored.
-      get services_path(project: "homealert")
-      expect(page.at_css("select#services_project option[selected]")["value"]).to eq("homealert")
+      # Its own Tenant select (PROJECT-PAGES): where each is installed, in that tenant only; an unknown one is ignored.
+      get services_path(tenant: "legacy/homealert")
+      expect(page.at_css("select#services_tenant option[selected]")["value"]).to eq("legacy/homealert")
       expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_nil
-      get services_path(project: "nope")
+      get services_path(tenant: "nope")
       expect(response).to redirect_to(services_path)
-      expect(flash[:alert]).to eq("There is no project nope.")
+      expect(flash[:alert]).to eq("There is no tenant nope.")
     end
 
     it "says so when the recorded catalog no longer checks" do
@@ -71,7 +71,7 @@ RSpec.describe "Services", :signed_in, type: :request do
 
     it "says when nothing is recorded, when the file isn't the console's, and when there are no services or checks" do
       get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Not recorded yet: the next plan of fleet records what main says.")
+      expect(page.text).to include("Not recorded yet: the next plan of fleet (Legacy) records what main says.")
       record("fleet", state: "edited", problem: "not a file the console generated, or edited since")
       get instance_path(fleet, tab: "services")
       expect(page.text).to include("Its services file isn't the console's", "instance_fleet.services.yml: not a file the console generated")
@@ -94,7 +94,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       record("fleet", services: { "docker" => {} })
       expect { post check_services_instance_path(fleet) }.to change(Run, :count).by(1)
       expect(flash[:notice]).to eq("Checking fleet's services.")
-      expect(Run.last.parameters).to eq("project" => "fleet", "instance" => "fleet")
+      expect(Run.last.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet")
       expect { post check_services_instance_path(fleet) }.not_to change(Run, :count)
       expect(flash[:notice]).to eq("A check of fleet's services is already on its way.")
     end
@@ -122,7 +122,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production", interval: "weekly", at: "01:45" } }
       change = ChangeRequest.last
       expect(response).to redirect_to(change_request_path(change))
-      expect(change.title).to eq("Backups on fleet (fleet): pg_dump weekly at 01:45 UTC")
+      expect(change.title).to eq("Backups on fleet in fleet (Legacy): pg_dump weekly at 01:45 UTC")
 
       get instance_path(fleet, tab: "backups")
       expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Change ##{change.id} for fleet's services is still open.")
@@ -149,9 +149,9 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(flash[:alert]).to eq("sandbox has no backup policy on main.")
 
       status_run, restore_run = Run.order(:id).last(2)
-      BackupCheck.create!(project: "fleet", name: "fleet", kind: "status", state: "problem", summary: "1 problem (pg_dump).", problems: [ "op-works-backup.timer isn't running." ],
+      BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "problem", summary: "1 problem (pg_dump).", problems: [ "op-works-backup.timer isn't running." ],
                           details: { "restore_from" => "2026-11-01T02:00:00Z" }, checked_at: Time.current, run: status_run)
-      BackupCheck.create!(project: "fleet", name: "fleet", kind: "restore_test", state: "ok", summary: "Restored 1 database (pg_dump).", checked_at: Time.current, run: restore_run)
+      BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "restore_test", state: "ok", summary: "Restored 1 database (pg_dump).", checked_at: Time.current, run: restore_run)
       get instance_path(fleet, tab: "backups")
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Can restore to any moment since", "Restore test: Restored 1 database")
@@ -171,7 +171,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00" } }
       run = Run.last
       expect(response).to redirect_to(run_path(run))
-      expect(run.parameters).to eq("project" => "fleet", "instance" => "fleet", "database" => "cmdb_production", "into" => "cmdb_copy", "time" => "2026-12-01 10:00:00")
+      expect(run.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet", "database" => "cmdb_production", "into" => "cmdb_copy", "time" => "2026-12-01 10:00:00")
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_production" } }
       expect(flash[:alert]).to eq("Nothing was restored: into must differ from the database restored.")
       post restore_instance_path(fleet), params: { restore: "x" }
@@ -235,9 +235,9 @@ RSpec.describe "Services", :signed_in, type: :request do
     it "shows a services change's check and approval in Ansible's words, without a power-off box (R152-6)" do
       catalog_record
       ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
-      change = ChangeRequest.propose!(project: "fleet", title: "Services on fleet", kind: "services", actor: operator,
+      change = ChangeRequest.propose!(root: "legacy/fleet", title: "Services on fleet", kind: "services", actor: operator,
                                       files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {} } } } ])
-      run = Run.create!(job_type: "service_propose", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded",
+      run = Run.create!(job_type: "service_propose", parameters: { "tenant" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded",
                         summary: "Ansible's check: 2 tasks would change.", **Run.starter_columns(operator))
       change.update!(state: "waiting_for_approval", plan_run: run, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40, pr_number: 7)
       get change_request_path(change)

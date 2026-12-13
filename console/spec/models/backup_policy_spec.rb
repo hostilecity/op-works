@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe BackupPolicy do
   let(:operator) { create(:operator) }
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
-  let(:instance) { Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true) }
+  let(:instance) { Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true) }
   let(:postgres) { { "app_user" => "shadetree", "app_databases" => %w[shadetree_production shadetree_production_queue shadetree_production_cache shadetree_production_cable], "app_password" => { "secret" => "DB_PASSWORD" } } }
 
   before do
@@ -16,7 +16,7 @@ RSpec.describe BackupPolicy do
 
   def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
-  def recorded(services) = InstanceService.create!(project: "shadetree", name: "shadetree", state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
+  def recorded(services) = InstanceService.create!(tenant: "legacy/shadetree", name: "shadetree", state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
 
   def policy(**params) = described_class.new(instance:, params: params.presence)
 
@@ -31,7 +31,7 @@ RSpec.describe BackupPolicy do
   it "applies pg_dump as a services change that keeps the other services" do
     recorded("docker" => {}, "postgres" => postgres)
     change = policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "weekly", at: "02:30").submit!(actor: operator)
-    expect(change).to have_attributes(kind: "services", title: "Backups on shadetree (shadetree): pg_dump weekly at 02:30 UTC")
+    expect(change).to have_attributes(kind: "services", title: "Backups on shadetree in shadetree (Legacy): pg_dump weekly at 02:30 UTC")
     services = change.files.sole.dig("services", "services")
     expect(services.keys).to eq(%w[docker postgres backup_agent])
     expect(services["backup_agent"]).to eq("method" => "pg_dump", "databases" => %w[shadetree_production], "at" => "02:30", "interval" => "weekly")
@@ -40,11 +40,11 @@ RSpec.describe BackupPolicy do
   it "applies pgBackRest with a count kept, and none removes the service" do
     recorded("docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "02:00" })
     change = policy(backup_method: "pgbackrest", databases: "shadetree_production", interval: "daily", at: "02:00", keep_full: "8").submit!(actor: operator)
-    expect(change.title).to eq("Backups on shadetree (shadetree): pgBackRest, full on Sundays at 02:00 UTC")
+    expect(change.title).to eq("Backups on shadetree in shadetree (Legacy): pgBackRest, full on Sundays at 02:00 UTC")
     expect(change.files.sole.dig("services", "services", "backup_agent")).to eq("method" => "pgbackrest", "databases" => %w[shadetree_production], "at" => "02:00", "keep_full" => 8)
     change.update!(state: "rejected")
     none = policy(backup_method: "none").submit!(actor: operator)
-    expect(none.title).to eq("Backups on shadetree (shadetree): none")
+    expect(none.title).to eq("Backups on shadetree in shadetree (Legacy): none")
     expect(none.files.sole.dig("services", "services").keys).to eq(%w[docker postgres])
   end
 

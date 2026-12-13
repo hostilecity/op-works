@@ -1,0 +1,17 @@
+# A tenant's page (PROJECT-PAGES, TENANT-RENAME): what TenantsController#show reads, and what a refused tenant deletion
+# renders again (TenantNetworksController), so the card's reason shows in place on the page it came from.
+module ShowsTenantPage
+  private
+
+  # tenant: a current Tenant. deletion: the refused deletion, with its errors, for its card; else a fresh one (a new
+  # tenant's; a legacy tenant's card is LEGACY-TENANT-DELETE's, drawn off).
+  def load_tenant_page(tenant, deletion: nil)
+    @page = TenantPage.new(tenant)
+    @tenant = tenant
+    @deletion = deletion || (TenantDeletion.new(tenant:) unless tenant.legacy?)
+    @planning = Run.where(job_type: "plan", state: %w[queued running], root: tenant.key).exists?
+    @rows = helpers.instance_rows(@page.instances, planning: @planning ? [ tenant.key ] : [])
+                   .sort_by { [ _1.attention? ? 0 : 1, _1.instance.name ] }
+    @images = Image.where(ova_path: @page.instances.filter_map(&:ovf_path).uniq).index_by(&:ova_path)
+  end
+end

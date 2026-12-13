@@ -35,7 +35,7 @@ class AgentVersionRequest
     @checks = [ Thread.new { fleet_cmdb_serves(settings) }, Thread.new { tag_exists } ].map(&:value)
     return nil unless @checks.all?(&:ok)
 
-    ChangeRequest.propose!(project: ChangeRequest.agent_version_project, title: "Fleet agent #{version} for new VMs",
+    ChangeRequest.propose!(root: ChangeRequest.agent_version_root, title: "Fleet agent #{version} for new VMs",
                            files: [ { "agent_version" => version } ], kind: "agent_version", actor:,
                            audit: { "fleet_agent_version" => [ current_version, version ] })
   rescue ActiveRecord::RecordNotUnique # another proposal won the race for the file's one pending change

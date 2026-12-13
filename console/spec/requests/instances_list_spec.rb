@@ -11,23 +11,23 @@ RSpec.describe "Instances list", :signed_in, type: :request do
 
   def segments = page.css("nav.segmented a").map { [ _1.text.squish, _1["aria-current"] ] }
 
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM)) }
 
-  def instance(name, project: "fleet", **attributes)
-    Instance.create!(project:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40,
+  def instance(name, tenant: "legacy/fleet", **attributes)
+    Instance.create!(tenant:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40,
                      ipv4: "192.0.2.#{Instance.count + 10}", dns_name: "#{name}-vm.example.net", family: "debian13", observed_at: 1.hour.ago, **attributes)
   end
 
   # An instance with a failed services check, a backup problem and a disk at 85%: three chips, read from three tables.
-  def troubled(name, project: "fleet", **attributes)
-    instance(name, project:, **attributes).tap do |vm|
-      InstanceService.create!(project:, name:, state: "generated", services: { "docker" => {}, "backup_agent" => { "databases" => [ "app" ] } }, commit_sha: "a" * 40,
+  def troubled(name, tenant: "legacy/fleet", **attributes)
+    instance(name, tenant:, **attributes).tap do |vm|
+      InstanceService.create!(tenant:, name:, state: "generated", services: { "docker" => {}, "backup_agent" => { "databases" => [ "app" ] } }, commit_sha: "a" * 40,
                               synced_at: Time.current)
-      ServiceCheck.create!(project:, name:, run:, state: "failed", checked_at: 2.hours.ago)
-      ServiceCheck.create!(project:, name:, run:, state: "in_sync", checked_at: 3.hours.ago)
-      BackupCheck.create!(project:, name:, kind: "status", state: "ok", summary: "Fine.", checked_at: 3.hours.ago)
-      BackupCheck.create!(project:, name:, kind: "status", state: "waiting", summary: "No backup yet.", checked_at: 1.hour.ago)
-      SizeSample.create!(project:, name:, kind: "filesystem", subject: "/", bytes: 34.gigabytes, capacity: 40.gigabytes, taken_at: 1.hour.ago)
+      ServiceCheck.create!(tenant:, name:, run:, state: "failed", checked_at: 2.hours.ago)
+      ServiceCheck.create!(tenant:, name:, run:, state: "in_sync", checked_at: 3.hours.ago)
+      BackupCheck.create!(tenant:, name:, kind: "status", state: "ok", summary: "Fine.", checked_at: 3.hours.ago)
+      BackupCheck.create!(tenant:, name:, kind: "status", state: "waiting", summary: "No backup yet.", checked_at: 1.hour.ago)
+      SizeSample.create!(tenant:, name:, kind: "filesystem", subject: "/", bytes: 34.gigabytes, capacity: 40.gigabytes, taken_at: 1.hour.ago)
       vm.reload
     end
   end
@@ -59,10 +59,10 @@ RSpec.describe "Instances list", :signed_in, type: :request do
   end
 
   it "shows the size as vCPU and memory, then the disk muted beneath with its current root use, and — when unknown" do
-    root = ->(name, taken_at) { SizeSample.create!(project: "fleet", name:, kind: "filesystem", subject: "/", bytes: 30.gigabytes, capacity: 40.gigabytes, taken_at:) }
+    root = ->(name, taken_at) { SizeSample.create!(tenant: "legacy/fleet", name:, kind: "filesystem", subject: "/", bytes: 30.gigabytes, capacity: 40.gigabytes, taken_at:) }
     troubled("zulu", memory_mb: 6144, disk_gb: 60)
     instance("data", memory_mb: 1536)
-    SizeSample.create!(project: "fleet", name: "data", kind: "filesystem", subject: "/srv", bytes: 85.gigabytes, capacity: 100.gigabytes, taken_at: 1.hour.ago)
+    SizeSample.create!(tenant: "legacy/fleet", name: "data", kind: "filesystem", subject: "/srv", bytes: 85.gigabytes, capacity: 100.gigabytes, taken_at: 1.hour.ago)
     instance("stale")
     root.("stale", 4.days.ago)
     instance("fresh")
@@ -97,18 +97,18 @@ RSpec.describe "Instances list", :signed_in, type: :request do
       queries
     end
     few = count.call
-    troubled("three", project: "shadetree")
-    troubled("four", project: "platform")
-    instance("five", project: "homealert", ovf_path: "/rails/storage/images/y.ova")
+    troubled("three", tenant: "legacy/shadetree")
+    troubled("four", tenant: "legacy/platform")
+    instance("five", tenant: "legacy/homealert", ovf_path: "/rails/storage/images/y.ova")
     instance("six")
     expect(count.call).to eq(few)
     expect(names.size).to eq(6)
   end
 
-  it "filters by name, address or project, keeping the other filters, and counts each segment within them" do
+  it "filters by name, address or tenant, keeping the other filters, and counts each segment within them" do
     instance("web", power_state: "off")
-    instance("db", project: "shadetree", dns_name: "data.example.net")
-    troubled("cache", project: "shadetree")
+    instance("db", tenant: "legacy/shadetree", dns_name: "data.example.net")
+    troubled("cache", tenant: "legacy/shadetree")
     get instances_path(q: "SHADETREE")
     expect(names).to eq(%w[cache db])
     expect(segments).to eq([ [ "All 2", "page" ], [ "Needs attention 1", nil ], [ "Stopped 0", nil ] ])
@@ -126,7 +126,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
   it "shows only those needing attention, or only the stopped ones, as linkable query parameters" do
     instance("web", power_state: "off")
     instance("calm")
-    troubled("cache", project: "shadetree")
+    troubled("cache", tenant: "legacy/shadetree")
     get instances_path(show: "attention")
     expect(names).to eq(%w[cache web])
     expect(segments).to eq([ [ "All 3", nil ], [ "Needs attention 2", "page" ], [ "Stopped 1", nil ] ])
@@ -151,23 +151,29 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(names.size).to eq(3)
   end
 
-  it "keeps the chosen project in its filters and links" do
+  it "keeps the chosen tenant in its filters and links" do
     instance("deb")
-    instance("lb", project: "platform", power_state: "off")
-    get instances_path(project: "platform", show: "stopped", sort: "size")
+    instance("lb", tenant: "legacy/platform", power_state: "off")
+    get instances_path(tenant: "legacy/platform", show: "stopped", sort: "size")
     expect(names).to eq(%w[lb])
     expect(page.css("tbody td.c-name .inst-sub")).to be_empty
-    expect(page.css("nav.segmented a").first["href"]).to eq(instances_path(project: "platform", sort: "size"))
+    expect(page.css("nav.segmented a").first["href"]).to eq(instances_path(tenant: "legacy/platform", sort: "size"))
     expect(page.css("#instance_filters input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("show" => "stopped", "sort" => "size")
-    # The Project select in the filter row (PROJECT-PAGES; mockup instances-project.html), with the count naming the
-    # project and linking to its page, Request VM opening in it, and Clear.
-    expect(page.css("select#instance_project option").map(&:text)).to eq([ "All projects", *Projects.vm ])
-    expect(page.at_css("select#instance_project option[selected]")["value"]).to eq("platform")
-    expect(page.text.squish).to include("1 instance in platform, 1 needs attention · platform's page")
-    expect(page.at_css("a[href='#{project_path('platform')}']").text).to eq("platform's page")
-    expect(page.at_css("a[href='#{new_vm_request_path(project: 'platform')}']").text).to eq("Request VM")
+    # The Tenant select in the filter row (PROJECT-PAGES, TENANT-RENAME; mockup instances-project.html), with a new and a
+    # legacy tenant of one name as separate options, the count naming the tenant and linking to its page, Request VM
+    # opening in it, and Clear.
+    expect(page.css("select#instance_tenant option").map { [ _1.text, _1["value"] ] })
+      .to eq([ [ "All tenants", "" ], [ "fleet (Legacy)", "legacy/fleet" ], [ "homealert (Legacy)", "legacy/homealert" ], [ "platform (Legacy)", "legacy/platform" ],
+               [ "shadetree (Legacy)", "legacy/shadetree" ] ])
+    expect(page.at_css("select#instance_tenant option[selected]")["value"]).to eq("legacy/platform")
+    expect(page.text.squish).to include("1 instance in platform (Legacy) Legacy, 1 needs attention · platform (Legacy)'s page")
+    expect(page.at_css("a[href='#{legacy_tenant_path('platform')}']").text).to eq("platform (Legacy)'s page")
+    expect(page.at_css("a[href='#{new_vm_request_path(tenant: 'legacy/platform')}']").text).to eq("Request VM")
     expect(page.at_css("form#instance_filters a[href='#{instances_path}']").text).to eq("Clear")
     expect(page.at_css("#instance_filter")["placeholder"]).to eq("Filter by name or address")
+    new_tenant!("fleet")
+    get instances_path
+    expect(page.css("select#instance_tenant option").map(&:text).first(3)).to eq([ "All tenants", "fleet", "fleet (Legacy)" ])
   end
 
   it "sorts by name, status or size when a header is chosen, saying so with aria-sort on that header only" do
@@ -222,7 +228,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
 
   it "offers a row menu behind a disclosure button, never Retire for a protected instance or one no longer in git" do
     vm = instance("web")
-    lb = instance("lb", project: "platform", protected: true)
+    lb = instance("lb", tenant: "legacy/platform", protected: true)
     instance("orphan", in_git: false)
     get instances_path
     menu = ->(name) { page.xpath("//tbody/tr[td[@class='c-name']/a[text()='#{name}']]//td[@class='c-act']") }

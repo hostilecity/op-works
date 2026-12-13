@@ -1,6 +1,6 @@
 module Integrations
   module Checks
-    # Cloudflare with an API token (NFR-1): it is active, reads DNS in each project's zone, and sees no other zone.
+    # Cloudflare with an API token (NFR-1): it is active, reads DNS in each zone the VMs use, and sees no other zone.
     class Cloudflare < Check
       API = "https://api.cloudflare.com/client/v4".freeze
       MAX_PAGES = 5
@@ -24,7 +24,7 @@ module Integrations
           records.ok? ? passed("Reads DNS in #{name}") : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
         end
         extra = zones.keys - wanted
-        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the projects' zones (NFR-1)")
+        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the VMs' zones (NFR-1)")
       end
 
       def visible_zones

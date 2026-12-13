@@ -7,11 +7,11 @@ class BackupChecksJob < ApplicationJob
   def perform(restore_tests: false)
     return unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
-    current = Instance.current.pluck(:project, :name).to_set
+    current = Instance.current.pluck(:tenant, :name).to_set
     InstanceService.where(state: "generated").where("services ? 'backup_agent'").find_each do |row|
-      next unless current.include?([ row.project, row.name ])
+      next unless current.include?([ row.tenant, row.name ])
 
-      restore_tests ? Runs.test_restore!(project: row.project, name: row.name, actor: Audit::SYSTEM) : Runs.check_backups!(project: row.project, name: row.name, actor: Audit::SYSTEM)
+      restore_tests ? Runs.test_restore!(tenant: row.tenant, name: row.name, actor: Audit::SYSTEM) : Runs.check_backups!(tenant: row.tenant, name: row.name, actor: Audit::SYSTEM)
     end
   end
 end

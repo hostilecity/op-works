@@ -48,7 +48,7 @@ Image builds: either make an `images` tenant first and point builds at it (ADR 0
 
 ### 2. Let the worker SSH into tenants from its new place
 
-In `tf-config/projects/network/networks.auto.tfvars`, add the platform tenant to `tenant_management` beside `legacy_protected`. Its interface is the tenant's `optN` and its net is its /28, both on the platform project's page:
+In `tf-config/projects/network/networks.auto.tfvars`, add the platform tenant to `tenant_management` beside `legacy_protected`. Its interface is the tenant's `optN` and its net is its /28, both on legacy tenant platform's root's page:
 
 ```
 tenant_management = {
@@ -77,9 +77,9 @@ The console renders the file, so it stays in the generated form. On the console 
 
 ```
 docker exec -i $(docker ps -qf label=role=web | head -1) bin/rails runner '
-  vm = Instance.current.find_by!(project: "platform", name: "console")
+  vm = Instance.current.find_by!(tenant: "legacy/platform", name: "console")
   values = ChangeRequest.generated_values(vm) or abort "instance_console.tf is not in the generated form on main yet"
-  print Generated::InstanceFile.new(project: "platform", **values.merge("network" => "tenant").symbolize_keys).content' > instance_console.tf
+  print Generated::InstanceFile.new(tenant: "legacy/platform", **values.merge("network" => "tenant").symbolize_keys).content' > instance_console.tf
 ```
 
 Copy `instance_console.tf` to your checkout as `tf-config/projects/platform/instance_console.tf`, on a new branch. In `git diff`, the module body must change in one line only: `network_id` going from `module.placement.network_ids.protected` to `module.placement.tenant_network_id`. The header lines change too: the checksum always, and the notice's wording if the file was written with an older one. Open a pull request, and **don't merge it yet**.
@@ -157,7 +157,7 @@ If image builds still run on the legacy protected /24, add the grant they need n
    - **GitHub**
    - **State bucket**
    - **Backup bucket**, if set up
-3. Press **Refresh** on Instances. The platform project's plan must end "No changes." That shows the worker cloned from GitHub, read state from the bucket, and refreshed ESXi and Cloudflare. The console's Settings tab now says "In tenant platform", and its header reads "Tenant platform".
+3. Press **Refresh** on Instances. Legacy tenant platform's plan must end "No changes." That shows the worker cloned from GitHub, read state from the bucket, and refreshed ESXi and Cloudflare. The console's Settings tab now says "In tenant platform", and its header reads "Tenant platform".
 4. Press **Check now** on any instance with services. That shows the worker reaches a tenant over SSH.
 5. In **Settings → Integrations**, also press **Test** on **fleet-cmdb** and **VM access (SSH)**.
 6. Send a test alert mail from the worker, which alone holds the SMTP password, and check it arrives:

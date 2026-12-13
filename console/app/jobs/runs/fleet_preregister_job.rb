@@ -27,7 +27,7 @@ module Runs
         log.add_secret("fleet_token", issued.token)
         started = ChangeRequest.transaction do
           change.registered!(host_id: issued.host.id, token: issued.token, expires_at: issued.expires_at) &&
-            Runs.start!(job_type: "propose", parameters: { project: change.project, change_request: change.id }, actor: run.starter)
+            Runs.start!(job_type: "propose", parameters: { root: change.root, change_request: change.id }, actor: run.starter)
         end
         raise Runs::Failure.new("refused", "the change moved on while fleet-cmdb answered: its token wasn't kept") unless started
 
@@ -39,7 +39,7 @@ module Runs
     private
 
     def obtain(change, hostname, log)
-      @fleet.preregister(name: hostname, hostname:, description: "Requested in the Homelab Cloud console (change ##{change.id}, project #{change.project}).")
+      @fleet.preregister(name: hostname, hostname:, description: "Requested in the Homelab Cloud console (change ##{change.id}, tenant #{Tenants::Roots.label(change.root)}).")
     rescue Integrations::FleetCmdb::Refused => e
       raise refused(e, hostname) unless e.code == "host_exists" && e.host_id
 

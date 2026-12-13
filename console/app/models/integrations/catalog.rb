@@ -71,7 +71,7 @@ module Integrations
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
-        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The projects' DNS zones, separated by commas") ],
+        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones the VMs use, separated by commas") ],
         secret: Secret.new(name: "api_token", label: "API token", hint: "DNS edit on these zones only (NFR-1)"),
         checks: [ "The token is active and reads DNS in each zone", "Sees no zone outside these" ]
       ),
@@ -79,7 +79,7 @@ module Integrations
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
-          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where the projects' state lives, ending in /")
+          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where the tenants' state lives, ending in /")
         ],
         secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
                            hint: "The key file's JSON, for an account limited to this prefix (NFR-1)"),
@@ -170,7 +170,7 @@ module Integrations
       when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
-      when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
+      when :prefix then match(value, PREFIX, "must be a path ending in /, such as tenants/")
       when :url then url(value)
       when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)

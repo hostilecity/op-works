@@ -75,7 +75,7 @@
   .bell-text { @apply block min-w-0 flex-1 leading-[1.4]; }
   .bell-text b { @apply text-[13.5px] font-medium text-primary; }
   .bell-text > span { @apply block text-[12.5px] text-muted; }
-  .bell-text > span.bell-project { @apply inline; }
+  .bell-text > span.bell-tenant { @apply inline; }
   .bell-due { @apply font-medium text-warn-text; }
   .bell-chips { @apply mt-[3px] flex flex-wrap gap-1; }
   .bell-go { @apply flex-none self-center text-[12.5px] whitespace-nowrap text-muted; }
@@ -149,12 +149,17 @@
     .inst-table .c-net { @apply col-span-2 whitespace-normal text-muted; }
   }
 
-  /* Projects and a project's page (PROJECT-PAGES; mockups projects.html, project*.html with projects.css). */
+  /* Tenants and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenants.html, tenant*.html with tenants.css). */
   .inst-table .c-net { @apply whitespace-nowrap; }
   .tab-count { @apply ml-1.5 inline-block min-w-[18px] rounded-full bg-fail px-1.5 text-center text-[11px] leading-[18px] font-semibold text-white; }
-  .project-facts { @apply flex flex-wrap gap-x-8 gap-y-2 text-sm; }
-  .project-facts > div { @apply flex min-w-0 flex-col; }
-  .project-facts dt { @apply text-xs text-muted; }
+  .tenant-facts { @apply flex flex-wrap gap-x-8 gap-y-2 text-sm; }
+  .tenant-facts > div { @apply flex min-w-0 flex-col; }
+  .tenant-facts dt { @apply text-xs text-muted; }
+  /* The Legacy tag beside a legacy tenant's name, wherever it shows (ADR 0023 point 7): grey, never colour alone. */
+  .pill { @apply inline-block rounded-2xl border px-2 py-px align-[1px] text-[11.5px] leading-4 font-medium whitespace-nowrap; }
+  .pill.off { @apply border-line bg-[#f1f3f4] text-ink-soft; }
+  .callout-note { @apply flex items-start gap-3 rounded-lg border border-line bg-[#f8f9fa] px-4 py-3 text-ink; }
+  .callout-note h2, .callout-note h3 { @apply text-sm font-medium; }
   .callout-warn { @apply flex items-start gap-3 rounded-lg border border-[#f9ab00] bg-[#fef7e0] px-4 py-3 text-ink; }
   .callout-warn h2, .callout-warn h3 { @apply text-sm font-medium; }
   .vm-meter { @apply mr-1.5 h-2 w-14 align-middle; }

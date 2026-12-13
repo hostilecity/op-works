@@ -2,7 +2,7 @@ module Runs
   # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if Infra CI passed and its
   # head is the approved commit, then plans the merged commit on main and applies only when main didn't move under it
   # and the plan's fingerprint is the approved one. Otherwise the new plan waits for a new approval and nothing is
-  # applied. One apply at a time per project's Terraform root: Solid Queue's concurrency limit queues the others, the
+  # applied. One apply at a time per Terraform root: Solid Queue's concurrency limit queues the others, the
   # apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
   #
   # A tenant's first change spans two roots (ADR 0021 section 5): both are planned, their combined fingerprint must be
@@ -23,7 +23,7 @@ module Runs
     CHANGE_STATE = "applying"
     parameter :change_request, :change_request, state: %w[applying]
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
-    limits_concurrency to: 1, key: ->(run_id) { "apply:#{Run.find(run_id).project}" }, duration: 8.hours
+    limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
     HISTORY = 50 # commits cloned: enough to read the merge commit's parent
     # How long a moving VM has to come back with an address on its tenant's /28, and how often the worker looks.
@@ -71,17 +71,17 @@ module Runs
 
     # Applies each root's saved plan in order, holding every root's lock from before the first apply to after the last,
     # so no other apply lands in between.
-    def apply_roots(log, workspace, projects, held = [])
-      return projects_applied(log, workspace, held) if projects.empty?
+    def apply_roots(log, workspace, keys, held = [])
+      return roots_applied(log, workspace, held) if keys.empty?
 
-      Runs::TerraformLock.hold(projects.first) { apply_roots(log, workspace, projects.drop(1), held + [ projects.first ]) }
+      Runs::TerraformLock.hold(keys.first) { apply_roots(log, workspace, keys.drop(1), held + [ keys.first ]) }
     end
 
-    def projects_applied(log, _workspace, projects)
-      projects.each do |project|
-        dir = @root_workspaces.fetch(project)
-        terraform_apply(log, dir, project_root(dir, project))
-        log.console("Applied tf-config/projects/#{project}.") if projects.size > 1
+    def roots_applied(log, _workspace, keys)
+      keys.each do |key|
+        dir = @root_workspaces.fetch(key)
+        terraform_apply(log, dir, root_dir(dir, key))
+        log.console("Applied #{Tenants::Roots.path(key)}.") if keys.size > 1
       end
     end
 
@@ -90,17 +90,17 @@ module Runs
     # the VM's network card has moved. A move that finishes is refreshed once it is marked applied, like any change.
     def finish_move(change, workspace, log)
       name = change.instance_name
-      tenant = Tenant.find_by(project: change.project)
-      raise Runs::Failure.new("error", "#{change.project} has no ready tenant any more: #{name}'s network card moved, but nothing else was done") unless tenant&.ready?
+      tenant = Tenant.by_key(change.root)&.network_tenant
+      raise Runs::Failure.new("error", "#{Tenants::Roots.label(change.root)} has no ready tenant's network any more: #{name}'s network card moved, but nothing else was done") unless tenant&.ready?
 
       guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
-      before = Instance.current.find_by(project: change.project, name:)&.ipv4
+      before = Instance.current.find_by(tenant: change.root, name:)&.ipv4
       address = moved_address(guest, name, tenant)
       address ||= begin
         restart(guest, name, log)
         wait_for_address(guest, name, tenant, log)
       end
-      log.console("#{name} has #{address} on tenant #{tenant.project}'s #{tenant.cidr}.")
+      log.console("#{name} has #{address} on tenant #{tenant.name}'s #{tenant.cidr}.")
       dns(change, workspace, log, name)
       log.console("Update anything that still holds #{before || "#{name}'s old address"}: #{MoveRequest::HOLDERS.to_sentence}. OPNsense's host alias follows " \
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
@@ -146,8 +146,8 @@ module Runs
     # The second plan (ADR 0021 section 4), targeted at the VM's record and under the root's lock like any apply: only
     # that record may change, as its address did.
     def dns(change, workspace, log, name)
-      root = project_root(workspace, change.project)
-      Runs::TerraformLock.hold(change.project) do
+      root = root_dir(workspace, change.root)
+      Runs::TerraformLock.hold(change.root) do
         plan = terraform_plan(log, workspace, root, lock: true, target: "module.#{name}.cloudflare_record.this")
         record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
         other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
@@ -166,14 +166,15 @@ module Runs
     def access_follows(change, run, log)
       return unless change.kind == "move" && change.applied?
 
-      instance = Instance.current.find_by(project: change.project, name: change.instance_name) or return
+      instance = Instance.current.find_by(tenant: change.root, name: change.instance_name) or return
+      onto = Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)
       if (open = ChangeRequest.pending_access(instance))
-        return log.console("Change ##{open.id} for #{instance.name}'s access is open, so its access file isn't moved into tenant #{change.project} yet: " \
+        return log.console("Change ##{open.id} for #{instance.name}'s access is open, so its access file isn't moved onto tenant #{onto} yet: " \
                            "its Access card does it with its next change.")
       end
 
       follow = AccessRequest.follow_move!(instance, actor: run.starter)
-      log.console("Change ##{follow.id} moves #{instance.name}'s access rules into tenant #{change.project}: its egress becomes the tenant's.") if follow
+      log.console("Change ##{follow.id} moves #{instance.name}'s access rules onto tenant #{onto}: its egress becomes the tenant's.") if follow
     rescue StandardError => e
       log.console("Couldn't open the change that moves #{change.instance_name}'s access rules (#{e.class.name.demodulize}); its Access card does it with its next change.")
       Rails.error.report(e, handled: true, source: "runs")
@@ -184,11 +185,11 @@ module Runs
     def tenant_egress_lost(change, log)
       return unless change.kind == "retire" && change.applied?
 
-      instance = Instance.find_by(project: change.project, name: change.instance_name) or return
+      instance = Instance.find_by(tenant: change.root, name: change.instance_name) or return
       lost = RetireRequest.new(instance:).tenant_egress
       return if lost.empty?
 
-      log.console("Tenant #{change.project} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
+      log.console("Tenant #{Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
                   "add it on another of its VMs once that's applied.")
     end
 
@@ -197,11 +198,11 @@ module Runs
     def pause(seconds) = sleep(seconds)
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
-    # section 5). A failure to start the assignment is only logged: the change is applied, and the project's page offers it.
+    # section 5). A failure to start the assignment is only logged: the change is applied, and the tenant's page offers it.
     def tenant_next(change, run, log)
       return unless change.kind == "tenant" && change.applied?
 
-      tenant = Tenant.find_by(project: change.tenant_project) or return
+      tenant = Tenant.by_key(change.tenant_key) or return
       return deletion_next(tenant, change, run, log) if %w[drop remove].include?(change.tenant_step)
 
       if change.tenant_step == "assign"
@@ -209,12 +210,12 @@ module Runs
         return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
 
         tenant.update!(state: "ready")
-        log.console("Tenant #{tenant.project} is ready.")
+        log.console("Tenant #{tenant.name} is ready.")
       elsif tenant.start_assignment!(actor: run.starter)
         log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
       end
     rescue StandardError => e
-      log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the project's page offers it again.")
+      log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the tenant's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 
@@ -224,7 +225,7 @@ module Runs
       return unless tenant.state == "deleting" && tenant.delete_change_request_id == change.id
 
       result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
-      log.console(result == :cleared ? "Tenant #{tenant.project} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
+      log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
                                        "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
     end
 
@@ -270,7 +271,7 @@ module Runs
 
     # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
     def refresh(change, log)
-      Runs.refresh_plans!(projects: [ change.project ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
       Rails.error.report(e, handled: true, source: "runs")

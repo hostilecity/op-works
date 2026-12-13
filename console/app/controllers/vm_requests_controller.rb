@@ -4,24 +4,24 @@
 class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
-  # The project comes from the link that opened the form (a project's page, or a list filtered to one project), and is
-  # then fixed; else the form's own Project select, which lists every project and names why each that can't take a VM
-  # can't (PROJECT-PAGES). A project that can't take a VM is never chosen for the operator: one the link names says why
-  # before the form is filled, and nothing else yet.
+  # The tenant comes from the link that opened the form (a tenant's page, or a list filtered to one tenant), and is then
+  # fixed; else the form's own Tenant select, which lists every new tenant and names why each that can't take a VM can't
+  # (PROJECT-PAGES, TENANT-RENAME). A tenant that can't take a VM is never chosen for the operator: one the link names
+  # (a legacy tenant too) says why before the form is filled, and nothing else yet.
   def new
-    choices = VmRequest.project_choices
-    asked = params[:project].presence_in(choices.map(&:first))
-    open = choices.filter_map { |project, reason| project unless reason }
-    @request = VmRequest.new(project: asked || open.first)
+    choices = VmRequest.tenant_choices
+    asked = params[:tenant].presence_in(Tenants::Roots.tenants)
+    open = choices.filter_map { |key, reason| key unless reason }
+    @request = VmRequest.new(tenant: asked || open.first)
     @fixed = open.include?(asked)
     @refused = asked unless @fixed || asked.nil?
-    @request.errors.add(:project, "#{asked} #{VmRequest.refusal(asked)}") if @refused
+    @request.errors.add(:tenant, "#{Tenants::Roots.label(asked)} #{VmRequest.refusal(Tenant.by_key(asked))}") if @refused
   end
 
   def create
     @request = VmRequest.new(request_params)
-    # Fixed stays fixed while the project can still take a VM; once it can't, the select comes back with the reason.
-    @fixed = params[:fixed].present? && VmRequest.project_choices.include?([ @request.project, nil ])
+    # Fixed stays fixed while the tenant can still take a VM; once it can't, the select comes back with the reason.
+    @fixed = params[:fixed].present? && VmRequest.tenant_choices.include?([ @request.tenant, nil ])
     if params[:check].present?
       @request.validate
       return render(:new, status: (@request.errors.any? ? :unprocessable_content : :ok))
@@ -37,6 +37,6 @@ class VmRequestsController < ApplicationController
 
   def request_params
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    form.permit(:project, :name, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    form.permit(:tenant, :name, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
   end
 end

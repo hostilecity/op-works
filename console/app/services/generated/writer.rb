@@ -1,15 +1,16 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
-  # it touches are tf-config/projects/<project>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL) for a
-  # configured project, tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), and the fleet agent version
+  # it touches are <root>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL) in a current tenant's root
+  # (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>), tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), and the fleet agent version
   # file (AgentVersionFile, ADR 0013), never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
   class Writer
-    PATH = %r{\Atf-config/projects/(?<project>[a-z0-9][a-z0-9-]{0,62})/instance_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\z}
+    PATH = %r{\A(?<root>tf-config/(?:projects|tenants)/[a-z][a-z0-9-]{0,23})/instance_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\z}
     CONTEXT = 3 # lines around each change in a diff
 
-    def self.path_for(project, name) = "tf-config/projects/#{project}/instance_#{name}.tf"
+    # tenant: its tenant's key; the file goes in that tenant's root, whatever its kind.
+    def self.path_for(tenant, name) = "#{Tenants::Roots.path(tenant)}/instance_#{name}.tf"
 
     # root: the checkout's top directory.
     def initialize(root)
@@ -51,8 +52,8 @@ module Generated
     def checked(path)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path)
-      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Rails.configuration.x.console.fetch(:projects).include?(match[:project]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a project's folder, access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
+      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root])))
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a tenant's root, access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
       end
 
       absolute = File.join(@root, path)
@@ -88,7 +89,7 @@ module Generated
       raise Refused.new(:edited, path, "#{path} changed while the console was writing it.", diff: diff(path, content, read(absolute)))
     end
 
-    # Another file of the project already declaring this module or output: Terraform would refuse the plan, after the pull
+    # Another file of the root already declaring this module or output: Terraform would refuse the plan, after the pull
     # request is open (review R87-1).
     def refuse_conflicts(file, absolute)
       return if file.declarations.empty?

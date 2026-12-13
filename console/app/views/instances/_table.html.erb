@@ -1,6 +1,6 @@
-<%# The Instances list's rows (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css), also a project's VMs tab
-    (PROJECT-PAGES; mockup project.html), where Network takes Agent's place and nothing sorts. %>
-<%# locals: (rows:, images:, caption:, project: nil, filters: nil, network: false, empty: nil) %>
+<%# The Instances list's rows (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css), also a tenant's VMs tab
+    (PROJECT-PAGES; mockup tenant.html), where Network takes Agent's place and nothing sorts. %>
+<%# locals: (rows:, images:, caption:, tenant: nil, filters: nil, network: false, empty: nil) %>
 <div class="inst-grid">
   <table class="inst-table" role="table">
     <caption class="sr-only"><%= caption %></caption>
@@ -34,7 +34,7 @@
             <% if instance.protected %>
               <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span>
             <% end %>
-            <% unless project %><span class="inst-sub"><%= instance.project %></span><% end %>
+            <% unless tenant %><span class="inst-sub"><%= tenant_label(instance.tenant) %></span><% end %>
           </td>
           <td role="cell" class="c-status"><%= instance_status_dot(row) %></td>
           <td role="cell" class="c-issues<%= " c-empty" if row.chips.empty? %>">
@@ -48,7 +48,7 @@
           <td role="cell" class="c-addr"><%= instance_address(instance) %></td>
           <td role="cell" class="c-os"><%= instance_os(instance, images) %></td>
           <% if network %>
-            <td role="cell" class="c-net"><%= project_vm_network(instance, network) %></td>
+            <td role="cell" class="c-net"><%= tenant_vm_network(instance, network) %></td>
           <% else %>
             <td role="cell" class="c-agent"><%= instance_agent(instance) %></td>
           <% end %>

@@ -1,6 +1,6 @@
 # Reads what a VM reports through VMware guestinfo, over the ESXi host's vSphere SOAP API (/sdk), for the image test
 # boot (P3-GATES, ADR 0014): whether its guest tools run (it booted) and the gates it wrote with vmware-rpctool. And,
-# for a VM moving into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4), the address its guest tools report
+# for a VM moving onto a tenant's network (ACCESS-SEGMENTS, ADR 0021 section 4), the address its guest tools report
 # and a restart of its guest, so it asks the tenant's DHCP for a new one. Worker
 # only: it signs in with the vSphere integration's credential, over the pinned or CA-checked certificate, and signs out.
 # Raises Integrations::Http::Unreachable or VsphereGuestinfo::Error.

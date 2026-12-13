@@ -1,6 +1,6 @@
 <%# Database and disk sizes over 90 days (P5-SIZES, FR-5.5, AC-5.4; mockup instance-backups.html): from the daily
     size_check run. %>
-<% series = SizeSample.series_for(instance.project, instance.name) %>
+<% series = SizeSample.series_for(instance.tenant, instance.name) %>
 <section class="card flex flex-col gap-3" aria-labelledby="sizes_heading">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <h2 id="sizes_heading" class="text-base font-medium">Sizes</h2>

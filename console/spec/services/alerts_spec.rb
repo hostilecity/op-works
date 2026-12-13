@@ -75,8 +75,8 @@ RSpec.describe Alerts do
     end
 
     it "alerts on a filesystem expected to fill within 30 days, and resolves it when it stops (P5-SIZES, AC-5.4)" do
-      Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
-      sample = ->(bytes, days_ago) { SizeSample.create!(project: "shadetree", name: "shadetree", kind: "filesystem", subject: "/srv/pgdata", bytes:, capacity: 100_000, taken_at: days_ago.days.ago) }
+      Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+      sample = ->(bytes, days_ago) { SizeSample.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "filesystem", subject: "/srv/pgdata", bytes:, capacity: 100_000, taken_at: days_ago.days.ago) }
       sample.(60_000, 60)
       sample.(90_000, 0)
       described_class.perform_now
@@ -89,10 +89,10 @@ RSpec.describe Alerts do
     end
 
     it "alerts on backups with a problem and a failed restore test, and resolves them (P5-RUNS, AC-5.3)" do
-      Instance.create!(project: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
-      InstanceService.create!(project: "shadetree", name: "shadetree", state: "generated", services: { "backup_agent" => { "method" => "pg_dump" } }, commit_sha: "a" * 40, synced_at: Time.current)
-      InstanceService.create!(project: "shadetree", name: "gone", state: "generated", services: { "backup_agent" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
-      check = ->(kind, state, summary, problems = []) { BackupCheck.create!(project: "shadetree", name: "shadetree", kind:, state:, summary:, problems:, checked_at: Time.current) }
+      Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+      InstanceService.create!(tenant: "legacy/shadetree", name: "shadetree", state: "generated", services: { "backup_agent" => { "method" => "pg_dump" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      InstanceService.create!(tenant: "legacy/shadetree", name: "gone", state: "generated", services: { "backup_agent" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+      check = ->(kind, state, summary, problems = []) { BackupCheck.create!(tenant: "legacy/shadetree", name: "shadetree", kind:, state:, summary:, problems:, checked_at: Time.current) }
       check.("status", "problem", "1 problem (pg_dump).", [ "op-works-backup.timer isn't running: no backups are being taken." ])
       check.("restore_test", "failed", "The restore test didn't finish: 0 unreachable, 1 failed.")
       described_class.perform_now

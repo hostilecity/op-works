@@ -10,7 +10,7 @@ module Runs
     job_type "restore"
     READS_REPORTS = true
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :instance, :name
     parameter :database, :identifier
     parameter :into, :identifier, optional: true # <database>_restored when not given
@@ -20,20 +20,20 @@ module Runs
     end
     EXISTS = "OP_WORKS_RESTORE_EXISTS".freeze
     DROPPED = "OP_WORKS_RESTORE_DROPPED".freeze
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 12.hours
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 12.hours
     ANSIBLE_TIMEOUT = 5.hours
 
     def execute(run, log)
-      project, name, database, into, time = run.parameters.values_at("project", "instance", "database", "into", "time")
+      tenant, name, database, into, time = run.parameters.values_at("tenant", "instance", "database", "into", "time")
       into ||= "#{database}_restored".first(63)
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        host = ansible_host(log, workspace, project, name)
+        host = ansible_host(log, workspace, tenant, name)
         inputs = backup_inputs!
         raise Runs::Failure.new("refused", "a point-in-time restore needs pgBackRest; #{name} backs up with pg_dump") if time && inputs["method"] != "pgbackrest"
         raise Runs::Failure.new("refused", "#{database} isn't one of #{name}'s backed-up databases (#{inputs['databases'].join(', ')})") unless inputs["databases"].include?(database)
 
-        refuse_past_archive!(project, name, time) if time
+        refuse_past_archive!(tenant, name, time) if time
 
         env = { "OP_WORKS_RESTORE_DATABASE" => database, "OP_WORKS_RESTORE_INTO" => into, "OP_WORKS_RESTORE_TIME" => time.to_s }
         env["OP_WORKS_RESTORE_DUMPS"] = fetch_dumps(log, workspace, name, [ database ]).to_s if inputs["method"] == "pg_dump"
@@ -49,8 +49,8 @@ module Runs
     private
 
     # The newest archived WAL the last backup check saw: a later target would stop recovery short (review R160-3).
-    def refuse_past_archive!(project, name, time)
-      archived = BackupCheck.latest(project, name, "status")&.details&.dig("last_archived_at")
+    def refuse_past_archive!(tenant, name, time)
+      archived = BackupCheck.latest(tenant, name, "status")&.details&.dig("last_archived_at")
       return unless archived && Time.find_zone("UTC").parse(time) > Time.zone.parse(archived)
 
       raise Runs::Failure.new("refused", "#{time} UTC is after the newest archived WAL (#{Time.zone.parse(archived).utc.to_fs(:db)} UTC, at the last backup check): choose an earlier time, or check backups first")

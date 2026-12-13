@@ -1,5 +1,5 @@
 module Runs
-  # What a project's plan says about its instances (P1-IMPORT), read from `terraform show -json`: each vm module
+  # What a tenant root's plan says about its instances (P1-IMPORT), read from `terraform show -json`: each vm module
   # instance in git, what refreshed state holds for it (observed in vSphere), and what the plan would do to it.
   #
   # A vm module called with for_each or count (platform's spike VMs) is one instance per key, named by its key, from

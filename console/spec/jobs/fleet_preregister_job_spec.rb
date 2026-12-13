@@ -11,7 +11,7 @@ RSpec.describe Runs::FleetPreregisterJob do
     { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => true,
                    "image_ovf" => "/rails/storage/images/d.ova" } }
   end
-  let!(:change) { ChangeRequest.propose!(project: "fleet", title: "Request stg-fleet (fleet)", files: [ write ], actor: operator) }
+  let!(:change) { ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet in fleet (Legacy)", files: [ write ], actor: operator) }
   let(:run) { change.fleet_run }
   let(:host) { { id: 412, name: "stg-fleet", hostname: "stg-fleet", enrollment_state: "pending", liveness: nil, agent_version: nil, first_seen_at: nil, last_seen_at: nil, tags: [], managed: true } }
 
@@ -27,17 +27,17 @@ RSpec.describe Runs::FleetPreregisterJob do
 
   it "is a catalog job for a request's change, started by the request in place of the propose run" do
     expect(change).to have_attributes(state: "proposing", fleet_state: "registering")
-    expect(run).to have_attributes(job_type: "fleet_preregister", project: "fleet", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(run).to have_attributes(job_type: "fleet_preregister", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id })
     expect(Run.where(job_type: "propose")).to be_empty
-    retire = ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ], **ChangeRequest.requested_by(operator))
-    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "fleet", change_request: retire.id }, actor: operator) }
+    retire = ChangeRequest.create!(root: "legacy/fleet", title: "Retire", kind: "retire", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ], **ChangeRequest.requested_by(operator))
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { tenant: "legacy/fleet", change_request: retire.id }, actor: operator) }
       .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is a retire, not a request") }
-    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "shadetree", change_request: change.id }, actor: operator) }
-      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is for another project") }
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator) }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is for another tenant") }
   end
 
   it "pre-registers the host, seals its token to the worker, keeps it out of the log, and starts the propose run" do
-    stub = stub_request(:post, "#{api}/hosts").with(body: { name: "stg-fleet", hostname: "stg-fleet", description: "Requested in the Homelab Cloud console (change ##{change.id}, project fleet)." }.to_json,
+    stub = stub_request(:post, "#{api}/hosts").with(body: { name: "stg-fleet", hostname: "stg-fleet", description: "Requested in the Homelab Cloud console (change ##{change.id}, tenant fleet (Legacy))." }.to_json,
                                                      headers: { "Authorization" => "Bearer #{credential}" }).to_return(issued)
     described_class.perform_now(run.id)
     expect(run.reload.state).to eq("succeeded")
@@ -45,7 +45,7 @@ RSpec.describe Runs::FleetPreregisterJob do
     expect(change.reload).to have_attributes(state: "proposing", fleet_state: "registered", fleet_host_id: 412, token: token)
     expect(change.token_box).not_to include(token)
     expect(change.token_saved_at).to be_within(1.minute).of(Time.current)
-    expect(Run.find_by!(job_type: "propose")).to have_attributes(parameters: { "project" => "fleet", "change_request" => change.id }, started_by_id: operator.id)
+    expect(Run.find_by!(job_type: "propose")).to have_attributes(parameters: { "root" => "legacy/fleet", "change_request" => change.id }, started_by_id: operator.id)
     expect(lines.join("\n")).to include("Pre-registering stg-fleet in fleet-cmdb", "fleet-cmdb host #412 is pending")
     expect(lines.join("\n") + run.secret_names.to_json).not_to include(token)
     expect(lines.join("\n")).not_to include(credential)
@@ -157,9 +157,9 @@ RSpec.describe Runs::FleetPreregisterJob do
     expect(change.registered!(host_id: 413, token: "U" * 43, expires_at: 1.day.from_now)).to be(false)
     expect(change.reload).to have_attributes(token_box: box, fleet_host_id: 412)
     expect(Run.where(job_type: "propose").count).to eq(1)
-    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "fleet", change_request: change.id }, actor: operator) }.not_to raise_error # still proposing
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { tenant: "legacy/fleet", change_request: change.id }, actor: operator) }.not_to raise_error # still proposing
     change.update_columns(state: "waiting_for_approval")
-    expect { Runs.start!(job_type: "fleet_preregister", parameters: { project: "fleet", change_request: change.id }, actor: operator) }
+    expect { Runs.start!(job_type: "fleet_preregister", parameters: { tenant: "legacy/fleet", change_request: change.id }, actor: operator) }
       .to raise_error(Runs::Refused) { expect(_1.errors["change_request"]).to start_with("is waiting for approval, not proposing") }
   end
 
@@ -169,18 +169,18 @@ RSpec.describe Runs::FleetPreregisterJob do
     let(:web) { write["write"].merge("name" => "web") }
     let!(:a) do
       change.update_columns(state: "rejected")
-      ChangeRequest.propose!(project: "fleet", title: "Request web (fleet)", files: [ { "write" => web } ], actor: operator).tap do |a|
+      ChangeRequest.propose!(root: "legacy/fleet", title: "Request web in fleet (Legacy)", files: [ { "write" => web } ], actor: operator).tap do |a|
         a.update_columns(state: "failed", fleet_state: "register_failed")
       end
     end
     let!(:b) do
-      ChangeRequest.create!(project: "shadetree", title: "Request web (shadetree)", state: "waiting_for_approval", files: [ { "write" => web } ], fleet_state: "registered",
+      ChangeRequest.create!(root: "legacy/shadetree", title: "Request web in shadetree (Legacy)", state: "waiting_for_approval", files: [ { "write" => web } ], fleet_state: "registered",
                             fleet_host_id: 500, **ChangeRequest.requested_by(operator)).tap { _1.seal_token!(token) }
     end
 
     it "won't pre-register again while the name is taken in any project, and never takes a host a live change holds" do
       expect(a.request_token!(actor: operator)).to be(false)
-      Instance.create!(project: "platform", name: "web", address: "module.web", in_git: true, in_state: true)
+      Instance.create!(tenant: "legacy/platform", name: "web", address: "module.web", in_git: true, in_state: true)
       b.update_columns(state: "applied", merge_sha: "e" * 40, merged_at: Time.current, token_box: nil, token_saved_at: nil) # its apply used the token
       expect(a.request_token!(actor: operator)).to be(false) # an instance has the name
       Instance.update_all(removed_at: Time.current)
@@ -212,12 +212,12 @@ RSpec.describe Runs::FleetPreregisterJob do
     expect(change.reload).to have_attributes(state: "failed", plan_again?: true, merge_sha: nil)
     expect(change.token_box).to be_present
 
-    form = VmRequest.new(project: "shadetree", name: "stg-fleet", size: "custom", vcpus: 1, memory_gb: 2, disk_gb: 40)
+    form = VmRequest.new(tenant: "legacy/shadetree", name: "stg-fleet", size: "custom", vcpus: 1, memory_gb: 2, disk_gb: 40)
     form.validate
-    expect(form.errors[:name]).to include("is already requested")
-    other = ChangeRequest.create!(project: "shadetree", title: "Request stg-fleet (shadetree)", files: [ write ], fleet_state: "registering", **ChangeRequest.requested_by(operator))
+    expect(form.errors[:name].sole).to match(/\Astg-fleet is already requested in tenant fleet \(Legacy\) \(change #\d+\)\z/)
+    other = ChangeRequest.create!(root: "legacy/shadetree", title: "Request stg-fleet in shadetree (Legacy)", files: [ write ], fleet_state: "registering", **ChangeRequest.requested_by(operator))
     expect(other.name_in_use?).to be(true)
-    other.update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { project: "shadetree", change_request: other.id }, actor: operator))
+    other.update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { tenant: "legacy/shadetree", change_request: other.id }, actor: operator))
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
     described_class.perform_now(other.fleet_run_id)
     expect(a_request(:post, "#{api}/hosts/412/enrollment_token")).not_to have_been_made
@@ -226,7 +226,7 @@ RSpec.describe Runs::FleetPreregisterJob do
   end
 
   it "never takes a host an open change holds (review R107-N2)" do
-    holder = ChangeRequest.create!(project: "shadetree", title: "Request stg-fleet (shadetree)", state: "proposing", files: [ write ], fleet_state: "registering", fleet_host_id: 412,
+    holder = ChangeRequest.create!(root: "legacy/shadetree", title: "Request stg-fleet in shadetree (Legacy)", state: "proposing", files: [ write ], fleet_state: "registering", fleet_host_id: 412,
                                    **ChangeRequest.requested_by(operator))
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
     described_class.perform_now(run.id)
@@ -235,9 +235,9 @@ RSpec.describe Runs::FleetPreregisterJob do
   end
 
   it "names the retire whose fleet-cmdb step left the old VM's host behind, as the way out (review R107-S2)" do
-    old = ChangeRequest.create!(project: "fleet", title: "Request stg-fleet", state: "applied", files: [ write ], fleet_host_id: 412, merge_sha: "a" * 40, merged_at: 3.days.ago,
+    old = ChangeRequest.create!(root: "legacy/fleet", title: "Request stg-fleet", state: "applied", files: [ write ], fleet_host_id: 412, merge_sha: "a" * 40, merged_at: 3.days.ago,
                                 **ChangeRequest.requested_by(operator))
-    retire = ChangeRequest.create!(project: "fleet", title: "Retire stg-fleet", kind: "retire", state: "applied", files: [ { "delete" => old.target_path } ], fleet_host_id: 412,
+    retire = ChangeRequest.create!(root: "legacy/fleet", title: "Retire stg-fleet", kind: "retire", state: "applied", files: [ { "delete" => old.target_path } ], fleet_host_id: 412,
                                    fleet_state: "retire_failed", merge_sha: "b" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
     described_class.perform_now(run.id)
@@ -248,7 +248,7 @@ RSpec.describe Runs::FleetPreregisterJob do
 
   it "asks a merged change's new token without the name check, since its own instance has the name (review R107-N2)" do
     change.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: Time.current, fleet_state: "register_failed", fleet_host_id: 412)
-    Instance.create!(project: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: false)
+    Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: false)
     expect(change.name_in_use?).to be(true)
     expect(change.request_token!(actor: operator)).to be(true)
   end

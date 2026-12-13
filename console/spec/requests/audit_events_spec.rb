@@ -36,6 +36,24 @@ RSpec.describe "The audit log", :signed_in, type: :request do
     expect(page.at_css("tbody time")["datetime"]).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/)
   end
 
+  it "shows a plain project in an entry from before the rename as its legacy tenant, tagged, changing nothing recorded (TENANT-RENAME)" do
+    add(Audit::Actions::RUN_STARTED, label: "Plan #12 · fleet", changes: { "project" => "fleet", "job_type" => "plan" }, at: 4.hours.ago)
+    add(Audit::Actions::INSTANCE_PROTECTED, label: "fleet", changes: { "project" => "elsewhere" }, at: 3.hours.ago) # not a project's form
+    add(Audit::Actions::INSTANCE_PROTECTED, label: "lb (platform)", at: 2.hours.ago)
+    get audit_log_path
+    expect(rows.map { _1[3..4] }).to eq([ [ "lb (platform)", "" ], [ "fleet", "project: elsewhere" ], [ "Plan #12 · fleet", "project: fleet · job type: plan" ] ]) # no rename yet
+    add(Audit::Actions::TENANTS_RENAMED, label: "Tenants", changes: { "legacy" => { "fleet" => "legacy/fleet" }, "mapped" => {} }, at: 1.hour.ago)
+    add(Audit::Actions::INSTANCE_PROTECTED, label: "lb in platform (Legacy)")
+    get audit_log_path
+    expect(rows.map { _1[2..4] }).to eq([ [ "Instance protected", "lb in platform (Legacy)", "" ],
+                                          [ "Projects became tenants", "Tenants", %(legacy: {"fleet":"legacy/fleet"} · mapped: {}) ],
+                                          [ "Instance protected", "lb (platform (Legacy) Legacy)", "" ],
+                                          [ "Instance protected", "fleet", "project: elsewhere" ],
+                                          [ "Run started", "Plan #12 · fleet (Legacy) Legacy", "tenant: fleet (Legacy) Legacy · job type: plan" ] ])
+    expect(page.css("tbody .pill.off").size).to eq(3)
+    expect(AuditEvent.where(action: Audit::Actions::RUN_STARTED).sole).to have_attributes(target_label: "Plan #12 · fleet", changeset: { "project" => "fleet", "job_type" => "plan" })
+  end
+
   it "shows a step-up's purpose and reason in words" do
     add(Audit::Actions::SECOND_FACTOR_STEP_UP_FAILED, actor: operator, changes: { "purpose" => "approve", "reason" => "wrong", "attempts_left" => 4 })
     add(Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, actor: operator, changes: { "purpose" => "approve", "method" => "authenticator app", "valid_until" => "2026-12-03T14:27:00Z" })

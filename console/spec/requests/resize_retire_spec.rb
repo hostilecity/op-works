@@ -9,10 +9,10 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 20) }
   let!(:medium) { InstanceType.create!(name: "Medium", vcpus: 2, memory_gb: 4, disk_gb: 40) }
   let!(:instance) do
-    Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true)
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true)
   end
   let!(:requested) do
-    ChangeRequest.create!(project: "fleet", title: "Request sandbox (fleet)", state: "applied", files: [ { "write" => values } ], merge_sha: "c" * 40, merged_at: 1.day.ago,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request sandbox in fleet (Legacy)", state: "applied", files: [ { "write" => values } ], merge_sha: "c" * 40, merged_at: 1.day.ago,
                           guest_grows_disk: true, **ChangeRequest.requested_by(operator))
   end
 
@@ -43,7 +43,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     resize(disk_gb: "60")
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox (fleet) to 2 vCPU, 4 GB, 60 GB", state: "proposing")
+    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 2 vCPU, 4 GB, 60 GB", state: "proposing")
     expect(change.files).to eq([ { "write" => values.merge("num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60) } ])
     expect(change.token_variable).to be_nil # a resize leaves the user data alone: no token
     expect(change.file_operations.sole.last.content).to include('variable "fleet_token_sandbox"', "default     = null")
@@ -106,7 +106,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(page.at_css("#resize").text).to include("Its file is hand-written")
     requested.update!(merge_sha: "c" * 40, merged_at: 1.day.ago)
 
-    open = ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
+    open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
     get instance_path(instance, tab: "settings")
     expect(page.text).to include("already has a change waiting (##{open.id}): finish it first.")
     open.update!(state: "rejected")
@@ -142,19 +142,19 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     post retire_instance_path(instance), params: { confirm_name: " sandbox " }
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(kind: "retire", title: "Retire sandbox (fleet)", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ])
+    expect(change).to have_attributes(kind: "retire", title: "Retire sandbox in fleet (Legacy)", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ])
     expect(change.token_variable).to be_nil
   end
 
   it "says a retired file is no longer the console's, even if one by that name is back" do
-    ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
                           merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
     get instance_path(instance, tab: "settings")
     expect(page.text).to include("Its file is hand-written: convert it")
   end
 
   it "counts a change merged but not applied as waiting, and its values as main's (review R91-3)" do
-    merged = ChangeRequest.create!(project: "fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("disk_gb" => 50) } ],
+    merged = ChangeRequest.create!(root: "legacy/fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("disk_gb" => 50) } ],
                                    merge_sha: "e" * 40, merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
     get instance_path(instance, tab: "settings")
     expect(page.text).to include("already has a change waiting (##{merged.id})")
@@ -176,7 +176,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   end
 
   it "turns the database's refusal of a second pending change into the form's error" do
-    ChangeRequest.propose!(project: "fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
+    ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
     allow(ChangeRequest).to receive(:pending_for).and_return(nil) # as if the check had raced
     resize(disk_gb: "60")
     expect(response).to have_http_status(:unprocessable_content)

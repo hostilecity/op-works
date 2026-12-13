@@ -1,15 +1,11 @@
-# Console settings that are not secrets. Projects match tf-config/projects/<name>/ (FR-S.7, ADR 0010).
+# Console settings that are not secrets. Tenants are rows in the database, not entries here (TENANT-RENAME, ADR 0023):
+# the four legacy tenants keep their roots at tf-config/projects/<name>/ (FR-S.7, ADR 0010).
 shared:
-  projects:
-    - homealert
-    - fleet
-    - shadetree
-    - platform
   # Tenants (ACCESS-SEGMENTS, ADR 0021): each posture's reserved /20, VLAN IDs, OPNsense parent interface and ESXi
   # vSwitch. A tenant takes the posture's next free /28 and VLAN ID. The ranges stay clear of the legacy /24s and the
   # owner's own VLANs (cameras 70, Wi-Fi 140); a protected VLAN must also be one the switch allows (2701-2799 today).
   # The three existing /24s are legacy (owner, 2026-12-12): no new VM is made on one, and every VM there, console and lb
-  # included, moves into its project's tenant by hand from its Settings tab.
+  # included, moves out into a new tenant from its Settings tab (ADR 0023).
   tenants:
     postures:
       public: { pool: 10.28.192.0/20, vlans: 2801-2899, parent: igb2, vswitch: vSwitch1 }
@@ -17,16 +13,17 @@ shared:
       private: { pool: 10.29.192.0/20, vlans: 2901-2999, parent: igb3, vswitch: vSwitch2 }
     # Networks and VLANs made by hand that no pool or VLAN range may take in: the legacy /24s, cameras and Wi-Fi.
     reserved: { subnets: [ 10.27.0.0/24, 10.28.0.0/24, 10.29.0.0/24, 10.27.70.0/24, 10.27.140.0/24 ], vlans: [ 70, 140 ] }
-  # The VM the console and its worker run on (ACCESS-SEGMENTS): its Move to tenant is refused, since the move would cut
-  # off the run applying it. It moves last, by hand (ADR 0021 section 4).
-  console_vm: { project: platform, name: console }
+  # The VM the console and its worker run on (ACCESS-SEGMENTS), by its tenant's key: protected from the console's own
+  # changes, and its move is refused, since the move would cut off the run applying it. It moves last, by hand
+  # (ADR 0021 section 4, CONSOLE-MOVE-RUNBOOK).
+  console_vm: { tenant: legacy/platform, name: console }
   # The legacy networks (#50), each key one of modules/placement's port groups and its own /24 behind OPNsense, as
-  # access grants name them. No new VM is made on one: requests go into the project's tenant (ADR 0021).
+  # access grants name them. No new VM is made on one: requests go into a new tenant (ADR 0021, ADR 0023).
   networks:
     public: "Public: app VMs, reachable through the tunnel"
     protected: "Protected: platform VMs (console, lb)"
     private: "Private: no inbound from the other networks"
-  # The six VMs from before the console (P1-IMPORT), by project, and what they run (OQ-5, answered 2026-12-04). They
+  # The six VMs from before the console (P1-IMPORT), by their legacy tenant's key, and what they run (OQ-5, answered 2026-12-04). They
   # declare debian11_64Guest to vSphere because this ESXi host lists no Debian 12 or 13 ID. Recorded on each of these
   # alone when its first plan finds it (review R76-11).
   imported_os: Debian 13
@@ -44,7 +41,7 @@ shared:
   # image and the newest build are always kept.
   image_retention_weeks: 8
   imported_instances:
-    homealert: [ security ]
-    fleet: [ fleet, sandbox ]
-    shadetree: [ shadetree, stg-shadetree ]
-    platform: [ lb ]
+    legacy/homealert: [ security ]
+    legacy/fleet: [ fleet, sandbox ]
+    legacy/shadetree: [ shadetree, stg-shadetree ]
+    legacy/platform: [ lb ]

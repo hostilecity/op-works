@@ -66,7 +66,7 @@ class ResizeRequest
     under_request_lock do
       values = generated_values.merge("num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb])
       size = "#{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB, #{resources[:disk_gb]} GB"
-      ChangeRequest.propose!(project: instance.project, title: "Resize #{instance.name} (#{instance.project}) to #{size}", files: [ { "write" => values } ],
+      ChangeRequest.propose!(root: instance.tenant, title: "Resize #{instance.name} in #{instance.tenant_label} to #{size}", files: [ { "write" => values } ],
                              actor:, kind: "resize")
     end
   end

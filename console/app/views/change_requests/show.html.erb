@@ -13,9 +13,9 @@
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
   <span><%= status(*states.fetch(@change.state)) %></span>
   <% if @change.kind == "agent_version" %>
-    <span class="hint">Fleet agent <span class="chip"><%= @change.agent_version %></span> for every project's new VMs; planned in <%= @change.project %>, and nothing is applied</span>
+    <span class="hint">Fleet agent <span class="chip"><%= @change.agent_version %></span> for every tenant's new VMs; planned in <%= tenant_label(@change.root) %>, and nothing is applied</span>
   <% else %>
-    <span class="hint">Project <span class="chip"><%= @change.project %></span></span>
+    <span class="hint"><%= Tenants::Roots.system?(@change.root) ? "Root" : "Tenant" %> <span class="chip"><%= tenant_label(@change.root) %></span></span>
   <% end %>
   <% if @change.failure %><span><%= @change.failure %></span><% end %>
   <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>

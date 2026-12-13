@@ -22,7 +22,7 @@ RSpec.describe "Access change jobs" do
 
   it "refuses an access change's plan that changes anything outside the access files, or removes a tenant's objects (review of #230)" do
     propose = lambda do
-      change = ChangeRequest.propose!(project: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
+      change = ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
                                       files: [ { "access" => { "name" => "fleet", "state" => state } } ])
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       change.reload.tap { _1.update_columns(state: "rejected") }
@@ -36,11 +36,11 @@ RSpec.describe "Access change jobs" do
   end
 
   it "writes the access file on a branch and plans the network project with OPNsense's key, not vSphere's" do
-    change = ChangeRequest.propose!(project: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
+    change = ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
                                     files: [ { "access" => { "name" => "fleet", "state" => state } } ])
     run = Run.find_by!(job_type: "propose")
     Runs::ProposeJob.perform_now(run.id)
-    expect(run.reload).to have_attributes(state: "succeeded", project: "network")
+    expect(run.reload).to have_attributes(state: "succeeded", root: "network")
     expect(change.reload).to have_attributes(state: "waiting_for_approval", pr_number: 42)
     expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/projects/network/access_fleet.tf" ])
     plan = tool_calls("terraform", "plan").sole
@@ -50,18 +50,18 @@ RSpec.describe "Access change jobs" do
   end
 
   it "refuses a deletion of a file main doesn't have" do
-    change = ChangeRequest.propose!(project: "network", title: "Remove", kind: "access", actor: operator,
+    change = ChangeRequest.propose!(root: "network", title: "Remove", kind: "access", actor: operator,
                                     files: [ { "delete" => "tf-config/projects/network/access_fleet.tf" } ])
     Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
     expect(change.reload).to have_attributes(state: "failed", failure: "tf-config/projects/network/access_fleet.tf isn't on main: nothing to delete")
   end
 
   it "validates an access change's project and files" do
-    bad = ChangeRequest.new(project: "fleet", title: "x", kind: "access", files: [ { "access" => { "name" => "fleet", "state" => state } } ])
-    expect(bad.tap(&:validate).errors[:project]).to be_present
-    wrong = ChangeRequest.new(project: "network", title: "x", kind: "access", files: [ { "delete" => "tf-config/projects/fleet/instance_fleet.tf" } ])
+    bad = ChangeRequest.new(root: "legacy/fleet", title: "x", kind: "access", files: [ { "access" => { "name" => "fleet", "state" => state } } ])
+    expect(bad.tap(&:validate).errors[:root]).to be_present
+    wrong = ChangeRequest.new(root: "network", title: "x", kind: "access", files: [ { "delete" => "tf-config/projects/fleet/instance_fleet.tf" } ])
     expect(wrong.tap(&:validate).errors[:files]).to eq([ "can delete only access files" ])
-    shape = ChangeRequest.new(project: "network", title: "x", kind: "access", files: [ { "agent_version" => "0.2.0" } ])
+    shape = ChangeRequest.new(root: "network", title: "x", kind: "access", files: [ { "agent_version" => "0.2.0" } ])
     expect(shape.tap(&:validate).errors[:files]).to eq([ "must be one access file, or its deletion, for an access change" ])
   end
 end

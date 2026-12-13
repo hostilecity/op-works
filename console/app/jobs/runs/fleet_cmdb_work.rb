@@ -7,10 +7,10 @@ module Runs
     extend ActiveSupport::Concern
 
     included do
-      parameter :project, :project
+      parameter :tenant, :tenant
       validate_parameters do |values|
         change = ChangeRequest.find(values["change_request"])
-        next { "change_request" => "is for another project" } unless change.project == values["project"]
+        next { "change_request" => "is for another tenant" } unless change.root == values["tenant"]
 
         { "change_request" => "is a #{change.kind}, not a #{self::KIND}" } unless change.kind == self::KIND
       end

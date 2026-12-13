@@ -5,9 +5,9 @@ module Runs
     extend ActiveSupport::Concern
 
     included do
-      parameter :project, :terraform_project # a VM project, or the network project for an access change
+      parameter :root, :root # a tenant's root, or the network project for an access or tenant change
       validate_parameters do |values|
-        { "change_request" => "is for another project" } unless ChangeRequest.find(values["change_request"]).project == values["project"]
+        { "change_request" => "is for another root" } unless ChangeRequest.find(values["change_request"]).root == values["root"]
       end
     end
 
@@ -50,26 +50,27 @@ module Runs
     # on main, reviewed before the merge, is trusted not to read across them.
     def plan_change(log, workspace, change, lock: false)
       @root_workspaces = root_workspaces(workspace, change.roots)
-      roots = @root_workspaces.to_h { |project, dir| [ project, project_root(dir, project) ] }
-      roots.each { |project, root| refuse_bound_values!(@root_workspaces[project], root) }
-      plans = roots.to_h { |project, root| [ project, terraform_plan(log, @root_workspaces[project], root, lock:) ] }
+      roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
+      roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
+      plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
-      refuse_protected!(plan, change.project)
+      refuse_protected!(plan, change.root)
       refuse_unexpected_plan!(plan, change)
       plan
     end
 
-    # { project => its workspace }: the run's own for one root, else workspace/roots/<project> for each, each with a
-    # copy of the checkout, a home and an empty Terraform CLI configuration.
-    def root_workspaces(workspace, projects)
-      return { projects.first => workspace } if projects.one?
+    # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
+    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one, and its
+    # roots are the system roots, so a key is never a legacy/ path here.
+    def root_workspaces(workspace, keys)
+      return { keys.first => workspace } if keys.one?
 
-      projects.to_h do |project|
-        dir = workspace.join("roots", project)
+      keys.to_h do |key|
+        dir = workspace.join("roots", key.tr("/", "_"))
         FileUtils.mkdir_p(dir.join("home"))
         dir.join("terraformrc").write("")
         FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
-        [ project, dir ]
+        [ key, dir ]
       end
     end
 
@@ -84,8 +85,8 @@ module Runs
     end
 
     # A plan that destroys a protected instance is refused, alone or by replacing it (FR-1.2, ADR 0004).
-    def refuse_protected!(plan, project)
-      protected = Instance.current.where(project:, protected: true, address: plan.destroying).pluck(:name)
+    def refuse_protected!(plan, key)
+      protected = Instance.current.where(tenant: key, protected: true, address: plan.destroying).pluck(:name)
       return if protected.empty?
 
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
@@ -172,12 +173,12 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which creating a tenant never does: nothing was changed") if removed.any?
       return unless change.tenant_step == "create"
 
-      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.project => plan }
-      wrong = plans.flat_map do |project, root|
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
-          host_other = Projects.host?(project) && !PORT_GROUP.match?(address)
+          host_other = Tenants::Roots.host?(key) && !PORT_GROUP.match?(address)
           updated = TENANT_OBJECTS.match?(address) && !(actions - %w[create forget]).empty?
-          "#{address} (#{project}, #{actions.join(' and ')})" if host_other || updated
+          "#{address} (#{key}, #{actions.join(' and ')})" if host_other || updated
         end
       end
       return if wrong.empty?
@@ -186,24 +187,24 @@ module Runs
     end
 
     # A tenant's deletion (part 5) only deletes that tenant's own objects: drop, its rules, Kea subnet and alias in
-    # module.tenant["<project>"], never its VLAN device, which the remove step takes once OPNsense has unassigned it;
-    # remove, its VLAN device and its port group (vsphere_host_port_group.tenant["<project>"]). Each must be a delete:
+    # module.tenant["<tenant>"], never its VLAN device, which the remove step takes once OPNsense has unassigned it;
+    # remove, its VLAN device and its port group (vsphere_host_port_group.tenant["<tenant>"]). Each must be a delete:
     # a forget would leave the object in OPNsense or ESXi with nothing managing it, and a create or update is never a
     # deletion's (review of #232). Anything else, in either root, is refused: another tenant's objects and main's other
     # changes are never this change's to apply.
     def refuse_tenant_removal!(plan, change)
-      own = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["#{Regexp.escape(change.tenant_project)}"\]/
-      device = /\Amodule\.tenant\["#{Regexp.escape(change.tenant_project)}"\]\.opnsense_interfaces_vlan\.this\z/
-      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.project => plan }
-      wrong = plans.flat_map do |project, root|
+      own = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["#{Regexp.escape(change.tenant_key)}"\]/
+      device = /\Amodule\.tenant\["#{Regexp.escape(change.tenant_key)}"\]\.opnsense_interfaces_vlan\.this\z/
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
           allowed = own.match?(address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
-          "#{address} (#{project}, #{actions.join(' and ')})" unless allowed
+          "#{address} (#{key}, #{actions.join(' and ')})" unless allowed
         end
       end
       return if wrong.empty?
 
-      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_project} never does: nothing was changed")
+      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_key} never does: nothing was changed")
     end
 
     def committer_env(workspace)

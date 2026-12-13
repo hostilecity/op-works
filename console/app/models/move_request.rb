@@ -1,6 +1,8 @@
-# Move a VM into its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html, Move to
-# tenant): a change of its project, approved like a request, once its name is typed (ConfirmsName). Its generated file
-# is written again with network tenant. A hand-written file is converted to the generated form first, in a pull request
+# Move a VM onto the port group of the new tenant of its legacy tenant's name (ACCESS-SEGMENTS, ADR 0021 section 4;
+# mockup instance-v2-settings.html, Move to tenant): the in-place move ADR 0021 had, for a legacy tenant whose project had
+# an ADR 0021 tenant that TENANT-RENAME mapped. A change of its legacy tenant's root, approved like a request, once its
+# name is typed (ConfirmsName). Its generated file is written again with network tenant. Refused until that tenant's VM
+# root is written (ADR 0023 point 7); TENANT-MOVE replaces it with the cross-state move. A hand-written file is converted to the generated form first, in a pull request
 # whose plan shows no changes (owner, 2026-12-12): the console never edits one (ADR 0004). The apply changes the card in
 # place, restarts the guest, waits for its tenant address and applies its new DNS record (Runs::ApplyJob).
 #
@@ -29,10 +31,11 @@ class MoveRequest
   # The VM the console itself runs on (config/console.yml console_vm), whose move is refused.
   def self.console_vm?(instance)
     vm = Rails.configuration.x.console[:console_vm].to_h.transform_keys(&:to_s)
-    vm["project"] == instance.project && vm["name"] == instance.name
+    vm["tenant"] == instance.tenant && vm["name"] == instance.name
   end
 
-  def tenant = (@tenant ||= Tenant.find_by(project: instance.project))
+  # The tenant whose port group it moves onto: the new tenant of its legacy tenant's name, if there is one.
+  def tenant = (@tenant ||= Tenant.by_key(instance.tenant)&.network_tenant)
 
   # Already in its tenant, as main has it.
   def moved? = Tenant.placed?(instance)
@@ -47,9 +50,10 @@ class MoveRequest
 
   # Why it can't move here, or nil. Shown in place of the button.
   def refusal
-    return "#{instance.name} is in tenant #{instance.project}." if moved?
-    return "#{instance.project} has no tenant yet: create it on the project's page, then move #{instance.name} here." unless tenant
-    return "#{instance.project}'s tenant isn't ready yet (#{tenant.state.humanize(capitalize: false)}): move #{instance.name} once it is." unless tenant.ready?
+    return "#{instance.name} is on tenant #{tenant&.name || Tenants::Roots.name_of(instance.tenant)}'s network." if moved?
+    return "#{instance.name} moves out of #{instance.tenant_label} into a new tenant with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet." unless tenant
+    return "Tenant #{tenant.name} isn't ready yet (#{tenant.state.humanize(capitalize: false)}): move #{instance.name} once it is." unless tenant.ready?
+    return "Tenant #{tenant.name}'s VM root isn't written yet: no VM moves into it until it is." unless tenant.root_written?
     return "#{instance.name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
     return "#{instance.name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand, last, with the runbook." if console_vm?
     unless generated_values
@@ -58,10 +62,10 @@ class MoveRequest
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first." if pending_access
 
-    access_refusal || ("#{instance.project}'s tenant is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
+    access_refusal || ("Tenant #{tenant.name} is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
   end
 
-  # Its own egress, which follows it into its tenant (AccessRequest.follow_move!).
+  # Its own egress, which follows it onto its tenant (AccessRequest.follow_move!).
   def egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a
 
   # Its current address, which the move replaces.
@@ -88,7 +92,7 @@ class MoveRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      ChangeRequest.propose!(project: instance.project, title: "Move #{instance.name} into tenant #{instance.project}", actor:, kind: "move",
+      ChangeRequest.propose!(root: instance.tenant, title: "Move #{instance.name} onto tenant #{tenant.name}'s network", actor:, kind: "move",
                              files: [ { "write" => generated_values.merge("network" => Generated::InstanceFile::TENANT) } ],
                              audit: { "from" => old_address.to_s, "tenant" => tenant.cidr })
     end
@@ -118,7 +122,7 @@ class MoveRequest
     refused = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
     if refused.any?
       named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-      return "#{instance.project}'s tenant is #{tenant.posture}, which takes no #{tenant.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
+      return "Tenant #{tenant.name} is #{tenant.posture}, which takes no #{tenant.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
              "revoke #{named.to_sentence} on the Access tab first."
     end
 
@@ -128,7 +132,7 @@ class MoveRequest
     return nil if granting.empty?
 
     "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its legacy address and would stop once it moves: " \
-      "grant from tenant #{instance.project} on each, revoke these, then move it."
+      "grant from tenant #{tenant.name} on each, revoke these, then move it."
   end
 
   def reset_checks
