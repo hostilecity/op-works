@@ -8,8 +8,8 @@
 <% if namesakes.any? %>
   <%# A mapped tenant's network already holds its legacy namesake's VMs: they count in its /28 and hold up its deletion. %>
   <div class="callout-note" id="namesake_vms" role="note">
-    <p class="text-sm"><strong>On its network from <%= tenant_label(namesakes.first.tenant, link: true, class: "text-primary") %>'s root:</strong>
-      <%= safe_join(namesakes.map { link_to(_1.name, instance_path(_1), class: "text-primary") }, ", ") %>.
+    <p class="text-sm"><strong>On its network:</strong> <%= safe_join(namesakes.map { link_to(_1.name, instance_path(_1), class: "text-primary") }, ", ") %>,
+      in the root of <%= tenant_label(namesakes.first.tenant, link: true, class: "text-primary") %>.
       <%= namesakes.one? ? "It counts" : "They count" %> toward this tenant's <%= Tenants::VM_ADDRESSES %> addresses, and <%= namesakes.one? ? "it moves" : "each moves" %> into its own root with TENANT-MOVE.</p>
   </div>
 <% end %>

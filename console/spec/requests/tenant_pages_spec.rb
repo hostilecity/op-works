@@ -124,8 +124,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       # Legacy fleet's VM on its network: listed apart, counted, and holding up its deletion.
       expect(text).to include("No VMs in fleet's own root yet: none in tf-config/tenants/fleet as its last plan read it.")
       expect(page.at_css("#namesake_vms").text.squish)
-        .to eq("On its network from fleet (Legacy) Legacy's root: fleet. It counts toward this tenant's 13 addresses, and it moves into its own root with TENANT-MOVE.")
-      expect(page.css("#namesake_vms a").map { _1["href"] }).to eq([ legacy_tenant_path("fleet"), instance_path(fleet) ])
+        .to eq("On its network: fleet, in the root of fleet (Legacy) Legacy. It counts toward this tenant's 13 addresses, and it moves into its own root with TENANT-MOVE.")
+      expect(page.css("#namesake_vms a").map { _1["href"] }).to eq([ instance_path(fleet), legacy_tenant_path("fleet") ])
       expect(page.at_css("ul[aria-label='Tenant health']")).to be_nil
       expect(page.at_css("section#delete h2").text).to eq("Delete tenant fleet")
 

@@ -18,8 +18,8 @@
     <span class="hint text-xs">Pools and VLAN ranges from config/console.yml</span>
   </div>
   <%# On a phone each row is a card, as on Instances: the name and its state or next step, then the rest, labelled. %>
-  <div class="tenants-grid relative overflow-x-auto">
-    <table class="data-table tenants-table min-w-[640px]">
+  <div class="tenants-grid">
+    <table class="data-table tenants-table">
       <thead><tr><th scope="col">Tenant</th><th scope="col">Posture</th><th scope="col">VLAN</th><th scope="col">Subnet</th><th scope="col">VMs</th><th scope="col">State</th></tr></thead>
       <tbody>
         <% fresh.each do |page| %>
