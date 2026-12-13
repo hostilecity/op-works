@@ -67,6 +67,23 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
   end
 
+  # Review of #243: the legacy roots keep their tenant's port group until TENANT-CREATE, so a VM requested into a ready
+  # ADR 0021 tenant gets a real network. A stand-in for the plan evaluates the root's providers.tf with the tenants file.
+  it "puts a VM requested into a ready tenant on that tenant's port group, which the project's root still looks up" do
+    ask(name: "ci")
+    file = ChangeRequest.sole.file_operations.sole.last
+    expect(file.body).to include("network_id  = module.placement.tenant_network_id")
+    providers = Rails.root.join("../tf-config/projects/fleet/providers.tf").read
+    expression = providers[/^\s*tenant_port_group\s*=\s*(.+)$/, 1]
+    expect(expression).to eq(%(try(var.tenants["fleet"].interface, null) == null ? null : var.tenants["fleet"].name))
+    entry = Generated::TenantsFile.for([ Tenant.find_by!(project: "fleet") ]).entries.sole
+    port_group = entry[:interface].nil? ? nil : entry[:name] # the expression, as Terraform evaluates it
+    expect(port_group).to eq("t_fleet")
+    placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
+    expect(placement).to include("name          = var.tenant_port_group", "value       = one(data.vsphere_network.tenant[*].id)")
+    expect(Rails.root.join("../tf-config/projects/fleet/variables.tf").read).to include(%(variable "tenants" {))
+  end
+
   describe "the DNS zone (VM-DNS-ZONE, mockup tenant-request.html)" do
     def zone_options = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
 

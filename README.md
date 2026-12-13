@@ -17,7 +17,7 @@ VMs live in one Terraform root per project, each with its own state (ADR 0010):
 
 Every VM is one file, `instance_<name>.tf`, calling the shared `tf-config/modules/vm/` (ADR 0004). There is no Terraform root in `tf-config/` itself any more: Shadetree's own email config moved to the Shadetree repository (#54).
 
-Each instance file names its VM's DNS zone, as `dns_zone = "hostilecity.net"`, and the module looks the zone up by that name with Cloudflare's `cloudflare_zone` data source (VM-DNS-ZONE, ADR 0023 point 6). A root has no zone of its own, so the Cloudflare token needs Zone Read as well as DNS Edit on every zone a VM uses; the console's Cloudflare test checks both, and Request VM offers the zones it reached. The four project roots are legacy tenants: they take no tenant port group (ADR 0023 point 1).
+Each instance file names its VM's DNS zone, as `dns_zone = "hostilecity.net"`, and the module looks the zone up by that name with Cloudflare's `cloudflare_zone` data source (VM-DNS-ZONE, ADR 0023 point 6). A root has no zone of its own, so the Cloudflare token needs Zone Read as well as DNS Edit on every zone a VM uses; the console's Cloudflare test checks both, and Request VM offers the zones it reached. The four project roots keep reading the tenants file for their ADR 0021 tenant's port group until TENANT-CREATE's hand edit (ADR 0023 point 1).
 
 - Authenticate with google cloud
 

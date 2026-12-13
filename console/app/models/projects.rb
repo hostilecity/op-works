@@ -26,8 +26,7 @@ module Projects
   # A root with no VMs in it: nothing to record as instances or services after a plan.
   def without_vms?(project) = network?(project) || host?(project)
 
-  # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): the host root and the network
-  # project, which make tenants from it. A legacy VM project no longer declares it (VM-DNS-ZONE, ADR 0023 point 1), so
-  # Terraform would warn of an undeclared variable.
-  def reads_tenants?(project) = network?(project) || host?(project)
+  # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): every one the console runs. The
+  # host root and the network project make tenants from it; a VM project finds its own tenant's port group in it.
+  def reads_tenants?(project) = terraform.include?(project)
 end
