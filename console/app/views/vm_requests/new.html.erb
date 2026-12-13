@@ -7,7 +7,7 @@
 <% refused = choices.select(&:last).map(&:first) %>
 <%# A project that can't take a VM is never shown chosen, and Open pull request stays off until one that can is (project-choice). %>
 <% chosen = @request.project unless refused.include?(@request.project) %>
-<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "project-choice" } do |f| %>
+<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "project-choice dns-preview" } do |f| %>
   <% if @refused %>
     <%# The address named a project that can't take a VM (ACCESS-SEGMENTS' rule, said before the form: PROJECT-PAGES). %>
     <div class="notice-alert" role="alert">
@@ -23,7 +23,8 @@
         <h2 id="basics_heading" class="text-base font-medium">1. Basics</h2>
         <div class="flex flex-col gap-1">
           <%= f.label :name, "Name" %>
-          <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false, **invalid.(:name, hint: "vm_request_name_hint") %>
+          <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false,
+                           data: { dns_preview_target: "name", action: "dns-preview#update" }, **invalid.(:name, hint: "vm_request_name_hint") %>
           <%= field_error.(:name) %>
           <%= tag.span("Also the hostname; its DNS name is <name>-vm in the zone below.", class: "hint", id: "vm_request_name_hint") %>
         </div>
@@ -33,7 +34,7 @@
           <% if (zones = @request.zones) %>
             <%= f.label :dns_zone, "DNS zone" %>
             <%= f.select :dns_zone, zones, { selected: @request.chosen_zone, include_blank: (zones.one? ? false : "Choose a DNS zone") },
-                         class: "field-input w-72", **invalid.(:dns_zone, hint: "vm_request_dns_zone_hint") %>
+                         class: "field-input w-72", data: { dns_preview_target: "zone", action: "dns-preview#update" }, **invalid.(:dns_zone, hint: "vm_request_dns_zone_hint") %>
             <%= zone_error %>
             <span class="hint" id="vm_request_dns_zone_hint">The zones the Cloudflare token reached at its last check (<%= clock(@request.zones_checked_at) %>). Fixed for the VM's life: a resize or a move keeps it.</span>
           <% else %>
@@ -42,7 +43,7 @@
               <p><strong>No DNS zone to offer.</strong> <%= Integrations::Cloudflare.refusal %> <%= link_to "Open the Cloudflare integration", edit_integration_path("cloudflare"), class: "underline" %>.</p>
             </div>
           <% end %>
-          <p class="hint">DNS name: <span class="font-mono" id="vm_request_dns_preview"><%= @request.dns_preview %></span></p>
+          <p class="hint">DNS name: <span class="font-mono" id="vm_request_dns_preview" data-dns-preview-target="preview"><%= @request.dns_preview %></span></p>
         </div>
         <% if @fixed %>
           <%# Reached from a project's page (or a list filtered to it), whose tenant is ready: the project is fixed. %>

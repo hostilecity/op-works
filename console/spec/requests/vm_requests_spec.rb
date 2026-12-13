@@ -92,6 +92,11 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(zone_options).to eq([ [ "example.net", "example.net", true ] ])
       expect(page.at_css("#vm_request_dns_zone_hint").text).to include("The zones the Cloudflare token reached at its last check (", "a resize or a move keeps it")
       expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.example.net")
+      # It follows the name and zone as they change (dns_preview_controller.js), and the server renders the same text.
+      expect(page.at_css("form[action='#{vm_request_path}']")["data-controller"]).to eq("project-choice dns-preview")
+      expect([ page.at_css("#vm_request_name"), page.at_css("#vm_request_dns_zone") ].map { [ _1["data-dns-preview-target"], _1["data-action"] ] })
+        .to eq([ %w[name dns-preview#update], %w[zone dns-preview#update] ])
+      expect(page.at_css("#vm_request_dns_preview")["data-dns-preview-target"]).to eq("preview")
       ask(check: true)
       expect(page.at_css("#vm_request_dns_preview").text).to eq("stg-fleet-vm.example.net")
     end

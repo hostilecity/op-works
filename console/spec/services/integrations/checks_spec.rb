@@ -131,7 +131,7 @@ RSpec.describe Integrations::Check do
 
     it "stops at an inactive token, and at zones it can't list" do
       zones_refused = stub_request(:get, %r{/zones\?}).to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
-      expect(results.last).to eq([ false, "Couldn't list zones: HTTP 403: Forbidden" ])
+      expect(results.last).to eq([ false, "Couldn't list zones: HTTP 403: Forbidden: give the token Zone Read" ])
       remove_request_stub(zones_refused)
       stub_request(:get, "#{api}/user/tokens/verify").to_return(json({ success: false, errors: [ { message: "Invalid API Token" } ] }, status: 401))
       expect(results).to eq([ [ false, "Cloudflare refused the token: HTTP 401: Invalid API Token" ] ])

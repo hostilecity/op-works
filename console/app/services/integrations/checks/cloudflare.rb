@@ -33,7 +33,7 @@ module Integrations
       def visible_zones
         (1..MAX_PAGES).each_with_object({}) do |page, zones|
           response = get("/zones?per_page=50&page=#{page}")
-          stop("Couldn't list zones: #{said(response, 'errors', 0, 'message')}") unless response.ok?
+          stop("Couldn't list zones: #{said(response, 'errors', 0, 'message')}: give the token Zone Read") unless response.ok?
           response.json["result"].each { zones[_1["name"]] = _1["id"] }
           break zones if page >= response.json.dig("result_info", "total_pages").to_i
         end
