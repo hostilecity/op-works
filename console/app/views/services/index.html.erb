@@ -1,8 +1,6 @@
 <%# Services (P4-INSTALL; mockup services.html): the catalog, where each service is installed, and drift. %>
 <% content_for :title, "Services" %>
-<% if current_project %>
-  <p class="text-muted">Project: <span class="chip"><%= current_project %></span></p>
-<% end %>
+<%= render "shared/project_filter", url: services_path, selected: @project, id: "services_project" %>
 <% if @catalog_problem %>
   <div class="notice-alert" role="alert">The catalog on main doesn't check, so it isn't shown: <%= @catalog_problem %></div>
 <% elsif @catalog.nil? %>

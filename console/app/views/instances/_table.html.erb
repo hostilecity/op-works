@@ -1,0 +1,75 @@
+<%# The Instances list's rows (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css), also a project's VMs tab
+    (PROJECT-PAGES; mockup project.html), where Network takes Agent's place and nothing sorts. %>
+<%# locals: (rows:, images:, caption:, project: nil, filters: nil, network: false, empty: nil) %>
+<div class="inst-grid">
+  <table class="inst-table" role="table">
+    <caption class="sr-only"><%= caption %></caption>
+    <thead role="rowgroup">
+      <tr role="row">
+        <% if filters %>
+          <%= instances_sort_header(filters, "name", "Name") %>
+          <%= instances_sort_header(filters, "status", "Status") %>
+        <% else %>
+          <th scope="col" role="columnheader">Name</th>
+          <th scope="col" role="columnheader">Status</th>
+        <% end %>
+        <th scope="col" role="columnheader">Needs attention</th>
+        <% if filters %>
+          <%= instances_sort_header(filters, "size", "Size", css: "text-right") %>
+        <% else %>
+          <th scope="col" role="columnheader" class="text-right">Size</th>
+        <% end %>
+        <th scope="col" role="columnheader">Address</th>
+        <th scope="col" role="columnheader">OS and image</th>
+        <th scope="col" role="columnheader"><%= network ? "Network" : "Agent" %></th>
+        <th scope="col" role="columnheader"><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      <% rows.each do |row| %>
+        <% instance = row.instance %>
+        <tr role="row" class="<%= "row-#{row.level}" if row.attention? %>">
+          <td role="cell" class="c-name">
+            <%= link_to instance.name, instance_path(instance), class: "font-medium text-primary" %>
+            <% if instance.protected %>
+              <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span>
+            <% end %>
+            <% unless project %><span class="inst-sub"><%= instance.project %></span><% end %>
+          </td>
+          <td role="cell" class="c-status"><%= instance_status_dot(row) %></td>
+          <td role="cell" class="c-issues<%= " c-empty" if row.chips.empty? %>">
+            <% if row.chips.any? %>
+              <div class="flex flex-wrap gap-1"><% row.chips.each do |signal| %><%= instance_chip(instance, signal) %><% end %></div>
+            <% else %>
+              <span class="hint">None</span>
+            <% end %>
+          </td>
+          <td role="cell" class="c-size"><%= instance_size(row) %></td>
+          <td role="cell" class="c-addr"><%= instance_address(instance) %></td>
+          <td role="cell" class="c-os"><%= instance_os(instance, images) %></td>
+          <% if network %>
+            <td role="cell" class="c-net"><%= project_vm_network(instance, network) %></td>
+          <% else %>
+            <td role="cell" class="c-agent"><%= instance_agent(instance) %></td>
+          <% end %>
+          <td role="cell" class="c-act">
+            <div class="row-menu" data-controller="disclosure">
+              <button type="button" class="row-menu-button" aria-label="Actions for <%= instance.name %>" aria-expanded="false" aria-controls="actions_<%= instance.id %>"
+                      data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
+              <ul id="actions_<%= instance.id %>" class="row-menu-list" hidden data-disclosure-target="menu">
+                <li><%= link_to(instance.protected ? "Resize (grow only)" : "Resize", instance_path(instance, tab: "settings", anchor: "resize_heading")) %></li>
+                <li><%= link_to "Change services", instance_path(instance, tab: "services", anchor: "change_services_heading") %></li>
+                <% if instance.in_git && !instance.protected %>
+                  <li><%= link_to "Retire", instance_path(instance, tab: "settings", anchor: "retire_heading"), class: "text-fail" %></li>
+                <% end %>
+              </ul>
+            </div>
+          </td>
+        </tr>
+      <% end %>
+      <% if rows.empty? %>
+        <tr role="row"><td role="cell" colspan="8" class="hint"><%= empty %></td></tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

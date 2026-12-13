@@ -49,7 +49,7 @@ module Generated
       <<~HCL
         # Tenants (ACCESS-SEGMENTS, ADR 0021): each project's VLAN, /28 and posture, as the console allocated them. The host
         # root makes each port group, and the network project each VLAN device, then, once interface is set, Kea DHCP, the
-        # tenant's alias and rules. Change tenants on the console's Tenants page.
+        # tenant's alias and rules. Change tenants on the console's Projects page.
         tenants = #{map}
       HCL
     end

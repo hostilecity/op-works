@@ -8,6 +8,12 @@
 <%# A project that can't take a VM is never shown chosen, and Open pull request stays off until one that can is (project-choice). %>
 <% chosen = @request.project unless refused.include?(@request.project) %>
 <%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "project-choice" } do |f| %>
+  <% if @refused %>
+    <%# The address named a project that can't take a VM (ACCESS-SEGMENTS' rule, said before the form: PROJECT-PAGES). %>
+    <div class="notice-alert" role="alert">
+      <p><strong><%= @refused %> can't take a VM now.</strong> It <%= VmRequest.refusal(@refused) %> <%= link_to "Open #{@refused}'s page", project_path(@refused), class: "underline" %>.</p>
+    </div>
+  <% end %>
   <% if errors[:base].any? %>
     <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
   <% end %>
@@ -21,6 +27,16 @@
           <%= field_error.(:name) %>
           <%= tag.span("Also the hostname; its address will be <name>-vm in the project's zone.", class: "hint", id: "vm_request_name_hint") %>
         </div>
+        <% if @fixed %>
+          <%# Reached from a project's page (or a list filtered to it), whose tenant is ready: the project is fixed. %>
+          <div class="flex flex-col gap-1">
+            <span>Project</span>
+            <p><span class="font-medium" id="vm_request_project_fixed"><%= @request.project %></span> <span class="hint">· tenant ready</span> · <%= link_to "Choose another project", new_vm_request_path, class: "text-primary" %></p>
+            <%= f.hidden_field :project %><%= hidden_field_tag :fixed, "1", id: nil %>
+            <%= field_error.(:project) %>
+            <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint") %>
+          </div>
+        <% else %>
         <div class="flex flex-col gap-1">
           <%= f.label :project, "Project" %>
           <%= f.select :project, choices.map { |project, reason| [ reason ? "#{project} (#{reason})" : project, project ] },
@@ -29,6 +45,7 @@
           <%= field_error.(:project) %>
           <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint", id: "vm_request_project_hint") %>
         </div>
+        <% end %>
       </section>
       <section class="card flex flex-col gap-3" aria-labelledby="size_heading">
         <h2 id="size_heading" class="text-base font-medium">2. Size</h2>

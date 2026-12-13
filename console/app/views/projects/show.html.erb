@@ -1,0 +1,97 @@
+<%# A project's page (PROJECT-PAGES, FR-6.7, FR-S.7, FR-1.2; mockups project.html, project-access.html, project-activity.html,
+    project-backups.html, project-creating.html, project-legacy.html): its tenant in the header, a rail whose signals link to
+    the tabs, and the tabs (?tab=, as the instance page's). Request VM starts here, with the project fixed, and is refused
+    with the reason while the tenant isn't ready. The tenant's Delete is at the foot of the VMs tab. %>
+<% page = @page %>
+<% tenant = page.tenant %>
+<% name = page.name %>
+<% tab = project_tab %>
+<% content_for :title, name %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Projects", projects_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<% tenant_refusal = TenantRequest.refusal unless tenant %>
+<% content_for :actions do %>
+  <%= project_state(page) %>
+  <% if tenant %><span class="chip"><%= tenant.posture.capitalize %></span><% end %>
+  <span class="grow"></span>
+  <% if page.refusal %>
+    <%# Shown, but refused: it stays focusable so its reason (the callout) is read with it. %>
+    <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="request_refused">Request VM</button>
+  <% else %>
+    <%= link_to "Request VM", new_vm_request_path(project: name), class: "btn" %>
+  <% end %>
+  <% if !tenant && !tenant_refusal %><%= link_to "Create tenant", new_tenant_path(project: name), class: "btn-outline" %><% end %>
+<% end %>
+<% change = page.current_change %>
+<dl class="project-facts">
+  <% if tenant %>
+    <div><dt>Tenant</dt><dd>VLAN <span class="font-mono text-xs"><%= tenant.vlan_id %></span>, <span class="font-mono text-xs"><%= tenant.cidr %></span></dd></div>
+    <div><dt>Gateway</dt><dd class="font-mono text-xs leading-5"><%= tenant.gateway %></dd></div>
+    <% if change %>
+      <div><dt><%= tenant.ready? ? "Since" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "text-primary" %>, <%= tenant.ready? ? "#{(change.merged_at || change.created_at).utc.strftime('%-d %b')}" : "opened #{clock(change.created_at)}" %></dd></div>
+    <% end %>
+    <div><dt>OPNsense interface</dt><dd><%= tenant.interface_identifier ? "#{tenant.interface_name}, #{tenant.interface_identifier}" : "Not assigned" %></dd></div>
+  <% else %>
+    <div><dt>Network</dt><dd><%= page.legacy_networks.any? ? page.legacy_networks.map { "Legacy #{_1} /24, #{Tenants.legacy_subnet(_1)}" }.join("; ") : "No VMs yet" %></dd></div>
+    <div><dt>VMs</dt><dd><%= page.instances.size %></dd></div>
+  <% end %>
+  <div><dt>Terraform root</dt><dd class="font-mono text-xs leading-5 break-all">tf-config/projects/<%= name %></dd></div>
+</dl>
+<% if page.refusal %>
+  <div class="callout-warn" id="request_refused" role="note">
+    <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true", class: "mt-0.5 shrink-0") %>
+    <div class="flex flex-col gap-1">
+      <% if tenant.nil? %>
+        <h2><%= name %> has no tenant yet</h2>
+        <p class="text-sm">New VMs go only into a project's own tenant. <% if tenant_refusal %>Create one, once it can be (<%= tenant_refusal.sub(/\.\z/, "") %>),<% else %><%= link_to "Create one", new_tenant_path(project: name), class: "text-primary" %><% end %> to request VMs here<% movable, console = page.to_move.partition { !MoveRequest.console_vm?(_1) } %><% if movable.any? %>; then move <%= movable.map(&:name).to_sentence %> into it from <%= movable.one? ? "its" : "each one's" %> Settings tab<%= ", and the console last" if console.any? %>, which gives each a new address<% elsif console.any? %>; then move the console into it, last, from its Settings tab<% end %>.</p>
+      <% elsif tenant.state == "deleting" %>
+        <h2>Tenant <%= name %> is being deleted</h2>
+        <p class="text-sm">No VM can be requested into it. Follow the deletion <%= link_to "below", project_path(name, anchor: "delete"), class: "text-primary" %><% if change %> and on <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %>.</p>
+      <% elsif tenant.state == "awaiting_assignment" %>
+        <h2>Request VM opens when tenant <%= name %> is ready</h2>
+        <p class="text-sm">OPNsense refused the interface's assignment, so it waits for you to make it by hand: assign the VLAN device<%= " #{tenant.vlan_device}" if tenant.vlan_device %> with description <span class="font-mono text-xs"><%= tenant.interface_name %></span> and address <span class="font-mono text-xs"><%= tenant.gateway_cidr %></span>, and add it to Kea's interfaces.</p>
+        <% if tenant.note.present? %><p class="hint text-sm"><%= tenant.note %></p><% end %>
+        <%= render "projects/assign", tenant:, verify: true %>
+      <% elsif !tenant.ready? %>
+        <h2>Request VM opens when tenant <%= name %> is ready</h2>
+        <p class="text-sm">
+          <% if tenant.assign_change_request %>
+            Its port group, VLAN device and OPNsense interface are in place. Its second change, for DHCP, the alias and the rules, is
+          <% elsif tenant.change_request&.applied? %>
+            Its port group and VLAN device are applied. The worker is assigning the OPNsense interface, then proposes the second change for DHCP, the alias and the rules. Follow it on
+          <% else %>
+            Its first change, for its port group and VLAN device, is
+          <% end %>
+          <% if change %><%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %> (<%= change.state.humanize(capitalize: false) %>)<% else %>not open<% end %>.
+        </p>
+        <% if page.retry_assignment? %><%= render "projects/assign", tenant:, verify: false %><% end %>
+      <% else %>
+        <h2>Tenant <%= name %> is full</h2>
+        <p class="text-sm">Its /28 has room for <%= Tenants::VM_ADDRESSES %> VMs. Retire one to make room.</p>
+      <% end %>
+    </div>
+  </div>
+<% end %>
+<% if page.rail? %>
+  <ul class="signal-rail" aria-label="Project health">
+    <% project_signals(page, @rows).each do |signal| %>
+      <li>
+        <%= link_to project_path(name, tab: signal.tab), class: "signal signal-#{signal.level}" do %>
+          <span class="text-xs text-muted"><%= signal.label %></span>
+          <span class="signal-value font-medium"><% if signal.level.in?(%i[warn fail]) %><%= status(signal.level, signal.value) %><span class="sr-only"> (needs attention)</span><% else %><%= signal.value %><% end %></span>
+          <span class="text-xs text-muted"><%= signal.detail %></span>
+        <% end %>
+      </li>
+    <% end %>
+  </ul>
+<% end %>
+<% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
+<nav class="tab-bar" aria-label="<%= name %>">
+  <% ProjectPage::TABS.each do |key, label| %>
+    <%= link_to project_path(name, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>
+      <%= label %><% if (count = counts[key]) && count.first.positive? %><span class="tab-count" aria-hidden="true"><%= count.first %></span><span class="sr-only"> (<%= count.first %> <%= count.first == 1 ? count[1] : count[2] %>)</span><% end %>
+    <% end %>
+  <% end %>
+</nav>
+<%= render "projects/#{tab}", page:, tenant:, name: %>

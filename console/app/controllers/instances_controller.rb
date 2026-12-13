@@ -1,15 +1,16 @@
 # Instances (P1-IMPORT, FR-1.2; mockup instances.html): every VM in each project's Terraform root, as the project's
-# latest plan saw it in git, state and vSphere. Refresh starts a read-only plan for each project (or the chosen one)
-# that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
+# latest plan saw it in git, state and vSphere. Refresh starts a read-only plan for each project (or the one the list's
+# Project select names) that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
 class InstancesController < ApplicationController
   include ConfirmsName
+  include RefusesUnknownProject
 
-  before_action :refuse_unknown_project
+  before_action -> { refuse_unknown_project(instances_path) }
   before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
-  # filters are query parameters, so a filtered list can be linked; the header's project chooser scopes it.
+  # filters are query parameters, so a filtered list can be linked; the Project select in the filter row scopes it.
   SHOWS = %w[attention stopped].freeze
   SORTS = {
     "name" => ->(row) { [ row.instance.name ] },
@@ -19,13 +20,14 @@ class InstancesController < ApplicationController
   }.freeze
 
   def index
-    instances = Instance.current.in_project(helpers.current_project).to_a
+    project = helpers.project_filter
+    instances = Instance.current.in_project(project).to_a
     @observed_at = instances.filter_map(&:observed_at).max
     @planning = planning(projects)
     rows = helpers.instance_rows(instances, planning: @planning)
     @total = rows.size
     @needing_attention = rows.count(&:attention?)
-    @filters = { q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
+    @filters = { project:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
                  show: params[:show].presence_in(SHOWS), sort: params[:sort].presence_in(SORTS.keys) }
     @filters[:dir] = "desc" if @filters[:sort] && params[:dir] == "desc"
     matching = rows.select { matches?(_1.instance) }
@@ -172,8 +174,9 @@ class InstancesController < ApplicationController
   def refresh
     started = Runs.refresh_plans!(projects:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
-    # Back where Refresh was pressed: an instance's page, Overview, or Instances.
-    back = params[:from] == "overview" ? root_path(project: helpers.current_project) : instances_path(project: helpers.current_project)
+    # Back where Refresh was pressed: an instance's page, Overview, or Instances, with the list's own Project filter.
+    project = helpers.project_filter
+    back = params[:from] == "overview" ? root_path(project:) : instances_path(project:)
     redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
                 notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
   end
@@ -231,14 +234,8 @@ class InstancesController < ApplicationController
     form.permit(:size, :vcpus, :memory_gb, :disk_gb, :accept_warning)
   end
 
-  def projects = helpers.current_project ? [ helpers.current_project ] : helpers.projects
+  # Refresh's projects: the one the list's Project filter names, or all.
+  def projects = helpers.project_filter ? [ helpers.project_filter ] : helpers.projects
 
   def planning(names) = Run.where(job_type: "plan", state: %w[queued running], project: names).distinct.pluck(:project).sort
-
-  # An unknown project in the address would otherwise mean every project (review R76-10).
-  def refuse_unknown_project
-    return if params[:project].blank? || helpers.current_project
-
-    redirect_to instances_path, alert: "There is no project #{params[:project].to_s.first(64)}."
-  end
 end

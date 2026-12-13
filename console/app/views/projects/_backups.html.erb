@@ -1,0 +1,38 @@
+<%# A project's Backups tab (mockup project-backups.html): per VM, its policy, its latest backup check and its last restore
+    test. Policies, restores and tests stay on each VM's Backups tab, where each row links. %>
+<%# locals: (page:, tenant:, name:) %>
+<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="backups_heading">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="backups_heading" class="text-base font-medium">Backups by VM</h2>
+    <%= link_to "All backups", backups_path, class: "text-primary text-xs" %>
+  </div>
+  <% if page.backups.empty? %>
+    <p class="hint">No VMs in <%= name %> yet.</p>
+  <% else %>
+    <div class="relative overflow-x-auto">
+      <table class="data-table min-w-[640px]">
+        <thead><tr><th scope="col">VM</th><th scope="col">Policy</th><th scope="col">Latest check</th><th scope="col">Restore test</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+        <tbody>
+          <% page.backups.each do |row| %>
+            <% vm = row.instance %>
+            <tr>
+              <td><%= link_to vm.name, instance_path(vm, tab: "backups"), class: "text-primary" %></td>
+              <% if row.policy? %>
+                <% inputs = row.service.services["backup_agent"] || {} %>
+                <td><%= BackupPolicy.describe(inputs) %> <span class="block font-mono text-xs text-muted"><%= Array(inputs["databases"]).join(", ") %></span></td>
+                <td><%= backup_check_status(row.check, "Not checked yet") %><% if row.check %> <span class="block text-xs text-muted">Checked <%= clock(row.check.checked_at) %></span><% end %></td>
+                <td><%= backup_check_status(row.restore, "None yet") %><% if row.restore %> <span class="block text-xs text-muted"><%= clock(row.restore.checked_at) %></span><% end %></td>
+                <td class="text-right"><%= link_to "Backups tab", instance_path(vm, tab: "backups"), class: "text-primary text-xs whitespace-nowrap" %></td>
+              <% else %>
+                <td class="hint">No policy</td>
+                <td class="hint">Not backed up</td>
+                <td class="hint">None</td>
+                <td class="text-right"><%= link_to "Add a policy", instance_path(vm, tab: "backups"), class: "text-primary text-xs whitespace-nowrap" %></td>
+              <% end %>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+</section>

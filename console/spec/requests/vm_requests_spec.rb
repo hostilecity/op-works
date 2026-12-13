@@ -30,11 +30,25 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
     get new_vm_request_path(project: "shadetree")
     expect(response.headers["Cache-Control"]).to include("no-store")
-    expect(page.at_css("select#vm_request_project option[selected]").text).to eq("shadetree")
+    # From a project's page (or a list filtered to it), the project is fixed: no select, a link to choose another.
+    expect(page.at_css("select#vm_request_project")).to be_nil
+    expect(page.at_css("#vm_request_project_fixed").text).to eq("shadetree")
+    expect(page.at_css("input[type=hidden][name='vm_request[project]']")["value"]).to eq("shadetree")
+    expect(page.at_css("input[type=hidden][name=fixed]")["value"]).to eq("1")
+    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to eq("Choose another project")
     expect(page.css("input[name='vm_request[size]']").pluck("value")).to eq([ small.id.to_s, "custom" ])
     expect(page.text).to include("debian13-2026-w47 (default)", "pre-registers the host in fleet-cmdb through its operator API", "Pick a size, then Check.")
     expect(page.css("input[type=password]")).to be_empty
     expect(page.at_css("#vm_request_fleet_agent")["aria-describedby"]).to eq("fleet_agent_hint")
+  end
+
+  it "keeps a fixed project fixed on Check while it can take a VM, and brings the select back once it can't (PROJECT-PAGES)" do
+    post vm_request_path, params: { vm_request: { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    expect(page.at_css("#vm_request_project_fixed").text).to eq("fleet")
+    Tenant.find_by!(project: "fleet").update!(state: "deleting")
+    post vm_request_path, params: { vm_request: { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    expect(page.at_css("#vm_request_project_fixed")).to be_nil
+    expect(page.at_css("select#vm_request_project")).to be_present
   end
 
   it "opens one pull request's change with one generated file, without the agent (AC-2.1)" do

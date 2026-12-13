@@ -1,0 +1,80 @@
+<%# Create tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021 section 5; mockup tenant-new.html, reached from Projects or a legacy
+    project's page: PROJECT-PAGES): a project without a tenant gets a posture, and change 1 opens, with the posture's
+    next free VLAN ID and /28 held for it. %>
+<% content_for :title, "Create tenant" %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Projects", projects_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<% errors = @request.errors %>
+<% legacy = TenantRequest.projects %>
+<% refusal = TenantRequest.refusal %>
+<% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access.",
+                    "protected" => "Other tenants and legacy networks can be granted access; never the internet.",
+                    "private" => "Nothing inbound from other tenants; outbound as granted." } %>
+<p class="hint">Gives a project already in <span class="font-mono text-xs">config/console.yml</span> its own VLAN and /28, through one change request that plans the host root and the network project. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Creating whole new projects is a later issue.</p>
+<% if legacy.empty? %>
+  <section class="card"><p>Every project has a tenant. <%= link_to "Back to Projects", projects_path, class: "text-primary" %></p></section>
+<% else %>
+  <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "flex flex-col gap-4", data: { turbo: false, controller: "posture-preview" } do |f| %>
+    <% if refusal %>
+      <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
+    <% elsif errors.any? %>
+      <div class="notice-alert" role="alert"><% errors.full_messages.each do |message| %><p><%= message %></p><% end %></div>
+    <% end %>
+    <section class="card flex flex-col gap-2" aria-labelledby="project_heading">
+      <h2 id="project_heading" class="text-base font-medium">Project</h2>
+      <%= f.label :project, "Project without a tenant", class: "font-medium" %>
+      <%= f.select :project, legacy, {}, class: "field-input w-72", "aria-describedby": "tenant_request_project_hint",
+                   data: { posture_preview_target: "project", action: "posture-preview#update" } %>
+      <span class="hint" id="tenant_request_project_hint">Its VMs stay where they are until you move them, each from its Settings tab.</span>
+    </section>
+    <section class="card flex flex-col gap-3" aria-labelledby="posture_heading">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="posture_heading" class="text-base font-medium">Posture</h2>
+        <span class="hint text-xs">Decides the addresses and what may reach it</span>
+      </div>
+      <fieldset class="flex flex-wrap gap-2.5">
+        <legend class="sr-only">Posture</legend>
+        <% Tenants::POSTURES.each do |posture| %>
+          <% full = tenant_preview(posture).nil? %>
+          <label class="posture-choice<%= " cursor-not-allowed opacity-60" if full %>">
+            <%= f.radio_button :posture, posture, class: "mt-1", disabled: full, data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
+            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full ? "Full: no VLAN ID or /28 left in its range." : descriptions.fetch(posture) %></span></span>
+          </label>
+        <% end %>
+      </fieldset>
+      <p class="hint">Every tenant gets the baseline: SSH in from the worker and the runner; out to DNS, time, package mirrors and the fleet agent's API.</p>
+    </section>
+    <section class="card flex flex-col gap-3" aria-labelledby="creates_heading">
+      <h2 id="creates_heading" class="text-base font-medium">What this creates</h2>
+      <% port_group = "t_#{@request.project.tr('-', '_')}" %>
+      <% Tenants.postures.each do |name, settings| %>
+        <% free = tenant_preview(name) %>
+        <div data-posture-preview-target="preview" data-posture="<%= name %>"<%= " hidden" unless name == @request.posture %>>
+          <% if free %>
+            <% vlan, subnet = free %>
+            <% first, last = Tenants.pool_range(subnet) %>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
+              <dt class="text-muted">VLAN</dt><dd><span class="font-mono text-xs"><%= vlan %></span>, the next free in <%= settings.vlans.first %>–<%= settings.vlans.last %></dd>
+              <dt class="text-muted">Subnet</dt><dd><span class="font-mono text-xs"><%= Tenants.cidr(subnet) %></span>: gateway <span class="font-mono text-xs"><%= Tenants.gateway(subnet) %></span>, <%= Tenants::VM_ADDRESSES %> VM addresses <span class="font-mono text-xs"><%= first %></span>–<span class="font-mono text-xs"><%= last %></span></dd>
+              <dt class="text-muted">ESXi</dt><dd>Port group <span class="font-mono text-xs" data-posture-preview-target="name"><%= port_group %></span> on <%= settings.vswitch %>, rejecting promiscuous mode, MAC changes and forged transmits</dd>
+              <dt class="text-muted">OPNsense</dt><dd>VLAN device on <span class="font-mono text-xs"><%= settings.parent %></span>, interface <span class="font-mono text-xs" data-posture-preview-target="name"><%= port_group %></span>, Kea DHCP for the /28, alias <span class="font-mono text-xs">opw_<span data-posture-preview-target="name"><%= port_group %></span></span>, <%= name %> posture rules and the baseline</dd>
+            </dl>
+            <p class="hint mt-2"><%= name == "protected" ? "A protected tenant's VLAN must be in the range the switch allows (#{settings.vlans.first}–#{settings.vlans.last} today)." : "#{name.capitalize}'s uplink is a direct cable to OPNsense, so nothing changes on the switch." %></p>
+          <% else %>
+            <p><%= status(:warn, "#{name.capitalize} is full") %> <span class="hint">: every VLAN ID in <%= settings.vlans.first %>–<%= settings.vlans.last %> or every /28 in <%= settings.pool %>/<%= settings.pool.prefix %> is taken.</span></p>
+          <% end %>
+        </div>
+      <% end %>
+      <div class="flex flex-wrap gap-2">
+        <% if refusal %>
+          <%# Shown, but refused: focusable, and read with the reason above. The server refuses it again anyway. %>
+          <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="tenant_request_refused">Open pull request</button>
+        <% else %>
+          <button type="submit" class="btn">Open pull request</button>
+        <% end %>
+        <%= link_to "Cancel", projects_path, class: "btn-outline" %>
+      </div>
+    </section>
+  <% end %>
+<% end %>

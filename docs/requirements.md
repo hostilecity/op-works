@@ -127,13 +127,13 @@ docs/
 
 - A project groups VMs for one purpose. Each project is one Terraform root, `tf-config/projects/<project>/`, with its own state (a prefix in the state bucket), its own DNS zone, an Ansible inventory group, and an optional capacity quota inside the host total. (DEC-10)
 - The first projects: **homealert** (`security`), **fleet** (`fleet`, `sandbox`), **shadetree** (`shadetree`, `stg-shadetree`), **platform** (`lb`, which runs cloudflared and the GitHub runner, and later the console's own VM).
-- Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a project, and every page can filter by it. Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the project.
+- Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a project, and every list filters by it in its own filters (a Project select whose value is a query parameter, never carried to other pages), and each project has its own page (PROJECT-PAGES, owner, 2026-12-12). Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the project.
 - A project picks its DNS zone; the A record is `<name>-vm.<zone>` unless the instance sets another name. The Cloudflare token covers each project's zone (NFR-1).
 - Plans and applies run per project, so a plan for one project cannot change another's resources.
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the project picker (FR-S.7), the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL, owner, 2026-12-12), a left navigation (Overview, Instances, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no project picker, since each project has its own page and each list its own Project filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Projects, Images, Services, Backups, Activity), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -396,6 +396,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources are proposed: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound, apart from the baseline's management flows.
 - A legacy VM moves into its tenant by an edit on its page, which gives it a new address (owner, 2026-12-08): the change, a restart, its tenant address, then its DNS record. A hand-written instance file is converted to the generated form first, in a pull request whose plan shows no changes. The console's own VM moves by hand with a runbook (owner, 2026-12-12; ADR 0021 section 4).
 - A VM is requested only into its project's ready tenant, with an address left; the form has no network to choose.
+- Projects lists each project with its tenant (posture, VLAN, /28, VMs against 13, state) or Legacy, the VMs still on the legacy /24s and the room left in each posture. Each project has a page with its tenant, a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). Request VM starts there, refused with the reason while the tenant is creating, deleting or missing; Create tenant and the tenant's Delete start there too.
 
 ### Access policy acceptance criteria
 

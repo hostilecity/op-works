@@ -52,7 +52,7 @@ module Runs
         log.console(summary)
       end
     rescue Integrations::Opnsense::Unavailable, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing more was unassigned by this run; try it again from the tenant's page")
+      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing more was unassigned by this run; try it again from the project's page")
     end
 
     private
@@ -63,8 +63,8 @@ module Runs
     rescue Integrations::Opnsense::Refused => e
       message = log.mask(e.message)
       tenant.update!(note: "#{message}. Unassign #{name} by hand: in OPNsense, take it out of Services, Kea DHCPv4's interfaces, then in Interfaces, " \
-                           "Assignments, clear its lock and delete it. Then confirm it on the tenant's page.")
-      raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the tenant's page shows, then confirm it there")
+                           "Assignments, clear its lock and delete it. Then confirm it on the project's page.")
+      raise Runs::Failure.new("refused", "#{message}: unassign #{name} by hand as the project's page shows, then confirm it there")
     end
 
     # The owner's hand step, checked with reads. What can't be read leaves the tenant waiting for a second confirmation.
@@ -89,7 +89,7 @@ module Runs
 
       tenant.update!(note: "#{UNCHECKED} OPNsense's key can't read #{unread.to_sentence}, so the console couldn't check that #{name} is unassigned and out of Kea's interfaces. " \
                            "Check it in OPNsense, then confirm again.")
-      raise Runs::Failure.new("refused", "the key can't read #{unread.to_sentence}: check #{name} in OPNsense, then confirm again on the tenant's page")
+      raise Runs::Failure.new("refused", "the key can't read #{unread.to_sentence}: check #{name} in OPNsense, then confirm again on the project's page")
     end
 
     def kea(tenant, name, log, unread)

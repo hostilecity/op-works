@@ -5,6 +5,7 @@ module ApplicationHelper
   NAV = [
     [ "Overview", :root_path, :overview ],
     [ "Instances", :instances_path, :instances ],
+    [ "Projects", :projects_path, :projects ],
     [ "Images", :images_path, :images ],
     [ "Services", :services_path, :services ],
     [ "Backups", :backups_path, :backups ],
@@ -16,6 +17,7 @@ module ApplicationHelper
   ICONS = {
     overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     instances: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    projects: '<rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/>',
     images: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
     services: '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     backups: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>',
@@ -67,13 +69,13 @@ module ApplicationHelper
     current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
 
-  def projects = Rails.configuration.x.console.fetch(:projects)
+  def projects = Projects.vm
 
-  # The project chosen in the picker, or nil for all projects. Only known names are accepted.
-  def current_project
-    return @current_project if defined?(@current_project)
+  # A list's own Project select (PROJECT-PAGES): the project its `project` query parameter names, or nil for every
+  # project. Only known names are accepted. Read by the lists that filter (Instances, Activity, Overview, Services),
+  # never by the layout: nothing carries a chosen project from page to page.
+  def project_filter(query = params) = query[:project].presence_in(projects)
 
-    name = params[:project].presence
-    @current_project = (name if projects.include?(name))
-  end
+  # The choices of a list's Project select: All projects, then each project.
+  def project_filter_options(selected) = options_for_select([ [ "All projects", "" ] ] + projects.map { [ _1, _1 ] }, selected.to_s)
 end
