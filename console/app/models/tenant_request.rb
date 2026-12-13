@@ -58,16 +58,16 @@ class TenantRequest
   def reset_checks = nil
 
   # ADR 0023 point 3's refusals. A legacy tenant of the same name is not one: fleet and legacy/fleet are two tenants. Until
-  # VM-DNS-ZONE takes tenant_port_group out of the legacy roots, a legacy root would hand a new tenant of its name its
-  # port group (TENANT-RENAME's spec), so that name waits, unless the new tenant is the one the root already names.
+  # TENANT-CREATE takes the tenant lookup (tenant_port_group) out of the legacy roots, a legacy root would hand a new
+  # tenant of its name its port group (TENANT-RENAME's spec), so that name waits.
   def creatable
     reason = self.class.refusal
     return errors.add(:base, reason) if reason
     return errors.add(:name, "must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter") unless Tenants::Roots::NAME.match?(name)
-    return errors.add(:name, "is reserved") if Tenant::RESERVED.include?(name)
+    return errors.add(:name, "is reserved") if Tenant.reserved?(name)
     return errors.add(:name, "is already a tenant's") if Tenant.exists?(key: name)
     if Tenant.current.exists?(key: Tenants::Roots.key_for(name, legacy: true))
-      return errors.add(:name, "is a legacy tenant's, whose root still passes a tenant of that name its port group: it can be taken once VM-DNS-ZONE lands")
+      return errors.add(:name, "is a legacy tenant's, whose root still passes a tenant of that name its port group: it can be taken once TENANT-CREATE lands")
     end
 
     errors.add(:posture, "must be #{Tenants::POSTURES.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')}") unless Tenants::POSTURES.include?(posture)

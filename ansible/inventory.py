@@ -9,8 +9,8 @@ worker and break-glass runs from a laptop:
     ansible-playbook -i inventory.py playbook.yml --limit stg-shadetree-vm.hostilecity.net --tags postgres --check --diff
 
 Every service is a group named after its role, and every tenant is a group: tenant_<name> for a new tenant and
-tenant_legacy_<name> for a legacy one, a hyphen written as an underscore (tenant names never hold one, so no two
-collide). The host variable instance_tenant is the tenant's key, as the console names it: <name> or legacy/<name>. Each input becomes
+tenant_legacy_<name> for a legacy one, a hyphen written as an underscore. No two collide: a tenant's name never holds
+an underscore, and no new tenant's name starts with legacy- (the console reserves it, and this script refuses one). The host variable instance_tenant is the tenant's key, as the console names it: <name> or legacy/<name>. Each input becomes
 the role variable <role>_<input>. A secret input names an environment variable, never its value: the run reads it from
 there (a laptop's shell, or the worker, which sets it from the console).
 """
@@ -171,6 +171,8 @@ def instance_files():
             tenant = tf.parent.name
             if legacy and tenant in SYSTEM_ROOTS:
                 continue
+            if not legacy and tenant.startswith("legacy-"):  # its group would be a legacy tenant's
+                raise Refused(f"{tf.parent}: a tenant's name can't start with legacy-")
             key = f"legacy/{tenant}" if legacy else tenant
             found.append((key, f"tenant_{'legacy_' if legacy else ''}{tenant.replace('-', '_')}", tf))
     return found

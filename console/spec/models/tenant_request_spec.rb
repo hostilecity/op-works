@@ -20,7 +20,7 @@ RSpec.describe TenantRequest do
     expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_PROPOSED).changeset).to include("tenant" => "web", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28")
   end
 
-  it "creates one tenant at a time, refusing a bad, reserved or taken name, and a legacy tenant's until VM-DNS-ZONE" do
+  it "creates one tenant at a time, refusing a bad, reserved or taken name, and a legacy tenant's until TENANT-CREATE" do
     submit
     _, busy = submit(name: "ci")
     expect(busy.errors.full_messages).to eq([ "Tenant web is still being created: create one tenant at a time." ])
@@ -33,8 +33,8 @@ RSpec.describe TenantRequest do
     expect(submit.last.errors.full_messages).to eq([ "Name is already a tenant's" ])
     expect(submit(name: "Nope").last.errors.full_messages).to eq([ "Name must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter" ])
     expect(submit(name: "a" * 25).last.errors.full_messages).to eq([ "Name must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter" ])
-    %w[legacy network host new].each { expect(submit(name: _1).last.errors.full_messages).to eq([ "Name is reserved" ]) }
-    expect(submit(name: "fleet").last.errors.full_messages).to eq([ "Name is a legacy tenant's, whose root still passes a tenant of that name its port group: it can be taken once VM-DNS-ZONE lands" ])
+    %w[legacy network host new legacy-fleet].each { expect(submit(name: _1).last.errors.full_messages).to eq([ "Name is reserved" ]) }
+    expect(submit(name: "fleet").last.errors.full_messages).to eq([ "Name is a legacy tenant's, whose root still passes a tenant of that name its port group: it can be taken once TENANT-CREATE lands" ])
     expect(submit(name: "ci", posture: "secret").last.errors.full_messages).to eq([ "Posture must be public, protected, or private" ])
     expect(Tenant.networked.count).to eq(1)
   end

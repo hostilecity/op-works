@@ -149,6 +149,11 @@ class RefusalTest(unittest.TestCase):
             (self.dir / "projects/fleet/instance_web.tf").write_text('module "x" {}\n')
             with self.assertRaisesRegex(inventory.Refused, "web-vm.hostilecity.net is already fleet's"):
                 inventory.inventory()
+            (self.dir / "projects/fleet/instance_web.tf").unlink()
+            (self.dir / "tenants/legacy-fleet").mkdir()
+            (self.dir / "tenants/legacy-fleet/instance_db.tf").write_text('module "x" {}\n')
+            with self.assertRaisesRegex(inventory.Refused, "can't start with legacy-"):
+                inventory.inventory()
         finally:
             inventory.TF_CONFIG = original
 

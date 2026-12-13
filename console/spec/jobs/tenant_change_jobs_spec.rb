@@ -54,7 +54,7 @@ RSpec.describe "Tenant change jobs" do
   end
 
   # Change 1 for fleet, proposed and planned: waiting for approval. Create tenant refuses a legacy tenant's name until
-  # VM-DNS-ZONE lands (TenantRequest), so legacy fleet is set aside here: these examples are about the new tenant alone.
+  # TENANT-CREATE lands (TenantRequest), so legacy fleet is set aside here: these examples are about the new tenant alone.
   def proposed
     Tenant.find_by!(key: "legacy/fleet").update!(deleted_at: Time.current)
     change = TenantRequest.new(name: "fleet", posture: "protected").submit!(actor: operator)
