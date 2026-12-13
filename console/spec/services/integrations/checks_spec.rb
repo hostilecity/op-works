@@ -430,7 +430,7 @@ RSpec.describe Integrations::Check do
       it "fails what it lacks and what it shouldn't have" do
         held = [ *described_class::NEEDED.first(6), "Host.Config.Network", "Global.Licenses" ]
         soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
-        expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool" ],
+        expect(results.last(2)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ],
                                         [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
       end
 

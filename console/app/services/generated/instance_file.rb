@@ -10,6 +10,9 @@ module Generated
     # The port groups modules/placement looks up, as its network_ids output's keys (a spec keeps them equal). A file is
     # rendered for any of them, so changing console.yml's list never breaks a change already made (R124-2).
     PLACEMENT_NETWORKS = %w[public protected private].freeze
+    # A VM in its project's tenant (ACCESS-SEGMENTS, ADR 0021): the tenant's port group, modules/placement's
+    # tenant_network_id. Every VM requested now goes there; the legacy networks stay for VMs made before.
+    TENANT = "tenant".freeze
     # Without console.yml's networks (#50), the two the console has always offered.
     DEFAULT_NETWORKS = { "public" => "Public", "protected" => "Protected" }.freeze
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
@@ -18,7 +21,8 @@ module Generated
 
     attr_reader :project, :name
 
-    # num_cpus, memory_mb and disk_gb: the size. network: which of the project's port groups (modules/placement).
+    # num_cpus, memory_mb and disk_gb: the size. network: which of the project's port groups (modules/placement): its
+    # tenant's, or a legacy one.
     # guest_id: as vSphere knows the OS. dns_name: the record's name when it isn't <name>-vm. fleet_agent: FR-1.3.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
     # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
@@ -28,7 +32,7 @@ module Generated
       raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
-      raise ArgumentError, "unknown network #{network.inspect}" unless PLACEMENT_NETWORKS.include?(network)
+      raise ArgumentError, "unknown network #{network.inspect}" unless [ *PLACEMENT_NETWORKS, TENANT ].include?(network)
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
@@ -41,7 +45,7 @@ module Generated
       @arguments = {
         "name" => quoted(name),
         "placement" => "module.placement.placement",
-        "network_id" => "module.placement.network_ids.#{network}",
+        "network_id" => network == TENANT ? "module.placement.tenant_network_id" : "module.placement.network_ids.#{network}",
         "num_cpus" => whole(num_cpus, 1..256),
         "memory" => whole(memory_mb, 256..4_194_304),
         "disk_gb" => whole(disk_gb, 1..65_536),

@@ -20,6 +20,7 @@ module ConfirmsName
   # render_options say what to render, as for render (action: :retire).
   def refuse_unconfirmed_name(expected, **render_options)
     @confirm_name_error = "Nothing was done: type #{expected} exactly to confirm."
+    @confirm_name_action = action_name # the form that refused, where a page has more than one
     render(**render_options, status: :unprocessable_content)
   end
 end

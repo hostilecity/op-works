@@ -98,14 +98,64 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
-      return if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
+      return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
+      return refuse_move_plan!(plan, change) if change.kind == "move"
 
-      address = "module.#{File.basename(change.target_path, '.tf').delete_prefix('instance_')}"
+      address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # A move changes the VM's network card in place and nothing else of its module (review of ACCESS-SEGMENTS part 3):
+    # its vsphere_virtual_machine updated, before and after differing only in network_interface's network_id, never
+    # replaced (which would destroy its disk). Merged, and planned again after an apply that stopped part way, the card
+    # may already have moved (no change to the VM), and its DNS record may still be to update. Anything else in the
+    # module, drift included, is refused: the operator approves a move, not whatever else the module would do.
+    def refuse_move_plan!(plan, change)
+      address = "module.#{change.instance_name}"
+      vms, others = plan.module_changes(address).partition { _1["type"] == "vsphere_virtual_machine" }
+      if vms.empty?
+        raise Runs::Failure.new("refused", "the plan doesn't change #{address}'s network card, which a move must: nothing was changed") unless change.merged?
+      elsif vms.size == 1 && vms.first.dig("change", "actions") == %w[update]
+        changed = beyond_network(vms.first)
+        raise Runs::Failure.new("refused", "the plan would also change #{address}'s #{changed.first(3).to_sentence}, which a move never does: nothing was changed") if changed.any?
+      else
+        raise Runs::Failure.new("refused", "the plan would #{plan.instances.find { _1.address == address }&.planned_action} #{address}, which a move never does: nothing was changed")
+      end
+      others = others.reject { _1["type"] == "cloudflare_record" && _1.dig("change", "actions") == %w[update] } if change.merged?
+      return if others.empty?
+
+      wrong = others.map { "#{_1['address']} (#{_1.dig('change', 'actions').join(' and ')})" }
+      raise Runs::Failure.new("refused", "the plan would also change #{wrong.first(3).to_sentence}, which a move never does: nothing was changed")
+    end
+
+    # The VM's attributes an update changes besides its network cards' port group. An attribute only known after the
+    # apply (computed) is left out: the provider sets it, not the change.
+    def beyond_network(vm)
+      before, after, unknown = vm.fetch("change").values_at("before", "after", "after_unknown").map(&:to_h)
+      cards = ->(list, unknowns) { Array(list).each_with_index.map { |card, i| card.to_h.except("network_id", *Array(unknowns)[i].to_h.select { _2 == true }.keys) } }
+      (before.keys | after.keys).reject { unknown[_1] == true }.select do |key|
+        key == "network_interface" ? cards.(before[key], unknown[key]) != cards.(after[key], unknown[key]) : before[key] != after[key]
+      end
+    end
+
+    # An access change writes one access file, so its plan changes only access files' objects (module.access_<name>),
+    # never a tenant's or anything else in the network project (review of #230): other changes there are main's, to
+    # apply by hand first, and a tenant object's removal is refused outright, whatever on main asks for it.
+    ACCESS_OBJECTS = /\Amodule\.access_[a-z0-9-]+\./
+
+    def refuse_access_plan!(plan)
+      removed = plan.removing(TENANT_OBJECTS)
+      raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which an access change never does: nothing was changed") if removed.any?
+
+      other = plan.resource_actions.keys.reject { ACCESS_OBJECTS.match?(_1) }
+      return if other.empty?
+
+      raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: apply main's network project first " \
+                                         "(tf-config/bin/tf network), then Plan again; nothing was changed")
     end
 
     # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the

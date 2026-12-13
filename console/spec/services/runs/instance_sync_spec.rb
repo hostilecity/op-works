@@ -43,7 +43,7 @@ RSpec.describe Runs::InstanceSync do
   it "records each instance's image family: the imported six as Debian 13, a console build's from its image, the pre-promotion default as Debian 13, others unknown (ADR 0020)" do
     sync
     expect(Instance.order(:name).pluck(:name, :family)).to eq([ [ "fleet", "debian13" ], [ "newbox", nil ], [ "sandbox", "debian13" ] ])
-    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:) }
+    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:, network: nil, declared: nil) }
     build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(operator))
     Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w50", build_run: build, ova_path: "/rails/storage/images/u.ova")
     allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(default_image: { ovf_path: "/rails/storage/images/first.ova" }))
@@ -56,5 +56,40 @@ RSpec.describe Runs::InstanceSync do
     json = { "configuration" => { "root_module" => { "module_calls" => { "console" => { "source" => "../../modules/vm" }, "lb" => { "source" => "../../modules/vm" } } } } }
     sync(project: "platform", with: Runs::TerraformPlan.new(json))
     expect(Instance.where(project: "platform").pluck(:name, :protected).to_h).to eq("console" => true, "lb" => false)
+  end
+
+  it "records the network main's file names, and the values of a file in the generated form, byte for byte (review of ACCESS-SEGMENTS part 3)" do
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm/imported",
+             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+                                "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] } } }
+    json = { "configuration" => { "root_module" => { "module_calls" => { "fleet" => call, "sandbox" => { "source" => "../../modules/vm/imported" } } } } }
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join("tf-config/projects/fleet/instance_fleet.tf")
+      FileUtils.mkdir_p(path.dirname)
+      path.write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content)
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "public", file_values: values)
+      expect(Instance.find_by!(name: "sandbox")).to have_attributes(network: nil, file_values: nil)
+
+      path.write(path.read.sub("Don't edit", "Do not edit")) # the header changed: not the console's form
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to be_nil
+
+      path.write(Generated::InstanceFile.new(project: "fleet", **values.symbolize_keys).content.sub("memory      = 2048", "memory      = 2048 # by hand"))
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to be_nil # the body differs from what the console would write
+
+      call["expressions"]["guest_id"] = literal.("Bad guest")
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to be_nil # not values the console could write
+
+      call["expressions"]["guest_id"] = literal.("debian11_64Guest")
+      call["expressions"]["network_id"] = { "references" => [ "module.placement.tenant_network_id", "module.placement" ] }
+      path.delete
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "tenant", file_values: nil)
+    end
   end
 end
