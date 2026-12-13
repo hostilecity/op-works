@@ -109,7 +109,10 @@ RSpec.describe "Runs", :signed_in, type: :request do
 
     it "ignores values it doesn't know, and says when nothing matches, with a Clear link" do
       make_run(state: "succeeded")
-      get activity_path(type: "rm -rf", state: "gone", instance: "fleet/nobody", project: "nowhere")
+      get activity_path(project: "nowhere") # an unknown project would mean every one: said, as on Instances (PROJECT-PAGES)
+      expect(response).to redirect_to(activity_path)
+      expect(flash[:alert]).to eq("There is no project nowhere.")
+      get activity_path(type: "rm -rf", state: "gone", instance: "fleet/nobody")
       expect(rows.size).to eq(1)
       expect(%w[type instance state].map { page.css("select##{_1} option[selected]").size }).to eq([ 0, 0, 0 ])
       expect(page.css("main a").map(&:text)).not_to include("Clear")

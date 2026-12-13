@@ -56,6 +56,10 @@ Rails.application.routes.draw do
   get "projects/tenant/new" => "tenants#new", as: :new_tenant
   post "projects/tenant" => "tenants#create", as: :tenants
   resources :projects, only: %i[index show], param: :name
+  # The tenant's old temporary page (ACCESS-SEGMENTS part 5) goes to its card on the project's page.
+  get "projects/:project/tenant" => "tenants#show", as: :project_tenant
+  # The assignment's hand step (ADR 0021 section 5's fallback): the owner's identifier checked (verify), or Try again.
+  post "projects/:project/tenant/assign" => "tenants#assign", as: :assign_project_tenant
   # A tenant's deletion (ACCESS-SEGMENTS part 5): Delete, Cancel, Clear or Continue deleting, on the project's page.
   post "projects/:project/tenant/delete" => "tenants#destroy", as: :delete_project_tenant
   post "projects/:project/tenant/unassigned" => "tenants#unassigned", as: :unassigned_project_tenant

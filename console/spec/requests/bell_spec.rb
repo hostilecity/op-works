@@ -127,6 +127,13 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(groups).to be_empty
   end
 
+  it "lists a tenant waiting for its interface to be assigned by hand, linking to the project's page (PROJECT-PAGES)" do
+    Tenant.create!(project: "homealert", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "awaiting_assignment")
+    load
+    expect(groups["Tenant waiting for you (1)"]).to eq([ "Warning: Tenant homealert: assign t_homealert by hand homealert · OPNsense refused the assignment Assign →" ])
+    expect(item("Tenant homealert")["href"]).to eq(project_path("homealert", anchor: "assign"))
+  end
+
   it "escapes what changes and runs say" do
     waiting = change("escaped").tap { _1.update!(title: "<script>alert(1)</script>") }
     change("failing", state: "failed", merge_sha: "c" * 40, failure: "<script>alert(2)</script><b>bold</b>")

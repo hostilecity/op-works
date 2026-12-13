@@ -48,8 +48,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("select#services_project option[selected]")["value"]).to eq("homealert")
       expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_nil
       get services_path(project: "nope")
-      expect(page.at_css("select#services_project option[selected]").text).to eq("All projects")
-      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
+      expect(response).to redirect_to(services_path)
+      expect(flash[:alert]).to eq("There is no project nope.")
     end
 
     it "says so when the recorded catalog no longer checks" do

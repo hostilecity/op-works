@@ -3,8 +3,9 @@
 # Project select names) that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
 class InstancesController < ApplicationController
   include ConfirmsName
+  include RefusesUnknownProject
 
-  before_action :refuse_unknown_project
+  before_action -> { refuse_unknown_project(instances_path) }
   before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
@@ -237,11 +238,4 @@ class InstancesController < ApplicationController
   def projects = helpers.project_filter ? [ helpers.project_filter ] : helpers.projects
 
   def planning(names) = Run.where(job_type: "plan", state: %w[queued running], project: names).distinct.pluck(:project).sort
-
-  # An unknown project in the filter would otherwise mean every project (review R76-10).
-  def refuse_unknown_project
-    return if params[:project].blank? || helpers.project_filter
-
-    redirect_to instances_path, alert: "There is no project #{params[:project].to_s.first(64)}."
-  end
 end

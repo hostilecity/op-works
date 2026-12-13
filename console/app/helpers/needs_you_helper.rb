@@ -32,6 +32,7 @@ module NeedsYouHelper
       groups = [
         Group.new(key: "due", title: "Approve before the deadline", items: due.sort_by { _1.approve_by || now - 1.year }.map { needs_you_due_item(_1, now) }),
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
+        Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Apply failed: plan again", items: needs_you_failed_applies),
         Group.new(key: "runs", title: "Failed runs", items: needs_you_failed_runs),
         *needs_you_instance_groups
@@ -57,6 +58,15 @@ module NeedsYouHelper
   def needs_you_level_words(level) = { warn: "Warning: ", fail: "Failure: " }[level]&.then { tag.span(_1, class: "sr-only") }
 
   private
+
+  # A tenant whose interface OPNsense refused to assign (ADR 0021 section 5's fallback): the owner assigns it by hand and
+  # enters its identifier on the project's page (PROJECT-PAGES).
+  def needs_you_tenants
+    Tenant.where(state: "awaiting_assignment").order(:project).map do |tenant|
+      Item.new(level: :warn, title: "Tenant #{tenant.project}: assign #{tenant.interface_name} by hand", project: tenant.project,
+               detail: "OPNsense refused the assignment", href: project_path(tenant.project, anchor: "assign"), action: "Assign")
+    end
+  end
 
   # Waiting with a token that's expired, or whose approval window closes within DEADLINE_WITHIN.
   def needs_you_due?(change, now) = change.token_expired?(now:) || (change.approve_by.present? && change.approve_by <= now + DEADLINE_WITHIN)

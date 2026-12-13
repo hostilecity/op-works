@@ -10,7 +10,8 @@
              clear: step == :clear ? "Nothing of it is on main: the row goes at once, and its changes' pull requests still open on GitHub are closed." :
                                      "The row goes, and its changes' pull requests still open on GitHub are closed." } %>
 <section class="card flex flex-col gap-3" id="delete" aria-labelledby="delete_heading">
-  <h2 id="delete_heading" class="text-base font-medium"><%= verb %> tenant <%= tenant.project %></h2>
+  <%# A refused deletion renders the page again: focus comes here, at the foot of the page, where the reason is. %>
+  <%= tag.h2 "#{verb} tenant #{tenant.project}", id: "delete_heading", class: "text-base font-medium", tabindex: (-1 if deletion.errors.any?), autofocus: deletion.errors.any? %>
   <% if tenant.state == "deleting" %>
     <p>Deleting<% if tenant.delete_change_request %>: <%= link_to "change ##{tenant.delete_change_request.id}", change_request_path(tenant.delete_change_request), class: "text-primary" %> (<%= tenant.delete_change_request.state.humanize(capitalize: false) %>)<% end %>. Next: <%= steps.fetch(step) %></p>
   <% else %>

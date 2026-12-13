@@ -59,10 +59,12 @@ class ProjectAccess
 
   private
 
-  # Each VM's access file as main has it, by VM name: its state and the change that wrote it. A file the last change
-  # deleted has none.
+  # Each VM's access file as main has it, by VM name: its state and the change that wrote it, the newest merged change of
+  # each file, read in one query. A file the last change deleted has none.
   def states
-    @states ||= ChangeRequest.merged_newest_first.where(kind: "access").to_a.uniq(&:target_path).each_with_object({}) do |change, held|
+    latest = ChangeRequest.select("DISTINCT ON (target_path) change_requests.*").where(kind: "access").where.not(merged_at: nil)
+                          .order(:target_path, merged_at: :desc, id: :desc)
+    @states ||= latest.each_with_object({}) do |change, held|
       state = change.files.first["access"]&.fetch("state")
       held[change.instance_name] = { state:, change: } if state
     end

@@ -50,15 +50,15 @@ RSpec.describe "Projects", :signed_in, type: :request do
 
       get projects_path
       expect(page.at_css("h1").text).to eq("Projects")
-      expect(page.at_css("main a.btn[href='#{new_tenant_path}']").text).to eq("Create tenant")
+      expect(page.at_css("main a.btn[href='#{new_tenant_path}']")).to be_nil # homealert's tenant is being created: one at a time
+      expect(page.at_css("#create_tenant_refused").text).to include("Tenant homealert is still being created")
       expect(page.at_css("#projects_heading").text).to eq("4 projects, 2 tenants")
       rows = page.css("section[aria-labelledby=projects_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
       expect(rows).to eq([ [ "homealert", "Private", "2901", "10.29.192.0/28", "0 of 13", "Waiting for you, change ##{creating.id}" ],
                            [ "fleet", "Protected", "2701", "10.27.192.0/28", "1 of 13", "Ready" ],
-                           [ "shadetree Legacy", "Legacy · 0 VMs", "Create tenant" ],
-                           [ "platform Legacy", "Legacy, on the protected /24 · 2 VMs", "Create tenant" ] ])
+                           [ "shadetree Legacy", "Legacy · 0 VMs", "Create tenant later" ],
+                           [ "platform Legacy", "Legacy, on the protected /24 · 2 VMs", "Create tenant later" ] ])
       expect(page.at_css("a[href='#{project_path('fleet')}']").text).to eq("fleet")
-      expect(page.at_css("tbody a[href='#{new_tenant_path(project: 'platform')}']").text).to eq("Create tenant")
 
       moves = page.css("section[aria-labelledby=move_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
       expect(moves).to eq([ [ "Public", "10.28.0.0/24", "Project homealert, tenant waiting for you: security", "Move from each VM's Settings" ],
@@ -70,10 +70,29 @@ RSpec.describe "Projects", :signed_in, type: :request do
                                                                                                     "98 of 99 VLANs free (2901–2999), 10.29.192.0/20" ])
     end
 
-    it "leaves out Create tenant once every project has one" do
+    it "offers Create tenant while one can be made, and leaves it out once every project has one" do
+      get projects_path
+      expect(page.at_css("main a.btn[href='#{new_tenant_path}']").text).to eq("Create tenant")
+      expect(page.at_css("tbody a[href='#{new_tenant_path(project: 'platform')}']").text).to eq("Create tenant")
+      expect(page.at_css("#create_tenant_refused")).to be_nil
       Projects.vm.each_with_index { |project, i| tenant(project, vlan: 2701 + i, subnet: "10.27.192.#{i * 16}/28") }
       get projects_path
       expect(page.at_css("a[href='#{new_tenant_path}']")).to be_nil
+    end
+
+    it "reads the list and a project's page in the same number of queries, however many VMs" do
+      tenant("fleet", change_request: change(files: tenant_files("fleet")))
+      count = lambda do |path|
+        queries = 0
+        counter = ->(*, payload) { queries += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) || payload[:sql].match?(/\A\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)/) }
+        ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { get path }
+        queries
+      end
+      vm("one", network: "tenant")
+      vm("two")
+      few = [ projects_path, project_path("fleet"), project_path("fleet", tab: "access"), project_path("fleet", tab: "backups") ].map { count.(_1) }
+      8.times { |i| vm("vm#{i}", network: i.even? ? "tenant" : "protected") }
+      expect([ projects_path, project_path("fleet"), project_path("fleet", tab: "access"), project_path("fleet", tab: "backups") ].map { count.(_1) }).to eq(few)
     end
   end
 
@@ -169,7 +188,7 @@ RSpec.describe "Projects", :signed_in, type: :request do
       expect(changes).to eq([ grant, failed, waiting, made ].map { "Change ##{_1.id}" })
       expect(text).to include("Failed, merged: plan again", "Waiting for approval")
       expect(page.css("section[aria-labelledby=runs_heading] .feed-row a").map(&:text)).to eq([ run.title ])
-      expect(page.css("a[href='/activity?project=fleet']").size).to eq(2)
+      expect(page.css("a[href='/activity?project=fleet']").map(&:text)).to eq([ "All of fleet's runs" ])
       expect(rail[2]).to eq([ "Changes", "2 need you (needs attention)", "##{waiting.id} waiting; ##{failed.id} apply failed" ])
     end
 
@@ -204,7 +223,7 @@ RSpec.describe "Projects", :signed_in, type: :request do
     end
 
     it "refuses Request VM on a full tenant" do
-      allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
+      allow_any_instance_of(ProjectPage).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
       get project_path("fleet")
       expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
       expect(page.at_css("#request_refused").text.squish).to include("Tenant fleet is full", "room for 13 VMs")
@@ -269,6 +288,65 @@ RSpec.describe "Projects", :signed_in, type: :request do
     end
   end
 
+  describe "the assignment's hand step" do
+    let!(:first) { change(files: tenant_files("homealert")) }
+    let!(:homealert) do
+      tenant("homealert", posture: "private", vlan: 2901, subnet: "10.29.192.0/28", state: "awaiting_assignment", change_request: first,
+                          vlan_device: "vlan03", note: "OPNsense refused the assignment: no privilege.")
+    end
+
+    it "takes the identifier OPNsense gave it and checks it, or tries again, one run at a time" do
+      get project_path("homealert")
+      form = page.at_css("#request_refused form#assign")
+      expect(form["action"]).to eq(assign_project_tenant_path("homealert"))
+      field = form.at_css("input#assign_interface")
+      expect(form.at_css("label[for=assign_interface]").text).to eq("Identifier OPNsense gave it")
+      expect(field["pattern"]).to eq("opt[0-9]+")
+      expect(field["aria-describedby"]).to eq("assign_interface_hint")
+      expect(form.css("button[name=step]").map { [ _1["value"], _1.text ] }).to eq([ %w[verify I've\ assigned\ it], [ "assign", "Try again" ] ])
+
+      post assign_project_tenant_path("homealert"), params: { step: "verify", interface: "eth0" }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#assign_interface_error").text).to include("Must be the identifier OPNsense gave the interface, such as opt9")
+      expect(page.at_css("input#assign_interface")["autofocus"]).to eq("autofocus")
+      expect(page.at_css("input#assign_interface")["aria-describedby"]).to eq("assign_interface_hint assign_interface_error")
+      expect(page.at_css(".notice-alert a[href='#assign']")).to be_present
+      expect(Run.count).to eq(0)
+
+      post assign_project_tenant_path("homealert"), params: { step: "verify", interface: " opt12 " }
+      run = Run.sole
+      expect(run.parameters).to eq("project" => "homealert", "step" => "verify", "interface" => "opt12")
+      expect(response).to redirect_to(run_path(run))
+      expect(flash[:notice]).to eq("Checking t_homealert in OPNsense.")
+
+      post assign_project_tenant_path("homealert"), params: { step: "assign" } # one at a time
+      expect(response).to redirect_to(project_path("homealert", anchor: "assign"))
+      expect(flash[:alert]).to start_with("Tenant homealert can't take that step now")
+
+      run.update!(state: "failed", failure_reason: "refused")
+      post assign_project_tenant_path("homealert"), params: { step: "assign", interface: "opt99" }
+      again = Run.order(:id).last
+      expect(again.parameters).to eq("project" => "homealert", "step" => "assign")
+      expect(flash[:notice]).to eq("Assigning t_homealert in OPNsense again.")
+
+      post assign_project_tenant_path("homealert"), params: { step: "sideways" }
+      expect(response).to redirect_to(project_path("homealert", anchor: "assign"))
+      post assign_project_tenant_path("platform"), params: { step: "assign" }
+      expect(response).to redirect_to(projects_path)
+    end
+
+    it "offers Try again beside a creating tenant whose last assignment failed" do
+      homealert.update!(state: "creating", note: nil)
+      get project_path("homealert")
+      expect(page.at_css("form#assign")).to be_nil
+      Run.create!(job_type: "tenant_assign", parameters: { "project" => "homealert", "step" => "assign" }, project: "homealert", state: "failed", failure_reason: "error", **Run.starter_columns(Audit::SYSTEM))
+      get project_path("homealert")
+      form = page.at_css("#request_refused form#assign")
+      expect(form.at_css("input#assign_interface")).to be_nil
+      expect(form.css("button").map(&:text)).to eq([ "Try again" ])
+    end
+  end
+
   describe "a legacy project" do
     let!(:console) { vm("console", project: "platform", protected: true) }
 
@@ -321,6 +399,14 @@ RSpec.describe "Projects", :signed_in, type: :request do
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("VMs")
   end
 
+  it "sends the tenant's old page to its card on the project's page" do
+    get "/projects/fleet/tenant"
+    expect(response).to redirect_to(project_path("fleet", anchor: "delete"))
+    expect(response).to have_http_status(:moved_permanently)
+    get "/projects/nope/tenant"
+    expect(response).to have_http_status(:not_found)
+  end
+
   it "has no page for a name outside config/console.yml" do
     [ "network", "host", "nope", "<script>" ].each do |name|
       get project_path(name)
@@ -357,7 +443,19 @@ RSpec.describe "Projects", :signed_in, type: :request do
 
       get new_tenant_path
       expect(page.at_css(".notice-alert").text.squish).to eq("Can't create a tenant now. Tenant platform is still being created: create one tenant at a time.")
-      expect(page.at_css("button[type=submit][disabled]")).to be_present
+      button = page.at_css("button[aria-disabled=true]")
+      expect(button.text).to eq("Open pull request")
+      expect(button["type"]).to eq("button")
+      expect(button["aria-describedby"]).to eq("tenant_request_refused")
+      expect(page.at_css("#tenant_request_refused")).to be_present
+      # Projects and a legacy project's page don't offer it meanwhile, and say why.
+      get projects_path
+      expect(page.css("a[href^='#{new_tenant_path}']")).to be_empty
+      expect(page.at_css("#create_tenant_refused").text).to include("Tenant platform is still being created")
+      expect(page.text).to include("Create tenant later")
+      get project_path("shadetree")
+      expect(page.css("a[href^='#{new_tenant_path}']")).to be_empty
+      expect(page.at_css("#request_refused").text.squish).to include("Create one, once it can be (Tenant platform is still being created: create one tenant at a time)")
 
       post tenants_path, params: { tenant_request: { project: "fleet", posture: "public" } }
       expect(response).to have_http_status(:unprocessable_content)
@@ -372,11 +470,35 @@ RSpec.describe "Projects", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
     end
 
+    it "refuses a full posture, an open tenants-file change, and a create that another beat to the file" do
+      allow(Tenant).to receive(:allocate!).and_raise(ArgumentError, "every private VLAN ID (2901-2999) is taken")
+      post tenants_path, params: { tenant_request: { project: "platform", posture: "private" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css(".notice-alert").text).to include("Every private VLAN ID (2901-2999) is taken.")
+      allow(Tenant).to receive(:allocate!).and_call_original
+
+      open = change(kind: "tenant", state: "waiting_for_approval", merged: false, files: tenant_files("fleet", "drop"), target_path: Generated::TenantsFile::PATH)
+      post tenants_path, params: { tenant_request: { project: "platform", posture: "private" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css(".notice-alert").text).to include("Change ##{open.id} for the tenants file is still open.")
+      open.update!(state: "rejected")
+
+      allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
+      post tenants_path, params: { tenant_request: { project: "platform", posture: "private" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css(".notice-alert").text).to include("Another tenant change was opened just now")
+      expect(Tenant.count).to eq(0) # the VLAN and /28 it held went back with the transaction
+    end
+
     it "says a posture is full, and when every project has a tenant" do
       allow(Tenant).to receive(:next_free).and_call_original
       allow(Tenant).to receive(:next_free).with("public").and_return(nil)
+      allow(Tenant).to receive(:next_free).with("protected").and_return(nil)
       get new_tenant_path
       expect(page.at_css("[data-posture=public]").text.squish).to include("Public is full")
+      expect(page.css("input[name='tenant_request[posture]'][disabled]").pluck("value")).to eq(%w[public protected])
+      expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("private") # the first with room
+      expect(page.text).to include("Full: no VLAN ID or /28 left in its range.")
 
       Projects.vm.each_with_index { |project, i| tenant(project, vlan: 2701 + i, subnet: "10.27.192.#{i * 16}/28") }
       get new_tenant_path

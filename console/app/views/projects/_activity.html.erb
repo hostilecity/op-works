@@ -1,14 +1,12 @@
 <%# A project's Activity tab (mockup project-activity.html): its five newest changes (its root's, its tenant's and its VMs'
-    access changes) and runs, each linking to its page; the rest are on Activity, filtered to the project. %>
+    access changes) and runs, each linking to its page; the rest of its runs are on Activity, filtered to the project. %>
 <%# locals: (page:, tenant:, name:) %>
 <% change_states = { "proposing" => [ :warn, "Proposing" ], "waiting_for_approval" => [ :warn, "Waiting for approval" ], "applying" => [ :warn, "Applying" ],
                      "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ], "superseded" => [ :warn, "Superseded" ] } %>
 <div class="grid items-start gap-4 lg:grid-cols-2">
   <section class="card flex min-w-0 flex-col gap-1" aria-labelledby="changes_heading">
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 id="changes_heading" class="text-base font-medium">Changes</h2>
-      <%= link_to "All of #{name}'s activity", activity_query_path(project: name), class: "text-primary text-xs" %>
-    </div>
+    <%# No link: Activity lists runs, not changes; each change's page has its runs. %>
+    <h2 id="changes_heading" class="text-base font-medium">Changes</h2>
     <% if page.recent_changes.empty? %>
       <p class="hint">No changes yet. Requests, resizes, services, grants and the tenant's changes appear here.</p>
     <% end %>

@@ -57,7 +57,7 @@ module ProjectsHelper
 
   def project_vms_signal(page)
     legacy = page.to_move.size
-    ProjectSignal.new(label: "VMs", value: "#{page.tenant.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.tenant.full? ? :warn : :none, tab: "vms",
+    ProjectSignal.new(label: "VMs", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
                       detail: legacy.positive? ? "#{legacy} still on a legacy /24" : "All in the tenant")
   end
 

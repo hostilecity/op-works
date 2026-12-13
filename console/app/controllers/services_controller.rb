@@ -3,6 +3,9 @@
 # on an instance's page; this page reads only what the worker recorded. Its own Project select (PROJECT-PAGES) narrows
 # where each is installed to one project.
 class ServicesController < ApplicationController
+  include RefusesUnknownProject
+
+  before_action -> { refuse_unknown_project(services_path) }
   def index
     @project = project = helpers.project_filter
     @stored = StoredCatalog.latest

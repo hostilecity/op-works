@@ -2,6 +2,9 @@
 # instance and state (RunList), and each run's page, whose log streams live while the run is running. Read-only: runs
 # are started by the features that need them (Runs.start!), never from here.
 class RunsController < ApplicationController
+  include RefusesUnknownProject
+
+  before_action -> { refuse_unknown_project(activity_path) }, only: :index
   # A run's page shows the newest lines of its log, so a long log still loads quickly (review R71-12).
   LOG_TAIL = 2_000
 

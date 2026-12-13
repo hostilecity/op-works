@@ -32,6 +32,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(card.at_css("#confirm_tenant_name_error").text).to include("type fleet exactly")
     expect(page.at_css("h1").text).to eq("fleet") # the project's page again, on its VMs tab
+    # The card is at the foot of the page: a note at the top links to it, and focus goes to the field.
+    expect(page.at_css(".notice-alert[role=alert]").text.squish).to eq("Nothing was done, as it wasn't confirmed: see the tenant's card.")
+    expect(page.at_css(".notice-alert a")["href"]).to eq("#delete")
+    expect(card.at_css("input#confirm_tenant_name")["autofocus"]).to eq("autofocus")
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.strip).to start_with("VMs")
     expect(tenant.reload.state).to eq("ready")
 
@@ -56,6 +60,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     post delete_project_tenant_path("fleet"), params: { confirm_name: "fleet" }
     expect(response).to have_http_status(:unprocessable_content)
     expect(card.text).to include("sandbox is in tenant fleet")
+    expect(page.at_css(".notice-alert[role=alert]").text.squish).to eq("Nothing was done, as it was refused: see the tenant's card.")
+    expect(card.at_css("h2#delete_heading").to_h.slice("tabindex", "autofocus")).to eq("tabindex" => "-1", "autofocus" => "autofocus")
 
     Instance.update_all(network: "public")
     post delete_project_tenant_path("fleet"), params: { confirm_name: "fleet" }

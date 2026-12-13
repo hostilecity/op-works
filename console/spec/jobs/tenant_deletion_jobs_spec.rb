@@ -190,7 +190,7 @@ RSpec.describe "Tenant deletion jobs" do
       stub_request(:post, "#{opnsense}/api/kea/dhcpv4/set").to_return(status: 403, body: { message: "Forbidden" }.to_json)
       run = unassign
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(tenant.reload.note).to include("Unassign t_fleet by hand", "Interfaces, Assignments", "the tenant's page")
+      expect(tenant.reload.note).to include("Unassign t_fleet by hand", "Interfaces, Assignments", "the project's page")
       expect(tenant.deletion_step).to eq(:unassign)
 
       run = unassign("verify")
@@ -259,7 +259,7 @@ RSpec.describe "Tenant deletion jobs" do
       stub_request(:post, "#{opnsense}/api/interfaces/assignment/reconfigure").to_return(status: 502, body: "").then.to_return(status: 200, body: { status: "ok" }.to_json)
       run = unassign
       expect(run).to have_attributes(state: "failed", failure_reason: "error")
-      expect(lines(run).last).to include("try it again from the tenant's page")
+      expect(lines(run).last).to include("try it again from the project's page")
       run = unassign
       expect(run.state).to eq("succeeded")
       expect(lines(run)).to include("t_fleet wasn't assigned: nothing to unassign.")

@@ -1,6 +1,9 @@
 # The console's areas (FR-S.6). Until later phases give them data, each shows an empty state
 # that says what will appear and which phase brings it. Overview has its own page, and Images its own (P3-BUILD).
 class PagesController < ApplicationController
+  include RefusesUnknownProject
+
+  before_action -> { refuse_unknown_project(root_path) }, only: :overview
   RECENT_RUNS = 5
 
   AREAS = {

@@ -17,7 +17,7 @@
 <% else %>
   <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "flex flex-col gap-4", data: { turbo: false, controller: "posture-preview" } do |f| %>
     <% if refusal %>
-      <div class="notice-alert" role="alert"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
+      <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
     <% elsif errors.any? %>
       <div class="notice-alert" role="alert"><% errors.full_messages.each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
@@ -36,9 +36,10 @@
       <fieldset class="flex flex-wrap gap-2.5">
         <legend class="sr-only">Posture</legend>
         <% Tenants::POSTURES.each do |posture| %>
-          <label class="posture-choice">
-            <%= f.radio_button :posture, posture, class: "mt-1", data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
-            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= descriptions.fetch(posture) %></span></span>
+          <% full = tenant_preview(posture).nil? %>
+          <label class="posture-choice<%= " cursor-not-allowed opacity-60" if full %>">
+            <%= f.radio_button :posture, posture, class: "mt-1", disabled: full, data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
+            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full ? "Full: no VLAN ID or /28 left in its range." : descriptions.fetch(posture) %></span></span>
           </label>
         <% end %>
       </fieldset>
@@ -66,7 +67,12 @@
         </div>
       <% end %>
       <div class="flex flex-wrap gap-2">
-        <button type="submit" class="btn"<%= " disabled" if refusal %>>Open pull request</button>
+        <% if refusal %>
+          <%# Shown, but refused: focusable, and read with the reason above. The server refuses it again anyway. %>
+          <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="tenant_request_refused">Open pull request</button>
+        <% else %>
+          <button type="submit" class="btn">Open pull request</button>
+        <% end %>
         <%= link_to "Cancel", projects_path, class: "btn-outline" %>
       </div>
     </section>

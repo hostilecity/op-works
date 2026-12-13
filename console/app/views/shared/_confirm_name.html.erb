@@ -7,7 +7,7 @@
 <div class="flex flex-col gap-2" data-controller="confirm-name" data-confirm-name-expected-value="<%= name %>">
   <label for="<%= id %>">Type <code class="font-mono text-xs"><%= name %></code> to confirm</label>
   <%= text_field_tag ConfirmsName::PARAM, nil, id:, class: "field-input", autocomplete: "off", spellcheck: false, required: true,
-        "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "#{id}_error" : nil),
+        "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "#{id}_error" : nil), autofocus: (error ? true : nil),
         data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
   <% if error %>
     <div role="alert" id="<%= id %>_error"><%= status(:fail, error) %></div>

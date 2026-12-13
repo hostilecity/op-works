@@ -18,15 +18,29 @@ class ProjectPage
 
   def instances = (@instances ||= Instance.current.where(project: name).order(:name).to_a)
 
-  # Its VMs in its tenant, as main has them.
-  def placed = (@placed ||= tenant ? Tenant.placed_among(instances).to_set(&:name) : Set.new)
+  # Its VMs in its tenant, as main has them (Tenant.placed?), with one query for their last merged changes.
+  def placed = (@placed ||= tenant ? instances.select { Tenant.placed?(_1, last: last_merged[_1.instance_file]) }.to_set(&:name) : Set.new)
 
   def placed?(instance) = placed.include?(instance.name)
 
-  # Its VMs not in its tenant, and the legacy /24 each is on (nil when no plan has read it).
+  # Its VMs not in its tenant, and the legacy /24 each is on (nil when no plan has read it), as MoveRequest.network_of
+  # reads it, from the same last merged changes.
   def to_move = instances.reject { placed?(_1) }
 
-  def legacy_network(instance) = (MoveRequest.network_of(instance) unless placed?(instance))
+  def legacy_network(instance)
+    return if placed?(instance)
+
+    (@legacy_networks ||= {})[instance.name] ||= [ ChangeRequest.generated_values(instance, last: last_merged[instance.instance_file])&.fetch("network", nil) || instance.network ]
+    @legacy_networks[instance.name].first
+  end
+
+  # Addresses used in its /28, as Tenant#vm_count counts them (its VMs placed, and requests and moves not applied yet),
+  # from what the page has read.
+  def vm_count
+    @vm_count ||= (placed.to_a | ChangeRequest.pending.where(project: name, kind: %w[request move]).select(:id, :target_path).map(&:instance_name)).size
+  end
+
+  def full? = vm_count >= Tenants::VM_ADDRESSES
 
   def legacy_networks = to_move.filter_map { legacy_network(_1) }.uniq.sort
 
@@ -55,15 +69,29 @@ class ProjectPage
     end
   end
 
+  # Try again, beside the creating callout: the assignment can run again (its first change applied, none running) and
+  # its last run failed.
+  def retry_assignment?
+    return false unless tenant&.assignable?("assign")
+
+    Run.where(job_type: "tenant_assign", project: name).order(:id).last&.failed? || false
+  end
+
   # Why Request VM is refused here, or nil (ACCESS-SEGMENTS' rule, VmRequest.refusal).
-  def refusal = (defined?(@refusal) ? @refusal : (@refusal = VmRequest.refusal(name, tenant)))
+  # A full ready tenant is told from the page's own count (vm_count), not Tenant#full?, which reads each VM again.
+  def refusal
+    return @refusal if defined?(@refusal)
+
+    @refusal = tenant&.ready? ? (VmRequest::FULL if full?) : VmRequest.refusal(name, tenant)
+  end
 
   # The rail is left out with no tenant, or no VM in it: its signals would all read none.
   def rail? = tenant.present? && placed.any?
 
   def access = (@access ||= ProjectAccess.new(project: name, instances:))
 
-  def changes = ChangeRequest.for_project(name, instances.map(&:name))
+  # Retired VMs' names too, so their access changes stay in the project's activity.
+  def changes = ChangeRequest.for_project(name, Instance.where(project: name).distinct.pluck(:name))
 
   def recent_changes = (@recent_changes ||= changes.order(id: :desc).limit(RECENT).to_a)
 
@@ -85,5 +113,12 @@ class ProjectPage
       restores = BackupCheck.latest_by_instance("restore_test", projects: [ name ], names:)
       instances.map { Backup.new(instance: _1, service: services[_1.name], check: checks[[ name, _1.name ]], restore: restores[[ name, _1.name ]]) }
     end
+  end
+
+  private
+
+  # Each VM's last merged change of its instance file, by path: one query for them all.
+  def last_merged
+    @last_merged ||= ChangeRequest.merged_newest_first.where(target_path: instances.filter_map(&:instance_file)).to_a.uniq(&:target_path).index_by(&:target_path)
   end
 end

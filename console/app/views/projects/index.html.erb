@@ -1,10 +1,14 @@
 <%# Projects (PROJECT-PAGES, FR-6.7, FR-S.7; mockup projects.html, the approved tenants.html renamed): each project in
     config/console.yml with its tenant or Legacy, the VMs still on the legacy /24s, and the room left in each posture. %>
 <% content_for :title, "Projects" %>
+<%# Create tenant is offered only while one can be made: one tenant at a time, and no tenants-file change open. %>
+<% creatable = TenantRequest.projects.any? %>
+<% refusal = TenantRequest.refusal if creatable %>
 <% content_for :actions do %>
   <span class="grow"></span>
-  <% if TenantRequest.projects.any? %><%= link_to "Create tenant", new_tenant_path, class: "btn" %><% end %>
+  <% if creatable && !refusal %><%= link_to "Create tenant", new_tenant_path, class: "btn" %><% end %>
 <% end %>
+<% if refusal %><p class="notice-info" id="create_tenant_refused" role="note"><span>Create tenant opens again once it can: <%= refusal %></span></p><% end %>
 <p class="hint">A project is one Terraform root and, once it has one, its tenant: its own VLAN and /28 behind OPNsense. VMs in a tenant reach each other; anything else crosses OPNsense and needs a grant.</p>
 
 <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="projects_heading">
@@ -24,12 +28,12 @@
               <td><%= tenant.posture.capitalize %></td>
               <td class="font-mono text-xs"><%= tenant.vlan_id %></td>
               <td class="font-mono text-xs"><%= tenant.cidr %></td>
-              <td class="whitespace-nowrap"><meter class="vm-meter" min="0" max="<%= Tenants::VM_ADDRESSES %>" high="<%= Tenants::VM_ADDRESSES - 2 %>" value="<%= tenant.vm_count %>"></meter><%= tenant.vm_count %> of <%= Tenants::VM_ADDRESSES %></td>
+              <td class="whitespace-nowrap"><meter class="vm-meter" min="0" max="<%= Tenants::VM_ADDRESSES %>" high="<%= Tenants::VM_ADDRESSES - 2 %>" value="<%= page.vm_count %>"></meter><%= page.vm_count %> of <%= Tenants::VM_ADDRESSES %></td>
               <td><%= project_state(page) %><% if !tenant.ready? && (change = page.current_change) %>, <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %></td>
             <% else %>
               <% networks = page.legacy_networks %>
               <td colspan="4" class="hint">Legacy<%= ", on the #{networks.to_sentence} /24" if networks.any? %> · <%= pluralize(page.instances.size, "VM") %></td>
-              <td><%= link_to "Create tenant", new_tenant_path(project: page.name), class: "text-primary" %></td>
+              <td><% if refusal %><span class="hint">Create tenant later</span><% else %><%= link_to "Create tenant", new_tenant_path(project: page.name), class: "text-primary" %><% end %></td>
             <% end %>
           </tr>
         <% end %>

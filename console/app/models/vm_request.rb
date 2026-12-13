@@ -66,11 +66,13 @@ class VmRequest
 
   # Why project can't take a new VM now, or nil: a VM is made only in its project's ready tenant, with an address left
   # (ADR 0021 section 1). The form's Project select names it beside each project it can't offer.
+  FULL = "has a full tenant: its /28 has room for #{Tenants::VM_ADDRESSES} VMs.".freeze
+
   def self.refusal(project, tenant = Tenant.find_by(project:))
     return "has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page." unless tenant
     return "has a tenant that isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the VM once it is." unless tenant.ready?
 
-    "has a full tenant: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?
+    FULL if tenant.full?
   end
 
   # The projects a VM can be requested in now, and in a word or two why each other one can't, for the form's select:
