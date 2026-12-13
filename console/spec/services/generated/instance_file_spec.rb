@@ -42,8 +42,7 @@ RSpec.describe Generated::InstanceFile do
       { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
       { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
       { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,
-      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: nil } => /DNS zone name/,
-      { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/
+      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/
     }.each do |overrides, message|
       expect { sandbox(**overrides) }.to raise_error(ArgumentError, message), overrides.inspect
     end
@@ -53,6 +52,12 @@ RSpec.describe Generated::InstanceFile do
     expect(sandbox.body).to include(%(  dns_zone    = "hostilecity.net"\n))
     expect(sandbox.body).not_to include("zone_id")
     expect(sandbox(dns_zone: "getshadetree.com").body).to include(%(dns_zone    = "getshadetree.com"))
+    expect(sandbox).to be_writable
+    # A change recorded before VM-DNS-ZONE renders again as its file was (its page, update!, the token variable), but is
+    # never written: Writer refuses it (review of #243).
+    old = sandbox(dns_zone: nil)
+    expect(old.body).to include("  zone_id     = var.cloudflare_zone_id\n").and(satisfy { !_1.include?("dns_zone") })
+    expect(old).not_to be_writable
     # The checksum the conversion committed for sandbox: a generator change that moves it would rewrite every file.
     expect(sandbox(fleet_agent: false).content[/sha256:(\h+)/, 1]).to eq("f2a2961187aedaa01cd1d2bb68aa52c391de0b257a027db068ce31198b35812f")
   end

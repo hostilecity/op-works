@@ -55,7 +55,8 @@ RSpec.describe "tenants:convert_dns_zone" do
 
   it "writes the seven files as main has them now, each differing from before only in its zone line" do
     expect(files.size).to eq(7)
-    expect(run.lines.map(&:chomp)).to match_array(files.map { "Wrote #{_1}." })
+    expect(run.lines.map(&:chomp)).to match_array(files.map { "Wrote #{_1}." } + [ "Gave 0 recorded changes and 7 instances' recorded values the zone hostilecity.net." ])
+    expect(Instance.pluck(:file_values).map { _1["dns_zone"] }.uniq).to eq([ "hostilecity.net" ])
     files.each do |path|
       expect(root.join(path).read).to eq(repo.join(path).read), path
       changed = before_conversion(path).lines.zip(root.join(path).read.lines).reject { _1 == _2 }
@@ -77,6 +78,35 @@ RSpec.describe "tenants:convert_dns_zone" do
     expect(path.read).to include(%(dns_zone    = "getshadetree.com"), "memory      = 4096")
   end
 
+  it "gives every change recorded without a zone the zone, once, and leaves other kinds alone (review of #243)" do
+    actor = ChangeRequest.requested_by(create(:operator))
+    old = { "name" => "stg-fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+            "image_ovf" => "/rails/storage/images/d.ova" }
+    request = ChangeRequest.create!(project: "fleet", title: "Request stg-fleet (fleet)", state: "applied", files: [ { "write" => old } ], **actor)
+    zoned = ChangeRequest.create!(project: "fleet", title: "Request web (fleet)", state: "applied", files: [ { "write" => old.merge("name" => "web", "dns_zone" => "getshadetree.com") } ], **actor)
+    retire = ChangeRequest.create!(project: "fleet", title: "Retire old (fleet)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **actor)
+    expect(run).to include("Gave 1 recorded changes and 7 instances' recorded values the zone hostilecity.net.")
+    expect(request.reload.files).to eq([ { "write" => old.merge("dns_zone" => "hostilecity.net") } ])
+    expect(request.file_operations.sole.last.body).to include(%(dns_zone    = "hostilecity.net"))
+    expect(zoned.reload.files.first.dig("write", "dns_zone")).to eq("getshadetree.com")
+    expect(retire.reload.files).to eq([ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ])
+    expect(run).to eq("Nothing to convert.\n") # idempotent
+  end
+
+  it "after the merge, takes the zone the converted files all name, since shared.tfvars no longer has its ID" do
+    run
+    root.join("tf-config/shared.tfvars").write("admin_ssh_public_keys = []\n")
+    Instance.find_by!(name: "lb").update_columns(file_values: values[%w[platform lb]].merge("name" => "lb", "guest_id" => "debian11_64Guest"))
+    expect(run).to eq("Gave 0 recorded changes and 1 instances' recorded values the zone hostilecity.net.\n")
+    root.join("tf-config/projects/platform/instance_lb.tf").write(before_conversion("tf-config/projects/platform/instance_lb.tf"))
+    expect { run }.to raise_error(SystemExit).and output(/the instance files don't all name one zone: run this on a checkout from before the conversion/).to_stderr
+  end
+
+  it "needs ROOT where the console has no checkout around it, as in its image" do
+    root.join("tf-config").rmtree
+    expect { run }.to raise_error(SystemExit).and output(/has no tf-config\/: pass ROOT=<a checkout of op-works>/).to_stderr
+  end
+
   it "writes nothing unless every file can be converted, and says why" do
     refused = ->(message) { expect { run }.to raise_error(SystemExit).and output(message).to_stderr }
     lb = root.join("tf-config/projects/platform/instance_lb.tf")
@@ -94,7 +124,7 @@ RSpec.describe "tenants:convert_dns_zone" do
     Integration.for("cloudflare").update_columns(check_results: [])
     refused.(/The Cloudflare integration's last passing check didn't reach zone #{zone_id}/)
     root.join("tf-config/shared.tfvars").write("admin_ssh_public_keys = []\n")
-    refused.(/names no cloudflare_zone_id/)
+    refused.(/names no cloudflare_zone_id, and the instance files don't all name one zone/)
     root.join("tf-config/shared.tfvars").delete
     refused.(/names no cloudflare_zone_id/)
   end

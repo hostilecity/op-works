@@ -31,6 +31,22 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.at_css("#apply_heading")).to be_nil
   end
 
+  # Review of #243: rows recorded before VM-DNS-ZONE have no dns_zone in their values. They still render, save and name
+  # their token variable; only writing such a file is refused (Generated::Writer).
+  it "still shows, saves and reads a change recorded before VM-DNS-ZONE, without a zone" do
+    old = ChangeRequest.create!(project: "fleet", title: "Request old-fleet (fleet)", state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago,
+                                files: [ { "write" => { "name" => "old-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+                                                        "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ],
+                                **ChangeRequest.requested_by(operator))
+    get change_request_path(old)
+    expect(response).to have_http_status(:ok)
+    expect(page.text).to include("tf-config/projects/fleet/instance_old-fleet.tf")
+    expect(old.token_variable).to eq("fleet_token_old_fleet")
+    expect(old.file_operations.sole.last.body).to include("zone_id     = var.cloudflare_zone_id")
+    expect { old.update!(title: "Request old-fleet again (fleet)") }.not_to raise_error
+    expect(old.reload.title).to eq("Request old-fleet again (fleet)")
+  end
+
   it "approves with a fresh second factor only, binding the approval to the plan shown, and starts the apply (AC-2.4)" do
     approve(code: "000000")
     expect(response).to have_http_status(:forbidden)

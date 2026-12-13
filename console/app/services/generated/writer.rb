@@ -22,6 +22,9 @@ module Generated
       absolute, folder = checked(path)
       existing = read(absolute)
       content = file.content
+      if file.respond_to?(:writable?) && !file.writable?
+        raise Refused.new(:no_zone, path, "#{path} names no DNS zone: it is a change from before VM-DNS-ZONE. Run bin/rails tenants:convert_dns_zone, or request it again.")
+      end
       return :unchanged if existing == content
 
       refuse_unless_ours(path, existing, content)

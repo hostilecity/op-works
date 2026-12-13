@@ -29,6 +29,13 @@ RSpec.describe Generated::Writer do
     expect(Dir.children(File.dirname(at(file.path)))).to eq([ "instance_stg-fleet.tf" ])
   end
 
+  it "never writes an instance file without its DNS zone, from a change recorded before VM-DNS-ZONE (review of #243)" do
+    expect { writer.write(file(dns_zone: nil)) }.to raise_error(Generated::Refused) { |e|
+      expect([ e.reason, e.path, e.message ]).to eq([ :no_zone, file.path, "#{file.path} names no DNS zone: it is a change from before VM-DNS-ZONE. Run bin/rails tenants:convert_dns_zone, or request it again." ])
+    }
+    expect(File).not_to exist(at(file.path))
+  end
+
   it "refuses to overwrite or delete a file edited by hand, showing the difference" do
     writer.write(file)
     File.write(at(file.path), File.read(at(file.path)).sub("memory      = 2048", "memory      = 3072"))
