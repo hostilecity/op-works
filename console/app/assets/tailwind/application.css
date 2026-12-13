@@ -167,5 +167,17 @@
   .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
   @media (width < 760px) {
     .tab-bar .tab-link { @apply px-2; }
+    /* Tenants' rows as cards (as .inst-table's): name and state on top, then the facts, each with its column's name. */
+    .tenants-grid { @apply overflow-visible; }
+    .tenants-table { @apply block min-w-0; }
+    .tenants-table thead { @apply hidden; }
+    .tenants-table tbody { @apply block; }
+    .tenants-table tbody tr { @apply mb-2.5 grid grid-cols-3 gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
+    .tenants-table tbody tr:hover td { @apply bg-transparent; }
+    .tenants-table td { @apply order-3 border-0 p-0; }
+    .tenants-table td[data-label]::before { content: attr(data-label); @apply block text-xs text-muted; }
+    .tenants-table .c-name { @apply order-1 col-span-2; }
+    .tenants-table .c-state { @apply order-2 justify-self-end text-right; }
+    .tenants-table .c-wide { @apply col-span-3; }
   }
 }

@@ -17,28 +17,29 @@
     <h2 id="tenants_heading" class="text-base font-medium"><%= pluralize(@pages.size, "tenant") %>, <%= fresh.size %> of them new</h2>
     <span class="hint text-xs">Pools and VLAN ranges from config/console.yml</span>
   </div>
-  <div class="relative overflow-x-auto">
-    <table class="data-table min-w-[640px]">
+  <%# On a phone each row is a card, as on Instances: the name and its state or next step, then the rest, labelled. %>
+  <div class="tenants-grid relative overflow-x-auto">
+    <table class="data-table tenants-table min-w-[640px]">
       <thead><tr><th scope="col">Tenant</th><th scope="col">Posture</th><th scope="col">VLAN</th><th scope="col">Subnet</th><th scope="col">VMs</th><th scope="col">State</th></tr></thead>
       <tbody>
         <% fresh.each do |page| %>
           <% tenant = page.tenant %>
           <tr>
-            <td class="whitespace-nowrap"><%= link_to page.name, tenant_path(page.name), class: "font-medium text-primary" %></td>
-            <td><%= tenant.posture.capitalize %></td>
-            <td class="font-mono text-xs"><%= tenant.vlan_id %></td>
-            <td class="font-mono text-xs"><%= tenant.cidr %></td>
-            <td class="whitespace-nowrap"><meter class="vm-meter" min="0" max="<%= Tenants::VM_ADDRESSES %>" high="<%= Tenants::VM_ADDRESSES - 2 %>" value="<%= page.vm_count %>"></meter><%= page.vm_count %> of <%= Tenants::VM_ADDRESSES %></td>
-            <td><%= tenant_state(page) %><% if !tenant.ready? && (change = page.current_change) %>, <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %><%= ", root not written yet" if tenant.ready? && !tenant.root_written? %></td>
+            <td class="c-name whitespace-nowrap"><%= link_to page.name, tenant_path(page.name), class: "font-medium text-primary" %></td>
+            <td data-label="Posture"><%= tenant.posture.capitalize %></td>
+            <td data-label="VLAN" class="font-mono text-xs"><%= tenant.vlan_id %></td>
+            <td data-label="Subnet" class="font-mono text-xs"><%= tenant.cidr %></td>
+            <td data-label="VMs" class="c-wide whitespace-nowrap"><meter class="vm-meter" min="0" max="<%= Tenants::VM_ADDRESSES %>" high="<%= Tenants::VM_ADDRESSES - 2 %>" value="<%= page.vm_count %>"></meter><%= page.vm_count %> of <%= Tenants::VM_ADDRESSES %></td>
+            <td class="c-state"><%= tenant_state(page) %><% if !tenant.ready? && (change = page.current_change) %>, <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %><%= ", root not written yet" if tenant.ready? && !tenant.root_written? %></td>
           </tr>
         <% end %>
         <% legacy.each do |page| %>
           <% networks = page.legacy_networks %>
           <% move_out = tenant_move_out_path(page) %>
           <tr>
-            <td class="whitespace-nowrap"><%= tenant_label(page.tenant, link: true, class: "font-medium text-primary") %></td>
-            <td colspan="4" class="hint"><%= networks.any? ? "On the legacy #{networks.to_sentence} /24" : "Legacy" %> · <%= page.instances.empty? ? "no VMs left" : "#{pluralize(page.instances.size, 'VM')} left" %><%= "; the console moves by hand" if page.instances.any? { MoveRequest.console_vm?(_1) } %></td>
-            <td><% if move_out %><%= link_to "Move VMs out", tenant_page_path(page.tenant), class: "text-primary" %><% else %><span class="hint">Empty</span><% end %></td>
+            <td class="c-name whitespace-nowrap"><%= tenant_label(page.tenant, link: true, class: "font-medium text-primary") %></td>
+            <td colspan="4" class="c-wide hint"><%= networks.any? ? "On the legacy #{networks.to_sentence} /24" : "Legacy" %> · <%= page.instances.empty? ? "no VMs left" : "#{pluralize(page.instances.size, 'VM')} left" %><%= "; the console moves by hand" if page.instances.any? { MoveRequest.console_vm?(_1) } %></td>
+            <td class="c-state"><% if move_out %><%= link_to "Move VMs out", move_out, class: "text-primary" %><% else %><span class="hint">Empty</span><% end %></td>
           </tr>
         <% end %>
       </tbody>

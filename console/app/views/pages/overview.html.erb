@@ -5,7 +5,8 @@
 <%= turbo_stream_from :runs %>
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
-  <%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request VM<% end %>
+  <%# Not while filtered to a legacy tenant, which takes no new VMs (TENANT-RENAME). %>
+  <% unless @tenant && Tenants::Roots.legacy?(@tenant) %><%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request VM<% end %><% end %>
   <%= button_to refresh_instances_path(tenant: @tenant, from: "overview"), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>

@@ -160,20 +160,23 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.css("nav.segmented a").first["href"]).to eq(instances_path(tenant: "legacy/platform", sort: "size"))
     expect(page.css("#instance_filters input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("show" => "stopped", "sort" => "size")
     # The Tenant select in the filter row (PROJECT-PAGES, TENANT-RENAME; mockup instances-project.html), with a new and a
-    # legacy tenant of one name as separate options, the count naming the tenant and linking to its page, Request VM
-    # opening in it, and Clear.
+    # legacy tenant of one name as separate options, the count naming the tenant and linking to its page, no Request VM
+    # (a legacy tenant takes no new VMs), and Clear.
     expect(page.css("select#instance_tenant option").map { [ _1.text, _1["value"] ] })
       .to eq([ [ "All tenants", "" ], [ "fleet (Legacy)", "legacy/fleet" ], [ "homealert (Legacy)", "legacy/homealert" ], [ "platform (Legacy)", "legacy/platform" ],
                [ "shadetree (Legacy)", "legacy/shadetree" ] ])
     expect(page.at_css("select#instance_tenant option[selected]")["value"]).to eq("legacy/platform")
     expect(page.text.squish).to include("1 instance in platform (Legacy) Legacy, 1 needs attention · platform (Legacy)'s page")
     expect(page.at_css("a[href='#{legacy_tenant_path('platform')}']").text).to eq("platform (Legacy)'s page")
-    expect(page.at_css("a[href='#{new_vm_request_path(tenant: 'legacy/platform')}']").text).to eq("Request VM")
+    expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil
     expect(page.at_css("form#instance_filters a[href='#{instances_path}']").text).to eq("Clear")
     expect(page.at_css("#instance_filter")["placeholder"]).to eq("Filter by name or address")
     new_tenant!("fleet")
     get instances_path
     expect(page.css("select#instance_tenant option").map(&:text).first(3)).to eq([ "All tenants", "fleet", "fleet (Legacy)" ])
+    expect(page.at_css("a.btn[href='#{new_vm_request_path}']").text).to eq("Request VM")
+    get instances_path(tenant: "fleet")
+    expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request VM")
   end
 
   it "sorts by name, status or size when a header is chosen, saying so with aria-sort on that header only" do

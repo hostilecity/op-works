@@ -48,6 +48,12 @@ class TenantPage
 
   def full? = !legacy? && vm_count >= Tenants::VM_ADDRESSES
 
+  # A new tenant's legacy namesake's VMs on its network (a tenant TENANT-RENAME mapped): in the namesake's root, yet
+  # counted in this tenant's /28 (vm_count) and holding up its deletion. None for a legacy tenant.
+  def namesake_vms
+    @namesake_vms ||= legacy? ? [] : Tenant.placed_among(Instance.current.where(tenant: Tenants::Roots.key_for(name, legacy: true)).order(:name))
+  end
+
   def legacy_networks = to_move.filter_map { legacy_network(_1) }.uniq.sort
 
   # [status kind, words] for the header: Legacy, Creating, Waiting for you (a change waits for approval, or OPNsense

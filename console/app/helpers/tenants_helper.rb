@@ -44,6 +44,19 @@ module TenantsHelper
 
   # Move VMs out, a legacy tenant's one action (mockup tenant-legacy.html): the first VM's move, on its Settings tab.
   # nil when it has no VM left to move.
+  # Why none of a legacy tenant's VMs can move out now, or nil (MoveRequest#refusal's reasons for the whole tenant):
+  # none left; no new tenant to take them until TENANT-MOVE; or the new tenant of its name isn't ready or its root isn't
+  # written (TENANT-CREATE).
+  def tenant_move_refusal(page)
+    target = page.network_tenant
+    if page.instances.empty? then "#{page.tenant.label} has no VMs left to move."
+    elsif target.nil? then "Moving VMs into a new tenant arrives with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet."
+    elsif page.to_move.empty? then "Every VM left is on tenant #{target.name}'s network already; moving one into #{target.name}'s own root arrives with TENANT-MOVE."
+    elsif !target.ready? then "Tenant #{target.name} isn't ready yet, so no VM moves onto its network; moving into another new tenant arrives with TENANT-MOVE."
+    elsif !target.root_written? then "Tenant #{target.name}'s VM root isn't written yet (TENANT-CREATE), so no VM moves into it; moving into another new tenant arrives with TENANT-MOVE."
+    end
+  end
+
   def tenant_move_out_path(page)
     first = page.to_move.first || page.instances.first
     first && instance_path(first, tab: "settings", anchor: "move_heading")

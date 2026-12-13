@@ -15,6 +15,7 @@
   <%= link_to "Tenants", tenants_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
 <% move_out = tenant_move_out_path(page) if tenant.legacy? %>
+<% move_refusal = tenant_move_refusal(page) if tenant.legacy? %>
 <% content_for :actions do %>
   <% if tenant.legacy? %>
     <%# The Legacy tag is the header's state (mockup tenant-legacy.html), read with the heading. %>
@@ -25,10 +26,11 @@
   <% end %>
   <span class="grow"></span>
   <% if tenant.legacy? %>
-    <% if move_out %>
-      <%= link_to "Move VMs out", move_out, class: "btn" %>
+    <% if move_refusal %>
+      <%# Shown, but refused while no VM can move (TENANT-MOVE, TENANT-CREATE): focusable, so its reason is read with it. %>
+      <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="move_refused">Move VMs out</button>
     <% else %>
-      <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="legacy_why">Move VMs out</button>
+      <%= link_to "Move VMs out", move_out, class: "btn" %>
     <% end %>
   <% elsif page.refusal %>
     <%# Shown, but refused: it stays focusable so its reason (the callout) is read with it. %>
@@ -63,6 +65,7 @@
       <p class="text-sm"><%= name %> is the former project <%= name %>. It keeps its root and state as they are and never gets a VLAN.
         Move each VM into a new tenant from its Settings tab: it keeps its name and DNS name, and gets an address in that tenant's /28.
         Request new VMs in a new tenant<% if namesake %>, such as <%= link_to name, tenant_path(namesake.name), class: "text-primary" %><% end %>.</p>
+      <% if move_refusal %><p class="text-sm" id="move_refused"><strong>Move VMs out isn't open yet.</strong> <%= move_refusal %></p><% end %>
     </div>
   </div>
 <% else %>

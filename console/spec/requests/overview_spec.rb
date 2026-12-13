@@ -74,7 +74,9 @@ RSpec.describe "Overview", :signed_in, type: :request do
     expect(response).to redirect_to(root_path)
     expect(flash[:alert]).to eq("There is no tenant nope.")
     get root_path(tenant: "legacy/shadetree")
-    expect(page.at_css("a[href='#{new_vm_request_path(tenant: 'legacy/shadetree')}']").text).to include("Request VM")
+    expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil # a legacy tenant takes no new VMs
+    get root_path
+    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
     Run.update_all(state: "succeeded")
     expect { post refresh_instances_path(tenant: "legacy/shadetree", from: "overview") }.to change(Run, :count).by(1)
     expect(response).to redirect_to(root_path(tenant: "legacy/shadetree"))
