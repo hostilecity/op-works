@@ -23,6 +23,7 @@ class TenantRequest
   # Why no tenant can be created now, whatever the form says, or nil.
   def self.refusal
     if (busy = Tenant.where.not(state: "ready").order(:id).first)
+      return "Tenant #{busy.project} is being deleted: create one once it's gone." if busy.state == "deleting"
       return "Tenant #{busy.project} is still being created: create one tenant at a time."
     end
     if (open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH))

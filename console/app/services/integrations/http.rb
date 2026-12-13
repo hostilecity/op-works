@@ -41,6 +41,8 @@ module Integrations
 
     def put(url, body:, headers: {}) = request(Net::HTTP::Put, url, headers:, body:)
 
+    def patch(url, body:, headers: {}) = request(Net::HTTP::Patch, url, headers:, body:)
+
     def delete(url, headers: {}) = request(Net::HTTP::Delete, url, headers:)
 
     # GET to a file, streamed, with no size limit: a backup to restore (P5-RUNS). Returns the response, whose body is

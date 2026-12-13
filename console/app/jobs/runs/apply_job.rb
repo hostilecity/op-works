@@ -202,6 +202,8 @@ module Runs
       return unless change.kind == "tenant" && change.applied?
 
       tenant = Tenant.find_by(project: change.tenant_project) or return
+      return deletion_next(tenant, change, run, log) if %w[drop remove].include?(change.tenant_step)
+
       if change.tenant_step == "assign"
         # Only the tenant's own change 2, for the interface it recorded, makes it ready.
         return unless tenant.assign_change_request_id == change.id && tenant.interface_identifier.present?
@@ -214,6 +216,16 @@ module Runs
     rescue StandardError => e
       log.console("Couldn't take the tenant's next step (#{e.class.name.demodulize}); the project's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
+    end
+
+    # A deleting tenant's own change applied (part 5): its rules gone (drop), the worker unassigns its interface; its VLAN
+    # device and port group gone (remove), the row goes, freeing its VLAN ID and /28.
+    def deletion_next(tenant, change, run, log)
+      return unless tenant.state == "deleting" && tenant.delete_change_request_id == change.id
+
+      result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
+      log.console(result == :cleared ? "Tenant #{tenant.project} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
+                                       "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
     end
 
     def settle_agent_version(change, log)

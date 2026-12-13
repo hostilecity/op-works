@@ -4,7 +4,7 @@
 <section class="card flex flex-col gap-3" id="move" aria-labelledby="move_heading">
   <h2 id="move_heading" class="text-base font-medium"><%= move.moved? || tenant.nil? ? "Network" : "Move to tenant #{instance.project}" %></h2>
   <% if move.moved? %>
-    <p>In tenant <%= instance.project %><% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>.</p>
+    <p>In tenant <%= tenant ? link_to(instance.project, project_tenant_path(instance.project), class: "text-primary") : instance.project %><% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>.</p>
   <% elsif (refusal = move.refusal) %>
     <p><%= status(:warn, "On a legacy /24") %></p>
     <p class="hint"><%= refusal %><% if move.console_vm? %> <%= link_to "Read the runbook", MoveRequest::RUNBOOK_URL, class: "text-primary" %>.<% end %></p>

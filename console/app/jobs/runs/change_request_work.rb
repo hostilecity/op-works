@@ -166,6 +166,8 @@ module Runs
     PORT_GROUP = /\Avsphere_host_port_group\.tenant\[/
 
     def refuse_tenant_plan!(plan, change)
+      return refuse_tenant_removal!(plan, change) if %w[drop remove].include?(change.tenant_step)
+
       removed = plan.removing(TENANT_OBJECTS)
       raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which creating a tenant never does: nothing was changed") if removed.any?
       return unless change.tenant_step == "create"
@@ -181,6 +183,27 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which creating a tenant never does: nothing was changed")
+    end
+
+    # A tenant's deletion (part 5) only deletes that tenant's own objects: drop, its rules, Kea subnet and alias in
+    # module.tenant["<project>"], never its VLAN device, which the remove step takes once OPNsense has unassigned it;
+    # remove, its VLAN device and its port group (vsphere_host_port_group.tenant["<project>"]). Each must be a delete:
+    # a forget would leave the object in OPNsense or ESXi with nothing managing it, and a create or update is never a
+    # deletion's (review of #232). Anything else, in either root, is refused: another tenant's objects and main's other
+    # changes are never this change's to apply.
+    def refuse_tenant_removal!(plan, change)
+      own = /\A(?:module\.tenant|vsphere_host_port_group\.tenant)\["#{Regexp.escape(change.tenant_project)}"\]/
+      device = /\Amodule\.tenant\["#{Regexp.escape(change.tenant_project)}"\]\.opnsense_interfaces_vlan\.this\z/
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.project => plan }
+      wrong = plans.flat_map do |project, root|
+        root.resource_actions.filter_map do |address, actions|
+          allowed = own.match?(address) && actions == %w[delete] && !(change.tenant_step == "drop" && device.match?(address))
+          "#{address} (#{project}, #{actions.join(' and ')})" unless allowed
+        end
+      end
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_project} never does: nothing was changed")
     end
 
     def committer_env(workspace)

@@ -7,7 +7,8 @@
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
 <% states = { "proposing" => [ :warn, @change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ], "waiting_for_approval" => [ :warn, "Waiting for your approval" ],
-              "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ] } %>
+              "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ],
+              "superseded" => [ :warn, "Superseded by its tenant's deletion" ] } %>
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
   <span><%= status(*states.fetch(@change.state)) %></span>
@@ -89,7 +90,7 @@
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => "Merged, then replaced by its tenant's deletion, which wrote the tenants file again.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number && @change.kind != 'tenant'}#{'A worker run closes its pull request on GitHub. ' if @change.pr_number && @change.kind == 'tenant'}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
   </section>

@@ -144,7 +144,28 @@ module Integrations
     # back, and apply. name is the tenant's (t_<project>); its identifier is looked up, never taken on trust.
     def kea_serve!(name:) = kea_interfaces!(name) { |list, id| list | [ id ] }
 
-    def kea_stop!(name:) = kea_interfaces!(name) { |list, id| list - [ id ] }
+    # Takes the tenant's interface out of Kea's list. false when no interface is described name: nothing to stop serving.
+    def kea_stop!(name:)
+      check_name!(name)
+      return false unless assignment(name)
+
+      kea_interfaces!(name) { |list, id| list - [ id ] }
+    end
+
+    # The checks after an unassignment by hand (ACCESS-SEGMENTS part 5), for a key that can't read assignments: whether
+    # the interfaces overview still lists one described name (Forbidden when the key can't read it either) ...
+    def overview_lists?(name)
+      check_name!(name)
+      rows("/api/interfaces/overview/interfaces_info?current=1&rowCount=-1").any? { _1["description"].to_s == name }
+    end
+
+    # ... and whether Kea's interface list still holds identifier (Forbidden when the key can't read Kea's settings).
+    def kea_serves?(identifier)
+      raise Refused, "#{identifier.inspect} isn't an optN identifier" unless IDENTIFIER.match?(identifier.to_s)
+
+      general = get("/api/kea/dhcpv4/get").dig("dhcpv4", "general") or raise Refused, "OPNsense's Kea settings had no general section"
+      general.fetch("interfaces", {}).any? { |id, v| id == identifier && v.is_a?(Hash) && v["selected"].to_s == "1" }
+    end
 
     private
 
