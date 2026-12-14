@@ -20,7 +20,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
 
   def change(name, state: "waiting_for_approval", root: "legacy/fleet", agent: false, **attributes)
     ChangeRequest.create!(root:, title: "Add #{name}", state:, pr_number: 7, branch: "console/change-#{name}",
-                          files: [ { "write" => { "name" => name, "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+                          files: [ { "write" => { "name" => name, "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                                   "image_ovf" => "/rails/storage/images/d.ova", "fleet_agent" => agent } } ],
                           **ChangeRequest.requested_by(operator), **attributes)
   end

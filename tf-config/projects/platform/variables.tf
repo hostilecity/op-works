@@ -21,11 +21,6 @@ variable "cloudflare_api_token" {
   sensitive = true
 }
 
-variable "cloudflare_zone_id" {
-  description = "This project's DNS zone (FR-S.7). Every project uses hostilecity.net for now."
-  type        = string
-}
-
 # For VMs created from the Packer image with cloud-init: the console VM, and the Phase 0 spike VMs.
 
 variable "admin_user" {

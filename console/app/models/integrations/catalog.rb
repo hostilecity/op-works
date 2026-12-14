@@ -71,9 +71,9 @@ module Integrations
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
-        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones the VMs use, separated by commas") ],
-        secret: Secret.new(name: "api_token", label: "API token", hint: "DNS edit on these zones only (NFR-1)"),
-        checks: [ "The token is active and reads DNS in each zone", "Sees no zone outside these" ]
+        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones VMs' records may go in, separated by commas: Request VM offers each one the test reaches") ],
+        secret: Secret.new(name: "api_token", label: "API token", hint: "Zone Read and DNS Edit on these zones only (NFR-1)"),
+        checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these" ]
       ),
       Provider.new(
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",

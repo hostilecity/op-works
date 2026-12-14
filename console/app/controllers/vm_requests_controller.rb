@@ -37,6 +37,6 @@ class VmRequestsController < ApplicationController
 
   def request_params
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    form.permit(:tenant, :name, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
   end
 end

@@ -209,6 +209,21 @@ RSpec.describe RenameProjectsToTenants do
     expect(value("SELECT state FROM tenants WHERE project = 'shadetree'")).to eq("awaiting_assignment")
   end
 
+  it "leaves VM-DNS-ZONE's data as it is: the zones Cloudflare's check recorded, and each VM's recorded zone" do
+    integration = cloudflare_checked!("example.net", "getshadetree.com")
+    results = integration.reload.check_results
+    zoned = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "getshadetree.com" }
+    sql("INSERT INTO instances (project, name, address, in_git, network, file_values, created_at, updated_at) " \
+        "VALUES ('fleet', 'sandbox', 'module.sandbox', TRUE, 'public', #{quote(zoned)}::jsonb, now(), now())")
+    change!("fleet", "resize", [ { "write" => zoned } ], "tf-config/projects/fleet/instance_sandbox.tf")
+    recorded = -> { [ json(value("SELECT file_values::text FROM instances")), json(value("SELECT files::text FROM change_requests")), integration.reload.check_results ] }
+    migration.migrate(:up)
+    expect(value("SELECT tenant FROM instances")).to eq("legacy/fleet")
+    expect(recorded.()).to eq([ zoned, [ { "write" => zoned } ], results ])
+    migration.migrate(:down)
+    expect(recorded.()).to eq([ zoned, [ { "write" => zoned } ], results ])
+  end
+
   describe "refusing, changing nothing" do
     def refused(message)
       expect { migration.migrate(:up) }.to raise_error(described_class::Refused, "TENANT-RENAME refused, nothing changed: #{message}")

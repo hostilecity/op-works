@@ -14,7 +14,7 @@ RSpec.describe Generated::Writer do
   let(:writer) { described_class.new(@root) }
 
   def file(**overrides)
-    Generated::InstanceFile.new(tenant: "legacy/fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", **overrides)
+    Generated::InstanceFile.new(tenant: "legacy/fleet", name: "stg-fleet", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net", **overrides)
   end
 
   def at(path) = File.join(@root, path)
@@ -27,6 +27,13 @@ RSpec.describe Generated::Writer do
     expect(writer.write(file(memory_mb: 4096))).to eq(:updated)
     expect(Generated::Header.state(File.read(at(file.path)))).to eq(:intact)
     expect(Dir.children(File.dirname(at(file.path)))).to eq([ "instance_stg-fleet.tf" ])
+  end
+
+  it "never writes an instance file without its DNS zone, from a change recorded before VM-DNS-ZONE (review of #243)" do
+    expect { writer.write(file(dns_zone: nil)) }.to raise_error(Generated::Refused) { |e|
+      expect([ e.reason, e.path, e.message ]).to eq([ :no_zone, file.path, "#{file.path} names no DNS zone: it is a change from before VM-DNS-ZONE. Run bin/rails tenants:convert_dns_zone, or request it again." ])
+    }
+    expect(File).not_to exist(at(file.path))
   end
 
   it "refuses to overwrite or delete a file edited by hand, showing the difference" do
@@ -51,9 +58,9 @@ RSpec.describe Generated::Writer do
       # Hand-written in the shape the console will generate (ADR 0004). From P2-GENERATED on,
       # instance_*.tf files are generated; do not hand-edit them then.
 
-      #{Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true).body.chomp}
+      #{Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "example.net", fleet_agent: true).body.chomp}
     HCL
-    sandbox = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", fleet_agent: true)
+    sandbox = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "example.net", fleet_agent: true)
     File.write(at(sandbox.path), hand_written)
     expect { writer.write(sandbox) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:not_generated)

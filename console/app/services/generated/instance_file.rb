@@ -23,23 +23,28 @@ module Generated
 
     # tenant: the key of the tenant whose root holds the file. num_cpus, memory_mb and disk_gb: the size. network: which
     # of the root's port groups (modules/placement): its tenant's, or a legacy one.
-    # guest_id: as vSphere knows the OS. dns_name: the record's name when it isn't <name>-vm. fleet_agent: FR-1.3.
+    # guest_id: as vSphere knows the OS. dns_zone: the Cloudflare zone of its record, by name, which modules/vm looks up
+    # (VM-DNS-ZONE, ADR 0023 point 6); nil only to read a change recorded before it again (its file had
+    # zone_id = var.cloudflare_zone_id), and such a file is never written (writable?, Writer). dns_name: the record's name
+    # when it isn't <name>-vm. fleet_agent: FR-1.3.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
     # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
     # token in its own sensitive variable when fleet_agent is set. Without it, an imported VM's shape: modules/vm/imported,
     # with no source (#102).
-    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
+    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
       raise ArgumentError, "unknown network #{network.inspect}" unless [ *PLACEMENT_NETWORKS, TENANT ].include?(network)
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
+      raise ArgumentError, "dns_zone must be a DNS zone name, as hostilecity.net" unless dns_zone.nil? || Integrations::Catalog::DOMAIN.match?(dns_zone)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
 
       @tenant = tenant
       @name = name
+      @dns_zone = dns_zone
       @image_ovf = image_ovf
       @fleet_agent = fleet_agent
       @arguments = {
@@ -51,7 +56,7 @@ module Generated
         "disk_gb" => whole(disk_gb, 1..65_536),
         "guest_id" => quoted(guest_id),
         "ovf_path" => image_ovf && quoted(image_ovf),
-        "zone_id" => "var.cloudflare_zone_id",
+        **(dns_zone ? { "dns_zone" => quoted(dns_zone) } : { "zone_id" => "var.cloudflare_zone_id" }),
         "dns_name" => dns_name && quoted(dns_name),
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
         "fleet_agent" => fleet_agent.to_s
@@ -75,6 +80,10 @@ module Generated
     def output_name = "#{name}-ipv4"
 
     def requested? = !@image_ovf.nil?
+
+    # Whether it may be written: a file without its zone is the form from before VM-DNS-ZONE, kept only to read old
+    # changes again (their pages, update!, the token variable). Roots no longer declare var.cloudflare_zone_id.
+    def writable? = !@dns_zone.nil?
 
     def cloud_init_name = "#{name}_cloud_init"
 

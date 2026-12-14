@@ -43,9 +43,10 @@ variable "guest_id" {
   default     = "debian11_64Guest"
 }
 
-variable "zone_id" {
-  description = "Cloudflare zone for the A record."
+variable "dns_zone" {
+  description = "The Cloudflare zone of the A record, by name (as hostilecity.net)."
   type        = string
+  nullable    = false
 }
 
 variable "dns_name" {

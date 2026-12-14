@@ -10,7 +10,7 @@ RSpec.describe "Move change jobs" do
   let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true) }
   # Converted to the generated form by hand (owner, 2026-12-12): the last plan found its values in main's file.
   let(:converted) do
-    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
   end
   let!(:sandbox) do
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public",
@@ -123,7 +123,7 @@ RSpec.describe "Move change jobs" do
   end
 
   it "moves a VM whose file the console generated, its record counted" do
-    values = { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => false,
+    values = { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => false,
                "image_ovf" => "/rails/storage/images/d.ova" }
     stg = Instance.create!(tenant: "legacy/fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, ipv4: "10.27.0.30")
     ChangeRequest.create!(root: "legacy/fleet", title: "Request stg", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,

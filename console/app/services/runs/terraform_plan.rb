@@ -122,13 +122,13 @@ module Runs
       Array(vm_calls.fetch(base).dig("expressions", "network_id", "references")).filter_map { NETWORK_REFERENCE.match(_1)&.captures&.compact&.first }.first
     end
 
-    # The call's arguments as InstanceFile's values, or nil when one it needs isn't a literal. image_ovf and dns_name
-    # are left out when the call doesn't set them.
+    # The call's arguments as InstanceFile's values, or nil when one it needs isn't a literal: a file from before
+    # VM-DNS-ZONE, whose zone was a variable, has none. image_ovf and dns_name are left out when the call doesn't set them.
     def declared(base)
       expressions = vm_calls.fetch(base)["expressions"].to_h
       literal = ->(key) { expressions.dig(key, "constant_value") }
       values = { "name" => literal.("name"), "network" => network(base), "num_cpus" => literal.("num_cpus"), "memory_mb" => literal.("memory"),
-                 "disk_gb" => literal.("disk_gb"), "guest_id" => literal.("guest_id"), "fleet_agent" => literal.("fleet_agent") }
+                 "disk_gb" => literal.("disk_gb"), "guest_id" => literal.("guest_id"), "dns_zone" => literal.("dns_zone"), "fleet_agent" => literal.("fleet_agent") }
       return nil if values.values.any?(&:nil?)
 
       values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path")).compact

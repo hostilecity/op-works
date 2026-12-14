@@ -10,7 +10,9 @@ terraform {
       source = "hashicorp/vsphere"
     }
     cloudflare = {
-      source = "cloudflare/cloudflare"
+      # As every root has it; the module's own terraform test needs it too (VM-DNS-ZONE).
+      source  = "cloudflare/cloudflare"
+      version = "~> 4.0"
     }
   }
 }
@@ -77,10 +79,18 @@ resource "vsphere_virtual_machine" "this" {
   }
 }
 
+# The record's zone, looked up by the name the instance file gives (VM-DNS-ZONE, ADR 0023 point 6): the token needs Zone
+# Read for it, which the console's Cloudflare check proves. None without the record.
+data "cloudflare_zone" "this" {
+  count = var.dns_record ? 1 : 0
+
+  name = var.dns_zone
+}
+
 resource "cloudflare_record" "this" {
   count = var.dns_record ? 1 : 0
 
-  zone_id = var.zone_id
+  zone_id = data.cloudflare_zone.this[0].id
   name    = coalesce(var.dns_name, "${var.name}-vm")
   content = vsphere_virtual_machine.this.default_ip_address
   type    = "A"

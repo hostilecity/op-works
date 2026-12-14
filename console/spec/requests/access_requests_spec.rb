@@ -46,7 +46,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     open = ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval",
                                  files: [ { "delete" => "tf-config/projects/network/access_fleet.tf" } ], **ChangeRequest.requested_by(operator))
     ChangeRequest.create!(root: "legacy/fleet", title: "x", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: Time.current,
-                          files: [ { "write" => { "name" => "fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
+                          files: [ { "write" => { "name" => "fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                                   "image_ovf" => "/rails/storage/images/d.ova", "network" => "private" } } ], **ChangeRequest.requested_by(operator))
     get instance_path(fleet, tab: "access")
     expect(card.text).to include("Change ##{open.id} for fleet's access is still open.")

@@ -17,13 +17,15 @@ VMs live in one Terraform root per project, each with its own state (ADR 0010):
 
 Every VM is one file, `instance_<name>.tf`, calling the shared `tf-config/modules/vm/` (ADR 0004). There is no Terraform root in `tf-config/` itself any more: Shadetree's own email config moved to the Shadetree repository (#54).
 
+Each instance file names its VM's DNS zone, as `dns_zone = "hostilecity.net"`, and the module looks the zone up by that name with Cloudflare's `cloudflare_zone` data source (VM-DNS-ZONE, ADR 0023 point 6). A root has no zone of its own, so the Cloudflare token needs Zone Read as well as DNS Edit on every zone a VM uses; the console's Cloudflare test checks both, and Request VM offers the zones it reached. The four legacy tenants' roots (`tf-config/projects/<name>`) keep reading the tenants file for their ADR 0021 tenant's port group until TENANT-CREATE's hand edit (ADR 0023 point 1).
+
 - Authenticate with google cloud
 
 ```
 gcloud auth login
 ```
 
-- Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the Cloudflare zone, the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
+- Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
 
 ```
 tf-config/bin/tf fleet init          # again after adding or changing a module

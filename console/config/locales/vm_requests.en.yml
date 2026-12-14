@@ -4,6 +4,7 @@ en:
       vm_request:
         name: "Name"
         tenant: "Tenant"
+        dns_zone: "DNS zone"
         size: "Size"
         vcpus: "vCPU"
         memory_gb: "Memory"
