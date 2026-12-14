@@ -256,6 +256,77 @@ module Runs
       raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
     end
 
+    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
+    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential, and nothing of the state
+    # is logged: it may hold secrets. The root is initialised for the bucket the state bucket integration names and its
+    # tenant's own prefix (-reconfigure -backend-config), never for whatever its backend.tf says, so a backend pointed
+    # elsewhere can't make a state read empty (review of #250). No state object at all is an empty state. Anything but a
+    # version 4 state with a list of resources (a state edited by hand, say) is refused rather than read as empty
+    # (LEGACY-TENANT-DELETE).
+    def state_resources(log, workspace, root, prefix:)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run([ "terraform", "init", "-input=false", "-no-color", "-reconfigure", *backend_config(prefix) ], env:, chdir: root.to_s) }
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      return [] if text.strip.empty?
+
+      state = JSON.parse(text)
+      unless state.is_a?(Hash) && state["version"] == 4 && state["resources"].is_a?(Array) && state["resources"].all?(Hash)
+        raise Runs::Failure.new("error", "terraform state pull gave a state the console can't read (not version 4 with a list of resources): nothing was read as empty")
+      end
+
+      state["resources"].reject { _1["mode"] == "data" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+    end
+
+    def state_bucket = @integrations["state_bucket"].settings.fetch("bucket")
+
+    def backend_config(prefix) = [ "-backend-config=bucket=#{state_bucket}", "-backend-config=prefix=#{prefix}" ]
+
+    # Why a root's backend.tf isn't the state bucket's gcs backend at prefix, or nil (review of #250): exactly one backend,
+    # gcs, whose prefix is the tenant's own and whose bucket, if it names one, is the integration's.
+    def backend_refusal(root, prefix:)
+      file = root.join("backend.tf")
+      text = file.file? && !file.symlink? ? file.read : ""
+      block = text[/^\s*backend\s+"gcs"\s*\{([^}]*)\}/m, 1]
+      prefixes = block.to_s.scan(/^\s*prefix\s*=\s*"([^"]*)"/).flatten
+      buckets = block.to_s.scan(/^\s*bucket\s*=\s*"([^"]*)"/).flatten
+      return nil if text.scan(/^\s*backend\s+"/).size == 1 && block && prefixes == [ prefix ] && [ [], [ state_bucket ] ].include?(buckets)
+
+      "backend.tf isn't the state bucket's gcs backend at prefix #{prefix} (bucket #{state_bucket})"
+    end
+
+    # A copy of the checkout with a home of its own, for reading a root's state or planning it without leaving
+    # Terraform's files in the tree a commit is made from, or in the run's own plan's.
+    def scratch(workspace)
+      dir = workspace.join("scratch")
+      FileUtils.rm_rf(dir)
+      FileUtils.mkdir_p(dir.join("home"))
+      dir.join("terraformrc").write("")
+      FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
+      dir
+    end
+
+    # A tree's id from git (<commit>:<path>), or nil when the commit or the path isn't there.
+    def tree_id(log, workspace, revision)
+      out = workspace.join("tree")
+      status = git(log).run([ "git", "rev-parse", "--verify", "--quiet", revision ], env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s, allow_failure: true)
+      sha = out.read.strip
+      status.zero? && sha.match?(SHA) ? sha : nil
+    end
+
+    # What a root folder holds, for a legacy tenant's Delete card (LEGACY-TENANT-DELETE): its files' names, and the
+    # tenants whose port group its providers.tf passes (var.tenants["<name>"], ADR 0023 point 1's exception).
+    def root_contents(root)
+      providers = root.join("providers.tf")
+      text = providers.file? && !providers.symlink? ? providers.read : ""
+      { root_files: root.children.map { _1.basename.to_s }.sort, root_port_groups: text.scan(/var\.tenants\[\s*"([a-z][a-z0-9-]{0,23})"\s*\]/).flatten.uniq.sort }
+    end
+
     # Applies root/plan.tfplan, the saved plan, exactly as planned, holding Terraform's state lock.
     def terraform_apply(log, workspace, root)
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root_key(workspace, root)), chdir: root.to_s)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -116,7 +116,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_130000) do
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -465,19 +465,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_130000) do
     t.bigint "root_change_request_id"
     t.integer "root_resources"
     t.datetime "root_checked_at"
+    t.jsonb "root_files"
+    t.jsonb "root_port_groups"
+    t.bigint "root_check_run_id"
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
     t.index ["key"], name: "index_tenants_on_key", unique: true
     t.index ["root_change_request_id"], name: "index_tenants_on_root_change_request_id"
+    t.index ["root_check_run_id"], name: "index_tenants_on_root_check_run_id"
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
+    t.check_constraint "deleted_at IS NULL OR legacy", name: "tenants_deleted_only_legacy"
     t.check_constraint "key::text =\nCASE\n    WHEN legacy THEN ('legacy/'::text || name::text)::character varying\n    ELSE name\nEND::text", name: "tenants_key_from_name"
     t.check_constraint "name::text ~ '^[a-z][a-z0-9-]{0,23}$'::text", name: "tenants_name_shape"
     t.check_constraint "\nCASE\n    WHEN legacy THEN posture IS NULL AND vlan_id IS NULL AND subnet IS NULL AND state IS NULL AND vlan_device IS NULL AND interface_identifier IS NULL\n    ELSE posture IS NOT NULL AND vlan_id IS NOT NULL AND subnet IS NOT NULL AND state IS NOT NULL\nEND", name: "tenants_network_only_new"
     t.check_constraint "root::text =\nCASE\n    WHEN legacy THEN 'tf-config/projects/'::text || name::text\n    ELSE 'tf-config/tenants/'::text || name::text\nEND AND state_prefix::text =\nCASE\n    WHEN legacy THEN 'projects/'::text || name::text\n    ELSE 'tenants/'::text || name::text\nEND", name: "tenants_root_from_name"
     t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
     t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenants_posture_known"
+    t.check_constraint "root_files IS NULL OR jsonb_typeof(root_files) = 'array'::text", name: "tenants_root_files_is_array"
+    t.check_constraint "root_port_groups IS NULL OR jsonb_typeof(root_port_groups) = 'array'::text", name: "tenants_root_port_groups_is_array"
     t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenants_state_known"
   end
 
@@ -500,6 +507,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_130000) do
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "root_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", on_delete: :nullify
+  add_foreign_key "tenants", "runs", column: "root_check_run_id", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.audit_events_append_only()

@@ -1,5 +1,6 @@
 # Console settings that are not secrets. Tenants are rows in the database, not entries here (TENANT-RENAME, ADR 0023):
-# the four legacy tenants keep their roots at tf-config/projects/<name>/ (FR-S.7, ADR 0010).
+# the legacy tenants keep their roots at tf-config/projects/<name>/ (FR-S.7, ADR 0010) until each is emptied and deleted
+# (LEGACY-TENANT-DELETE). A key below naming a deleted legacy tenant is harmless: nothing is planned there any more.
 shared:
   # Tenants (ACCESS-SEGMENTS, ADR 0021): each posture's reserved /20, VLAN IDs, OPNsense parent interface and ESXi
   # vSwitch. A tenant takes the posture's next free /28 and VLAN ID. The ranges stay clear of the legacy /24s and the
@@ -17,6 +18,10 @@ shared:
   # changes, and its move is refused, since the move would cut off the run applying it. It moves last, by hand
   # (ADR 0021 section 4, CONSOLE-MOVE-RUNBOOK).
   console_vm: { tenant: legacy/platform, name: console }
+  # Legacy tenants deleted once emptied (LEGACY-TENANT-DELETE), by name: a new database is never seeded with them. Add
+  # each one's name here in a pull request of its own once its deletion is applied; this file ships in the image, so a
+  # console's database made from scratch later doesn't make it again.
+  deleted_legacy_tenants: []
   # The legacy networks (#50), each key one of modules/placement's port groups and its own /24 behind OPNsense, as
   # access grants name them. No new VM is made on one: requests go into a new tenant (ADR 0021, ADR 0023).
   networks:

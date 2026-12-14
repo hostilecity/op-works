@@ -3,12 +3,12 @@
 module ShowsTenantPage
   private
 
-  # tenant: a current Tenant. deletion: the refused deletion, with its errors, for its card; else a fresh one (a new
-  # tenant's; a legacy tenant's card is LEGACY-TENANT-DELETE's, drawn off).
+  # tenant: a current Tenant. deletion: the refused deletion, with its errors, for its card; else a fresh one: a new
+  # tenant's (TenantDeletion), or a legacy tenant's (LegacyTenantDeletion, LEGACY-TENANT-DELETE).
   def load_tenant_page(tenant, deletion: nil)
     @page = TenantPage.new(tenant)
     @tenant = tenant
-    @deletion = deletion || (TenantDeletion.new(tenant:) unless tenant.legacy?)
+    @deletion = deletion || (tenant.legacy? ? LegacyTenantDeletion.new(tenant:) : TenantDeletion.new(tenant:))
     @planning = Run.where(job_type: "plan", state: %w[queued running], root: tenant.key).exists?
     @rows = helpers.instance_rows(@page.instances, planning: @planning ? [ tenant.key ] : [])
                    .sort_by { [ _1.attention? ? 0 : 1, _1.instance.name ] }

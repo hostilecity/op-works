@@ -27,6 +27,7 @@ module TenantHelpers
 end
 
 RSpec.configure do |config|
-  config.before(:suite) { Tenant.ensure_legacy! }
+  # All four whatever the checkout holds: the examples are written against them (db/seeds.rb seeds only those on main).
+  config.before(:suite) { Tenant::LEGACY_NAMES.each { Tenant.legacy_row!(_1) } }
   config.include TenantHelpers
 end

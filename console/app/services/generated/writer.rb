@@ -9,6 +9,11 @@ module Generated
   # Never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
+  #
+  # One exception (LEGACY-TENANT-DELETE, ADR 0023 point 3, amending ADR 0004, owner, 2026-12-13): delete_root removes an
+  # emptied legacy tenant's whole folder, tf-config/projects/<name>/, hand-written files included, for its tenant_root
+  # change alone, and only while LegacyTenantDeletion's checks pass again under the request lock. It removes the folder
+  # whole, file by file, and never edits one; any other kind deleting a hand-written file is still refused.
   class Writer
     PATH = %r{\A(?<root>tf-config/(?:projects|tenants)/[a-z][a-z0-9-]{0,23})/instance_(?<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\z}
     CONTEXT = 3 # lines around each change in a diff
@@ -56,7 +61,56 @@ module Generated
       :deleted
     end
 
+    # Deletes a legacy tenant's root folder whole for change, its tenant_root change: every file in it, then the folder.
+    # Refused, deleting nothing, for any other path or kind, a folder holding anything but regular files (a link, a
+    # subfolder), or one still declaring, importing or forgetting a VM. Returns the paths it deleted.
+    def delete_root(path, change:)
+      path = path.to_s
+      key = Tenants::Roots.key_at(path)
+      unless change.kind == "tenant_root" && key && Tenants::Roots.legacy?(key) && change.root == key && change.paths == [ path ]
+        raise Refused.new(:outside, path, "The console deletes a whole root folder only for an emptied legacy tenant, in its own tenant_root change: not #{path.inspect}.")
+      end
+      refuse_root_deletion(path, key, change)
+
+      absolute, folder = checked_folder(path)
+      names = Dir.children(absolute).sort
+      names.each do |name|
+        file = File.join(absolute, name)
+        raise Refused.new(:outside, path, "#{path}/#{name} isn't a regular file: the console removes a root folder only as plain files, never through a link.") if File.symlink?(file) || !File.file?(file)
+        raise Refused.new(:not_empty, path, "#{path}/#{name} is still on main: retire or move its VM, and tidy its move, first.") if LegacyTenantDeletion::VM_FILES.match?(name)
+      end
+      raise Refused.new(:outside, path, "#{path} changed while the console was deleting it.") unless identity(absolute) == folder && Dir.children(absolute).sort == names
+
+      names.each { File.delete(File.join(absolute, _1)) }
+      Dir.rmdir(absolute)
+      names.map { "#{path}/#{_1}" }
+    end
+
     private
+
+    # The tenant is current and legacy, and its deletion's checks pass again, under the request lock, so nothing new on
+    # its root starts in between.
+    def refuse_root_deletion(path, key, change)
+      reason = ChangeRequest.transaction do
+        RequestLock.take
+        tenant = Tenant.current.find_by(key:, legacy: true)
+        tenant ? LegacyTenantDeletion.new(tenant:, change:).refusal : "#{Tenants::Roots.label(key)} isn't a current legacy tenant."
+      end
+      raise Refused.new(:refused, path, "#{path} can't be deleted now: #{reason.downcase_first}") if reason
+    end
+
+    # A root folder in the checkout, every step a real directory, and its identity.
+    def checked_folder(path)
+      parts = path.split("/")
+      parts.each_index do |i|
+        step = File.join(@root, *parts[0..i])
+        next if File.directory?(step) && !File.symlink?(step)
+
+        raise Refused.new(:outside, path, "#{parts[0..i].join('/')} is not a folder in the repository.")
+      end
+      absolute = File.join(@root, path)
+      [ absolute, identity(absolute) ]
+    end
 
     # The absolute path for a relative one the console may write, and its folder's identity, or Refused. Every directory
     # on the way must be a real directory inside the checkout, and the file itself, if present, a regular file.

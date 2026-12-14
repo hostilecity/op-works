@@ -59,6 +59,12 @@ Rails.application.routes.draw do
   get "tenants/new" => "tenant_networks#new", as: :new_tenant
   post "tenants" => "tenant_networks#create"
   get "tenants/legacy/:name" => "tenants#show", as: :legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
+  # A legacy tenant's Delete card (LEGACY-TENANT-DELETE): Delete, which opens the change deleting its root, and Check
+  # again, a plan of its root that reads its state for the card.
+  scope "tenants/legacy/:name", constraints: { name: /#{tenant_name}/ }, controller: "legacy_tenants" do
+    post "delete", action: :destroy, as: :delete_legacy_tenant
+    post "check", action: :check, as: :check_legacy_tenant
+  end
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).

@@ -37,7 +37,12 @@
       </div>
       <% if @change.plan_run&.summary.present? %>
         <pre class="whitespace-pre-wrap font-mono text-xs"><%= @change.plan_run.summary %></pre>
-        <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
+        <% if @change.kind == "tenant_root" %>
+          <%# LEGACY-TENANT-DELETE: the folder can't be planned once it's gone, so the plan is of main before the deletion. %>
+          <p class="hint" id="root_deletion_plan">terraform plan, read-only, of <span class="font-mono"><%= Tenants::Roots.path(@change.root) %></span> at commit <span class="font-mono"><%= @change.base_sha&.first(7) %></span> on main, the pull request's parent: the folder can't be planned once it's gone. Its state, read under the root's lock, holds no managed resource.</p>
+        <% else %>
+          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
+        <% end %>
       <% else %>
         <p class="hint">The plan appears here when the worker has made it.</p>
       <% end %>
@@ -57,10 +62,13 @@
       <h2 id="files_heading" class="text-base font-medium">Changed files</h2>
       <ul class="flex flex-col gap-1">
         <% @change.files.zip(@change.paths).each do |file, path| %>
-          <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %></span>
-            <span class="chip"><%= file.key?("delete") ? "deleted" : "generated" %></span></li>
+          <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %><%= "/" if @change.kind == "tenant_root" %></span>
+            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" else "generated" end %></span></li>
         <% end %>
       </ul>
+      <% if @change.kind == "tenant_root" && (names = Tenant.find_by(key: @change.root)&.root_files).present? %>
+        <p class="hint" id="root_deletion_files">Hand-written files included, as the worker last read them on main: <%= safe_join(names.map { tag.span(_1, class: "font-mono text-xs") }, ", ") %>. Nothing in it is edited, only removed.</p>
+      <% end %>
       <% if (url = pull_request_url(@change)) %><p><%= link_to "View pull request ##{@change.pr_number} on GitHub ↗", url, class: "text-primary", target: "_blank", rel: "noopener noreferrer" %></p><% end %>
     </section>
   </div>
@@ -80,6 +88,8 @@
         <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
       <% elsif @change.kind == "tidy" %>
         <p class="hint">Both plans show no changes, so this needs no code (owner, 2026-12-13): it merges once Infra CI has passed, and its applies change nothing.</p>
+      <% elsif @change.kind == "tenant_root" %>
+        <p class="hint">Merges the pull request once Infra CI has passed, and only after the worker has read the root again on main, holding its lock: its folder unchanged, its state still holding nothing, its plan still showing no changes. Nothing is applied: the tenant is then marked deleted, and its empty state object stays in the bucket.</p>
       <% elsif @change.kind == "move" %>
         <p class="hint">One approval of the three plans. Merges the pull request once Infra CI has passed and the three roots are free, holds them, then runs the move's five steps from main, and only if the merged commit's plans are these.</p>
       <% else %>

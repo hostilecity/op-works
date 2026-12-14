@@ -26,6 +26,22 @@ RSpec.describe ChangeRequest do
     expect([ described_class.count, Run.count ]).to eq([ 0, 0 ])
   end
 
+  # LEGACY-TENANT-DELETE: one entry naming a legacy tenant's own root and the step delete; the folder is the root's, whole.
+  it "takes a tenant_root change only for a legacy tenant's own root, whole" do
+    good = [ { "tenant_root" => { "tenant" => "legacy/fleet", "step" => "delete" } } ]
+    change = described_class.new(root: "legacy/fleet", kind: "tenant_root", title: "x", files: good, **described_class.requested_by(operator))
+    expect(change).to be_valid
+    expect([ change.paths, change.target_path, change.roots ]).to eq([ [ "tf-config/projects/fleet" ], "tf-config/projects/fleet", [ "legacy/fleet" ] ])
+    [
+      [ { "tenant_root" => { "tenant" => "legacy/shadetree", "step" => "delete" } } ], [ { "tenant_root" => { "tenant" => "legacy/fleet", "step" => "write" } } ],
+      [ { "tenant_root" => "legacy/fleet" } ], [ { "delete" => "tf-config/projects/fleet/providers.tf" } ], good + good
+    ].each do |files|
+      expect(described_class.new(root: "legacy/fleet", kind: "tenant_root", title: "x", files:, **described_class.requested_by(operator))).not_to be_valid, files.inspect
+    end
+    web = new_tenant!("web", root_written: true)
+    expect(described_class.new(root: web.key, kind: "tenant_root", title: "x", files: [ { "tenant_root" => { "tenant" => "web", "step" => "delete" } } ])).not_to be_valid
+  end
+
   describe "resize and retire (P2-RESIZE-RETIRE)" do
     let(:instance) { Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
 

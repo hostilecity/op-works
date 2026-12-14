@@ -25,6 +25,10 @@
 # tenants file, when its root is on main. A move takes a VM into another tenant's root across Terraform states
 # (TENANT-MOVE, ADR 0023 point 5; MoveChange): root is the target's, source_root the root it leaves; tidy deletes a
 # move's import and removed files once it's done, and revert puts a move's files back after a failed step 1.
+# A tenant_root change deletes an emptied legacy tenant's whole root folder (LEGACY-TENANT-DELETE, ADR 0023 point 3;
+# LegacyTenantDeletion): its one file entry is [{ "tenant_root" => { "tenant" => "legacy/<name>", "step" => "delete" } }],
+# its root that tenant's, its target_path the folder; its plan is the root's on the commit's parent, which must show no
+# changes, and on merge it has nothing to apply.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -44,7 +48,7 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant move tidy revert].freeze
+  KINDS = %w[request resize retire agent_version services access tenant move tidy revert tenant_root].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access tenant].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
@@ -66,8 +70,10 @@ class ChangeRequest < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
-  validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }
-  validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true
+  # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
+  # (LEGACY-TENANT-DELETE), so its later updates (a retire's fleet-cmdb step, a pull request closed) still save.
+  validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
+  validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
@@ -100,6 +106,8 @@ class ChangeRequest < ApplicationRecord
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
   def file_operations
+    return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
+
     files.map do |file|
       if file.key?("write")
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root)) ]
@@ -131,6 +139,15 @@ class ChangeRequest < ApplicationRecord
   end
 
   def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
+
+  # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
+  # with this change left out of what's pending on its root. nil for any other kind.
+  def root_deletion_refusal
+    return nil unless kind == "tenant_root"
+
+    tenant = Tenant.find_by(key: root) or return "Tenant #{Tenants::Roots.label(root)} is gone."
+    LegacyTenantDeletion.new(tenant:, change: self).refusal
+  end
 
   # The Terraform roots the change plans and applies, in order (ADR 0021 section 5): a tenant's first change is the host
   # root's port group and then the network project's VLAN device; every other change is its own root's alone.
@@ -356,6 +373,10 @@ class ChangeRequest < ApplicationRecord
       next false if token_expired? # the VM would be created without enrolling: a new request with a new token
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
+      if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
+        RequestLock.take
+        next false if root_deletion_refusal
+      end
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -501,6 +522,8 @@ class ChangeRequest < ApplicationRecord
 
   private
 
+  def roots_checked? = new_record? || will_save_change_to_root? || will_save_change_to_source_root?
+
   def token_context = "change_request:#{id}:fleet_token"
 
   # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
@@ -537,6 +560,7 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
     return move_files_match if MOVE_KINDS.include?(kind)
+    return root_deletion_matches(shape) if kind == "tenant_root"
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
@@ -592,6 +616,15 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # A legacy tenant's deletion (LEGACY-TENANT-DELETE): its one entry names its own root's tenant, a legacy one, and the
+  # step delete; the folder is its root's, whole.
+  def root_deletion_matches(shape)
+    values = files.first["tenant_root"]
+    return if shape == [ [ "tenant_root" ] ] && values.is_a?(Hash) && values == { "tenant" => root, "step" => "delete" } && Tenants::Roots.legacy?(root)
+
+    errors.add(:files, "must delete one legacy tenant's own root, whole, for a tenant_root change")
+  end
+
   # The tenant's four root files, each once, in the tenant's own root (Generated::TenantRoot).
   def tenant_root_files_match(list, what)
     values = list.map { _1["tenant_root"] }
@@ -634,7 +667,7 @@ class ChangeRequest < ApplicationRecord
     end
 
     file_operations.each do |operation, target|
-      next unless operation == :delete
+      next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
 
       if kind == "access"
         errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s)
