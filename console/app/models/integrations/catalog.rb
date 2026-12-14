@@ -85,7 +85,7 @@ module Integrations
         ],
         secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
                            hint: "The key file's JSON, for an account limited to projects/ and tenants/: it must reach both (NFR-1)"),
-        checks: [ "Lists state under each prefix", "Refused a listing outside them all" ]
+        checks: [ "Lists state under each prefix, and writes and deletes a probe object there", "Refused a listing outside them all" ]
       ),
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",

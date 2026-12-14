@@ -28,7 +28,7 @@ RSpec.describe "Tenant change jobs" do
   end
 
   def combined(host: host_plan, network: network_plan, own: root_plan)
-    Runs::CombinedPlan.new("host" => Runs::TerraformPlan.new(host), "network" => Runs::TerraformPlan.new(network), "fleet" => Runs::TerraformPlan.new(own))
+    Runs::CombinedPlan.new("fleet" => Runs::TerraformPlan.new(own), "host" => Runs::TerraformPlan.new(host), "network" => Runs::TerraformPlan.new(network))
   end
 
   ROOT = %r{(?:projects|tenants)/\w+\z}
@@ -90,15 +90,16 @@ RSpec.describe "Tenant change jobs" do
     change.reload
   end
 
-  describe "change 1: the host root, the network project, then the tenant's own root" do
+  describe "change 1: the tenant's own root, then the host root and the network project" do
     it "writes the tenants file and the new root, and plans all three roots, each with its own credentials and no other's, under one fingerprint" do
       change = proposed
-      expect(change).to have_attributes(state: "waiting_for_approval", root: "network", kind: "tenant", roots: %w[host network fleet], pr_number: 42,
+      expect(change).to have_attributes(state: "waiting_for_approval", root: "network", kind: "tenant", roots: %w[fleet host network], pr_number: 42,
                                         plan_hash: combined.fingerprint, target_path: "tf-config/generated/tenants.tfvars")
-      expect(change.plan_run.summary).to eq("host: 1 to add, 0 to change, 0 to destroy. network: 1 to add, 0 to change, 0 to destroy. fleet: No changes.")
+      expect(change.plan_run.summary).to eq("fleet: No changes. host: 1 to add, 0 to change, 0 to destroy. network: 1 to add, 0 to change, 0 to destroy.")
       expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/generated/tenants.tfvars", "tf-config/tenants/fleet/backend.tf",
-                                                            "tf-config/tenants/fleet/providers.tf", "tf-config/tenants/fleet/variables.tf" ])
-      host, network, own = tool_calls("terraform", "plan")
+                                                            "tf-config/tenants/fleet/providers.tf", "tf-config/tenants/fleet/variables.tf",
+                                                            "tf-config/tenants/fleet/.terraform.lock.hcl" ])
+      own, host, network = tool_calls("terraform", "plan")
       expect(host["dir"]).to end_with("/repo/tf-config/projects/host")
       expect(host["args"]).to include("-var=vsphere_server=esxi.lan", "-var=vsphere_user=op-works-net")
       expect(host["args"].join(" ")).not_to include("opnsense")
@@ -132,7 +133,7 @@ RSpec.describe "Tenant change jobs" do
       expect(network["env"]["TF_CLI_CONFIG_FILE"]).to end_with("/roots/network/terraformrc")
       expect(lines(change.plan_run).join("\n")).not_to include(net_password, opnsense_secret) # masked
       expect(a_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
-        .with { JSON.parse(_1.body)["body"].include?("Planned and applied in `tf-config/projects/host`, then `tf-config/projects/network`, then `tf-config/tenants/fleet` (ADR 0021, ADR 0023). " \
+        .with { JSON.parse(_1.body)["body"].include?("Planned and applied in `tf-config/tenants/fleet`, then `tf-config/projects/host`, then `tf-config/projects/network` (ADR 0021, ADR 0023). " \
                                                       "The tenant's own root must plan no changes; its apply writes its first, empty state.") }).to have_been_made
       # A new fleet beside the legacy one: two tenants, and only the new one has network objects (ADR 0023 point 7).
       expect(Tenant.where(name: "fleet").order(:legacy).pluck(:key, :vlan_id)).to eq([ [ "fleet", 2701 ], [ "legacy/fleet", nil ] ])
@@ -154,13 +155,13 @@ RSpec.describe "Tenant change jobs" do
       expect(Tenant.exists?(key: "fleet")).to be(false) # never merged: released
     end
 
-    it "merges once, plans the three roots on main holding the state lock, and applies them in order under their locks; the root is written" do
+    it "merges once, plans the three roots on main holding the state lock, and applies them in order under their locks, its own root first; the root is written" do
       allow(Runs::TerraformLock).to receive(:hold).and_call_original
       change = applied
       expect(change).to have_attributes(state: "applied", merge_sha:)
       expect(merge).to have_been_made.once
-      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[projects/host projects/network tenants/fleet])
-      apply_host, apply_network, apply_own = tool_calls("terraform", "apply")
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
+      apply_own, apply_host, apply_network = tool_calls("terraform", "apply")
       expect(apply_own["env"]).to include("TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
       expect(apply_own["env"].values).not_to include(opnsense_key, net_password)
       expect(Tenant.find_by!(key: "fleet")).to have_attributes(root_written: true, state: "creating")
@@ -169,9 +170,9 @@ RSpec.describe "Tenant change jobs" do
       expect(apply_host["env"].values).not_to include(opnsense_key)
       expect(apply_network["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key)
       expect(apply_network["env"].values).not_to include(net_password)
+      expect(Runs::TerraformLock).to have_received(:hold).with("fleet").ordered
       expect(Runs::TerraformLock).to have_received(:hold).with("host").ordered
       expect(Runs::TerraformLock).to have_received(:hold).with("network").ordered
-      expect(Runs::TerraformLock).to have_received(:hold).with("fleet").ordered
       log = lines(change.apply_run).join("\n")
       expect(log).to include("Applied tf-config/projects/host.", "Applied tf-config/projects/network.", "Assigning t_fleet's interface in OPNsense in a run of its own.")
       assign = Run.find_by!(job_type: "tenant_assign")
@@ -247,7 +248,7 @@ RSpec.describe "Tenant change jobs" do
       answer("apply_fails_network", "")
       change = applied
       expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true, failure: include("exited with status 1"))
-      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[projects/host projects/network])
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
       expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", change_request_id: change.id, root_written: false, root_on_main?: true)
       expect(Run.where(job_type: "tenant_assign")).to be_empty
 
@@ -256,8 +257,19 @@ RSpec.describe "Tenant change jobs" do
       expect(change.plan_again!(actor: operator)).to be(true)
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: merge_sha, plan_hash: combined(host: root_plan).fingerprint)
-      expect(tool_calls("terraform", "plan").map { _1["dir"][ROOT] }).to eq(%w[projects/host projects/network tenants/fleet])
+      expect(tool_calls("terraform", "plan").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
       expect(Tenant.find_by!(key: "fleet").change_request_id).to eq(change.id)
+    end
+
+    # Review of #246: the new root applies first, so a first run whose state account can't write tenants/ stops before
+    # anything is made in ESXi or OPNsense.
+    it "stops at the new root's apply with nothing made in the host root or the network project" do
+      answer("apply_fails_fleet", "")
+      change = applied
+      expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet])
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", root_written: false, root_on_main?: true)
+      expect(Run.where(job_type: "tenant_assign")).to be_empty
     end
 
     it "fails as locked, applying nothing, while another apply holds either root" do

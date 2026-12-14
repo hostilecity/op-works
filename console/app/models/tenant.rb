@@ -15,11 +15,11 @@
 # refuses the assignment, the tenant waits for the owner to make it by hand (awaiting_assignment, with note saying why)
 # and for the worker to verify it. Change 2 applied, the tenant is ready.
 #
-# Its own root (TENANT-CREATE, ADR 0023 point 3): change 1 also writes tf-config/tenants/<name>/'s three generated files
-# (Generated::TenantRoot), planned and applied third, with no changes, so the root's first, empty state is written; then
+# Its own root (TENANT-CREATE, ADR 0023 point 3): change 1 also writes tf-config/tenants/<name>/'s four generated files
+# (Generated::TenantRoot), planned and applied first, with no changes, so the root's first, empty state is written; then
 # root_written. A tenant made before TENANT-CREATE (or mapped from an ADR 0021 tenant by TENANT-RENAME) writes it with
 # Write its root (TenantRootRequest), a change of its own (root_change_request). Its deletion's last change deletes the
-# three files again, once the worker has found its state empty (root_resources, root_checked_at).
+# four files again, once the worker has found its state empty (root_resources, root_checked_at).
 class Tenant < ApplicationRecord
   STATES = %w[creating awaiting_assignment ready deleting].freeze
   ASSIGN_STEPS = %w[assign verify].freeze
@@ -264,7 +264,7 @@ class Tenant < ApplicationRecord
   def assigned!(device:, identifier:, note: nil) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note:)
 
   # The files of a deletion step: the tenants file, with every other tenant as it is, and this one without its interface
-  # (drop) or left out (remove); and for remove, the deletion of its root's three files, when they're on main.
+  # (drop) or left out (remove); and for remove, the deletion of its root's four files, when they're on main.
   def deletion_files(step)
     tenants = { "tenants" => { "tenant" => key, "step" => step, "entries" => deletion_entries(step) } }
     roots = step == "remove" && root_on_main? ? Generated::TenantRoot.paths(key).map { { "delete" => _1 } } : []

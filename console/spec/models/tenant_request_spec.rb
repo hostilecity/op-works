@@ -11,16 +11,17 @@ RSpec.describe TenantRequest do
 
   def name_error(name) = submit(name:).last.errors[:name]
 
-  it "allocates the posture's next VLAN and /28 and proposes change 1 with the tenants file and the new root, three roots to plan" do
+  it "allocates the posture's next VLAN and /28 and proposes change 1 with the tenants file and the new root, three roots to plan, its own first" do
     change, = submit
     tenant = Tenant.find_by!(key: "web")
     expect(tenant).to have_attributes(name: "web", legacy: false, root: "tf-config/tenants/web", root_written: false, posture: "protected", vlan_id: 2701, cidr: "10.27.192.0/28", state: "creating", change_request: change)
     expect(change).to have_attributes(root: "network", kind: "tenant", title: "Create tenant web (protected)", state: "proposing", tenant_key: "web", tenant_step: "create", writes_root?: true,
-                                      roots: %w[host network web], target_path: "tf-config/generated/tenants.tfvars",
-                                      paths: %w[tf-config/generated/tenants.tfvars tf-config/tenants/web/backend.tf tf-config/tenants/web/providers.tf tf-config/tenants/web/variables.tf])
+                                      roots: %w[web host network], target_path: "tf-config/generated/tenants.tfvars",
+                                      paths: %w[tf-config/generated/tenants.tfvars tf-config/tenants/web/backend.tf tf-config/tenants/web/providers.tf tf-config/tenants/web/variables.tf
+                                               tf-config/tenants/web/.terraform.lock.hcl])
     expect(change.files.first.dig("tenants", "entries")).to eq([ { "tenant" => "web", "name" => "t_web", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28",
                                                                     "gateway" => "10.27.192.1", "pool" => %w[10.27.192.2 10.27.192.14], "parent" => "igb1", "vswitch" => "vSwitch0", "interface" => nil } ])
-    expect(change.files.drop(1)).to eq(%w[backend.tf providers.tf variables.tf].map { { "tenant_root" => { "tenant" => "web", "file" => _1, "bucket" => "tf-state-example" } } })
+    expect(change.files.drop(1)).to eq(%w[backend.tf providers.tf variables.tf .terraform.lock.hcl].map { { "tenant_root" => { "tenant" => "web", "file" => _1, "bucket" => "tf-state-example" } } })
     tenants, backend = change.file_operations.first(2).map(&:last)
     expect(tenants.content).to include(%(tenants = {\n  "web" = {\n    name    = "t_web"))
     expect(backend.content).to include(%(bucket = "tf-state-example"\n    prefix = "tenants/web"))
@@ -35,7 +36,7 @@ RSpec.describe TenantRequest do
     expect(described_class.new(name: "web").legacy_namesake).to be_nil
     expect(described_class.new.legacy_namesake).to be_nil
     change = form.submit!(actor: operator)
-    expect(change).to have_attributes(tenant_key: "fleet", roots: %w[host network fleet], paths: include("tf-config/tenants/fleet/backend.tf"))
+    expect(change).to have_attributes(tenant_key: "fleet", roots: %w[fleet host network], paths: include("tf-config/tenants/fleet/backend.tf"))
     expect(Tenant.where(name: "fleet").order(:legacy).map { [ _1.key, _1.root, _1.vlan_id ] })
       .to eq([ [ "fleet", "tf-config/tenants/fleet", 2701 ], [ "legacy/fleet", "tf-config/projects/fleet", nil ] ])
     expect(change.file_operations.first.last.entries.map { _1[:tenant] }).to eq([ "fleet" ]) # the tenants file holds new tenants only
@@ -55,12 +56,12 @@ RSpec.describe TenantRequest do
     expect(name_error("web")).to eq([ "web is a tenant already (ready). A new name can match a legacy tenant's, never another new tenant's." ])
     shape = [ "Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db." ]
     [ "Fleet DB", "a" * 25, "9lives", "fleet_db", "" ].each { expect(name_error(_1)).to eq(shape) }
-    expect(name_error("network")).to eq([ "network is reserved: it's the root that holds the console's OPNsense rules. Legacy, host and new are reserved too." ])
-    expect(name_error("host")).to eq([ "host is reserved: it's the root that holds tenants' port groups. Legacy, network and new are reserved too." ])
-    expect(name_error("legacy")).to eq([ "legacy is reserved: legacy tenants' pages are under /tenants/legacy/. Network, host and new are reserved too." ])
-    expect(name_error("new")).to eq([ "new is reserved: it's Create tenant's own page, /tenants/new. Legacy, network and host are reserved too." ])
+    expect(name_error("network")).to eq([ "network is reserved: it's the root that holds the console's OPNsense rules. legacy, host and new are reserved too." ])
+    expect(name_error("host")).to eq([ "host is reserved: it's the root that holds tenants' port groups. legacy, network and new are reserved too." ])
+    expect(name_error("legacy")).to eq([ "legacy is reserved: legacy tenants' pages are under /tenants/legacy/. network, host and new are reserved too." ])
+    expect(name_error("new")).to eq([ "new is reserved: it's Create tenant's own page, /tenants/new. legacy, network and host are reserved too." ])
     expect(name_error("legacy-fleet")).to eq([ "legacy-fleet is reserved: names starting legacy- are kept apart from legacy tenants (Ansible's group for legacy/<name> is tenant_legacy_<name>). " \
-                                               "Legacy, network, host and new are reserved too." ])
+                                               "legacy, network, host and new are reserved too." ])
     expect(submit(name: "ci", posture: "secret").last.errors[:posture]).to eq([ "Choose a posture: public, protected, or private." ])
     expect(Tenant.networked.count).to eq(1)
   end
@@ -115,7 +116,7 @@ RSpec.describe TenantRequest do
   describe "a tenant change's validations" do
     let(:entry) { { "tenant" => "fleet", "name" => "t_fleet", "posture" => "protected", "vlan" => 2701, "subnet" => "10.27.192.0/28", "gateway" => "10.27.192.1",
                     "pool" => %w[10.27.192.2 10.27.192.14], "parent" => "igb1", "vswitch" => "vSwitch0" } }
-    let(:root_files) { %w[backend.tf providers.tf variables.tf].map { { "tenant_root" => { "tenant" => "fleet", "file" => _1, "bucket" => "tf-state-example" } } } }
+    let(:root_files) { %w[backend.tf providers.tf variables.tf .terraform.lock.hcl].map { { "tenant_root" => { "tenant" => "fleet", "file" => _1, "bucket" => "tf-state-example" } } } }
 
     def change(files, root: "network") = ChangeRequest.new(root:, title: "x", kind: "tenant", files:).tap(&:validate)
 
@@ -132,15 +133,15 @@ RSpec.describe TenantRequest do
       expect(ChangeRequest.new(kind: "access", files: [ { "delete" => "x" } ]).then { [ _1.tenant_key, _1.tenant_step, _1.roots ] }).to eq([ nil, nil, [ nil ] ])
     end
 
-    it "writes the tenant's three root files after the tenants file to create it, or alone to write its root (TENANT-CREATE)" do
-      expect(change([ tenants("create"), *root_files ])).to have_attributes(errors: be_empty, roots: %w[host network fleet], writes_root?: true)
+    it "writes the tenant's four root files after the tenants file to create it, or alone to write its root (TENANT-CREATE)" do
+      expect(change([ tenants("create"), *root_files ])).to have_attributes(errors: be_empty, roots: %w[fleet host network], writes_root?: true)
       expect(change(root_files)).to have_attributes(errors: be_empty, tenant_step: "root", tenant_key: "fleet", roots: [ "fleet" ])
-      expect(change([ tenants("create"), *root_files.first(2) ]).errors[:files]).to eq([ "must be backend.tf, providers.tf, and variables.tf to create its tenant" ])
-      expect(change([ tenants("create"), root_files[0], root_files[0], root_files[2] ]).errors[:files]).to include("can't name one file twice")
+      expect(change([ tenants("create"), *root_files.first(3) ]).errors[:files]).to eq([ "must be backend.tf, providers.tf, variables.tf, and .terraform.lock.hcl to create its tenant" ])
+      expect(change([ tenants("create"), root_files[0], root_files[0], *root_files.drop(2) ]).errors[:files]).to include("can't name one file twice")
       expect(change([ tenants("create"), *root_files.map { _1.deep_merge("tenant_root" => { "tenant" => "web" }) } ]).errors[:files]).to eq([ "must name one tenant" ])
-      expect(change([ tenants("create"), { "agent_version" => "0.2.0" }, *root_files.drop(1) ]).errors[:files]).to eq([ "must be the tenant's three root files to create its tenant" ])
+      expect(change([ tenants("create"), { "agent_version" => "0.2.0" }, *root_files.drop(1) ]).errors[:files]).to eq([ "must be the tenant's four root files to create its tenant" ])
       expect(change([ tenants("assign"), *root_files ]).errors[:files]).to eq([ "must be the tenants file alone for this step" ])
-      expect(change([ *root_files, tenants("create") ]).errors[:files]).to eq([ "must be the tenant's three root files to write its root" ])
+      expect(change([ *root_files, tenants("create") ]).errors[:files]).to eq([ "must be the tenant's four root files to write its root" ])
       expect(change(root_files.map { _1.deep_merge("tenant_root" => { "bucket" => "Not A Bucket" }) }).errors[:files]).to eq([ "aren't generated files (ArgumentError)" ])
     end
 
@@ -153,9 +154,9 @@ RSpec.describe TenantRequest do
       expect(change([ tenants("remove") ]).errors[:files]).to eq([ "must leave out the tenant it removes" ])
       deletes = Generated::TenantRoot.paths("fleet").map { { "delete" => _1 } }
       expect(change([ tenants("remove", []), *deletes ])).to have_attributes(errors: be_empty, roots: %w[network host])
-      expect(change([ tenants("remove", []), *deletes.first(2) ]).errors[:files]).to eq([ "can delete only fleet's root files, all three, when removing it" ])
+      expect(change([ tenants("remove", []), *deletes.first(2) ]).errors[:files]).to eq([ "can delete only fleet's root files, all four, when removing it" ])
       expect(change([ tenants("remove", []), { "delete" => "tf-config/tenants/fleet/instance_web.tf" }, *deletes.drop(1) ]).errors[:files])
-        .to eq([ "can delete only fleet's root files, all three, when removing it" ])
+        .to eq([ "can delete only fleet's root files, all four, when removing it" ])
     end
   end
 end

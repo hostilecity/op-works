@@ -3,7 +3,7 @@
 # for a ready tenant, Cancel for one stuck in the fallback, Clear for a row left creating, each once the tenant's name is
 # typed (ConfirmsName). Its assignment's hand step (ADR 0021 section 5's fallback), on its page too: the identifier
 # OPNsense gave it, checked, or Try again. Write its root (TENANT-CREATE), on the page of a ready tenant made before
-# TENANT-CREATE: one change with its root's three generated files (TenantRootRequest). A legacy tenant has no network,
+# TENANT-CREATE: one change with its root's four generated files (TenantRootRequest). A legacy tenant has no network,
 # so none of these is its.
 class TenantNetworksController < ApplicationController
   include ConfirmsName

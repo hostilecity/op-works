@@ -113,6 +113,6 @@ class TenantRequest
   def reserved_message
     why = RESERVED_WHY[name] || "names starting #{Tenant::RESERVED_PREFIX} are kept apart from legacy tenants (Ansible's group for legacy/<name> is tenant_legacy_<name>)"
     others = (Tenant::RESERVED - [ name ]).to_sentence(two_words_connector: " and ", last_word_connector: " and ")
-    "#{name} is reserved: #{why}. #{others.upcase_first} are reserved too."
+    "#{name} is reserved: #{why}. #{others} are reserved too."
   end
 end

@@ -39,7 +39,9 @@ class MoveRequest
 
   # Whether its legacy root still passes the tenant its port group: only while VMs of its are on that tenant's network
   # already, the exception of ADR 0023 point 1 (a mapped ADR 0021 tenant). TENANT-CREATE's hand edit took the lookup out
-  # of every other legacy root, so a VM written there with network tenant would have no port group.
+  # of every other legacy root, so a VM written there with network tenant would have no port group. The web app has no
+  # checkout to read the root's providers.tf, so this judges by the VMs; the propose run reads main's providers.tf
+  # (Runs::ProposeJob#refuse_lookup_gone!, Tenants::Roots.passes_port_group?) before anything is pushed.
   def lookup_kept? = Tenant.placed_among(Instance.current.where(tenant: instance.tenant)).any?
 
   # Already in its tenant, as main has it.

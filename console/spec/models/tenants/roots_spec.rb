@@ -10,6 +10,9 @@ RSpec.describe Tenants::Roots do
     expect(described_class.terraform).to eq(%w[ci legacy/fleet legacy/homealert legacy/platform legacy/shadetree network host])
     Tenant.find_by!(key: "legacy/homealert").update!(deleted_at: Time.current)
     expect(described_class.tenants).not_to include("legacy/homealert")
+    # A new tenant being deleted: its root's files go with the remove step, so no refresh plans it (review of #246).
+    Tenant.find_by!(key: "ci").update!(state: "deleting")
+    expect(described_class.vm).to eq(%w[legacy/fleet legacy/platform legacy/shadetree])
   end
 
   it "finds a root's folder, state prefix, lock and words from its key alone, and the key from a folder" do

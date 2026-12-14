@@ -171,7 +171,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant homealert isn't ready yet (creating): request the VM once it is.")
     ask(tenant: "web", name: "ci")
-    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant web has no VM root yet: its VM root isn't written yet")
+    expect(page.at_css("#vm_request_tenant_error").text).to eq("Tenant web has no VM root yet: Write its root, on its page, first.")
     ask(tenant: "legacy/fleet", name: "ci")
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet (Legacy) is a legacy tenant")
     ask(tenant: "../fleet", name: "ci")

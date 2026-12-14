@@ -85,7 +85,7 @@ class VmRequest
   # Why the tenant (a Tenant, or nil) can't take a new VM now, or nil: a VM is made only in a ready new tenant whose root
   # is written, with an address left (ADR 0021 section 1, ADR 0023 points 2 and 4). Its page and the form say it.
   FULL = "is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs.".freeze
-  ROOT_NOT_WRITTEN = "has no VM root yet: its VM root isn't written yet, so no VM can be requested into it until Write its root, on its page, writes it.".freeze
+  ROOT_NOT_WRITTEN = "has no VM root yet: Write its root, on its page, first.".freeze
 
   def self.refusal(tenant)
     return "isn't a tenant." unless tenant

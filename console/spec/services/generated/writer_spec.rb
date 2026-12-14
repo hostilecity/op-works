@@ -195,7 +195,7 @@ RSpec.describe Generated::Writer do
     end
 
     it "still refuses any other path outside a tenant's instance files, never deletes the version file, and won't follow a link" do
-      expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /tf-config\/generated\/fleet_agent.tfvars, tf-config\/generated\/tenants.tfvars and a new tenant's backend.tf, providers.tf and variables.tf, not/)
+      expect { writer.delete("tf-config/generated/other.tfvars") }.to raise_error(Generated::Refused, /tf-config\/generated\/fleet_agent.tfvars, tf-config\/generated\/tenants.tfvars and a new tenant's root files \(backend.tf, providers.tf, variables.tf, .terraform.lock.hcl\), not/)
       expect { writer.delete(Generated::AgentVersionFile::PATH) }.to raise_error(Generated::Refused, /never deletes/) # review R106-10
       FileUtils.mkdir_p(at("elsewhere"))
       File.symlink(at("elsewhere"), at("tf-config/generated"))
@@ -211,10 +211,12 @@ RSpec.describe Generated::Writer do
 
     before { FileUtils.mkdir_p(at("tf-config")) }
 
-    it "makes the root's folder, writes the three files, and deletes them while unchanged" do
+    it "makes the root's folder, writes the four files, and deletes them while unchanged, never making a folder to delete" do
       new_tenant!("web", state: "creating")
-      expect(root_files.map { writer.write(_1) }).to eq(%i[created created created])
-      expect(Dir.children(at("tf-config/tenants/web")).sort).to eq(%w[backend.tf providers.tf variables.tf])
+      expect { writer.delete(root_files[0].path) }.to raise_error(Generated::Refused, %r{tf-config/tenants is not a folder}) # a delete makes none (review of #246)
+      expect(Dir.exist?(at("tf-config/tenants"))).to be(false)
+      expect(root_files.map { writer.write(_1) }).to eq(%i[created created created created])
+      expect(Dir.children(at("tf-config/tenants/web")).sort).to eq(%w[.terraform.lock.hcl backend.tf providers.tf variables.tf])
       expect(File.stat(at("tf-config/tenants/web")).mode & 0o777).to eq(0o755)
       expect(writer.write(root_files.first)).to eq(:unchanged)
       File.write(at(root_files[1].path), File.read(at(root_files[1].path)).sub("api_timeout          = 10", "api_timeout          = 99"))
@@ -224,7 +226,7 @@ RSpec.describe Generated::Writer do
     end
 
     it "refuses a root file for a legacy tenant's name or one with no tenant, and a tenants folder that's a link" do
-      expect { writer.write(root_files.first) }.to raise_error(Generated::Refused, /a new tenant's backend.tf, providers.tf and variables.tf, not "tf-config\/tenants\/web\/backend.tf"/)
+      expect { writer.write(root_files.first) }.to raise_error(Generated::Refused, /a new tenant's root files \(.+\), not "tf-config\/tenants\/web\/backend.tf"/)
       expect(Dir.exist?(at("tf-config/tenants"))).to be(false)
       expect { writer.write(Generated::TenantRoot::File.new(tenant: "fleet", file: "backend.tf", bucket: "b-ucket")) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:outside) }
       new_tenant!("web", state: "creating")

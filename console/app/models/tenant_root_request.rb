@@ -1,6 +1,6 @@
 # Write its root (TENANT-CREATE, ADR 0023 point 7; mockup tenant.html): for a new tenant whose first change didn't write
 # its own root, one made before TENANT-CREATE or mapped from an ADR 0021 tenant by TENANT-RENAME. One change (kind tenant,
-# step root) with only the three generated files of tf-config/tenants/<name>/ (Generated::TenantRoot). Its plan covers
+# step root) with only the four generated files of tf-config/tenants/<name>/ (Generated::TenantRoot). Its plan covers
 # that root alone and must show no changes; its apply writes the root's first, empty state, and the tenant then takes
 # VMs (root_written). Until then Request VM and moves into it are refused.
 class TenantRootRequest

@@ -2,8 +2,10 @@ module Integrations
   module Checks
     # The Terraform state bucket with a service account key (NFR-1): it lists state under each of its prefixes and is
     # refused a listing outside them all (TENANT-CREATE): projects/ for legacy tenants' and the system roots' state
-    # (projects/<name>), tenants/ for new tenants' (tenants/<name>). The key signs a short-lived token request; it is never
-    # sent anywhere.
+    # (projects/<name>), tenants/ for new tenants' (tenants/<name>). Under each it also writes a small probe object and
+    # deletes it again (<prefix>_console-check/probe-<random>, a name no root's state can have), so a tenant's first apply
+    # can't be the first thing to find the account can't write tenants/ (review of #246). The key signs a short-lived
+    # token request; it, the token and these requests stay on the worker, which runs the check.
     class StateBucket < Check
       LEGACY_PREFIX = "projects/".freeze
       TENANTS_PREFIX = "tenants/".freeze
@@ -12,6 +14,8 @@ module Integrations
       TOKEN_URI = "https://oauth2.googleapis.com/token".freeze
       SCOPE = "https://www.googleapis.com/auth/devstorage.read_write".freeze
       API = "https://storage.googleapis.com/storage/v1".freeze
+      UPLOAD = "https://storage.googleapis.com/upload/storage/v1".freeze
+      PROBE = "_console-check/probe-".freeze
 
       # The key file has short lines the log can't mask on their own; its key id and the private key's lines can be.
       def self.secrets(credential, name)
@@ -36,6 +40,7 @@ module Integrations
         prefixes.each do |prefix|
           inside = list(token, bucket, prefix)
           inside.ok? ? passed("Lists state under gs://#{bucket}/#{prefix}") : stop("Can't list gs://#{bucket}/#{prefix}: #{said(inside, 'error', 'message')}")
+          probe(token, bucket, prefix)
         end
 
         named = prefixes.to_sentence(two_words_connector: " and ", last_word_connector: " and ")
@@ -61,6 +66,19 @@ module Integrations
         secret("google_access_token", response.json.fetch("access_token"))
       rescue OpenSSL::PKey::PKeyError
         stop("The key file's private key couldn't be read")
+      end
+
+      # Writes a probe object under the prefix and deletes it: what a root's apply does to its state there.
+      def probe(token, bucket, prefix)
+        object = "#{prefix}#{PROBE}#{SecureRandom.hex(6)}"
+        headers = { "Authorization" => "Bearer #{token}" }
+        made = http.post("#{UPLOAD}/b/#{ERB::Util.url_encode(bucket)}/o?#{URI.encode_www_form(uploadType: 'media', name: object)}",
+                         body: "op-works state check\n", headers: headers.merge("Content-Type" => "text/plain"))
+        stop("Can't write under gs://#{bucket}/#{prefix}: #{said(made, 'error', 'message')}") unless made.ok?
+        gone = http.delete("#{API}/b/#{ERB::Util.url_encode(bucket)}/o/#{ERB::Util.url_encode(object)}", headers:)
+        return passed("Writes and deletes state under gs://#{bucket}/#{prefix}") if gone.ok?
+
+        stop("Wrote gs://#{bucket}/#{object} but can't delete it: #{said(gone, 'error', 'message')}. Delete it by hand, and let the account delete under #{prefix}")
       end
 
       def list(token, bucket, prefix)

@@ -222,6 +222,56 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_key} never does: nothing was changed")
     end
 
+    # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main (when it's proposed, and
+    # again in its apply, before the merge removes anything): no legacy root may
+    # still pass the tenant its port group (a mapped ADR 0021 tenant's VMs not moved out yet, ADR 0023 point 7), and the
+    # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
+    # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
+    def check_tenant_removable!(change, workspace, log)
+      return unless change.kind == "tenant" && change.tenant_step == "remove"
+
+      tenant = Tenant.by_key(change.tenant_key) or return
+      refuse_port_group_passed!(tenant, workspace)
+      root = workspace.join("repo", tenant.root)
+      return log.console("#{tenant.root} isn't on main: no root to check.") unless root.join("backend.tf").file?
+
+      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root) }
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current)
+      if resources.any?
+        raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
+                                           "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
+      end
+      log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
+    end
+
+    def refuse_port_group_passed!(tenant, workspace)
+      passing = Tenant.current.where(legacy: true).order(:key).select do |legacy|
+        file = workspace.join("repo", legacy.root, "providers.tf")
+        file.file? && Tenants::Roots.passes_port_group?(file.read, tenant.name)
+      end
+      return if passing.empty?
+
+      raise Runs::Failure.new("refused", "#{passing.map { "#{_1.root}/providers.tf" }.to_sentence} still #{passing.one? ? 'passes' : 'pass'} tenant #{tenant.name}'s port group " \
+                                         "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
+    end
+
+    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
+    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential.
+    def state_resources(log, workspace, root)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      return [] if text.strip.empty?
+
+      JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+    end
+
     def committer_env(workspace)
       git_env(workspace).merge("GIT_AUTHOR_NAME" => "Homelab Cloud console", "GIT_AUTHOR_EMAIL" => "console@homelab.invalid",
                                "GIT_COMMITTER_NAME" => "Homelab Cloud console", "GIT_COMMITTER_EMAIL" => "console@homelab.invalid")

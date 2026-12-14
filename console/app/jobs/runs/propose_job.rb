@@ -25,6 +25,7 @@ module Runs
           base = clone(log, workspace)
           repo = workspace.join("repo")
           refuse_root_folder!(change, repo)
+          refuse_lookup_gone!(change, repo)
           check_tenant_removable!(change, workspace, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
@@ -93,55 +94,18 @@ module Runs
       raise Runs::Failure.new("refused", "#{folder}/ is already on main: remove it in a reviewed pull request first, then #{again}")
     end
 
-    # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main: no legacy root may
-    # still pass the tenant its port group (a mapped ADR 0021 tenant's VMs not moved out yet, ADR 0023 point 7), and the
-    # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
-    # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
-    def check_tenant_removable!(change, workspace, log)
-      return unless change.kind == "tenant" && change.tenant_step == "remove"
+    # An in-place move (ADR 0021 section 4) writes network tenant in its legacy root, which works only while that root's
+    # providers.tf still passes the tenant its port group (ADR 0023 point 1's exception). The web app has no checkout, so
+    # MoveRequest#lookup_kept? judges by the VMs already there; main's file decides, here, before anything is pushed.
+    def refuse_lookup_gone!(change, repo)
+      return unless change.kind == "move" && Tenants::Roots.legacy?(change.root)
 
-      tenant = Tenant.by_key(change.tenant_key) or return
-      refuse_port_group_passed!(tenant, workspace)
-      root = workspace.join("repo", tenant.root)
-      return log.console("#{tenant.root} isn't on main: no root to check.") unless root.join("backend.tf").file?
+      tenant = Tenant.by_key(change.root)&.network_tenant
+      file = repo.join(Tenants::Roots.path(change.root), "providers.tf")
+      return if tenant && file.file? && Tenants::Roots.passes_port_group?(file.read, tenant.name)
 
-      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root) }
-      tenant.update!(root_resources: resources.size, root_checked_at: Time.current)
-      if resources.any?
-        raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
-                                           "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
-      end
-      log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
-    end
-
-    PORT_GROUP_PASSED = ->(name) { /var\.tenants\[\s*"#{Regexp.escape(name)}"\s*\]/ }
-
-    def refuse_port_group_passed!(tenant, workspace)
-      passing = Tenant.current.where(legacy: true).order(:key).select do |legacy|
-        file = workspace.join("repo", legacy.root, "providers.tf")
-        file.file? && file.read.match?(PORT_GROUP_PASSED.(tenant.name))
-      end
-      return if passing.empty?
-
-      raise Runs::Failure.new("refused", "#{passing.map { "#{_1.root}/providers.tf" }.to_sentence} still #{passing.one? ? 'passes' : 'pass'} tenant #{tenant.name}'s port group " \
-                                         "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
-    end
-
-    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
-    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential.
-    def state_resources(log, workspace, root)
-      env = state_env(workspace)
-      tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
-      out = workspace.join("state.json")
-      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
-      text = out.read
-      out.delete
-      return [] if text.strip.empty?
-
-      JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
-    rescue JSON::ParserError
-      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+      raise Runs::Failure.new("refused", "#{Tenants::Roots.path(change.root)}/providers.tf on main passes no tenant's port group (TENANT-CREATE's hand edit), " \
+                                         "so #{change.instance_name} can't move in place: it moves into a new tenant with TENANT-MOVE")
     end
 
     def write_files(change, repo, log)
@@ -171,8 +135,8 @@ module Runs
       return false unless change.kind == "tenant" && root_file
       return true if result == (operation == :write ? :created : :deleted)
 
-      path = operation == :write ? target.path : target
-      raise Runs::Failure.new("refused", operation == :write ? "#{path} is already on main: the tenant's root was written before" : "#{path} isn't on main: nothing of the root to delete")
+      # A write never finds its file: refuse_root_folder! refused a root folder already on main. A delete may not.
+      raise Runs::Failure.new("refused", "#{operation == :write ? target.path : target} isn't as the #{change.tenant_step} step expects on main (#{result}): nothing was pushed")
     end
 
     def refuse_unexpected!(change, operation, target, result)

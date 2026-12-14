@@ -55,6 +55,8 @@ RSpec.describe "Move change jobs" do
                                                                  %(if [ -f "#{fake}/show_$n.json" ]; then cat "#{fake}/show_$n.json"; else cat "#{fake}/plan.json"; fi ;;)))
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **converted.symbolize_keys).content)
+    # Legacy fleet's root keeps the lookup for its mapped tenant (ADR 0023 point 1's exception), as the move needs.
+    fake.join("files/tf-config/projects/fleet/providers.tf").write(%(  tenant_port_group = try(var.tenants["fleet"].interface, null) == null ? null : var.tenants["fleet"].name\n))
     plan_json(move_plan)
     show(3, dns_plan) # propose's show, the apply's, then the DNS plan's
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
@@ -228,6 +230,16 @@ RSpec.describe "Move change jobs" do
     expect(proposed).to have_attributes(state: "failed", failure: "the plan would also change module.sandbox.cloudflare_record.this (update), which a move never does: nothing was changed")
     plan_json(dns_plan)
     expect(proposed).to have_attributes(state: "failed", failure: "the plan doesn't change module.sandbox's network card, which a move must: nothing was changed")
+  end
+
+  # Since TENANT-CREATE's hand edit, main's providers.tf decides whether an in-place move can work (review of #246).
+  it "refuses an in-place move when main's legacy root passes no tenant's port group" do
+    fake.join("files/tf-config/projects/fleet/providers.tf").write(%(module "placement" {\n  source = "../../modules/placement"\n}\n))
+    change = MoveRequest.new(instance: sandbox).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(change.reload).to have_attributes(state: "failed", failure: "tf-config/projects/fleet/providers.tf on main passes no tenant's port group (TENANT-CREATE's hand edit), " \
+                                                                      "so sandbox can't move in place: it moves into a new tenant with TENANT-MOVE")
+    expect(tool_calls("git", "push")).to be_empty
   end
 
   it "refuses a VM whose guest tools report a static address, and says when they don't say" do
