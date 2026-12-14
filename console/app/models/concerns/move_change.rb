@@ -161,7 +161,11 @@ module MoveChange
   end
 
   # The import addresses, with the IDs the merged file names.
-  def import_ids = file_operations.find { _2.is_a?(Generated::MoveFiles::ImportFile) }&.last&.ids.to_h
+  def import_ids
+    values = files.find { _1.key?("import") }&.fetch("import") or return {}
+
+    Generated::MoveFiles::ImportFile.new(tenant: root, name: values.fetch("name"), record_id: values["record_id"]).ids
+  end
 
   # Whether the move had a services file, and an access file, to carry.
   def moves_services? = files.any? { _1.key?("services") }
@@ -175,12 +179,12 @@ module MoveChange
     restore = move_restore.to_h
     services = files.find { _1.key?("services") }
     [ { "write" => restore.fetch("source"), "tenant" => source_root },
-      *({ "services" => { "name" => name, "content" => services.dig("services", "content"), "tenant" => source_root } } if services),
+      ({ "services" => { "name" => name, "content" => services.dig("services", "content"), "tenant" => source_root } } if services),
       { "delete" => Generated::MoveFiles::RemovedFile.path_for(source_root, name) },
       { "delete" => Generated::Writer.path_for(root, name) },
-      *({ "delete" => Generated::ServicesFile.path_for(root, name) } if services),
+      ({ "delete" => Generated::ServicesFile.path_for(root, name) } if services),
       { "delete" => Generated::MoveFiles::ImportFile.path_for(root, name) },
-      *({ "access" => { "name" => name, "state" => restore["access"] } } if moves_access?) ]
+      ({ "access" => { "name" => name, "state" => restore["access"] } } if moves_access?) ].compact
   end
 
   # No change is proposed on a root a move holds (ADR 0023 point 5, "Holds"), but the move's own revert.

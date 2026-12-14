@@ -174,7 +174,7 @@ class ChangeRequest < ApplicationRecord
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access)_/, "")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access|import|removed)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")

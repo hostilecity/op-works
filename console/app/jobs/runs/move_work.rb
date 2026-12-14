@@ -158,6 +158,7 @@ module Runs
       log.console(held.empty? ? "#{change.target_label}'s state holds nothing of #{change.instance_name}: Revert is offered." :
                                 "#{change.target_label}'s state holds #{held.to_sentence}: Resume, or Abandon, which removes exactly those, then Revert.")
     rescue StandardError => e
+      change.update_columns(move_target_state: nil, move_checked_at: nil) # not known: Abandon reads it again
       log.console("Couldn't read #{change.target_label}'s state (#{e.class.name.demodulize}): Abandon reads it again before removing anything.")
     end
 

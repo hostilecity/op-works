@@ -183,11 +183,11 @@ class MoveRequest
     name = instance.name
     after = access_after
     [ { "write" => target_values }, { "import" => { "name" => name } },
-      *({ "services" => { "name" => name } } if services_file?),
+      ({ "services" => { "name" => name } } if services_file?),
       { "delete" => instance.instance_file },
-      *({ "delete" => Generated::ServicesFile.path_for(instance.tenant, name) } if services_file?),
+      ({ "delete" => Generated::ServicesFile.path_for(instance.tenant, name) } if services_file?),
       { "removed" => { "name" => name } },
-      *({ "access" => { "name" => name, "state" => after } } if after && after != access_before) ]
+      ({ "access" => { "name" => name, "state" => after } } if after && after != access_before) ].compact
   end
 
   # Under the request lock, checked again there, like requests and resizes.

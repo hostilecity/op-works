@@ -45,7 +45,10 @@ module Runs
 
     private
 
-    def words(change) = "#{change.dig('change', 'importing') ? 'import' : change.dig('change', 'actions').join(' and ')} #{change['address']}"
+    def words(change)
+      verbs = (change.dig("change", "importing") ? [ "import" ] : []) + (change.dig("change", "actions") - [ "no-op" ])
+      "#{verbs.to_sentence} #{change['address']}"
+    end
 
     def target(changes)
       ids = @change.import_ids
