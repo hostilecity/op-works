@@ -59,6 +59,13 @@ RSpec.describe Runs::MoveCheck do
       other = move_source_plan(extra: [ resource_change("module.web.vsphere_virtual_machine.this", "vsphere_virtual_machine", %w[forget]) ])
       expect(refused("legacy/shadetree", other).message).to include("shadetree (Legacy)'s plan would forget module.web.vsphere_virtual_machine.this")
     end
+
+    it "requires the first plan to forget exactly the VM and its record, which a resume's may already have (review of #248, item 2)" do
+      expect(refusals("legacy/shadetree", empty_plan)).to eq([ "leave module.sandbox.vsphere_virtual_machine.this unforgotten", "leave module.sandbox.cloudflare_record.this[0] unforgotten" ])
+      expect(refusals("legacy/shadetree", empty_plan, first: false)).to be_empty
+      only_vm = move_source_plan.tap { _1["resource_changes"].pop }
+      expect(refusals("legacy/shadetree", only_vm)).to eq([ "leave module.sandbox.cloudflare_record.this[0] unforgotten" ])
+    end
   end
 
   describe "the network project's plan" do
@@ -77,6 +84,24 @@ RSpec.describe Runs::MoveCheck do
       extra = [ resource_change('module.tenant["ci"].opnsense_kea_subnet.this', "opnsense_kea_subnet", %w[update]),
                 resource_change("module.access_sandbox.opnsense_firewall_alias.host", "opnsense_firewall_alias", %w[update]) ]
       expect(refusals("network", move_network_plan(extra:))).to eq([ "update module.tenant[\"ci\"].opnsense_kea_subnet.this", "update module.access_sandbox.opnsense_firewall_alias.host" ])
+    end
+
+    it "refuses a rule whose interface isn't known, or that changes more than its interface and source" do
+      unknown = move_network_plan.tap { _1["resource_changes"][0]["change"]["after"] = { "interface" => nil } }
+      expect(refusals("network", unknown)).to eq([ "put module.access_sandbox.opnsense_firewall_filter.egress[\"e000001\"] on an interface the plan doesn't show" ])
+      moved = move_network_plan.tap do |plan|
+        change = plan["resource_changes"][0]["change"]
+        change["before"].merge!("description" => "opw sandbox egress e000001 to github", "filter" => { "source" => { "net" => "opw_host_sandbox" }, "action" => "pass" })
+        change["after"].merge!("description" => "opw sandbox egress e000001 to github", "filter" => { "source" => { "net" => "opw_t_ci" }, "action" => "pass" })
+      end
+      expect(refusals("network", moved)).to be_empty
+      moved["resource_changes"][0]["change"]["after"]["filter"]["action"] = "block"
+      moved["resource_changes"][0]["change"]["after"]["description"] = "other"
+      expect(refusals("network", moved)).to eq([ "change module.access_sandbox.opnsense_firewall_filter.egress[\"e000001\"]'s description and filter" ])
+      created = move_network_plan.tap { _1["resource_changes"][0]["change"].merge!("actions" => %w[create], "before" => nil) }
+      expect(refusals("network", created)).to be_empty
+      ci.update!(interface_identifier: nil, state: "awaiting_assignment")
+      expect(refusals("network", move_network_plan)).to eq([ "move module.access_sandbox.opnsense_firewall_filter.egress[\"e000001\"] while tenant ci's interface isn't known" ])
     end
 
     it "allows nothing for a VM without an access file" do

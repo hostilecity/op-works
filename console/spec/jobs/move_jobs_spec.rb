@@ -333,6 +333,36 @@ RSpec.describe "Move jobs" do
       expect(lines(Run.where(job_type: "apply").last)).to include("Failed: another move took one of its roots just now: nothing was merged")
     end
 
+    it "keeps the holds when GitHub's answer to the merge is lost, and lets Plan again settle it (review of #248, item 1)" do
+      change = proposed
+      on_main(change)
+      check_runs(change)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 502)
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 502)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, plan_again?: true)
+      expect(RootHold.where(change_request: change).count).to eq(3) # it may have merged
+
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+        .to_return(status: 200, body: { merged: false, merge_commit_sha: nil, head: { sha: "b" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
+      expect(change.plan_again!(actor: operator)).to be(true)
+      propose(change)
+      expect(change.reload.failure).to eq("pull request #42 wasn't merged: close it on GitHub and make a new request")
+      expect(RootHold.count).to eq(0)
+    end
+
+    it "lets go of the holds when GitHub says the head moved" do
+      change = proposed
+      on_main(change)
+      check_runs(change)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 409)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload.merge_sha).to be_nil
+      expect(RootHold.count).to eq(0)
+    end
+
     it "lets go of the holds when the merge is refused" do
       change = proposed
       on_main(change)
@@ -416,6 +446,18 @@ RSpec.describe "Move jobs" do
       expect(change.abandon?).to be(true)
     end
 
+    it "step 2: fails when the source's state still holds the VM after the forget, and resumes (review of #248, item 2)" do
+      fake.join("list_shadetree").write("module.sandbox.cloudflare_record.this[0]\nmodule.web.vsphere_virtual_machine.this\n")
+      change = approved
+      expect(change).to have_attributes(state: "failed", move_step: "target_applied",
+                                        failure: "shadetree (Legacy)'s state still holds module.sandbox.cloudflare_record.this[0] after the forget: resume to forget it again")
+      expect(lines(change.apply_run).join("\n")).not_to include("module.web") # the source's state isn't logged
+
+      fake.join("list_shadetree").write("module.web.vsphere_virtual_machine.this\n")
+      show("ci", 1, move_dns_plan) # the resume plans the source and the network project, then only the record in ci
+      expect(resume(change).state).to eq("applied")
+    end
+
     it "step 2, 3 and 4 each stop with their reason and resume from where they stopped" do
       change = proposed
       fake.join("apply_fails_shadetree").write("")
@@ -444,6 +486,11 @@ RSpec.describe "Move jobs" do
       expect(change).to have_attributes(state: "failed", move_step: "addressed")
       expect(change.failure).to eq("the plan for sandbox's DNS record also changes module.runner.vsphere_virtual_machine.this: nothing more was applied; resume once it doesn't")
       expect(guest).to have_received(:reboot).once # not again on a resume after the restart
+
+      renamed = move_dns_plan.tap { _1["resource_changes"][0]["change"]["after"]["name"] = "other-vm" }
+      show("ci", 1, renamed)
+      change = resume(change)
+      expect(change.failure).to eq("the plan for sandbox's DNS record also changes module.sandbox.cloudflare_record.this[0]: nothing more was applied; resume once it doesn't")
 
       show("ci", 1, plan_document([]))
       change = resume(change)
@@ -548,6 +595,34 @@ RSpec.describe "Move jobs" do
       expect(MoveRequest.new(instance: sandbox.reload, target: "ci").refusal).to be_nil
     end
 
+    it "applies a revert all or none: a stop between its state and its move's leaves both as they were (review of #248, item 3)" do
+      change = proposed
+      fake.join("apply_fails_ci").write("")
+      change = approved(change)
+      revert = change.revert!(actor: operator)
+      expect(change.reload.resumable?).to be(false) # not while its revert is open (item 4)
+      expect(change.resume!(actor: operator)).to be(false)
+      plans(target: empty_plan, source: empty_plan, network: empty_plan)
+      revert = propose(revert)
+      FileUtils.rm_f(fake.join("apply_fails_ci"))
+      allow(RootHold).to receive(:release!).and_wrap_original { |original, held| held.kind == "move" ? raise(ActiveRecord::StatementInvalid, "the worker stopped") : original.call(held) }
+      revert = apply_follow_up(revert)
+      expect(revert).to have_attributes(state: "failed", merge_sha: "e" * 40, plan_again?: true)
+      expect(change.reload.state).to eq("failed")
+      expect(RootHold.where(change_request: change).count).to eq(3)
+
+      allow(RootHold).to receive(:release!).and_call_original
+      expect(revert.plan_again!(actor: operator)).to be(true)
+      shows_reset
+      revert = propose(revert)
+      answer("head", "e" * 40)
+      revert.approve!(actor: operator, plan_hash: revert.plan_hash)
+      Runs::ApplyJob.perform_now(revert.reload.apply_run_id)
+      expect(revert.reload.state).to eq("applied")
+      expect(change.reload.state).to eq("superseded")
+      expect(RootHold.count).to eq(0)
+    end
+
     it "refuses a revert whose target state holds the VM after all, and offers Abandon again" do
       change = proposed
       fake.join("apply_fails_ci").write("")
@@ -574,8 +649,7 @@ RSpec.describe "Move jobs" do
       expect(rm["args"]).to eq([ "state", "rm", "-lock-timeout=5m", "module.sandbox.vsphere_virtual_machine.this" ])
       expect(rm["env"].keys).not_to include("TF_VAR_vsphere_password", "TF_VAR_cloudflare_api_token")
       expect(fake.join("list_ci").read).to eq("module.runner.vsphere_virtual_machine.this\n")
-      expect(lines(run)).to include("terraform state list, before: module.sandbox.vsphere_virtual_machine.this, module.runner.vsphere_virtual_machine.this",
-                                    "terraform state list, after: module.runner.vsphere_virtual_machine.this",
+      expect(lines(run)).to include("terraform state list, before: module.sandbox.vsphere_virtual_machine.this", "terraform state list, after: nothing of sandbox",
                                     "Removed module.sandbox.vsphere_virtual_machine.this from ci's state, and nothing else.", "Revert is offered on the change's page.")
       expect(AuditEvent.where(action: Audit::Actions::MOVE_ABANDONED).last.changeset).to eq("root" => "tf-config/tenants/ci", "removed" => [ "module.sandbox.vsphere_virtual_machine.this" ])
       expect(change.reload).to have_attributes(move_target_state: [], revert?: true)
@@ -583,6 +657,23 @@ RSpec.describe "Move jobs" do
       again = Runs.start!(job_type: "abandon", parameters: { root: "ci", change_request: change.id }, actor: operator)
       Runs::AbandonJob.perform_now(again.id)
       expect(lines(again)).to include("ci's state held none of the import's addresses: nothing was removed.")
+    end
+
+    it "refuses to abandon an import whose card already moved, and needs no provider's credential" do
+      change = proposed
+      fake.join("apply_fails_ci").write("")
+      target_holds("module.sandbox.vsphere_virtual_machine.this")
+      change = approved(change)
+      fake.join("state_ci.json").write({ "resources" => [
+        { "module" => "module.sandbox", "mode" => "managed", "type" => "vsphere_virtual_machine", "name" => "this", "instances" => [ { "attributes" => { "network_interface" => [ { "network_id" => "HaNetwork-t_ci" } ] } } ] },
+        { "module" => "module.placement", "mode" => "data", "type" => "vsphere_network", "name" => "tenant", "instances" => [ { "index_key" => 0, "attributes" => { "id" => "HaNetwork-t_ci" } } ] }
+      ] }.to_json)
+      %w[vsphere cloudflare].each { Integration.for(_1).destroy! }
+      run = change.abandon!(actor: operator)
+      Runs::AbandonJob.perform_now(run.id)
+      expect(lines(run)).to include("Failed: sandbox's card is already on tenant ci's port group in its state: Abandon would strand it. Resume finishes the move; nothing was removed")
+      expect(tool_calls("terraform", "state").map { _1["args"][1] }).not_to include("rm")
+      expect(fake.join("list_ci").read).to eq("module.sandbox.vsphere_virtual_machine.this\n")
     end
 
     it "refuses to abandon anything but a failed step 1's own import file" do

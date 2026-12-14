@@ -52,7 +52,10 @@ module Runs
     # (review R88-2). If it wasn't, there is nothing to plan again: a new request is needed.
     def recover_merge(change)
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
-      raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request") unless merge
+      unless merge
+        RootHold.release!(change) # a move whose merge's answer was lost kept its holds until now (Runs::MoveWork#merge_move!)
+        raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request")
+      end
 
       change.merged!(merge)
     end
@@ -102,7 +105,7 @@ module Runs
     def read_source!(change, workspace, log)
       name = change.instance_name
       dir = scratch(workspace)
-      resources = Runs::TerraformLock.hold(change.source_root) { pulled_state(log, dir, root_dir(dir, change.source_root)) }
+      resources = Runs::TerraformLock.hold(change.source_root) { pulled_state(log, dir, root_dir(dir, change.source_root)) }.select { _1["mode"] == "managed" }
       vm = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "vsphere_virtual_machine" }
       record = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "cloudflare_record" }
       if vm.nil? || record.nil?
@@ -137,21 +140,6 @@ module Runs
       dir.join("terraformrc").write("")
       FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
       dir
-    end
-
-    # The state's resources (terraform state pull to a file, read and removed): it may hold secrets, so nothing of it is
-    # logged.
-    def pulled_state(log, workspace, root)
-      env = state_env(workspace)
-      tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
-      out = workspace.join("state.json")
-      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
-      text = out.read
-      out.delete
-      text.strip.empty? ? [] : JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }
-    rescue JSON::ParserError
-      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
     end
 
     def source_services(change, workspace)

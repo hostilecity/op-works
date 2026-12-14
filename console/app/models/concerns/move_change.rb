@@ -54,6 +54,12 @@ module MoveChange
       where(kind: "move").where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
     end
 
+    # The newest applied move of a VM's name whose tidy change was never opened or was closed unapplied, or nil: its
+    # import and removed files are still on main, so the VM isn't retired or resized until it is.
+    def untidy_move_of(name)
+      where(kind: "move", state: "applied").where("target_path LIKE ?", "%/#{sanitize_sql_like("instance_#{name}.tf")}").order(id: :desc).first&.then { _1.tidy_due? ? _1 : nil }
+    end
+
     # The instance's move not done yet (open, or merged and not applied), or nil.
     def pending_move_of(instance)
       pending.where(kind: "move", source_root: instance.tenant).find_by("target_path LIKE ?", "%/#{sanitize_sql_like("instance_#{instance.name}.tf")}")
@@ -98,6 +104,9 @@ module MoveChange
   # Resume (ADR 0023 point 5, "Failure and resume"): a merged move whose run stopped, from its first step not done.
   def resume? = kind == "move" && failed? && merged?
 
+  # Resume, unless its revert is open: the two would put different files on main.
+  def resumable? = resume? && !revert_change&.pending?
+
   # Revert: a failed step 1 whose target state holds nothing under module.<vm>, as the worker last found it (the
   # failed apply, or an abandon run), and no revert open or applied already.
   def revert? = resume? && move_step.nil? && move_target_state == [] && !revert_change&.then { _1.pending? || _1.applied? }
@@ -110,7 +119,7 @@ module MoveChange
   def resume!(actor:)
     self.class.transaction do
       lock!
-      next false unless resume? && !abandoning?
+      next false unless resumable? && !abandoning?
 
       update!(state: "applying", failure: nil)
       run = Runs.start!(job_type: "apply", parameters: { root:, change_request: id, resume: "move" }, actor:)
@@ -131,7 +140,8 @@ module MoveChange
   end
 
   # A move done without its tidy change (proposing it failed when the move finished): the change's page offers it.
-  def tidy_due? = kind == "move" && applied? && tidy_change.nil?
+  # A move done whose import and removed files are still on main: no tidy change open or applied.
+  def tidy_due? = kind == "move" && applied? && !follow_ups.where(kind: "tidy").any? { _1.pending? || _1.applied? }
 
   # Why an unmerged move can't be approved now, or nil: MoveRequest's refusals, checked again (ADR 0023 point 5).
   def move_refusal

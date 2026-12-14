@@ -31,7 +31,10 @@ module Runs
         clone(log, workspace)
         root = root_dir(workspace, change.root)
         addresses = import_addresses(change, root)
-        removed, left = Runs::TerraformLock.hold(change.root) { remove(log, workspace, root, addresses) }
+        removed, left = Runs::TerraformLock.hold(change.root) do
+          refuse_card_moved!(change, log, workspace, root)
+          remove(log, workspace, root, addresses, change.instance_name)
+        end
         change.update_columns(move_target_state: left.select { _1.start_with?("module.#{change.instance_name}.") }, move_checked_at: Time.current)
         Audit.record(actor: run.starter, action: Audit::Actions::MOVE_ABANDONED, target: change, changes: { "root" => Tenants::Roots.path(change.root), "removed" => removed })
         log.console(removed.empty? ? "#{change.target_label}'s state held none of the import's addresses: nothing was removed." :
@@ -43,6 +46,34 @@ module Runs
     private
 
     def roots_for(run) = [ run.root ]
+
+    # Git's token to read main, and the state bucket's key: no provider's credential, since nothing here talks to vSphere
+    # or Cloudflare.
+    ABANDON_NEEDED = %w[github state_bucket].freeze
+
+    def needed_for(_key) = ABANDON_NEEDED
+
+    def secrets_for(run)
+      @roots = roots_for(run)
+      open_integrations!
+      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
+    end
+
+    # The card already on the target's port group (the update applied, its answer lost): removing the import would leave
+    # the VM in the source's state on a port group it isn't on. Resume finishes the move instead. Judged by the target's
+    # state, read with the state key alone: the VM's network_id against its own placement's lookup of the tenant's port
+    # group; when either isn't there, the card can't have moved by this root's apply.
+    def refuse_card_moved!(change, log, workspace, root)
+      resources = pulled_state(log, workspace, root)
+      vm = resources.find { _1["module"] == "module.#{change.instance_name}" && _1["type"] == "vsphere_virtual_machine" && _1["mode"] == "managed" }
+      port_group = resources.find { _1["module"] == "module.placement" && _1["mode"] == "data" && _1["type"] == "vsphere_network" && _1["name"] == "tenant" }
+      on = vm&.dig("instances", 0, "attributes", "network_interface", 0, "network_id")
+      target = port_group&.dig("instances", 0, "attributes", "id")
+      return unless on && target && on == target
+
+      raise Runs::Failure.new("refused", "#{change.instance_name}'s card is already on tenant #{change.target_label}'s port group in its state: Abandon would strand it. " \
+                                         "Resume finishes the move; nothing was removed")
+    end
 
     # The merged import file's addresses: exactly the move's two, in the generated file the move wrote, or nothing is done.
     def import_addresses(change, root)
@@ -58,16 +89,18 @@ module Runs
       addresses
     end
 
-    # [removed, left]: the import's addresses the state holds go, with terraform state rm; state list before and after.
-    def remove(log, workspace, root, addresses)
+    # [removed, left]: the import's addresses the state holds go, with terraform state rm; state list before and after,
+    # logged for the VM's own addresses only.
+    def remove(log, workspace, root, addresses, name)
+      own = ->(list) { list.select { _1.start_with?("module.#{name}.") }.join(", ").presence || "nothing of #{name}" }
       before = state_list(log, workspace, root)
-      log.console("terraform state list, before: #{before.join(', ').presence || 'empty'}")
+      log.console("terraform state list, before: #{own.(before)}")
       removing = addresses & before
       if removing.any?
         terraform_tool(log).run([ "terraform", "state", "rm", "-lock-timeout=5m", *removing ], env: state_env(workspace), chdir: root.to_s)
       end
       after = state_list(log, workspace, root)
-      log.console("terraform state list, after: #{after.join(', ').presence || 'empty'}")
+      log.console("terraform state list, after: #{own.(after)}")
       raise Runs::Failure.new("error", "#{(after & addresses).to_sentence} is still in the state after terraform state rm") if (after & addresses).any?
 
       [ removing, after ]

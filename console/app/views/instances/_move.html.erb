@@ -18,7 +18,7 @@
   <% else %>
     <% target = move.target %>
     <p class="text-sm">
-      <%= instance.name %> is in <%= Tenants::Roots.legacy?(instance.tenant) ? "legacy tenant" : "tenant" %> <%= tenant_label(instance.tenant) %>,
+      The VM <%= instance.name %> is in <%= Tenants::Roots.legacy?(instance.tenant) ? "legacy tenant" : "tenant" %> <%= tenant_label(instance.tenant) %>,
       <%= move.placed? ? "on its network" : (move.legacy_network ? "on the legacy #{move.legacy_network} /24, where OPNsense can't filter traffic between it and its neighbours" : "on a network no plan has read") %>.
       It keeps its name, its disk and its DNS name, and gets an address in the target's /28. Legacy tenants are emptied this way.
     </p>
@@ -89,13 +89,13 @@
         <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
         <p>Grants to <%= instance.name %> follow its DNS name. OPNsense's host alias catches up within the record's hour.</p>
         <% if gains.any? && (vms = move.target_vms).any? %>
-          <p><strong><%= vms.to_sentence %> <%= vms.one? ? "gains" : "gain" %> <%= instance.name %>'s egress.</strong> A tenant's egress is one rule for all its VMs, so once <%= instance.name %> moves, every VM in tenant <%= target.name %> may reach <%= RetireRequest.egress_words(gains) %>.</p>
+          <p><strong>Tenant <%= target.name %>'s VMs gain <%= instance.name %>'s egress:</strong> <%= vms.to_sentence %>. A tenant's egress is one rule for all its VMs, so once <%= instance.name %> moves, every VM in tenant <%= target.name %> may reach <%= RetireRequest.egress_words(gains) %>.</p>
         <% end %>
         <% if (lost = move.egress_lost).any? %>
           <p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>, which only <%= instance.name %>'s access file holds.</p>
         <% end %>
         <% if neighbours.any? %>
-          <p><%= neighbours.to_sentence %> <%= neighbours.one? ? "shares" : "share" %> <%= move.placed? ? "its tenant" : "the legacy #{move.legacy_network} /24" %> with it today and <%= neighbours.one? ? "reaches" : "reach" %> it directly; after the move <%= neighbours.one? ? "it crosses" : "they cross" %> OPNsense and <%= neighbours.one? ? "needs" : "need" %> a grant.</p>
+          <p>Sharing <%= move.placed? ? "its tenant" : "the legacy #{move.legacy_network} /24" %> with it today, and reaching it directly: <%= neighbours.to_sentence %>. After the move that traffic crosses OPNsense and needs a grant.</p>
         <% end %>
         <% if grants.any? %>
           <p>Grants on <%= instance.name %> from network <%= move.legacy_network %> (<%= grants.to_sentence %>) were never enforced; from the move on they are the only way in from that /24.</p>

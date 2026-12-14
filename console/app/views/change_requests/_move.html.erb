@@ -51,11 +51,13 @@
                               3 => "Re-plans the network project's move of its egress rules and applies it",
                               4 => "Waits up to 15 minutes for #{name}'s address, applies its DNS record",
                               5 => "Moves its records" }.fetch(change.move_step_number) %><%= ", then goes on to the last step" if change.move_step_number < 5 %>. Each remaining plan must match the move's rules, or the run stops before applying it.</p>
-    <% if change.abandoning? %>
+    <% if (open_revert = change.revert_change)&.pending? %>
+      <p class="text-sm" id="move_open_revert"><%= link_to "Change ##{open_revert.id}", change_request_path(open_revert), class: "text-primary" %> reverts this move and is still open: apply it, or close it to resume.</p>
+    <% elsif change.abandoning? %>
       <p class="hint">An abandon run is on its way: resume once it ends.</p>
     <% else %>
       <%= form_with url: resume_change_request_path(change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
-        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "resume_code" %>
+        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Code to resume", id: "resume_code" %>
         <button type="submit" class="btn self-start">Resume</button>
       <% end %>
     <% end %>
@@ -71,12 +73,12 @@
         <p class="text-sm"><%= change.move_target_state.nil? ? "Tenant #{change.target_label}'s state wasn't read after the failure." : "#{name} is in both states: tenant #{change.target_label}'s holds #{change.move_target_state.to_sentence}." %>
           Abandon removes exactly the import's addresses that it holds, with <span class="font-mono text-xs">terraform state rm</span> under its lock, and nothing else; then Revert is offered. It's the one exception to ADR 0001.</p>
         <%= form_with url: abandon_change_request_path(change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
-          <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "abandon_code" %>
+          <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Code to abandon", id: "abandon_code" %>
           <%= render "shared/confirm_name", name:, button: "Abandon the import", id: "confirm_abandon_name", action: "abandon" %>
         <% end %>
       </div>
-    <% elsif change.move_step_number > 2 %>
-      <p class="hint text-sm">Revert and Abandon aren't offered: they're only for a failed step 1, and <%= name %> is in tenant <%= change.target_label %>'s state alone now. To put it back by hand: in vSphere, set its card back and restart it; tenant <%= change.target_label %>'s next plan will then want the card back on <%= target&.interface_name %>.<%= " A legacy tenant takes no VMs back, so it stays in tenant #{change.target_label}'s root." if Tenants::Roots.legacy?(change.source_root) %><%= " It can also move back with a new move." unless Tenants::Roots.legacy?(change.source_root) %></p>
+    <% elsif change.move_step_number >= 2 %>
+      <p class="hint text-sm">Revert and Abandon aren't offered: they're only for a failed step 1, and tenant <%= change.target_label %>'s root holds <%= name %> now. Resume finishes the move. <%= Tenants::Roots.legacy?(change.source_root) ? "A legacy tenant takes no VMs back, so to take #{name} out of tenant #{change.target_label} afterwards, move it on into another new tenant with a new move." : "To put #{name} back afterwards, move it back with a new move." %></p>
     <% end %>
   </section>
 <% end %>
@@ -85,10 +87,10 @@
     <h2 id="move_done_heading" class="text-base font-medium">Done</h2>
     <% moved = Instance.current.find_by(tenant: change.root, name:) %>
     <p class="text-sm"><%= name %> is in tenant <%= change.target_label %><%= " at #{moved.ipv4}" if moved&.ipv4 %>. Update anything that still holds its old address: <%= MoveRequest::HOLDERS.to_sentence %>.</p>
-    <% if (tidy = change.tidy_change) %>
+    <% if (tidy = change.tidy_change)&.then { _1.pending? || _1.applied? } %>
       <p class="text-sm">The tidy change, <%= link_to "##{tidy.id}", change_request_path(tidy), class: "text-primary" %>, deletes the import and removed files<%= tidy.applied? ? ": applied." : ". Both plans show no changes, so you approve it without a code. Until it's applied, #{name} can't be resized or retired." %></p>
     <% elsif change.tidy_due? %>
-      <p class="text-sm">Its tidy change wasn't opened when the move finished.</p>
+      <p class="text-sm">Its import and removed files are still on main, and no tidy change is open to delete them.</p>
       <%= button_to "Open the tidy change", tidy_change_request_path(change), class: "btn self-start" %>
     <% end %>
   </section>

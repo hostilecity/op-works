@@ -59,8 +59,10 @@ module Runs
           end
 
           apply_roots(log, workspace, change.roots)
-          change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
-          reverted(change, log) if change.kind == "revert"
+          ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
+            change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
+            reverted(change, log) if change.kind == "revert"
+          end
           guest_grows_disk_on_instance(change)
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
@@ -117,10 +119,8 @@ module Runs
     # A revert applied: its move's holds lift, and the move is superseded by it (ADR 0023 point 5, "Revert and abandon").
     def reverted(change, log)
       move = change.move_change_request
-      ChangeRequest.transaction do
-        RootHold.release!(move)
-        move.update!(state: "superseded")
-      end
+      RootHold.release!(move)
+      move.update!(state: "superseded")
       log.console("Move ##{move.id} is reverted: #{change.instance_name} stays in #{change.source_label}, and the holds on its three roots are lifted.")
     end
 
@@ -208,6 +208,7 @@ module Runs
           refuse_unmerged!(change, "Infra CI failed on the pull request (#{names}): nothing was merged")
         end
       end
+      @merge_asked = true # from here on, the merge may have happened (Runs::MoveWork#merge_move!)
       merge = begin
         github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id})")
       rescue Integrations::Github::HeadMoved

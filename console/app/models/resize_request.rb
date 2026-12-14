@@ -49,6 +49,9 @@ class ResizeRequest
     if (tidy = ChangeRequest.pending_tidy_for(instance.name)) # TENANT-MOVE
       return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
     end
+    if (move = ChangeRequest.untidy_move_of(instance.name))
+      return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
+    end
     return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ])
 
     nil

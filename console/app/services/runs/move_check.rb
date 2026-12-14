@@ -7,7 +7,7 @@ module Runs
   #   its network card's port group (or none, for a VM already on the target's port group); and an in-place update of
   #   the record within content (any address, or unknown) and allow_overwrite, which the import doesn't read back
   #   (VM-ONE-SHAPE's spike step 7, #239). The first plan must import both; a resume's imports what's left.
-  # - source: forget of resources under module.<vm>, and nothing else.
+  # - source: forget of resources under module.<vm>, and nothing else; the first plan forgets exactly the VM and its record.
   # - network: the VM's own egress rules, by its access file's egress IDs. One the target already holds is deleted;
   #   another moves onto the target's interface (an update, or a create, alone or replacing it). Nothing on interfaces,
   #   aliases, Kea or another file's objects.
@@ -68,8 +68,13 @@ module Runs
       wrong + (ids.keys - imported).map { "leave #{_1} unimported" }
     end
 
+    # The first plan must forget exactly the VM and its record: an empty one would leave them in both states.
     def source(changes)
-      changes.reject { _1["address"].start_with?("module.#{@name}.") && _1.dig("change", "actions") == %w[forget] }.map { words(_1) }
+      wrong = changes.reject { _1["address"].start_with?("module.#{@name}.") && _1.dig("change", "actions") == %w[forget] }.map { words(_1) }
+      return wrong unless @first
+
+      forgotten = changes.select { _1.dig("change", "actions") == %w[forget] }.map { _1["address"] }
+      wrong + (Generated::MoveFiles.addresses(@name) - forgotten).map { "leave #{_1} unforgotten" }
     end
 
     def network(changes)
@@ -85,11 +90,36 @@ module Runs
         elsif id && after.include?(id)
           next words(change) unless MOVES_ONTO_TARGET.include?(actions)
 
-          on = change.dig("change", "after", "interface", "interface")
-          "put #{change['address']} on #{Array(on).join(', ')}, not tenant #{@change.root}'s #{interface}" if on.is_a?(Array) && interface && on != [ interface ]
+          onto_target(change, interface)
         else
           words(change)
         end
+      end
+    end
+
+    # A rule moved onto the target: on its interface, known in the plan, and otherwise as it was, but for its source (the
+    # tenant's alias in place of the VM's host alias).
+    def onto_target(change, interface)
+      address = change["address"]
+      return "move #{address} while tenant #{@change.root}'s interface isn't known" unless interface.is_a?(String) && interface.present?
+
+      on = change.dig("change", "after", "interface", "interface")
+      return "put #{address} on an interface the plan doesn't show" unless on.is_a?(Array) && on.all?(String)
+      return "put #{address} on #{on.join(', ')}, not tenant #{@change.root}'s #{interface}" unless on == [ interface ]
+
+      changed = beyond_rule(change)
+      "change #{address}'s #{changed.first(3).to_sentence}" if changed.any?
+    end
+
+    # What a rule's update or replacement changes besides its interface and its filter's source; nothing for a create.
+    def beyond_rule(change)
+      before, after, unknown = change.fetch("change").values_at("before", "after", "after_unknown")
+      return [] unless before.is_a?(Hash)
+
+      after, unknown = after.to_h, unknown.to_h
+      filter = ->(rule) { rule.to_h.except("source") }
+      ((before.keys | after.keys) - [ "interface" ]).reject { unknown[_1] == true }.select do |key|
+        key == "filter" ? filter.(before[key]) != filter.(after[key]) : before[key] != after[key]
       end
     end
 
@@ -106,9 +136,12 @@ module Runs
     end
 
     # The record's attributes an update changes besides content and allow_overwrite.
-    def beyond_record(change)
+    def beyond_record(change) = self.class.record_beyond(change, RECORD_CHANGES)
+
+    # The record's attributes an update changes besides allowed (step 4's plan allows content alone, Runs::MoveWork#dns).
+    def self.record_beyond(change, allowed)
       before, after, unknown = change.fetch("change").values_at("before", "after", "after_unknown").map(&:to_h)
-      ((before.keys | after.keys) - RECORD_CHANGES).reject { unknown[_1] == true }.select { before[_1] != after[_1] }
+      ((before.keys | after.keys) - allowed).reject { unknown[_1] == true }.select { before[_1] != after[_1] }
     end
   end
 end

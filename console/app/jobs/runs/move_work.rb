@@ -75,7 +75,10 @@ module Runs
       log.console("Resuming from step #{change.move_step_number}.")
     end
 
-    # Takes the three roots' holds, after the root checks once more, then merges; the holds go again when nothing merged.
+    # Takes the three roots' holds, after the root checks once more, then merges. The holds go again only when nothing can
+    # have merged: a refusal before GitHub's merge was asked for, or GitHub saying the head moved. On any other error the
+    # merge may have happened with its answer lost: the holds stay, and Plan again settles it (Runs::ProposeJob#recover_merge
+    # lets them go if GitHub says it wasn't merged).
     def merge_move!(change, log)
       reason = begin
         ChangeRequest.transaction do
@@ -93,10 +96,14 @@ module Runs
       end
       refuse_unmerged!(change, "#{reason.delete_suffix('.')}: nothing was merged") if reason
 
+      @merge_asked = false
       begin
         merge!(change, log).tap { log.console("Holding #{change.roots.map { Tenants::Roots.path(_1) }.to_sentence} until the move is done.") }
+      rescue Integrations::Github::HeadMoved
+        RootHold.release!(change)
+        raise
       rescue StandardError
-        RootHold.release!(change) unless change.reload.merged?
+        RootHold.release!(change) unless @merge_asked || change.reload.merged?
         raise
       end
     end
@@ -117,8 +124,12 @@ module Runs
       raise
     end
 
+    # Step 2, and a backstop: the source's state (read with the state key alone, never logged) must hold neither address.
     def apply_source(change, log, resume)
-      step_apply(change, change.source_root, log, resume, "forgotten")
+      step_apply(change, change.source_root, log, resume, "forgotten") do |dir, root|
+        left = state_list(log, dir, root) & Generated::MoveFiles.addresses(change.instance_name)
+        raise Runs::Failure.new("error", "#{change.source_label}'s state still holds #{left.to_sentence} after the forget: resume to forget it again") if left.any?
+      end
       log.console("Step 2 done: #{change.source_label}'s root forgot #{change.instance_name}; nothing was destroyed.")
     end
 
@@ -140,6 +151,7 @@ module Runs
           log.console("#{Tenants::Roots.label(key)}: #{plan.summary}")
         end
         terraform_apply(log, dir, root)
+        yield dir, root if block_given?
       end
       change.move_step!(step)
     end
@@ -215,15 +227,17 @@ module Runs
       end
     end
 
-    # The record's plan (ADR 0021 section 4's second plan), targeted and under the target's lock: only that record may
-    # change, as its address did.
+    # The record's plan (ADR 0021 section 4's second plan), targeted and under the target's lock: only that record's
+    # content may change, as its address did.
     def dns(change, log, name)
       dir = @root_workspaces.fetch(change.root)
       root = root_dir(dir, change.root)
       Runs::TerraformLock.hold(change.root) do
         plan = terraform_plan(log, dir, root, lock: true, target: "module.#{name}.cloudflare_record.this")
         record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
-        other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
+        other = plan.managed_changes.reject do |rc|
+          record.match?(rc["address"]) && rc.dig("change", "actions") == %w[update] && Runs::MoveCheck.record_beyond(rc, %w[content]).empty?
+        end.map { _1["address"] }
         if other.any?
           raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; resume once it doesn't")
         end
@@ -242,7 +256,7 @@ module Runs
       name, from, to = change.instance_name, change.source_root, change.root
       ChangeRequest.transaction do
         InstanceService.where(tenant: to, name:).delete_all # a mirror of main's file, made again by the next plan
-        Instance.where(tenant: from, name:).update_all(tenant: to, updated_at: Time.current)
+        Instance.current.where(tenant: from, name:).update_all(tenant: to, updated_at: Time.current) # a removed row of the name stays its history
         RECORDS.each { _1.where(tenant: from, name:).update_all(tenant: to) }
         RootHold.release!(change)
         change.update!(state: "applied", move_step: "done")

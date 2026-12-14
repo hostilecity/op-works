@@ -179,3 +179,11 @@ Where this spec and ADR 0023 were silent, the pull request decided as follows. E
 - **Pages:** the Settings tab picks the first tenant that can take the VM, and the select reloads the section for another (`?move_target=`); a legacy tenant's Move VMs out opens once any new tenant is ready with its root written; a tenant's Activity lists moves out of it; the bell's item for a stopped move says Resume.
 - **The spike** (`tf-config/test-moves/`, [runbook](../../runbooks/tenant-move-spike.md)) is the owner's to run on the homelab before the first real move. The move check's spec fixtures take the shapes VM-ONE-SHAPE's spike step 7 recorded (#239) until it does.
 - **Removed:** the in-place move (`MoveRequest`'s same-root write, `Runs::ApplyJob#finish_move` and `access_follows`, `AccessRequest.follow_move!`, `Runs::ProposeJob#refuse_lookup_gone!`, `MoveRequest#lookup_kept?`). Kept: `Generated::InstanceFile::TENANT`, the placement output `tenant_network_id` and `Runs::TerraformPlan::NETWORK_REFERENCE`.
+- **Review of #248:**
+  - The holds go at merge only when nothing can have merged (a refusal before GitHub's merge was asked for, or GitHub saying the head moved); on a lost answer they stay, and Plan again releases them if GitHub says it wasn't merged.
+  - The source's first plan must forget exactly the VM and its record; after step 2, the source's state is listed (state key alone, never logged) and the step fails if either is still there.
+  - A revert's applied state, its move's holds and the move's `superseded` commit together.
+  - Resume is refused while the move's revert is open; the move's page shows it.
+  - Abandon refuses when the target's state already has the card on the tenant's port group (Resume finishes the move), needs only GitHub's token and the state key, and logs only the VM's own addresses.
+  - The network check refuses a rule whose interface isn't known and any change beyond its interface and source; step 4's record plan may change `content` alone.
+  - Retire and Resize also refuse while a done move of that name has no tidy change open or applied.
