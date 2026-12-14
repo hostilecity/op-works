@@ -1,17 +1,21 @@
-# A VM in a project's Terraform root (P1-IMPORT, FR-1.2), as the project's latest plan saw it: declared in git, held in
+# A VM in a tenant's Terraform root (P1-IMPORT, FR-1.2), as the root's latest plan saw it: declared in git, held in
 # state, and observed in vSphere. Written by Runs::PlanJob; protected is set by hand (bin/rails instances:protect).
 class Instance < ApplicationRecord
   belongs_to :last_plan_run, class_name: "Run", optional: true
 
-  validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) } }
-  validates :name, presence: true, uniqueness: { scope: :project }
+  # tenant: the key of the tenant whose root holds its file (legacy/fleet, or fleet for a new tenant).
+  validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants } }
+  validates :name, presence: true, uniqueness: { scope: :tenant }
 
   scope :current, -> { where(removed_at: nil) }
   # Differs between git, state and vSphere (P1-DRIFT): settings that differ, or one of the three missing it.
   scope :drifted, -> { current.where("jsonb_array_length(drift) > 0 OR NOT in_git OR NOT in_state") }
-  scope :in_project, ->(project) { project ? where(project:) : all }
+  scope :in_tenant, ->(tenant) { tenant ? where(tenant:) : all }
 
-  def audit_label = "#{name} (#{project})"
+  # Its tenant in words: the name, with (Legacy) for a legacy tenant.
+  def tenant_label = Tenants::Roots.label(tenant)
+
+  def audit_label = "#{name} in #{tenant_label}"
 
   def size
     return nil unless num_cpus && memory_mb
@@ -37,7 +41,7 @@ class Instance < ApplicationRecord
   def drift_of(kind) = drift.select { _1["kind"] == kind }
 
   # Where git declares it, by the convention instance files follow (ADR 0004); nil for a for_each or count instance.
-  def instance_file = (in_git && address == "module.#{name}") ? "tf-config/projects/#{project}/instance_#{name}.tf" : nil
+  def instance_file = (in_git && address == "module.#{name}") ? Generated::Writer.path_for(tenant, name) : nil
 
   # Marks or clears protection, audited. A protected instance is never offered for retiring or shrinking, and a plan
   # that destroys it is refused (FR-1.2, enforced when plans are reviewed, P2-APPROVE-APPLY).

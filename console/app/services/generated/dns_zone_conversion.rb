@@ -1,7 +1,7 @@
 module Generated
   # The one-off conversion of VM-DNS-ZONE (ADR 0023 point 6), run by bin/rails tenants:convert_dns_zone on a checkout:
   #
-  # - every current instance file in a VM root rendered again with the console's generator from its last values plus
+  # - every current instance file in a VM root (each tenant's whose root is written: Tenants::Roots.vm) rendered again with the console's generator from its last values plus
   #   dns_zone, so each file names its zone in place of var.cloudflare_zone_id and its checksum is the console's;
   # - every change recorded with an instance file's values (ChangeRequest#files' write) and every instance's recorded
   #   file values (Instance#file_values) given the zone where they have none, so old changes render the converted form
@@ -57,20 +57,20 @@ module Generated
       raise Refused, "tf-config/shared.tfvars names no cloudflare_zone_id, and the instance files don't all name one zone: run this on a checkout from before the conversion"
     end
 
-    def files = Projects.vm.flat_map { |project| @root.join("tf-config/projects", project).glob("instance_*.tf").sort }
+    def files = Tenants::Roots.vm.flat_map { |key| @root.join(Tenants::Roots.path(key)).glob("instance_*.tf").sort }
 
     # The file rendered with the zone, checked against the file on disk: already converted, or the console's file from the
     # same values before the zone was named.
     def rendered(path, zone)
-      project = path.dirname.basename.to_s
+      tenant = Tenants::Roots.key_at(relative(path.dirname))
       name = path.basename(".tf").to_s.delete_prefix("instance_")
       raise Refused, "#{relative(path)} is a symlink: not writing through it" if path.symlink?
 
-      instance = Instance.current.find_by(project:, name:)
+      instance = Instance.current.find_by(tenant:, name:)
       values = instance && ChangeRequest.last_generated_values(instance)
-      raise Refused, "#{relative(path)} has no values the console generated it from: convert it by hand, or plan #{project} first" unless values
+      raise Refused, "#{relative(path)} has no values the console generated it from: convert it by hand, or plan #{Tenants::Roots.label(tenant)} first" unless values
 
-      values = values.symbolize_keys.merge(project:)
+      values = values.symbolize_keys.merge(tenant:)
       file = InstanceFile.new(**values, dns_zone: values[:dns_zone] || zone)
       existing = path.read
       return file if existing == file.content || Header.wraps?(existing, InstanceFile.new(**values.except(:dns_zone)).body)

@@ -1,16 +1,16 @@
-# Instances (P1-IMPORT, FR-1.2; mockup instances.html): every VM in each project's Terraform root, as the project's
-# latest plan saw it in git, state and vSphere. Refresh starts a read-only plan for each project (or the one the list's
-# Project select names) that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
+# Instances (P1-IMPORT, FR-1.2; mockup instances.html): every VM in each tenant's Terraform root, as the root's latest
+# plan saw it in git, state and vSphere. Refresh starts a read-only plan of each tenant's root (or the one the list's
+# Tenant select names) that isn't already planning; the page reloads when a plan ends (Runs::InstanceSync).
 class InstancesController < ApplicationController
   include ConfirmsName
-  include RefusesUnknownProject
+  include RefusesUnknownTenant
 
-  before_action -> { refuse_unknown_project(instances_path) }
+  before_action -> { refuse_unknown_tenant(instances_path) }
   before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
-  # filters are query parameters, so a filtered list can be linked; the Project select in the filter row scopes it.
+  # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
   SHOWS = %w[attention stopped].freeze
   SORTS = {
     "name" => ->(row) { [ row.instance.name ] },
@@ -20,14 +20,14 @@ class InstancesController < ApplicationController
   }.freeze
 
   def index
-    project = helpers.project_filter
-    instances = Instance.current.in_project(project).to_a
+    tenant = helpers.tenant_filter
+    instances = Instance.current.in_tenant(tenant).to_a
     @observed_at = instances.filter_map(&:observed_at).max
-    @planning = planning(projects)
+    @planning = planning(roots)
     rows = helpers.instance_rows(instances, planning: @planning)
     @total = rows.size
     @needing_attention = rows.count(&:attention?)
-    @filters = { project:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
+    @filters = { tenant:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
                  show: params[:show].presence_in(SHOWS), sort: params[:sort].presence_in(SORTS.keys) }
     @filters[:dir] = "desc" if @filters[:sort] && params[:dir] == "desc"
     matching = rows.select { matches?(_1.instance) }
@@ -71,7 +71,7 @@ class InstancesController < ApplicationController
   # Restore (P5-RUNS, FR-5.4): a database into a new one beside it, never over one that exists.
   def restore
     form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
-    parameters = { project: @instance.project, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
+    parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
                    time: form["time"].to_s.strip.presence }.compact
     return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
@@ -90,7 +90,7 @@ class InstancesController < ApplicationController
 
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
   def sizes
-    rows = SizeSample.for_instance(@instance.project, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
+    rows = SizeSample.for_instance(@instance.tenant, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
     # A cell a spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line
     # break is quoted.
     cell = lambda do |value|
@@ -129,7 +129,7 @@ class InstancesController < ApplicationController
     return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
     return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
 
-    run = Runs.check_services!(project: @instance.project, name: @instance.name, actor: Current.operator)
+    run = Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
   end
 
@@ -159,8 +159,9 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
-  # Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): a change of the VM's project
-  # that puts its network card on the project's tenant, once the name is typed (it restarts the VM and changes its address).
+  # Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): a change of the VM's legacy
+  # tenant's root that puts its network card on the new tenant of that name, once the name is typed (it restarts the VM
+  # and changes its address).
   def move
     @move = MoveRequest.new(instance: @instance)
     return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
@@ -168,24 +169,24 @@ class InstancesController < ApplicationController
     change = @move.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Moving #{@instance.name} into tenant #{@instance.project}. The worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Moving #{@instance.name} onto tenant #{@move.tenant.name}'s network. The worker is opening the pull request and planning it."
   end
 
   def refresh
-    started = Runs.refresh_plans!(projects:, actor: Current.operator)
+    started = Runs.refresh_plans!(roots:, actor: Current.operator)
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
-    # Back where Refresh was pressed: an instance's page, Overview, or Instances, with the list's own Project filter.
-    project = helpers.project_filter
-    back = params[:from] == "overview" ? root_path(project:) : instances_path(project:)
+    # Back where Refresh was pressed: an instance's page, Overview, or Instances, with the list's own Tenant filter.
+    tenant = helpers.tenant_filter
+    back = params[:from] == "overview" ? root_path(tenant:) : instances_path(tenant:)
     redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
-                notice: started.any? ? "Planning #{started.map(&:project).to_sentence}. This page reloads when each plan ends." : "Each project is already planning."
+                notice: started.any? ? "Planning #{started.map { Tenants::Roots.label(_1.root) }.to_sentence}. This page reloads when each plan ends." : "Each root is already planning."
   end
 
   private
 
   def matches?(instance)
     query = @filters[:q]&.downcase
-    return false if query && [ instance.name, instance.project, instance.dns_name, instance.ipv4 ].none? { _1.to_s.downcase.include?(query) }
+    return false if query && [ instance.name, instance.tenant_label, instance.dns_name, instance.ipv4 ].none? { _1.to_s.downcase.include?(query) }
 
     case @filters[:os]
     when nil then true
@@ -195,12 +196,12 @@ class InstancesController < ApplicationController
   end
 
   def sorted(rows)
-    return rows.sort_by { [ _1.attention? ? 0 : 1, _1.instance.name, _1.instance.project ] } unless @filters[:sort]
+    return rows.sort_by { [ _1.attention? ? 0 : 1, _1.instance.name, _1.instance.tenant ] } unless @filters[:sort]
 
-    # Descending turns the chosen column round only: ties stay by name, then project, ascending.
+    # Descending turns the chosen column round only: ties stay by name, then tenant, ascending.
     key = SORTS.fetch(@filters[:sort])
     sign = @filters[:dir] == "desc" ? -1 : 1
-    rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.project ] <=> [ b.instance.name, b.instance.project ]) }
+    rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.tenant ] <=> [ b.instance.name, b.instance.tenant ]) }
   end
 
   def start_backup_run(starter, started, busy)
@@ -209,13 +210,13 @@ class InstancesController < ApplicationController
     end
     return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
-    run = Runs.public_send(starter, project: @instance.project, name: @instance.name, actor: Current.operator)
+    run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
   end
 
   def load_instance
     @instance = Instance.current.find(params[:id])
-    @planning = planning([ @instance.project ]).any?
+    @planning = planning([ @instance.tenant ]).any?
     @retire = RetireRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance)
     @resize = default_resize
@@ -234,8 +235,8 @@ class InstancesController < ApplicationController
     form.permit(:size, :vcpus, :memory_gb, :disk_gb, :accept_warning)
   end
 
-  # Refresh's projects: the one the list's Project filter names, or all.
-  def projects = helpers.project_filter ? [ helpers.project_filter ] : helpers.projects
+  # Refresh's roots: the tenant the list's Tenant filter names, if its root is written, or every tenant's root that is.
+  def roots = helpers.tenant_filter ? Tenants::Roots.vm & [ helpers.tenant_filter ] : Tenants::Roots.vm
 
-  def planning(names) = Run.where(job_type: "plan", state: %w[queued running], project: names).distinct.pluck(:project).sort
+  def planning(keys) = Run.where(job_type: "plan", state: %w[queued running], root: keys).distinct.pluck(:root).sort
 end

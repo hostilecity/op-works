@@ -40,13 +40,13 @@ module Runs
 
     private
 
-    # The inventory's name for project/name's VM, from the clone's inventory, or Runs::Failure.
-    def ansible_host(log, workspace, project, name)
+    # The inventory's name for the VM called name in the tenant (its key), from the clone's inventory, or Runs::Failure.
+    def ansible_host(log, workspace, tenant, name)
       out = workspace.join("inventory.json")
       ansible(log).run([ "ansible-inventory", "--list" ], env: ansible_env(workspace), chdir: workspace.join("repo/ansible").to_s, stdout_to: out.to_s)
       inventory = JSON.parse(out.read)
-      hosts = inventory.dig("_meta", "hostvars").to_h.select { |_, vars| vars["instance_project"] == project && vars["instance_name"] == name }
-      raise Runs::Failure.new("refused", "the inventory has no host for #{name} in #{project}") if hosts.empty?
+      hosts = inventory.dig("_meta", "hostvars").to_h.select { |_, vars| vars["instance_tenant"] == tenant && vars["instance_name"] == name }
+      raise Runs::Failure.new("refused", "the inventory has no host for #{name} in #{Tenants::Roots.label(tenant)}") if hosts.empty?
 
       @hostvars = hosts.values.first
       steering = @hostvars.keys.grep(/\Aansible_/)

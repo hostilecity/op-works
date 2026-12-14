@@ -3,7 +3,7 @@ require "rails_helper"
 # The capacity check (P2-SIZES, FR-2.1): refused over a total with the numbers, a warning past 80%.
 RSpec.describe Capacity do
   def instance(name, **attributes)
-    Instance.create!(project: "fleet", name:, address: "module.#{name}", in_git: true, in_state: true, **attributes)
+    Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true, **attributes)
   end
 
   let(:host) { HostCapacity.new(vcpus: 16, memory_gb: 32, disk_gb: 500) }

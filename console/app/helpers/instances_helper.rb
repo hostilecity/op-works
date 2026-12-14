@@ -59,7 +59,7 @@ module InstancesHelper
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
     instances.map do |instance|
-      signals = instance_signals(instance, planning: planning.include?(instance.project), sources:)
+      signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
       InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
                       disk: signals.find { _1.label == "Disk" })
     end
@@ -90,7 +90,7 @@ module InstancesHelper
   # The Status cell: a dot and the state's words.
   def instance_status_dot(row) = tag.span(row.state.last, class: "dot-status dot-#{row.state.first}")
 
-  # Instances with these filters (the Project select's among them) and changes.
+  # Instances with these filters (the Tenant select's among them) and changes.
   def instances_list_path(filters, **changes) = instances_path(filters.merge(changes).compact)
 
   # A header that sorts: ascending first, then descending; aria-sort only on the header chosen.
@@ -147,10 +147,10 @@ module InstancesHelper
 
   def instance_tabs = INSTANCE_TABS.keys
 
-  # Where the VM's network card is, as main has it: its project's tenant (ACCESS-SEGMENTS), a legacy /24 its generated
+  # Where the VM's network card is, as main has it: a tenant's network (ACCESS-SEGMENTS), a legacy /24 its generated
   # file names or the last plan read from main's file, or unknown before a plan has read it.
   def instance_network(instance, values)
-    return "Tenant #{instance.project}" if Tenant.placed?(instance)
+    return "Tenant #{Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant)}" if Tenant.placed?(instance)
     return "Legacy #{values.fetch('network', 'public')} /24" if values
     return "Legacy #{instance.network} /24" if instance.network
 
@@ -164,22 +164,22 @@ module InstancesHelper
   end
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
-  # (INSTANCES-TABLE), keyed by [project, name].
+  # (INSTANCES-TABLE), keyed by [tenant, name].
   SignalSources = Data.define(:services, :backup_checks, :service_checks, :sizes)
 
   # disks_only: read only what the Disk signal needs of the sizes (SizeSample.disks_by_instance), not every sample in the
   # window, as the bell does on every page (TOPBAR-BELL).
   def instance_signal_sources(instances, disks_only: false)
-    projects = instances.map(&:project).uniq
+    tenants = instances.map(&:tenant).uniq
     names = instances.map(&:name).uniq
-    SignalSources.new(services: InstanceService.where(project: projects, name: names).index_by { [ _1.project, _1.name ] },
-                      backup_checks: BackupCheck.latest_by_instance("status", projects:, names:),
-                      service_checks: ServiceCheck.latest_by_instance(projects:, names:),
-                      sizes: disks_only ? SizeSample.disks_by_instance(projects:, names:) : SizeSample.series_by_instance(projects:, names:))
+    SignalSources.new(services: InstanceService.where(tenant: tenants, name: names).index_by { [ _1.tenant, _1.name ] },
+                      backup_checks: BackupCheck.latest_by_instance("status", tenants:, names:),
+                      service_checks: ServiceCheck.latest_by_instance(tenants:, names:),
+                      sizes: disks_only ? SizeSample.disks_by_instance(tenants:, names:) : SizeSample.series_by_instance(tenants:, names:))
   end
 
   def instance_signals(instance, planning: false, sources: instance_signal_sources([ instance ]))
-    key = [ instance.project, instance.name ]
+    key = [ instance.tenant, instance.name ]
     row = sources.services[key]
     [ configuration_signal(instance, planning), backups_signal(row, sources.backup_checks[key]), services_signal(row, sources.service_checks[key]),
       agent_signal(instance), disk_signal(sources.sizes.fetch(key, [])) ]

@@ -23,8 +23,8 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
   it "says the version in git applies until the console sets one, and proposes one as a change with a code" do
     get fleet_agent_path
     expect(page.css("nav[aria-label=Settings] a[aria-current=page]").map(&:text)).to eq([ "Fleet agent" ])
-    expect(page.text).to include("Not read yet: the next plan of a project", "No fleet agent changes yet.")
-    seen = Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), commit_sha: "d" * 40, agent_version: "0.1.1",
+    expect(page.text).to include("Not read yet: the next plan of a tenant's root", "No fleet agent changes yet.")
+    seen = Run.create!(job_type: "plan", root: "legacy/fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), commit_sha: "d" * 40, agent_version: "0.1.1",
                        **Run.starter_columns(Audit::SYSTEM))
     get fleet_agent_path
     expect(page.at_css(".font-mono.text-3xl").text).to eq("0.1.1")
@@ -34,7 +34,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     expect(seen.reload.agent_version).to eq("0.1.1")
     expect { propose }.to change(ChangeRequest, :count).by(1).and change(Run, :count).by(1)
     change = ChangeRequest.last
-    expect(change).to have_attributes(kind: "agent_version", project: ChangeRequest.agent_version_project, files: [ { "agent_version" => "0.2.0" } ],
+    expect(change).to have_attributes(kind: "agent_version", root: ChangeRequest.agent_version_root, files: [ { "agent_version" => "0.2.0" } ],
                                       target_path: "tf-config/generated/fleet_agent.tfvars", title: "Fleet agent 0.2.0 for new VMs", agent_version: "0.2.0")
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to start_with("Proposed fleet agent 0.2.0.")
@@ -45,7 +45,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
   end
 
   it "shows the version merged last and the history, and refuses the same version or one while another is pending" do
-    set = ChangeRequest.propose!(project: ChangeRequest.agent_version_project, title: "t", files: [ { "agent_version" => "0.1.5" } ], kind: "agent_version", actor: operator)
+    set = ChangeRequest.propose!(root: ChangeRequest.agent_version_root, title: "t", files: [ { "agent_version" => "0.1.5" } ], kind: "agent_version", actor: operator)
     expect(set.agent_version).to eq("0.1.5")
     propose("0.3.0")
     expect(response).to have_http_status(:unprocessable_content)
@@ -65,10 +65,10 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
       .to eq([ [ "0.1.5", "##{set.id}", operator.email, "Applied" ] ])
     propose("0.1.5")
     expect(page.text).to include("Version is the version on main already")
-    Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), agent_version: "0.1.5", **Run.starter_columns(Audit::SYSTEM))
+    Run.create!(job_type: "plan", root: "legacy/fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 18), agent_version: "0.1.5", **Run.starter_columns(Audit::SYSTEM))
     get fleet_agent_path # a plan read it after the merge: the change still names it
     expect(page.text).to include("change ##{set.id}, merged")
-    Run.create!(job_type: "plan", project: "fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 19), agent_version: "0.1.6", **Run.starter_columns(Audit::SYSTEM))
+    Run.create!(job_type: "plan", root: "legacy/fleet", state: "succeeded", finished_at: Time.utc(2026, 12, 5, 19), agent_version: "0.1.6", **Run.starter_columns(Audit::SYSTEM))
     get fleet_agent_path # main changed by hand since: what the plan read wins
     expect(page.at_css(".font-mono.text-3xl").text).to eq("0.1.6")
     set.update!(state: "failed")

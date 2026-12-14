@@ -11,10 +11,10 @@ class SizeSample < ApplicationRecord
   belongs_to :run, optional: true
 
   validates :kind, inclusion: { in: KINDS }
-  validates :project, :name, :subject, :taken_at, presence: true
+  validates :tenant, :name, :subject, :taken_at, presence: true
   validates :bytes, numericality: { greater_than_or_equal_to: 0, only_integer: true }
 
-  scope :for_instance, ->(project, name) { where(project:, name:) }
+  scope :for_instance, ->(tenant, name) { where(tenant:, name:) }
 
   # One subject's samples over the window, oldest first.
   Series = Data.define(:kind, :subject, :samples) do
@@ -39,28 +39,28 @@ class SizeSample < ApplicationRecord
 
   # Each subject's series for one instance over the window, databases first, then filesystems, by name: only the
   # subjects the latest check measured, so a dropped database or an unmounted filesystem leaves the card (R157-4).
-  def self.series_for(project, name, now: Time.current) = series_from(for_instance(project, name).where(taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a)
+  def self.series_for(tenant, name, now: Time.current) = series_from(for_instance(tenant, name).where(taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a)
 
-  # series_for of each instance among these, by [project, name], in one query (INSTANCES-TABLE); one without samples
+  # series_for of each instance among these, by [tenant, name], in one query (INSTANCES-TABLE); one without samples
   # is left out.
-  def self.series_by_instance(projects:, names:, now: Time.current)
-    where(project: projects, name: names, taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a
-      .group_by { [ _1.project, _1.name ] }.transform_values { series_from(_1) }
+  def self.series_by_instance(tenants:, names:, now: Time.current)
+    where(tenant: tenants, name: names, taken_at: (now - WINDOW)..).order(:taken_at, :id).to_a
+      .group_by { [ _1.tenant, _1.name ] }.transform_values { series_from(_1) }
   end
 
-  # What the Disk signal needs of each instance among these, by [project, name], in two queries however many samples
+  # What the Disk signal needs of each instance among these, by [tenant, name], in two queries however many samples
   # (TOPBAR-BELL): each filesystem the latest check measured, as a series of only its first sample in the window and its
   # latest, which give the same rate and full_at as the whole window. The bell reads this on every page, where 90 days of
   # samples would be too many.
-  def self.disks_by_instance(projects:, names:, now: Time.current)
-    window = where(project: projects, name: names, taken_at: (now - WINDOW)..)
-    latest = window.select("DISTINCT ON (project, name, kind, subject) size_samples.*").order(:project, :name, :kind, :subject, taken_at: :desc, id: :desc).to_a
-    first = window.where(kind: "filesystem").select("DISTINCT ON (project, name, subject) size_samples.*").order(:project, :name, :subject, :taken_at, :id)
-                  .index_by { [ _1.project, _1.name, _1.subject ] }
-    latest.group_by { [ _1.project, _1.name ] }.transform_values do |rows|
+  def self.disks_by_instance(tenants:, names:, now: Time.current)
+    window = where(tenant: tenants, name: names, taken_at: (now - WINDOW)..)
+    latest = window.select("DISTINCT ON (tenant, name, kind, subject) size_samples.*").order(:tenant, :name, :kind, :subject, taken_at: :desc, id: :desc).to_a
+    first = window.where(kind: "filesystem").select("DISTINCT ON (tenant, name, subject) size_samples.*").order(:tenant, :name, :subject, :taken_at, :id)
+                  .index_by { [ _1.tenant, _1.name, _1.subject ] }
+    latest.group_by { [ _1.tenant, _1.name ] }.transform_values do |rows|
       measured = rows.map(&:taken_at).max
       rows.select { _1.kind == "filesystem" && _1.taken_at == measured }.sort_by(&:subject)
-          .map { Series.new(kind: "filesystem", subject: _1.subject, samples: [ first.fetch([ _1.project, _1.name, _1.subject ]), _1 ].uniq) }
+          .map { Series.new(kind: "filesystem", subject: _1.subject, samples: [ first.fetch([ _1.tenant, _1.name, _1.subject ]), _1 ].uniq) }
     end
   end
 
@@ -74,11 +74,11 @@ class SizeSample < ApplicationRecord
   end
 
   # Filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
-  # [[project, name, series]]. Only instances with a recent sample are read.
+  # [[tenant, name, series]]. Only instances with a recent sample are read.
   def self.filling(now: Time.current)
-    recent = where(kind: "filesystem", taken_at: (now - STALE_AFTER)..).distinct.pluck(:project, :name)
-    (recent & Instance.current.pluck(:project, :name)).flat_map do |project, name|
-      series_for(project, name, now:).select { _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ project, name, _1 ] }
+    recent = where(kind: "filesystem", taken_at: (now - STALE_AFTER)..).distinct.pluck(:tenant, :name)
+    (recent & Instance.current.pluck(:tenant, :name)).flat_map do |tenant, name|
+      series_for(tenant, name, now:).select { _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ tenant, name, _1 ] }
     end
   end
 

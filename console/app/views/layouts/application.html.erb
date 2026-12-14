@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
-    <title><%= content_for(:title) ? "#{yield(:title)} · Homelab Cloud" : "Homelab Cloud" %></title>
+    <%# page_title: the tab's words when they differ from the heading's (a legacy tenant's "fleet (Legacy)"). %>
+    <% page_title = content_for?(:page_title) ? yield(:page_title) : content_for(:title) %>
+    <title><%= page_title ? "#{page_title} · Homelab Cloud" : "Homelab Cloud" %></title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="application-name" content="Homelab Cloud">

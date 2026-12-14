@@ -8,7 +8,7 @@ RSpec.describe "Tenant deletion jobs" do
 
   let(:merge_sha) { "c" * 40 }
   let(:opnsense) { "https://opnsense.lan" }
-  let!(:tenant) { Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", vlan_device: "vlan05", interface_identifier: "opt9") }
+  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", vlan_device: "vlan05", interface_identifier: "opt9") }
   let(:assigned) { { "identifier" => "opt9", "descr" => "t_fleet", "if" => "vlan05", "ipaddr" => "10.27.192.1/28", "lock" => "1" } }
   let(:lan) { { "identifier" => "lan", "descr" => "PROTECTED", "if" => "igb1", "ipaddr" => "10.27.0.1/24", "lock" => "0" } }
 
@@ -41,8 +41,8 @@ RSpec.describe "Tenant deletion jobs" do
       Integration.for("vsphere_network").change!(settings: { server: "esxi.lan", user: "op-works-net" }, secret: "net-#{'n' * 20}", actor: operator)
     end
     # Main holds fleet with its interface: change 2, applied.
-    ChangeRequest.create!(project: "network", title: "Tenant fleet: rules on opt9", kind: "tenant", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
-                          files: [ { "tenants" => { "project" => "fleet", "step" => "assign", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
+    ChangeRequest.create!(root: "network", title: "Tenant fleet: rules on opt9", kind: "tenant", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
+                          files: [ { "tenants" => { "tenant" => "fleet", "step" => "assign", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
     FileUtils.mkdir_p([ fake.join("files/tf-config/projects/network"), fake.join("files/tf-config/projects/host"), fake.join("files/tf-config/generated") ])
     fake.join("files/tf-config/generated/tenants.tfvars").write(Generated::TenantsFile.for([ tenant ]).content)
     fake.join("terraform").write(fake.join("terraform").read
@@ -81,7 +81,7 @@ RSpec.describe "Tenant deletion jobs" do
     drop = apply(drop)
     expect(drop.state).to eq("applied")
     unassign = Run.find_by!(job_type: "tenant_unassign")
-    expect(unassign.parameters).to eq("project" => "fleet", "step" => "unassign")
+    expect(unassign.parameters).to eq("tenant" => "fleet", "step" => "unassign")
     expect(lines(drop.apply_run).last).to eq("Unassigning t_fleet's interface in OPNsense in a run of its own.")
 
     stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned), rows(lan, assigned), rows(lan, assigned), rows(lan))
@@ -102,7 +102,7 @@ RSpec.describe "Tenant deletion jobs" do
     remove = apply(remove)
     expect(remove.state).to eq("applied")
     expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }.last(2)).to eq(%w[projects/network projects/host])
-    expect(Tenant.exists?(project: "fleet")).to be(false)
+    expect(Tenant.exists?(key: "fleet")).to be(false)
     expect(lines(remove.apply_run).last).to eq("Tenant fleet is deleted: VLAN 2701 and 10.27.192.0/28 are free again.")
     expect(AuditEvent.where(action: Audit::Actions::TENANT_DELETED).count).to eq(1)
   end
@@ -110,8 +110,8 @@ RSpec.describe "Tenant deletion jobs" do
   # Past the drop and the unassignment: main holds fleet without its interface, and OPNsense has none.
   def unassigned_on_main
     tenant.update!(state: "deleting", interface_identifier: nil, unassigned_at: Time.current)
-    ChangeRequest.create!(project: "network", title: "Tenant fleet: remove its rules", kind: "tenant", state: "applied", merge_sha: "e" * 40, merged_at: Time.current,
-                          files: [ { "tenants" => { "project" => "fleet", "step" => "drop", "entries" => tenant.deletion_entries("drop") } } ], **ChangeRequest.requested_by(operator))
+    ChangeRequest.create!(root: "network", title: "Tenant fleet: remove its rules", kind: "tenant", state: "applied", merge_sha: "e" * 40, merged_at: Time.current,
+                          files: [ { "tenants" => { "tenant" => "fleet", "step" => "drop", "entries" => tenant.deletion_entries("drop") } } ], **ChangeRequest.requested_by(operator))
   end
 
   it "keeps a remove whose host root failed after the network project applied for Plan again, never clearing the row early (review of #232)" do
@@ -136,7 +136,7 @@ RSpec.describe "Tenant deletion jobs" do
     remove.approve!(actor: operator, plan_hash: remove.plan_hash)
     Runs::ApplyJob.perform_now(remove.reload.apply_run_id)
     expect(remove.reload.state).to eq("applied")
-    expect(Tenant.exists?(project: "fleet")).to be(false)
+    expect(Tenant.exists?(key: "fleet")).to be(false)
   end
 
   it "keeps a stuck drop of its own for Plan again, and refuses a remove plan that forgets or creates" do
@@ -173,12 +173,12 @@ RSpec.describe "Tenant deletion jobs" do
   describe "unassigning (Runs::TenantUnassignJob)" do
     before do
       tenant.update!(state: "deleting")
-      ChangeRequest.create!(project: "network", title: "Tenant fleet: remove its rules", kind: "tenant", state: "applied", merge_sha: "e" * 40, merged_at: Time.current,
-                            files: [ { "tenants" => { "project" => "fleet", "step" => "drop", "entries" => tenant.deletion_entries("drop") } } ], **ChangeRequest.requested_by(operator))
+      ChangeRequest.create!(root: "network", title: "Tenant fleet: remove its rules", kind: "tenant", state: "applied", merge_sha: "e" * 40, merged_at: Time.current,
+                            files: [ { "tenants" => { "tenant" => "fleet", "step" => "drop", "entries" => tenant.deletion_entries("drop") } } ], **ChangeRequest.requested_by(operator))
     end
 
     def unassign(step = "unassign")
-      run = Runs.start!(job_type: "tenant_unassign", parameters: { project: "fleet", step: }, actor: operator)
+      run = Runs.start!(job_type: "tenant_unassign", parameters: { tenant: "fleet", step: }, actor: operator)
       Runs::TenantUnassignJob.perform_now(run.id)
       run.reload
     end
@@ -190,7 +190,7 @@ RSpec.describe "Tenant deletion jobs" do
       stub_request(:post, "#{opnsense}/api/kea/dhcpv4/set").to_return(status: 403, body: { message: "Forbidden" }.to_json)
       run = unassign
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(tenant.reload.note).to include("Unassign t_fleet by hand", "Interfaces, Assignments", "the project's page")
+      expect(tenant.reload.note).to include("Unassign t_fleet by hand", "Interfaces, Assignments", "the tenant's page")
       expect(tenant.deletion_step).to eq(:unassign)
 
       run = unassign("verify")
@@ -259,7 +259,7 @@ RSpec.describe "Tenant deletion jobs" do
       stub_request(:post, "#{opnsense}/api/interfaces/assignment/reconfigure").to_return(status: 502, body: "").then.to_return(status: 200, body: { status: "ok" }.to_json)
       run = unassign
       expect(run).to have_attributes(state: "failed", failure_reason: "error")
-      expect(lines(run).last).to include("try it again from the project's page")
+      expect(lines(run).last).to include("try it again from the tenant's page")
       run = unassign
       expect(run.state).to eq("succeeded")
       expect(lines(run)).to include("t_fleet wasn't assigned: nothing to unassign.")

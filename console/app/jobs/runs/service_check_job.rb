@@ -8,19 +8,19 @@ module Runs
 
     job_type "service_check"
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :instance, :name
     # One Ansible run per instance at a time: a check beside an apply would report the apply's half-done work.
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     SUMMARIES = { "in_sync" => "In sync: nothing would change.", "drifted" => "Drifted: %<changed>d tasks would change. Nothing was changed." }.freeze
 
     def execute(run, log)
-      project, name = run.parameters.values_at("project", "instance")
+      tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         commit = clone(log, workspace)
         run.update_columns(commit_sha: commit)
-        host = ansible_host(log, workspace, project, name)
+        host = ansible_host(log, workspace, tenant, name)
         recap = playbook(log, workspace, host, secret_env(log), check: true)
         raise Runs::Failure.new("check_failed", unfinished(recap)) unless recap&.finished?
 
@@ -42,7 +42,7 @@ module Runs
     end
 
     def record!(run, state, **values)
-      ServiceCheck.create!(project: run.project, name: run.parameters.fetch("instance"), run:, state:, checked_at: Time.current, **values)
+      ServiceCheck.create!(tenant: run.root, name: run.parameters.fetch("instance"), run:, state:, checked_at: Time.current, **values)
     end
   end
 end

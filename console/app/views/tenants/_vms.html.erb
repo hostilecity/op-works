@@ -1,0 +1,51 @@
+<%# A tenant's VMs tab (mockups tenant.html, tenant-creating.html, tenant-legacy.html): its instances in the Instances
+    list's rows, with Network in place of Agent, a callout naming each VM still to move, and the Delete card: a new
+    tenant's own, or for a legacy tenant LEGACY-TENANT-DELETE's, drawn off with its reason until that lands. %>
+<%# locals: (page:, tenant:, name:) %>
+<% namesakes = page.namesake_vms %>
+<%= render "instances/table", rows: @rows, images: @images, caption: "#{tenant.label}'s VMs", tenant: tenant.key, network: page,
+                              empty: namesakes.any? ? "No VMs in #{tenant.label}'s own root yet: none in #{tenant.root} as its last plan read it." : "No VMs in #{tenant.label} yet: none in #{tenant.root} as its last plan read it." %>
+<% if namesakes.any? %>
+  <%# A mapped tenant's network already holds its legacy namesake's VMs: they count in its /28 and hold up its deletion. %>
+  <div class="callout-note" id="namesake_vms" role="note">
+    <p class="text-sm"><strong>On its network:</strong> <%= safe_join(namesakes.map { link_to(_1.name, instance_path(_1), class: "text-primary") }, ", ") %>,
+      in the root of <%= tenant_label(namesakes.first.tenant, link: true, class: "text-primary") %>.
+      <%= namesakes.one? ? "It counts" : "They count" %> toward this tenant's <%= Tenants::VM_ADDRESSES %> addresses, and <%= namesakes.one? ? "it moves" : "each moves" %> into its own root with TENANT-MOVE.</p>
+  </div>
+<% end %>
+<% if tenant.legacy? && (moving = page.to_move.select { page.legacy_network(_1) }).any? %>
+  <div class="callout-warn" role="note">
+    <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true", class: "mt-0.5 shrink-0") %>
+    <div class="flex flex-col gap-1">
+      <h3><%= moving.map(&:name).to_sentence %> <%= moving.one? ? "is" : "are" %> still on <%= moving.map { page.legacy_network(_1) }.uniq.then { _1.one? ? "the legacy #{_1.first} /24" : "legacy /24s" } %></h3>
+      <p class="text-sm">Until <%= moving.one? ? "it moves" : "they move" %>, OPNsense can't filter traffic between <%= moving.one? ? moving.first.name : "them" %> and the other VMs on that /24.
+        Move <%= moving.one? ? "it" : "each" %> into a new tenant from <%= safe_join(moving.map { link_to(moving.one? ? "its Settings tab" : "#{_1.name}'s Settings tab", instance_path(_1, tab: "settings", anchor: "move_heading"), class: "text-primary") }, ", ") %>;
+        <%= moving.one? ? "it gets" : "each gets" %> a new address in that tenant's /28.</p>
+    </div>
+  </div>
+<% end %>
+<div class="flex flex-wrap justify-between gap-2 text-xs text-muted">
+  <% observed = page.instances.filter_map(&:observed_at).max %>
+  <% if !tenant.legacy? && !tenant.ready? && tenant.state != "deleting" %>
+    <span>Once the tenant is ready and its root written, a VM requested here takes the next free address in <span class="font-mono"><%= tenant.cidr %></span>.</span>
+  <% else %>
+    <span>Sorted by attention, then name. <%= observed ? "Observed from vSphere by #{tenant.label}'s last plan, #{clock(observed)}." : "Not observed yet." %><%= " Planning now." if @planning %></span>
+  <% end %>
+  <% if page.instances.any? %><%= link_to "Open in Instances", instances_path(tenant: tenant.key), class: "text-primary" %><% end %>
+</div>
+<div class="grid items-start gap-4 lg:grid-cols-2">
+  <% if tenant.legacy? %>
+    <%# LEGACY-TENANT-DELETE's card (mockup tenant-legacy.html), drawn off with its reason until that issue lands. %>
+    <section class="card flex flex-col gap-3" id="delete" aria-labelledby="delete_heading">
+      <h2 id="delete_heading" class="text-base font-medium">Delete legacy tenant <%= name %></h2>
+      <p class="text-sm">Opens a pull request that deletes the whole folder <span class="font-mono text-xs"><%= tenant.root %>/</span>, hand-written files included. Nothing in it is edited, only removed. Its runs, changes and audit entries keep the name <%= tenant.label %>. The empty state object <span class="font-mono text-xs"><%= tenant.state_prefix %></span> stays in the bucket.</p>
+      <div class="callout-note" id="legacy_delete_refused" role="note">
+        <p class="text-sm"><strong>Can't delete now.</strong> <%= page.instances.any? ? "#{tenant.label} still has #{page.instances.map(&:name).to_sentence}: move or retire #{page.instances.one? ? 'it' : 'them'} first. " : "" %>Deleting a legacy tenant arrives with LEGACY-TENANT-DELETE.</p>
+      </div>
+      <div><button type="button" class="btn-danger cursor-not-allowed opacity-45" aria-disabled="true" aria-describedby="legacy_delete_refused">Delete <%= tenant.label %></button></div>
+    </section>
+  <% else %>
+    <%# The tenant's Delete (ACCESS-SEGMENTS part 5): at the foot of the VMs tab. %>
+    <%= render "tenants/delete", tenant:, deletion: @deletion %>
+  <% end %>
+</div>

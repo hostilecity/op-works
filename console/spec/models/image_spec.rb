@@ -81,7 +81,7 @@ RSpec.describe Image do
     end
 
     def instance(name, ovf_path, removed_at: nil)
-      Instance.create!(project: "fleet", name:, address: "module.#{name}", ovf_path:, removed_at:)
+      Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", ovf_path:, removed_at:)
     end
 
     it "makes the last promoted build the default, a candidate only once, audited with the one it replaced" do
@@ -110,7 +110,7 @@ RSpec.describe Image do
       instance("fleet", used.ova_path)
       instance("old", gone_vm.ova_path, removed_at: 1.week.ago)
       values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => requested.ova_path }
-      ChangeRequest.propose!(project: "fleet", title: "x", files: [ { "write" => values } ], actor: operator)
+      ChangeRequest.propose!(root: "legacy/fleet", title: "x", files: [ { "write" => values } ], actor: operator)
       expect(described_class.retirable).to contain_exactly(gone_vm, unused)
       expect(described_class.retirable(now: 1.week.ago)).to contain_exactly(gone_vm, unused) # recent stays within the retention
       ChangeRequest.last.update!(state: "applied", updated_at: 2.days.ago)
@@ -120,7 +120,7 @@ RSpec.describe Image do
       ChangeRequest.last.update!(state: "applied", updated_at: 2.days.ago)
       expect(described_class.retirable).to contain_exactly(gone_vm, unused) # on main, in no state: a plan would still read it
       path = ChangeRequest.last.target_path
-      retire = ChangeRequest.create!(project: "fleet", title: "Retire", kind: "retire", files: [ { "delete" => path } ], state: "applied", merge_sha: "e" * 40,
+      retire = ChangeRequest.create!(root: "legacy/fleet", title: "Retire", kind: "retire", files: [ { "delete" => path } ], state: "applied", merge_sha: "e" * 40,
                                      merged_at: 1.day.ago, updated_at: 2.days.ago, **ChangeRequest.requested_by(operator))
       expect(retire.target_path).to eq(path)
       expect(described_class.retirable).to contain_exactly(gone_vm, unused, requested) # removed from main since
@@ -141,7 +141,7 @@ RSpec.describe Image do
       expect(old.retire!).to be(false)
       expect(old.promote!(actor: operator)).to be(false)
       values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => old.ova_path }
-      expect { ChangeRequest.propose!(project: "fleet", title: "x", files: [ { "write" => values } ], actor: operator) }
+      expect { ChangeRequest.propose!(root: "legacy/fleet", title: "x", files: [ { "write" => values } ], actor: operator) }
         .to raise_error(ActiveRecord::RecordInvalid, /name an image that was retired/)
     end
 

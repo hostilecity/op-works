@@ -1,5 +1,5 @@
-<%# A project's Activity tab (mockup project-activity.html): its five newest changes (its root's, its tenant's and its VMs'
-    access changes) and runs, each linking to its page; the rest of its runs are on Activity, filtered to the project. %>
+<%# A tenant's Activity tab (mockup tenant-activity.html): its five newest changes (its root's, its tenant's and its VMs'
+    access changes) and runs, each linking to its page; the rest of its runs are on Activity, filtered to the tenant. %>
 <%# locals: (page:, tenant:, name:) %>
 <% change_states = { "proposing" => [ :warn, "Proposing" ], "waiting_for_approval" => [ :warn, "Waiting for approval" ], "applying" => [ :warn, "Applying" ],
                      "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ], "superseded" => [ :warn, "Superseded" ] } %>
@@ -22,7 +22,7 @@
   <section class="card flex min-w-0 flex-col gap-1" aria-labelledby="runs_heading">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
       <h2 id="runs_heading" class="text-base font-medium">Runs</h2>
-      <%= link_to "All of #{name}'s runs", activity_query_path(project: name), class: "text-primary text-xs" %>
+      <%= link_to "All of #{name}'s runs", activity_query_path(tenant: tenant.key), class: "text-primary text-xs" %>
     </div>
     <% if page.recent_runs.empty? %>
       <p class="hint">No runs yet. Every plan, apply and check of <%= name %> appears here, with its log.</p>

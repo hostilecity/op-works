@@ -1,6 +1,6 @@
 # Delete a tenant (ACCESS-SEGMENTS part 5, ADR 0021 section 5, "Deleting"), from any state: a ready tenant, one stuck in
 # the fallback (Cancel), or a row left creating by a change 1 that failed after its merge, was rejected, or failed
-# unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the project's name (ConfirmsName).
+# unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the tenant's name (ConfirmsName).
 #
 # Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; an access file that
 # names it (a VM in it, or a grant from it), on main or in an open change, since those files read its alias and
@@ -36,21 +36,22 @@ class TenantDeletion
 
   # Why it can't be deleted now, or nil. Shown in place of the button.
   def refusal
+    return "A legacy tenant is deleted only once it's empty, by LEGACY-TENANT-DELETE, which removes its root." if tenant.legacy?
     if (vms = in_it).any?
-      return "#{vms.to_sentence} #{vms.one? ? 'is' : 'are'} in tenant #{tenant.project}, or on the way there: retire #{vms.one? ? 'it' : 'them'} first."
+      return "#{vms.to_sentence} #{vms.one? ? 'is' : 'are'} in tenant #{tenant.name}, or on the way there: retire #{vms.one? ? 'it' : 'them'} first."
     end
     if (files = naming).any?
-      return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.project}: revoke grants from it, " \
+      return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.name}: revoke grants from it, " \
              "and retire its VMs, first."
     end
-    if (busy = Tenant.where.not(id: tenant.id).where.not(state: "ready").order(:project).first)
-      return "Tenant #{busy.project} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
+    if (busy = Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
+      return "Tenant #{busy.name} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
     end
     if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
       return "Change ##{open.id} for the tenants file is still open: approve or reject it first."
     end
     if (stuck = stuck_change)
-      return "Change ##{stuck.id} for tenant #{stuck.tenant_project} is merged but not applied: Plan again or finish it first." if stuck.tenant_project != tenant.project
+      return "Change ##{stuck.id} for tenant #{stuck.tenant_key} is merged but not applied: Plan again or finish it first." if stuck.tenant_key != tenant.key
       return "Change ##{stuck.id}, this deletion's #{stuck.tenant_step} step, is merged but not applied: Plan again it from its page to go on." if DELETION_STEPS.include?(stuck.tenant_step)
       return "Change ##{stuck.id} stopped around its merge, so GitHub may still merge it: Plan again it first, to learn whether it was merged." unless stuck.merged?
     end
@@ -83,14 +84,14 @@ class TenantDeletion
 
   # VMs in it as main has them, and requests and moves on their way there.
   def in_it
-    placed = Tenant.placed_among(Instance.current.where(project: tenant.project).order(:name)).map(&:name)
-    (placed | ChangeRequest.pending.where(project: tenant.project, kind: %w[request move]).map(&:instance_name)).sort
+    placed = Tenant.placed_among(Instance.current.where(tenant: tenant.placement_keys).order(:name)).map(&:name)
+    (placed | ChangeRequest.pending.where(root: tenant.placement_keys, kind: %w[request move]).map(&:instance_name)).sort
   end
 
   # Access files that name it, on main or in an open change: a VM's in it, or one granting from it.
   def naming
     ChangeRequest.access_states.filter_map do |name, states|
-      name if states.any? { |s| s["tenant"] == tenant.project || s["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == tenant.project } }
+      name if states.any? { |s| s["tenant"] == tenant.key || s["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == tenant.key } }
     end.sort
   end
 
@@ -104,7 +105,7 @@ class TenantDeletion
   # every other stuck change.
   def supersede!(actor)
     stuck = stuck_change or return
-    stuck.update!(state: "superseded", failure: "#{stuck.failure} Superseded by tenant #{tenant.project}'s deletion.".strip.first(1000))
+    stuck.update!(state: "superseded", failure: "#{stuck.failure} Superseded by tenant #{tenant.name}'s deletion.".strip.first(1000))
     Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: stuck, changes: { "state" => %w[failed superseded] })
   end
 

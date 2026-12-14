@@ -3,7 +3,7 @@ require "rails_helper"
 # The top bar's menus, the bell and the account menu (TOPBAR-BELL), with the top-menu controller: one open at a time,
 # Escape and a click outside close them, and a live refresh's morph leaves them open while the list inside updates.
 RSpec.describe "The top bar's menus", type: :system do
-  def failed_plan(project) = Run.create!(job_type: "plan", state: "failed", failure_reason: "exit_status", parameters: { "project" => project }, project:,
+  def failed_plan(name) = Run.create!(job_type: "plan", state: "failed", failure_reason: "exit_status", parameters: { "root" => "legacy/#{name}" }, root: "legacy/#{name}",
                                          finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
 
   # What a broadcast refresh delivers to the page (Turbo::StreamsChannel.broadcast_refresh_to :runs).

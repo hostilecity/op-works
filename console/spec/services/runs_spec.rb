@@ -48,37 +48,40 @@ RSpec.describe Runs do
     end
 
     it "refuses an unknown parameter, a missing one, and values of the wrong kind, before anything is queued" do
-      refused("plan", { project: "fleet", command: "rm -rf /" }) { expect(_1).to eq("command" => "is not a parameter of this job type") }
-      refused("plan", {}) { expect(_1).to eq("project" => "is required") }
-      refused("plan", { project: "nonexistent" }) { expect(_1).to eq("project" => "is not a project") }
-      refused("plan", { project: [ "fleet" ] }) { expect(_1).to eq("project" => "is not a project") }
-      refused("service_check", { project: "fleet", instance: "web; rm -rf /" }) do
+      refused("plan", { root: "legacy/fleet", command: "rm -rf /" }) { expect(_1).to eq("command" => "is not a parameter of this job type") }
+      refused("plan", {}) { expect(_1).to eq("root" => "is required") }
+      refused("plan", { root: "nonexistent" }) { expect(_1).to eq("root" => "is not a Terraform root") }
+      refused("plan", { root: "fleet" }) { expect(_1).to eq("root" => "is not a Terraform root") } # a legacy tenant's key is legacy/fleet
+      refused("plan", { root: [ "legacy/fleet" ] }) { expect(_1).to eq("root" => "is not a Terraform root") }
+      refused("size_check", { tenant: "network", instance: "web" }) { expect(_1).to eq("tenant" => "is not a tenant") }
+      refused("size_check", { tenant: "legacy/../x", instance: "web" }) { expect(_1).to eq("tenant" => "is not a tenant") }
+      refused("service_check", { tenant: "legacy/fleet", instance: "web; rm -rf /" }) do
         expect(_1.keys).to eq(%w[instance])
         expect(_1.values).to all(include("lowercase letters"))
       end
       refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13") }
-      refused("plan", "project=fleet") { expect(_1).to eq("parameters" => "must be a set of named values") }
-      refused("plan", { project: "fleet" }, commit_sha: "main") { expect(_1).to eq("commit_sha" => "must be a full commit id") }
+      refused("plan", "root=legacy/fleet") { expect(_1).to eq("parameters" => "must be a set of named values") }
+      refused("plan", { root: "legacy/fleet" }, commit_sha: "main") { expect(_1).to eq("commit_sha" => "must be a full commit id") }
     end
 
-    it "lets propose and apply name only a change of their project, in the state they act on" do
-      change = ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
-      refused("propose", { project: "fleet", change_request: "12abc" }) { expect(_1).to eq("change_request" => "is not a change request") }
-      refused("apply", { project: "fleet", change_request: change.id }) { expect(_1).to eq("change_request" => "is proposing, not applying") }
-      refused("propose", { project: "shadetree", change_request: change.id }) { expect(_1).to eq("change_request" => "is for another project") }
-      expect(described_class.start!(job_type: "propose", parameters: { project: "fleet", change_request: change.id.to_s }, actor: operator).parameters)
-        .to eq("project" => "fleet", "change_request" => change.id)
+    it "lets propose and apply name only a change of their root, in the state they act on" do
+      change = ChangeRequest.create!(root: "legacy/fleet", title: "Add stg-fleet", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
+      refused("propose", { root: "legacy/fleet", change_request: "12abc" }) { expect(_1).to eq("change_request" => "is not a change request") }
+      refused("apply", { root: "legacy/fleet", change_request: change.id }) { expect(_1).to eq("change_request" => "is proposing, not applying") }
+      refused("propose", { root: "legacy/shadetree", change_request: change.id }) { expect(_1).to eq("change_request" => "is for another root") }
+      expect(described_class.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id.to_s }, actor: operator).parameters)
+        .to eq("root" => "legacy/fleet", "change_request" => change.id)
     end
 
     it "takes request parameters as they come: the schema is the filter (review R71-15)" do
-      parameters = ActionController::Parameters.new(project: "fleet")
-      expect(described_class.start!(job_type: "plan", parameters:, actor: operator).parameters).to eq("project" => "fleet")
-      refused("plan", ActionController::Parameters.new(project: "fleet", extra: "x")) { expect(_1).to eq("extra" => "is not a parameter of this job type") }
+      parameters = ActionController::Parameters.new(root: "legacy/fleet")
+      expect(described_class.start!(job_type: "plan", parameters:, actor: operator).parameters).to eq("root" => "legacy/fleet")
+      refused("plan", ActionController::Parameters.new(root: "legacy/fleet", extra: "x")) { expect(_1).to eq("extra" => "is not a parameter of this job type") }
     end
 
     it "creates the run and queues its own job class once committed, with secrets by name only" do
-      run = described_class.start!(job_type: "plan", parameters: { "project" => "fleet" }, actor: operator, commit_sha: "a" * 40, secret_names: %w[vsphere_password vsphere_password])
-      expect(run).to have_attributes(job_type: "plan", state: "queued", parameters: { "project" => "fleet" }, project: "fleet",
+      run = described_class.start!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, actor: operator, commit_sha: "a" * 40, secret_names: %w[vsphere_password vsphere_password])
+      expect(run).to have_attributes(job_type: "plan", state: "queued", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet",
                                      secret_names: [ "vsphere_password" ], started_by_type: "operator", started_by_label: operator.email)
       expect(Runs::PlanJob).to have_been_enqueued.with(run.id).on_queue("runs")
       expect(run.reload.queued_job_id).to eq(enqueued_jobs.last["job_id"])
@@ -86,7 +89,7 @@ RSpec.describe Runs do
 
     it "queues nothing until the transaction that started the run commits" do
       Run.transaction do
-        described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: operator)
+        described_class.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: operator)
         expect(enqueued_jobs).to be_empty
       end
       # The run's job, and the refresh for pages showing runs (P1-OVERVIEW), both after commit.
@@ -94,16 +97,16 @@ RSpec.describe Runs do
     end
 
     it "records the system as the starter of a scheduled run" do
-      run = described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: Audit::SYSTEM)
+      run = described_class.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: Audit::SYSTEM)
       expect(run).to have_attributes(started_by_type: "system", started_by_id: nil, started_by_label: "system")
-      expect { described_class.start!(job_type: "plan", parameters: { project: "fleet" }, actor: "cron") }.to raise_error(ArgumentError)
+      expect { described_class.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: "cron") }.to raise_error(ArgumentError)
     end
   end
 
   describe "recovery of a run that never got its job (review R71-13)" do
     let(:now) { Time.current }
 
-    def queued(**attributes) = Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(operator), **attributes)
+    def queued(**attributes) = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator), **attributes)
 
     it "ends a queued run with no job after a while as not_queued, and leaves a queued run with a job, or a recent one" do
       lost = queued(created_at: now - 20.minutes)

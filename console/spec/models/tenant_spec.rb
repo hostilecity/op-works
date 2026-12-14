@@ -1,8 +1,12 @@
 require "rails_helper"
 
-# Tenants (ACCESS-SEGMENTS, ADR 0021): the posture ranges in config/console.yml, and each tenant's VLAN and /28.
+# Tenants (ACCESS-SEGMENTS, ADR 0021, ADR 0023): the posture ranges in config/console.yml, each new tenant's VLAN and
+# /28, and the two kinds of tenant row (TENANT-RENAME).
 RSpec.describe Tenant do
-  def allocate(project, posture) = described_class.allocate!(project:, posture:)
+  def allocate(name, posture) = described_class.allocate!(name:, posture:)
+
+  # A row the database itself refuses, in a savepoint so the example's transaction goes on.
+  def insert(row) = described_class.transaction(requires_new: true) { described_class.insert!(row) }
 
   # A posture's settings, changed for one example.
   def posture_with(name, **changes)
@@ -13,7 +17,8 @@ RSpec.describe Tenant do
 
   it "takes the posture's next free VLAN ID and /28, with the gateway first and 13 addresses for VMs" do
     a = allocate("fleet", "protected")
-    expect(a).to have_attributes(vlan_id: 2701, cidr: "10.27.192.0/28", state: "creating", interface_name: "t_fleet")
+    expect(a).to have_attributes(key: "fleet", legacy: false, root: "tf-config/tenants/fleet", state_prefix: "tenants/fleet", root_written: false,
+                                 vlan_id: 2701, cidr: "10.27.192.0/28", state: "creating", interface_name: "t_fleet")
     expect(a.gateway.to_s).to eq("10.27.192.1")
     expect(a.pool_range.map(&:to_s)).to eq(%w[10.27.192.2 10.27.192.14])
     expect(a.network.include?(IPAddr.new("10.27.192.9"))).to be(true)
@@ -25,15 +30,17 @@ RSpec.describe Tenant do
     expect(described_class.room).to eq("public" => 98, "protected" => 98, "private" => 98)
   end
 
-  it "reuses what a removed tenant freed, and refuses a second tenant or an unknown project" do
+  it "reuses what a removed tenant freed, and refuses a second tenant of a name, a bad name or a reserved one" do
     allocate("fleet", "protected")
     gone = allocate("shadetree", "protected")
     allocate("homealert", "protected")
     gone.destroy
     expect(allocate("shadetree", "protected")).to have_attributes(vlan_id: 2702, cidr: "10.27.192.16/28")
-    expect { allocate("fleet", "private") }.to raise_error(ArgumentError, "fleet already has a tenant")
-    expect { allocate("nope", "private") }.to raise_error(ActiveRecord::RecordInvalid)
-    expect { allocate("fleet", "secret") }.to raise_error(ArgumentError, /fleet already has a tenant|secret isn't a posture/)
+    expect { allocate("fleet", "private") }.to raise_error(ArgumentError, "tenant fleet already exists")
+    expect { allocate("Nope", "private") }.to raise_error(ArgumentError)
+    expect { allocate("host", "private") }.to raise_error(ActiveRecord::RecordInvalid, /Name is reserved/)
+    expect { allocate("legacy-fleet", "private") }.to raise_error(ActiveRecord::RecordInvalid, /Name is reserved/)
+    expect { allocate("web", "secret") }.to raise_error(ArgumentError, /secret isn't a posture/)
   end
 
   it "refuses when the posture's VLAN IDs or /28s are used up" do
@@ -44,15 +51,51 @@ RSpec.describe Tenant do
     expect { allocate("shadetree", "public") }.to raise_error(ArgumentError, "10.28.192.0/28 has no free /28")
   end
 
-  it "won't hold a row without a VLAN or a /28" do
-    expect { described_class.create!(project: "fleet", posture: "public", subnet: "10.28.192.0/28", state: "ready") }.to raise_error(ActiveRecord::RecordInvalid)
-    expect { described_class.insert!({ project: "fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/24", state: "ready" }) }.to raise_error(ActiveRecord::StatementInvalid, /tenants_vlan_and_28/)
+  it "won't hold a new tenant without a VLAN, a /28 or a state, as the database refuses too" do
+    expect { described_class.new_tenant(name: "web", posture: "public", subnet: "10.28.192.0/28", state: "ready").save! }.to raise_error(ActiveRecord::RecordInvalid, /Vlan can't be blank/)
+    expect { described_class.new_tenant(name: "web", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28").save! }.to raise_error(ActiveRecord::RecordInvalid, /State must be one of/)
+    row = { key: "web", name: "web", root: "tf-config/tenants/web", state_prefix: "tenants/web", posture: "public", state: "ready" }
+    expect { insert(row.merge(vlan_id: 2801, subnet: "10.28.192.0/24")) }.to raise_error(ActiveRecord::StatementInvalid, /tenants_vlan_and_28/)
+    expect { insert(row.merge(subnet: "10.28.192.0/28")) }.to raise_error(ActiveRecord::StatementInvalid, /tenants_network_only_new/)
   end
 
-  it "lists tenants by project" do
+  it "keeps a legacy tenant without a network, its key, root and state prefix from its name (TENANT-RENAME)" do
+    fleet = described_class.find_by!(key: "legacy/fleet")
+    expect(fleet).to have_attributes(name: "fleet", legacy: true, root: "tf-config/projects/fleet", state_prefix: "projects/fleet", root_written: true, label: "fleet (Legacy)",
+                                     audit_label: "Tenant fleet (Legacy)", network_tenant: nil)
+    fleet.assign_attributes(posture: "public", vlan_id: 2801)
+    expect(fleet).not_to be_valid
+    expect(fleet.errors[:posture]).to eq([ "isn't a legacy tenant's: legacy tenants are never converted" ])
+    other = described_class.new(key: "fleet", name: "fleet", legacy: true, root: "tf-config/tenants/fleet", state_prefix: "tenants/fleet")
+    expect(other).not_to be_valid
+    expect(other.errors.to_hash.keys).to contain_exactly(:key, :root, :state_prefix)
+    expect { insert({ key: "fleet", name: "fleet", legacy: true, root: "tf-config/projects/fleet", state_prefix: "projects/fleet" }) }
+      .to raise_error(ActiveRecord::StatementInvalid, /tenants_key_from_name/)
+    expect { insert({ key: "legacy/x", name: "x", legacy: true, root: "tf-config/tenants/x", state_prefix: "projects/x" }) }
+      .to raise_error(ActiveRecord::StatementInvalid, /tenants_root_from_name/)
+    expect { insert({ key: "legacy/X", name: "X", legacy: true, root: "tf-config/projects/X", state_prefix: "projects/X" }) }
+      .to raise_error(ActiveRecord::StatementInvalid, /tenants_name_shape/)
+    expect(described_class.by_key("../x")).to be_nil
+    page = TenantPage.new(fleet)
+    expect([ page.state, page.current_change, page.vm_count, page.full?, page.refusal, page.rail?, page.retry_assignment? ]).to eq([ [ :off, "Legacy" ], nil, nil, false, nil, false, false ])
+    expect { TenantPage.new("legacy/fleet") }.to raise_error(ArgumentError, "a page needs a tenant")
+  end
+
+  it "lets a new tenant share a legacy tenant's name, as its network tenant, and counts the legacy one's VMs on its /28" do
+    fleet = new_tenant!("fleet")
+    legacy = described_class.find_by!(key: "legacy/fleet")
+    expect(legacy.network_tenant).to eq(fleet)
+    expect(fleet.network_tenant).to eq(fleet)
+    expect(fleet.placement_keys).to eq(%w[fleet legacy/fleet])
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, network: "tenant")
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, network: "public")
+    expect(fleet.vm_count).to eq(1)
+  end
+
+  it "lists new tenants first, then legacy ones, each by name" do
     allocate("shadetree", "public")
     allocate("fleet", "protected")
-    expect(described_class.ordered.pluck(:project)).to eq(%w[fleet shadetree])
+    expect(described_class.ordered.pluck(:key)).to eq(%w[fleet shadetree legacy/fleet legacy/homealert legacy/platform legacy/shadetree])
   end
 end
 
@@ -65,10 +108,9 @@ RSpec.describe Tenants do
       reserved: { subnets: %w[10.27.0.0/24 10.28.0.0/24 10.27.70.0/24], vlans: [ 70, 140 ] } }
   end
 
-  def with(tenants, projects: nil)
+  def with(tenants)
     allow(config).to receive(:fetch).and_call_original
     allow(config).to receive(:fetch).with(:tenants).and_return(tenants)
-    allow(config).to receive(:fetch).with(:projects).and_return(projects) if projects
   end
 
   it "accepts the shipped settings: three postures of 256 /28s each, clear of the legacy /24s and the other reserved ones" do
@@ -105,17 +147,37 @@ RSpec.describe Tenants do
     end
   end
 
-  it "refuses project names that make bad or clashing tenant names" do
-    with(good, projects: %w[fleet Fleet])
-    expect { described_class.check! }.to raise_error(ArgumentError, /Fleet: lower case letters/)
-    with(good, projects: %w[fleet a-b a_b])
-    expect { described_class.check! }.to raise_error(ArgumentError, /a_b: lower case/)
-    with(good, projects: %w[fleet a-b ab-])
-    expect(described_class.check!).to be(true)
-    allow(Projects).to receive(:vm).and_return(%w[fleet a-b])
-    allow(described_class).to receive(:check!).and_call_original
-    stub_const("Tenants::PROJECT_NAME", /\A[a-z_-]+\z/)
-    allow(Projects).to receive(:vm).and_return(%w[fleet a-b a_b])
-    expect { described_class.check! }.to raise_error(ArgumentError, /two names become one tenant name/)
+  it "refuses a leftover projects: list, a console_vm or imported_instances not keyed by a tenant's key (TENANT-RENAME)" do
+    shipped = Rails.configuration.x.console
+    expect(described_class.check_config!).to be(true)
+    expect { described_class.check_config!(shipped.merge(projects: %w[fleet])) }.to raise_error(ArgumentError, /projects: is gone/)
+    expect { described_class.check_config!(shipped.merge(console_vm: { project: "platform", name: "console" })) }.to raise_error(ArgumentError, /console_vm: \{ tenant: legacy/)
+    expect { described_class.check_config!(shipped.merge(imported_instances: { platform: %w[lb], "Legacy/x": %w[y] })) }
+      .to raise_error(ArgumentError, "config/console.yml imported_instances: Legacy/x isn't a tenant's key")
+  end
+
+  it "checks each legacy tenant's root folder where the repository is checked out, and nothing without a database" do
+    expect(described_class.check_roots!).to be(true)
+    Dir.mktmpdir do |dir|
+      repo = Pathname(dir)
+      expect(described_class.check_roots!(repo:)).to be(true) # no tf-config: the web image
+      Tenant::LEGACY_NAMES.first(3).each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
+      expect { described_class.check_roots!(repo:) }.to raise_error(ArgumentError, "legacy tenant platform has no root folder (tf-config/projects/platform)")
+    end
+    allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::ConnectionNotEstablished)
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "tf-config"))
+      expect(described_class.check_roots!(repo: Pathname(dir))).to be(true)
+    end
+  end
+
+  it "refuses to boot on a database with no legacy tenants, except for a rake task" do
+    expect(described_class.check_rows!).to be(true)
+    Tenant.where(legacy: true).delete_all
+    expect { described_class.check_rows!(tasks: []) }.to raise_error(ArgumentError, /no legacy tenants: run bin\/rails db:seed/)
+    expect(described_class.check_rows!(tasks: %w[db:prepare])).to be(true)
+    expect(described_class.check_rows!(tasks: %w[tailwindcss:build])).to be(true)
+    allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::NoDatabaseError)
+    expect(described_class.check_rows!(tasks: [])).to be(true)
   end
 end

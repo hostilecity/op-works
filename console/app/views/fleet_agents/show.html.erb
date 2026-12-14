@@ -16,7 +16,7 @@
     <% if @version %>
       <span class="font-mono text-3xl"><%= @version %></span>
     <% else %>
-      <span>Not read yet: the next plan of a project (hourly, or Refresh on Instances) reads it from <span class="font-mono text-xs">tf-config/generated/fleet_agent.tfvars</span> on main.</span>
+      <span>Not read yet: the next plan of a tenant's root (hourly, or Refresh on Instances) reads it from <span class="font-mono text-xs">tf-config/generated/fleet_agent.tfvars</span> on main.</span>
     <% end %>
     <span class="hint">Used by Request a VM (cloud-init installs it on first boot) and Images, Build now (recorded in the build).</span>
   </div>
@@ -41,7 +41,7 @@
       <span><%= @pending ? status(:warn, "Change ##{@pending.id} to #{@pending.agent_version} is still open") : status(:ok, "No other fleet agent change is open") %></span>
     </div>
   <% end %>
-  <p class="hint">Propose change checks that fleet-cmdb serves the release and that the agent-v tag first boot reads exists, then opens a pull request that changes only <span class="font-mono">fleet_agent_version</span> in <span class="font-mono">tf-config/generated/fleet_agent.tfvars</span>, with a plan of the <%= ChangeRequest.agent_version_project %> project to review. Approve it on the change's page: the console merges it and applies nothing, since the version changes no VM that exists. Requests and builds use the new version from then on; agents already running update through fleet-cmdb's rollouts, not this. Recorded in the audit log with the old and new versions.</p>
+  <p class="hint">Propose change checks that fleet-cmdb serves the release and that the agent-v tag first boot reads exists, then opens a pull request that changes only <span class="font-mono">fleet_agent_version</span> in <span class="font-mono">tf-config/generated/fleet_agent.tfvars</span>, with a plan of <%= tenant_label(ChangeRequest.agent_version_root) %>'s root, the console's own, to review. Approve it on the change's page: the console merges it and applies nothing, since the version changes no VM that exists. Requests and builds use the new version from then on; agents already running update through fleet-cmdb's rollouts, not this. Recorded in the audit log with the old and new versions.</p>
 </section>
 <section class="card flex flex-col gap-3" aria-labelledby="history_heading">
   <div class="flex flex-wrap justify-between gap-2">

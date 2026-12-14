@@ -38,7 +38,7 @@ class RetireRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      change = ChangeRequest.propose!(project: instance.project, title: "Retire #{instance.name} (#{instance.project})", files: [ { "delete" => instance.instance_file } ],
+      change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files: [ { "delete" => instance.instance_file } ],
                                       actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015).
       change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
@@ -56,12 +56,12 @@ class RetireRequest
   end
 
   # Its access file goes too (FR-6.3, AC-6.3): a change of the network project, opened beside the retire, since one
-  # pull request plans one project. Grants in other instances' files that name it as a source stay, flagged on their
+  # pull request plans one root. Grants in other instances' files that name it as a source stay, flagged on their
   # Access cards, as removing them is each of those instances' own change.
   def remove_access(actor)
     return if ChangeRequest.access_state(instance).nil?
 
-    ChangeRequest.propose!(project: Projects::NETWORK, title: "Remove #{instance.name}'s access (retired)", kind: "access",
+    ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Remove #{instance.name}'s access (retired)", kind: "access",
                            files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
   end
 

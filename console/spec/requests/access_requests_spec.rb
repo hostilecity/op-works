@@ -4,15 +4,15 @@ require "rails_helper"
 RSpec.describe "Instance access", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
-  let!(:fleet) { Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, dns_name: "fleet-vm.hostilecity.net") }
-  let!(:ci) { Instance.create!(project: "platform", name: "ci", address: "module.ci", in_git: true, in_state: true, dns_name: "ci-vm.hostilecity.net") }
+  let!(:fleet) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, dns_name: "fleet-vm.hostilecity.net") }
+  let!(:ci) { Instance.create!(tenant: "legacy/platform", name: "ci", address: "module.ci", in_git: true, in_state: true, dns_name: "ci-vm.hostilecity.net") }
 
   def page = Nokogiri::HTML(response.body)
 
   def card = page.at_css("section[aria-labelledby=access_heading]")
 
   def merged(state)
-    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
                           files: [ { "access" => { "name" => "fleet", "state" => state } } ], **ChangeRequest.requested_by(operator))
   end
 
@@ -25,7 +25,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     post change_access_instance_path(fleet), params: { access_request: { operation: "expose", name: "postgres", ports: "5432", protocol: "TCP", network: "protected" } }
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(project: "network", kind: "access")
+    expect(change).to have_attributes(root: "network", kind: "access")
   end
 
   it "lists exposures and their grants, flags one OPNsense can't enforce, and offers revoke and grant" do
@@ -43,9 +43,9 @@ RSpec.describe "Instance access", :signed_in, type: :request do
   end
 
   it "says why access can't change while a change is open, and shows the network a console-made VM was requested on" do
-    open = ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "waiting_for_approval",
+    open = ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval",
                                  files: [ { "delete" => "tf-config/projects/network/access_fleet.tf" } ], **ChangeRequest.requested_by(operator))
-    ChangeRequest.create!(project: "fleet", title: "x", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: Time.current,
+    ChangeRequest.create!(root: "legacy/fleet", title: "x", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: Time.current,
                           files: [ { "write" => { "name" => "fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                                   "image_ovf" => "/rails/storage/images/d.ova", "network" => "private" } } ], **ChangeRequest.requested_by(operator))
     get instance_path(fleet, tab: "access")

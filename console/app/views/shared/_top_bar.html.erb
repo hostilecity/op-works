@@ -1,7 +1,7 @@
 <header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
   <%# The logo link, the bell and the account menu (TOPBAR-BELL, FR-S.6; mockup topbar-bell.html): the search box, never
       built, and the Help button, which did nothing, are gone. So is the project chooser (PROJECT-PAGES): each project has
-      its own page, and each list filters by project in its own filters. %>
+      its own page, and each list filters by tenant in its own filters. %>
   <%# The mark and the name, one link home (owner, 2026-12-12: the menu button did nothing, and the nav is always shown). %>
   <%= link_to root_path, class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" do %>
     <%= render "shared/logo", size: 32 %>Homelab Cloud

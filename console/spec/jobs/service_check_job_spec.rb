@@ -10,8 +10,8 @@ RSpec.describe Runs::ServiceCheckJob do
   let(:token) { "github_pat_#{'g' * 40}" }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
   let(:hostvars) do
-    { "stg-shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" },
-      "shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "shadetree" } }
+    { "stg-shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" },
+      "shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "shadetree" } }
   end
 
   def save(provider, settings, secret) = Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
@@ -52,13 +52,13 @@ RSpec.describe Runs::ServiceCheckJob do
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
-  def check(name = "stg-shadetree") = Runs.check_services!(project: "shadetree", name:, actor: operator)
+  def check(name = "stg-shadetree") = Runs.check_services!(tenant: "legacy/shadetree", name:, actor: operator)
 
   it "checks the instance's host from main with --check, the connection as extra variables and its secrets only in the environment" do
     run = check
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", commit_sha: "a" * 40, summary: "In sync: nothing would change.")
-    expect(ServiceCheck.last).to have_attributes(project: "shadetree", name: "stg-shadetree", run:, state: "in_sync", changed_tasks: 0, commit_sha: "a" * 40)
+    expect(ServiceCheck.last).to have_attributes(tenant: "legacy/shadetree", name: "stg-shadetree", run:, state: "in_sync", changed_tasks: 0, commit_sha: "a" * 40)
 
     _clone, _rev, inventory, playbook = calls
     expect(inventory["args"]).to eq(%w[--list])
@@ -168,7 +168,7 @@ RSpec.describe Runs::ServiceCheckJob do
   it "refuses an instance the inventory doesn't have, and a secret that isn't set, before Ansible runs" do
     run = check("ghost")
     described_class.perform_now(run.id)
-    expect([ run.reload.state, lines(run).last ]).to eq([ "failed", "Failed: the inventory has no host for ghost in shadetree" ])
+    expect([ run.reload.state, lines(run).last ]).to eq([ "failed", "Failed: the inventory has no host for ghost in shadetree (Legacy)" ])
 
     ServiceSecret.find_by!(name: "STG_DB_PASSWORD").destroy!
     run = check

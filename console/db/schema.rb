@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_13_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -46,7 +46,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
   end
 
   create_table "backup_checks", force: :cascade do |t|
-    t.string "project", limit: 63, null: false
+    t.string "tenant", limit: 63, null: false
     t.string "name", limit: 63, null: false
     t.string "kind", limit: 16, null: false
     t.string "state", limit: 16, null: false
@@ -57,15 +57,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.datetime "last_backup_at"
     t.datetime "checked_at", null: false
     t.bigint "run_id"
-    t.index ["project", "name", "kind", "checked_at"], name: "idx_on_project_name_kind_checked_at_1b0f10856c"
     t.index ["run_id"], name: "index_backup_checks_on_run_id"
+    t.index ["tenant", "name", "kind", "checked_at"], name: "index_backup_checks_on_tenant_name_kind_checked_at"
     t.check_constraint "jsonb_typeof(problems) = 'array'::text", name: "backup_checks_problems_is_array"
     t.check_constraint "kind::text = ANY (ARRAY['status'::character varying, 'restore_test'::character varying]::text[])", name: "backup_checks_kind_known"
     t.check_constraint "state::text = ANY (ARRAY['ok'::character varying, 'waiting'::character varying, 'problem'::character varying, 'failed'::character varying]::text[])", name: "backup_checks_state_known"
   end
 
   create_table "change_requests", force: :cascade do |t|
-    t.string "project", limit: 64, null: false
+    t.string "root", limit: 64, null: false
     t.string "title", limit: 120, null: false
     t.jsonb "files", default: [], null: false
     t.string "state", limit: 32, default: "proposing", null: false
@@ -101,6 +101,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.bigint "fleet_host_id"
     t.bigint "fleet_run_id"
     t.datetime "token_expires_at"
+    t.string "source_root", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["plan_run_id"], name: "index_change_requests_on_plan_run_id"
@@ -173,7 +174,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
   end
 
   create_table "instance_services", force: :cascade do |t|
-    t.string "project", limit: 63, null: false
+    t.string "tenant", limit: 63, null: false
     t.string "name", limit: 63, null: false
     t.string "state", limit: 16, null: false
     t.jsonb "services", default: {}, null: false
@@ -182,7 +183,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.datetime "synced_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["project", "name"], name: "index_instance_services_on_project_and_name", unique: true
+    t.index ["tenant", "name"], name: "index_instance_services_on_tenant_and_name", unique: true
     t.check_constraint "state::text = ANY (ARRAY['generated'::character varying, 'edited'::character varying, 'none'::character varying]::text[])", name: "instance_services_state_known"
   end
 
@@ -199,7 +200,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
   end
 
   create_table "instances", force: :cascade do |t|
-    t.string "project", limit: 64, null: false
+    t.string "tenant", limit: 64, null: false
     t.string "name", limit: 64, null: false
     t.string "address", limit: 255, null: false
     t.boolean "in_git", default: false, null: false
@@ -226,7 +227,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.string "network", limit: 16
     t.jsonb "file_values"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
-    t.index ["project", "name"], name: "index_instances_on_project_and_name", unique: true
+    t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
+    t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
     t.check_constraint "family IS NULL OR family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "instances_family_key"
     t.check_constraint "file_values IS NULL OR jsonb_typeof(file_values) = 'object'::text", name: "instances_file_values_is_object"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
@@ -317,7 +319,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.string "state", limit: 32, default: "queued", null: false
     t.jsonb "parameters", default: {}, null: false
     t.string "secret_names", default: [], null: false, array: true
-    t.string "project", limit: 64
+    t.string "root", limit: 64
     t.string "commit_sha", limit: 40
     t.string "started_by_type", limit: 32, null: false
     t.bigint "started_by_id"
@@ -336,7 +338,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.index ["job_type", "id"], name: "index_runs_failed_by_job_type", where: "((state)::text = 'failed'::text)"
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
-    t.index ["project", "created_at"], name: "index_runs_on_project_and_created_at"
+    t.index ["root", "created_at"], name: "index_runs_on_root_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
@@ -378,7 +380,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
   end
 
   create_table "service_checks", force: :cascade do |t|
-    t.string "project", limit: 63, null: false
+    t.string "tenant", limit: 63, null: false
     t.string "name", limit: 63, null: false
     t.bigint "run_id", null: false
     t.string "state", limit: 16, null: false
@@ -387,8 +389,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.datetime "checked_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["project", "name", "checked_at"], name: "index_service_checks_on_project_and_name_and_checked_at"
     t.index ["run_id"], name: "index_service_checks_on_run_id"
+    t.index ["tenant", "name", "checked_at"], name: "index_service_checks_on_tenant_and_name_and_checked_at"
     t.check_constraint "state::text = ANY (ARRAY['in_sync'::character varying, 'drifted'::character varying, 'failed'::character varying]::text[])", name: "service_checks_state_known"
   end
 
@@ -404,7 +406,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
   end
 
   create_table "size_samples", force: :cascade do |t|
-    t.string "project", limit: 63, null: false
+    t.string "tenant", limit: 63, null: false
     t.string "name", limit: 63, null: false
     t.string "kind", limit: 16, null: false
     t.string "subject", limit: 255, null: false
@@ -412,19 +414,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.bigint "capacity"
     t.datetime "taken_at", null: false
     t.bigint "run_id"
-    t.index ["project", "name", "taken_at"], name: "index_size_samples_on_instance_and_time"
     t.index ["run_id"], name: "index_size_samples_on_run_id"
     t.index ["taken_at"], name: "index_size_samples_on_taken_at"
+    t.index ["tenant", "name", "taken_at"], name: "index_size_samples_on_instance_and_time"
     t.check_constraint "bytes >= 0 AND (capacity IS NULL OR capacity >= 0)", name: "size_samples_sizes_positive"
     t.check_constraint "kind::text = ANY (ARRAY['database'::character varying, 'filesystem'::character varying]::text[])", name: "size_samples_kind_known"
   end
 
   create_table "tenants", force: :cascade do |t|
-    t.string "project", limit: 63, null: false
-    t.string "posture", limit: 16, null: false
-    t.integer "vlan_id", null: false
-    t.cidr "subnet", null: false
-    t.string "state", limit: 24, null: false
+    t.string "key", limit: 63, null: false
+    t.string "posture", limit: 16
+    t.integer "vlan_id"
+    t.cidr "subnet"
+    t.string "state", limit: 24
     t.string "vlan_device", limit: 16
     t.string "interface_identifier", limit: 16
     t.bigint "change_request_id"
@@ -434,12 +436,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_190000) do
     t.text "note"
     t.bigint "delete_change_request_id"
     t.datetime "unassigned_at"
+    t.string "name", limit: 24, null: false
+    t.boolean "legacy", default: false, null: false
+    t.string "root", limit: 255, null: false
+    t.string "state_prefix", limit: 255, null: false
+    t.boolean "root_written", default: false, null: false
+    t.datetime "deleted_at"
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
-    t.index ["project"], name: "index_tenants_on_project", unique: true
+    t.index ["key"], name: "index_tenants_on_key", unique: true
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
+    t.check_constraint "key::text =\nCASE\n    WHEN legacy THEN ('legacy/'::text || name::text)::character varying\n    ELSE name\nEND::text", name: "tenants_key_from_name"
+    t.check_constraint "name::text ~ '^[a-z][a-z0-9-]{0,23}$'::text", name: "tenants_name_shape"
+    t.check_constraint "\nCASE\n    WHEN legacy THEN posture IS NULL AND vlan_id IS NULL AND subnet IS NULL AND state IS NULL AND vlan_device IS NULL AND interface_identifier IS NULL\n    ELSE posture IS NOT NULL AND vlan_id IS NOT NULL AND subnet IS NOT NULL AND state IS NOT NULL\nEND", name: "tenants_network_only_new"
+    t.check_constraint "root::text =\nCASE\n    WHEN legacy THEN 'tf-config/projects/'::text || name::text\n    ELSE 'tf-config/tenants/'::text || name::text\nEND AND state_prefix::text =\nCASE\n    WHEN legacy THEN 'projects/'::text || name::text\n    ELSE 'tenants/'::text || name::text\nEND", name: "tenants_root_from_name"
     t.check_constraint "vlan_id >= 2 AND vlan_id <= 4094 AND masklen(subnet::inet) = 28", name: "tenants_vlan_and_28"
     t.check_constraint "posture::text = ANY (ARRAY['public'::character varying, 'protected'::character varying, 'private'::character varying]::text[])", name: "tenants_posture_known"
     t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenants_state_known"

@@ -8,7 +8,7 @@ RSpec.describe Generated::ServicesFile do
   let(:postgres) { { app_password: { secret: "SHADETREE_STAGING_DB_PASSWORD" }, app_databases: %w[shadetree_staging shadetree_staging_cable], app_user: "shadetree" } }
 
   it "renders services in catalog order and inputs in their entry's order, under the generated header" do
-    file = described_class.new(project: "shadetree", name: "stg-shadetree", services: { postgres:, docker: {} }, catalog:)
+    file = described_class.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { postgres:, docker: {} }, catalog:)
     expect(file.path).to eq("tf-config/projects/shadetree/instance_stg-shadetree.services.yml")
     expect(file.body).to eq(<<~YAML)
       docker: {}
@@ -24,16 +24,16 @@ RSpec.describe Generated::ServicesFile do
     expect(described_class.read(file.content, catalog:)).to eq(file.services)
   end
 
-  it "refuses what the catalog refuses, a dependency left out, and a project or name that isn't one" do
-    expect { described_class.new(project: "shadetree", name: "x1", services: { postgres: }, catalog:) }
+  it "refuses what the catalog refuses, a dependency left out, and a tenant or name that isn't one" do
+    expect { described_class.new(tenant: "legacy/shadetree", name: "x1", services: { postgres: }, catalog:) }
       .to raise_error(ServiceCatalog::Invalid, "postgres needs docker on the same instance")
-    expect { described_class.new(project: "shadetree", name: "x1", services: { docker: { shell: "x" } }, catalog:) }.to raise_error(ServiceCatalog::Invalid, /no input shell/)
-    expect { described_class.new(project: "nope", name: "x1", services: {}, catalog:) }.to raise_error(ArgumentError, /unknown project/)
-    expect { described_class.new(project: "shadetree", name: "X", services: {}, catalog:) }.to raise_error(ArgumentError, /DNS label/)
+    expect { described_class.new(tenant: "legacy/shadetree", name: "x1", services: { docker: { shell: "x" } }, catalog:) }.to raise_error(ServiceCatalog::Invalid, /no input shell/)
+    expect { described_class.new(tenant: "nope", name: "x1", services: {}, catalog:) }.to raise_error(ArgumentError, /unknown tenant/)
+    expect { described_class.new(tenant: "legacy/shadetree", name: "X", services: {}, catalog:) }.to raise_error(ArgumentError, /DNS label/)
   end
 
   it "reads only an intact file the console wrote" do
-    content = described_class.new(project: "shadetree", name: "x1", services: { docker: {} }, catalog:).content
+    content = described_class.new(tenant: "legacy/shadetree", name: "x1", services: { docker: {} }, catalog:).content
     expect { described_class.read("docker: {}\n", catalog:) }.to raise_error(ServiceCatalog::Invalid, /not a file the console generated/)
     expect { described_class.read(content.sub("docker: {}", "docker: { }"), catalog:) }.to raise_error(ServiceCatalog::Invalid, /edited since/)
     expect { described_class.read(Generated::Header.wrap("- docker\n"), catalog:) }.to raise_error(ServiceCatalog::Invalid, "must map services to their inputs")

@@ -1,7 +1,7 @@
 # Runs (P1-RUNS, FR-S.1, ADR 0003): the one way a change happens. A run is one job type from a fixed list, with typed
 # parameters, executed by the worker, which alone holds the provider credentials.
 #
-#   Runs.start!(job_type: "plan", parameters: { project: "fleet" }, actor: Current.operator)
+#   Runs.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: Current.operator)
 module Runs
   class Error < StandardError; end
   # A job type, or its parameters, refused before anything is queued.
@@ -63,7 +63,8 @@ module Runs
     raise Refused, errors if errors.any?
     raise Refused.new("commit_sha" => "must be a full commit id") if commit_sha && !commit_sha.match?(/\A\h{40}\z/)
 
-    run = Run.create!(job_type: job_type.to_s, parameters: values, project: values["project"], commit_sha:,
+    # root: the tenant (its key) or system root the run is about, from its tenant or root parameter.
+    run = Run.create!(job_type: job_type.to_s, parameters: values, root: values["tenant"] || values["root"], commit_sha:,
                       secret_names: Array(secret_names).map(&:to_s).uniq.sort, **Run.starter_columns(actor))
     # Queued once the run is committed, so the worker never looks for a run that does not exist yet. The queue is another
     # database, so the two can't commit together: the job's id is kept, and a run that never got one is ended
@@ -72,14 +73,14 @@ module Runs
     run
   end
 
-  # Starts a read-only plan for each of these projects that isn't already planning (P1-IMPORT, P1-DRIFT): from the
+  # Starts a read-only plan of each of these roots (keys) that isn't already planning (P1-IMPORT, P1-DRIFT): from the
   # Instances page's Refresh, and every hour (RefreshPlansJob). Returns the runs started. One caller at a time, so the
-  # hourly job and a Refresh never both start a plan for one project (review R79-8); each job is queued on commit.
-  def refresh_plans!(projects:, actor:)
+  # hourly job and a Refresh never both start a plan of one root (review R79-8); each job is queued on commit.
+  def refresh_plans!(roots:, actor:)
     Run.transaction do
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.refresh_plans" ]))
-      busy = Run.where(job_type: "plan", state: %w[queued running], project: projects).distinct.pluck(:project)
-      (projects - busy).map { start!(job_type: "plan", parameters: { project: _1 }, actor:) }
+      busy = Run.where(job_type: "plan", state: %w[queued running], root: roots).distinct.pluck(:root)
+      (roots - busy).map { start!(job_type: "plan", parameters: { root: _1 }, actor:) }
     end
   end
 
@@ -93,28 +94,28 @@ module Runs
 
   # Starts an Ansible check of an instance's services (P4-INSTALL), unless one is queued or running for it. Returns the
   # run, or nil when one was already on its way.
-  def check_services!(project:, name:, actor:)
+  def check_services!(tenant:, name:, actor:)
     Run.transaction do
-      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{project}:#{name}" ]))
-      busy = Run.where(job_type: "service_check", state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
-      busy ? nil : start!(job_type: "service_check", parameters: { project:, instance: name }, actor:)
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{tenant}:#{name}" ]))
+      busy = Run.where(job_type: "service_check", state: %w[queued running], root: tenant).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type: "service_check", parameters: { tenant:, instance: name }, actor:)
     end
   end
 
   # A size check of one instance (P5-SIZES), unless one is already queued or running.
-  def check_sizes!(project:, name:, actor:) = start_once!("size_check", project:, name:, actor:)
+  def check_sizes!(tenant:, name:, actor:) = start_once!("size_check", tenant:, name:, actor:)
 
   # A backup check, or a restore test, of one instance (P5-RUNS), unless one is already queued or running.
-  def check_backups!(project:, name:, actor:) = start_once!("backup_check", project:, name:, actor:)
+  def check_backups!(tenant:, name:, actor:) = start_once!("backup_check", tenant:, name:, actor:)
 
-  def test_restore!(project:, name:, actor:) = start_once!("restore_test", project:, name:, actor:)
+  def test_restore!(tenant:, name:, actor:) = start_once!("restore_test", tenant:, name:, actor:)
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
-  def start_once!(job_type, project:, name:, actor:)
+  def start_once!(job_type, tenant:, name:, actor:)
     Run.transaction do
-      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.#{job_type}:#{project}:#{name}" ]))
-      busy = Run.where(job_type:, state: %w[queued running], project:).where("parameters->>'instance' = ?", name).exists?
-      busy ? nil : start!(job_type:, parameters: { project:, instance: name }, actor:)
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.#{job_type}:#{tenant}:#{name}" ]))
+      busy = Run.where(job_type:, state: %w[queued running], root: tenant).where("parameters->>'instance' = ?", name).exists?
+      busy ? nil : start!(job_type:, parameters: { tenant:, instance: name }, actor:)
     end
   end
 

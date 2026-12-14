@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe ServicesRequest do
   let(:operator) { create(:operator) }
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
-  let(:instance) { Instance.create!(project: "shadetree", name: "stg-shadetree", address: "module.stg-shadetree", in_git: true, in_state: true) }
+  let(:instance) { Instance.create!(tenant: "legacy/shadetree", name: "stg-shadetree", address: "module.stg-shadetree", in_git: true, in_state: true) }
   let(:postgres) { { "app_user" => "shadetree", "app_databases" => "shadetree_staging, shadetree_staging_cache", "app_password" => "STG_DB_PASSWORD" } }
 
   before do
@@ -14,7 +14,7 @@ RSpec.describe ServicesRequest do
 
   def form(selected: { "docker" => "1", "postgres" => "1" }, inputs: { "postgres" => postgres }) = described_class.new(instance:, selected:, inputs:)
 
-  def recorded(state: "generated", services: {}) = InstanceService.create!(project: "shadetree", name: "stg-shadetree", state:, services:, commit_sha: "a" * 40, synced_at: Time.current)
+  def recorded(state: "generated", services: {}) = InstanceService.create!(tenant: "legacy/shadetree", name: "stg-shadetree", state:, services:, commit_sha: "a" * 40, synced_at: Time.current)
 
   it "parses typed inputs by type, and proposes a services change with the services file" do
     request = form
@@ -22,13 +22,13 @@ RSpec.describe ServicesRequest do
     expect([ request.shown("postgres", "app_databases"), request.shown("postgres", "app_password"), request.shown("postgres", "app_user") ]).to eq([ "shadetree_staging, shadetree_staging_cache", "STG_DB_PASSWORD", "shadetree" ])
     expect(request.offered.map(&:name)).to include("docker", "postgres")
     change = request.submit!(actor: operator)
-    expect(change).to have_attributes(kind: "services", project: "shadetree", target_path: "tf-config/projects/shadetree/instance_stg-shadetree.services.yml",
-                                      instance_name: "stg-shadetree", title: "Services on stg-shadetree (shadetree): docker, postgres")
+    expect(change).to have_attributes(kind: "services", root: "legacy/shadetree", target_path: "tf-config/projects/shadetree/instance_stg-shadetree.services.yml",
+                                      instance_name: "stg-shadetree", title: "Services on stg-shadetree in shadetree (Legacy): docker, postgres")
     rendered = change.file_operations.sole.last
     expect(rendered).to be_a(Generated::ServicesFile::Rendered)
-    expect(rendered.content).to eq(Generated::ServicesFile.new(project: "shadetree", name: "stg-shadetree", services: request.services, catalog:).content)
+    expect(rendered.content).to eq(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: request.services, catalog:).content)
     expect(rendered.declarations).to eq([])
-    expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "project" => "shadetree", "change_request" => change.id })
+    expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "tenant" => "legacy/shadetree", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("services" => [ [], %w[docker postgres] ])
   end
 
@@ -70,12 +70,12 @@ RSpec.describe ServicesRequest do
       .to eq([ "PATH can't be a service secret's name: Ansible, ssh, git or Python reads it" ])
     expect(form(inputs: { "postgres" => "not a mapping" }).services["postgres"]).to eq({})
     instance.update!(address: "module.stg-shadetree")
-    resize = ChangeRequest.create!(project: "shadetree", title: "Resize", kind: "resize", state: "waiting_for_approval",
+    resize = ChangeRequest.create!(root: "legacy/shadetree", title: "Resize", kind: "resize", state: "waiting_for_approval",
                                    files: [ { "write" => { "name" => "stg-shadetree", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net" } } ],
                                    **ChangeRequest.requested_by(operator))
     expect(form.refusal).to eq("Change ##{resize.id} for stg-shadetree is still open: change its services once it is applied or ended.")
     resize.update!(state: "rejected") # a move is a change of the VM's own file too (ACCESS-SEGMENTS): services and backups wait for it
-    move = ChangeRequest.create!(project: "shadetree", title: "Move", kind: "move", state: "failed", merge_sha: "d" * 40, merged_at: Time.current, failure: "no address",
+    move = ChangeRequest.create!(root: "legacy/shadetree", title: "Move", kind: "move", state: "failed", merge_sha: "d" * 40, merged_at: Time.current, failure: "no address",
                                  files: [ { "write" => { "name" => "stg-shadetree", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net" } } ],
                                  **ChangeRequest.requested_by(operator))
     expect(form.refusal).to eq("Change ##{move.id} for stg-shadetree is still open: change its services once it is applied or ended.")
@@ -84,7 +84,7 @@ RSpec.describe ServicesRequest do
   it "removes every service with an empty selection" do
     recorded(services: { "docker" => {} })
     change = form(selected: {}, inputs: {}).submit!(actor: operator)
-    expect(change.title).to eq("Remove stg-shadetree's services (shadetree)")
+    expect(change.title).to eq("Remove stg-shadetree's services in shadetree (Legacy)")
   end
 
   it "refuses while there is no catalog, the instance isn't created, or its file isn't the console's" do
@@ -101,12 +101,12 @@ RSpec.describe ServicesRequest do
   end
 
   it "refuses a change whose files don't fit the catalog" do
-    change = ChangeRequest.new(project: "shadetree", title: "x", kind: "services", files: [ { "services" => { "name" => "stg-shadetree", "services" => { "nope" => {} } } } ])
+    change = ChangeRequest.new(root: "legacy/shadetree", title: "x", kind: "services", files: [ { "services" => { "name" => "stg-shadetree", "services" => { "nope" => {} } } } ])
     expect(change).not_to be_valid
     expect(change.errors[:files]).to eq([ "don't fit the service catalog: nope isn't in the catalog" ])
     StoredCatalog.delete_all
-    expect(change.tap(&:validate).errors[:files]).to eq([ "don't fit the service catalog: no catalog recorded yet: wait for a plan of a project" ])
-    shaped = ChangeRequest.new(project: "shadetree", title: "x", kind: "services", files: [ { "agent_version" => "0.2.0" } ])
+    expect(change.tap(&:validate).errors[:files]).to eq([ "don't fit the service catalog: no catalog recorded yet: wait for a plan of a tenant's root" ])
+    shaped = ChangeRequest.new(root: "legacy/shadetree", title: "x", kind: "services", files: [ { "agent_version" => "0.2.0" } ])
     expect(shaped.tap(&:validate).errors[:files]).to include("must be one services file for a services")
   end
 end

@@ -5,7 +5,7 @@
 <section class="card flex flex-col gap-3" aria-labelledby="access_heading">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <h2 id="access_heading" class="text-base font-medium">Access</h2>
-    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{instance.project}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono break-all"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
+    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{form.tenant&.name}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono break-all"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
   </div>
   <% if form.errors.any? %>
     <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
@@ -76,7 +76,7 @@
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :exposure, "Grant access to" %><%= f.select :exposure, form.exposures.keys, {}, class: "field-input" %></div>
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :from, "From" %><%= f.select :from, froms, {}, class: "field-input" %></div>
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source, "Tenant, network or VM" %>
-            <%= f.select :source, grouped_options_for_select({ "Tenants (ready)" => form.source_tenants.map { [ "#{_1.project} (#{_1.posture})", _1.project ] },
+            <%= f.select :source, grouped_options_for_select({ "Tenants (ready)" => form.source_tenants.map { [ "#{_1.name} (#{_1.posture})", _1.key ] },
                                                                "Legacy /24s" => Generated::InstanceFile.networks.keys,
                                                                "VMs on a legacy /24" => form.source_instances.map(&:name) }), { include_blank: "—" }, class: "field-input" %></div>
           <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source_network, "VM's network, if not known" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—" }, class: "field-input" %></div>
@@ -86,7 +86,7 @@
         </div>
         <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why (on the grant)" %><%= f.text_field :reason, maxlength: 200, class: "field-input max-w-[480px]" %></div>
         <% if form.in_tenant? %>
-          <p class="hint">Already allowed inside this tenant: <%= instance.name %> and <%= instance.project %>'s other VMs reach each other freely, with no rule. A grant comes from a whole tenant, never one VM in it: inside a VLAN any VM can take another's address, so OPNsense couldn't tell them apart.</p>
+          <p class="hint">Already allowed inside this tenant: <%= instance.name %> and tenant <%= form.tenant&.name %>'s other VMs reach each other freely, with no rule. A grant comes from a whole tenant, never one VM in it: inside a VLAN any VM can take another's address, so OPNsense couldn't tell them apart.</p>
         <% else %>
           <label class="flex items-start gap-2 text-sm"><%= f.check_box :confirm_same_network, class: "mt-1" %> <span>If the source is on <%= instance.name %>'s own network, record it anyway: that traffic never crosses OPNsense, so the grant can't be enforced.</span></label>
         <% end %>
@@ -96,9 +96,9 @@
   <% end %>
   <h3 class="text-sm font-medium border-t border-line-soft pt-3">Egress to OPNsense aliases</h3>
   <% if form.in_tenant? %>
-    <p class="hint">From tenant <%= instance.project %>, so for all its VMs: OPNsense can't tell them apart.</p>
+    <p class="hint">From tenant <%= form.tenant&.name %>, so for all its VMs: OPNsense can't tell them apart.</p>
     <% if form.tenant_egress.any? %>
-      <ul class="flex flex-col gap-1" aria-label="Tenant <%= instance.project %>'s egress held by its other VMs">
+      <ul class="flex flex-col gap-1" aria-label="Tenant <%= form.tenant&.name %>'s egress held by its other VMs">
         <% form.tenant_egress.each do |vm, egress| %>
           <li class="text-sm"><span class="font-mono text-xs"><%= egress["alias"] %></span> <span class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></span>
             <span class="hint">· granted on <%= link_to vm.name, instance_path(vm, tab: "access"), class: "text-primary", "aria-label": "Stop on #{vm.name}'s Access tab" %>, where it's stopped</span></li>

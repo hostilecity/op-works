@@ -11,7 +11,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
   def ask(check: false, **values)
-    form = { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }.merge(values)
+    form = { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }.merge(values)
     post vm_request_path, params: { vm_request: form, check: (check ? "1" : nil) }.compact
   end
 
@@ -20,63 +20,64 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
     allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
-    # A VM is made only in its project's ready tenant (ADR 0021).
-    Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9")
-    Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10")
+    # A VM is made only in a ready new tenant whose root is written (ADR 0021, ADR 0023 point 4).
+    new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
+    new_tenant!("shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10", root_written: true)
     cloudflare_checked!("example.net") # one zone: chosen for the operator (VM-DNS-ZONE)
   end
 
   it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
     get instances_path
     expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
-    get new_vm_request_path(project: "shadetree")
+    get new_vm_request_path(tenant: "shadetree")
     expect(response.headers["Cache-Control"]).to include("no-store")
-    # From a project's page (or a list filtered to it), the project is fixed: no select, a link to choose another.
-    expect(page.at_css("select#vm_request_project")).to be_nil
-    expect(page.at_css("#vm_request_project_fixed").text).to eq("shadetree")
-    expect(page.at_css("input[type=hidden][name='vm_request[project]']")["value"]).to eq("shadetree")
+    # From a tenant's page (or a list filtered to it), the tenant is fixed: no select, a link to choose another.
+    expect(page.at_css("select#vm_request_tenant")).to be_nil
+    expect(page.at_css("#vm_request_tenant_fixed").text).to eq("shadetree")
+    expect(page.at_css("input[type=hidden][name='vm_request[tenant]']")["value"]).to eq("shadetree")
     expect(page.at_css("input[type=hidden][name=fixed]")["value"]).to eq("1")
-    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to eq("Choose another project")
+    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to eq("Choose another tenant")
     expect(page.css("input[name='vm_request[size]']").pluck("value")).to eq([ small.id.to_s, "custom" ])
     expect(page.text).to include("debian13-2026-w47 (default)", "pre-registers the host in fleet-cmdb through its operator API", "Pick a size, then Check.")
     expect(page.css("input[type=password]")).to be_empty
     expect(page.at_css("#vm_request_fleet_agent")["aria-describedby"]).to eq("fleet_agent_hint")
   end
 
-  it "keeps a fixed project fixed on Check while it can take a VM, and brings the select back once it can't (PROJECT-PAGES)" do
-    post vm_request_path, params: { vm_request: { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
-    expect(page.at_css("#vm_request_project_fixed").text).to eq("fleet")
-    Tenant.find_by!(project: "fleet").update!(state: "deleting")
-    post vm_request_path, params: { vm_request: { project: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
-    expect(page.at_css("#vm_request_project_fixed")).to be_nil
-    expect(page.at_css("select#vm_request_project")).to be_present
+  it "keeps a fixed tenant fixed on Check while it can take a VM, and brings the select back once it can't (PROJECT-PAGES)" do
+    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    expect(page.at_css("#vm_request_tenant_fixed").text).to eq("fleet")
+    expect(page.text).to include("tf-config/tenants/fleet/instance_stg-fleet.tf")
+    Tenant.find_by!(key: "fleet").update!(state: "deleting")
+    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    expect(page.at_css("#vm_request_tenant_fixed")).to be_nil
+    expect(page.at_css("select#vm_request_tenant")).to be_present
   end
 
   it "opens one pull request's change with one generated file, without the agent (AC-2.1)" do
     ask
     change = ChangeRequest.sole
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(project: "fleet", title: "Request stg-fleet (fleet)", state: "proposing", token_box: nil)
-    expect(change.paths).to eq([ "tf-config/projects/fleet/instance_stg-fleet.tf" ])
+    expect(change).to have_attributes(root: "fleet", title: "Request stg-fleet in fleet", state: "proposing", token_box: nil)
+    expect(change.paths).to eq([ "tf-config/tenants/fleet/instance_stg-fleet.tf" ])
     file = change.file_operations.sole.last
     expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
                                     "fleet_agent = false", "fleet_token         = null")
     expect(file.content).not_to include("variable ")
     expect(file.content).to include(%(dns_zone    = "example.net"))
     expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
-    expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
   end
 
-  # Review of #243: the legacy roots keep their tenant's port group until TENANT-CREATE, so a VM requested into a ready
-  # ADR 0021 tenant gets a real network. A stand-in for the plan evaluates the root's providers.tf with the tenants file.
-  it "puts a VM requested into a ready tenant on that tenant's port group, which the project's root still looks up" do
-    ask(name: "ci")
-    file = ChangeRequest.sole.file_operations.sole.last
+  # Review of #243: the legacy roots keep their tenant's port group until TENANT-CREATE, so a legacy VM on the network of
+  # the tenant TENANT-RENAME mapped (network tenant, in legacy/fleet's root) keeps a real network. A stand-in for the plan
+  # evaluates the legacy root's providers.tf with the tenants file.
+  it "keeps a legacy VM on its mapped tenant's port group, which the legacy root still looks up by the tenant's name" do
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "ci", network: "tenant", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net")
     expect(file.body).to include("network_id  = module.placement.tenant_network_id")
     providers = Rails.root.join("../tf-config/projects/fleet/providers.tf").read
     expression = providers[/^\s*tenant_port_group\s*=\s*(.+)$/, 1]
     expect(expression).to eq(%(try(var.tenants["fleet"].interface, null) == null ? null : var.tenants["fleet"].name))
-    entry = Generated::TenantsFile.for([ Tenant.find_by!(project: "fleet") ]).entries.sole
+    entry = Generated::TenantsFile.for([ Tenant.find_by!(key: "fleet") ]).entries.sole
     port_group = entry[:interface].nil? ? nil : entry[:name] # the expression, as Terraform evaluates it
     expect(port_group).to eq("t_fleet")
     placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
@@ -88,12 +89,12 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     def zone_options = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
 
     it "chooses the one zone Cloudflare's last check reached, and shows the name the VM will have" do
-      get new_vm_request_path(project: "fleet")
+      get new_vm_request_path(tenant: "fleet")
       expect(zone_options).to eq([ [ "example.net", "example.net", true ] ])
       expect(page.at_css("#vm_request_dns_zone_hint").text).to include("The zones the Cloudflare token reached at its last check (", "a resize or a move keeps it")
       expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.example.net")
       # It follows the name and zone as they change (dns_preview_controller.js), and the server renders the same text.
-      expect(page.at_css("form[action='#{vm_request_path}']")["data-controller"]).to eq("project-choice dns-preview")
+      expect(page.at_css("form[action='#{vm_request_path}']")["data-controller"]).to eq("tenant-choice dns-preview")
       expect([ page.at_css("#vm_request_name"), page.at_css("#vm_request_dns_zone") ].map { [ _1["data-dns-preview-target"], _1["data-action"] ] })
         .to eq([ %w[name dns-preview#update], %w[zone dns-preview#update] ])
       expect(page.at_css("#vm_request_dns_preview")["data-dns-preview-target"]).to eq("preview")
@@ -103,7 +104,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
 
     it "chooses none of several, refuses a request without one or with one the check didn't reach, and writes the one chosen" do
       cloudflare_checked!("example.net", "getshadetree.com")
-      get new_vm_request_path(project: "fleet")
+      get new_vm_request_path(tenant: "fleet")
       expect(zone_options).to eq([ [ "", "Choose a DNS zone", false ], [ "example.net", "example.net", false ], [ "getshadetree.com", "getshadetree.com", false ] ])
       expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.<zone>")
       ask
@@ -120,7 +121,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     it "refuses the form, with a link to the integration, until Cloudflare passes a check" do
       integration = Integration.for("cloudflare")
       integration.update_columns(last_check_state: nil, check_results: [])
-      get new_vm_request_path(project: "fleet")
+      get new_vm_request_path(tenant: "fleet")
       expect(page.at_css("select#vm_request_dns_zone")).to be_nil
       expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare isn't checked yet: run its connection test in Settings, Integrations.")
       expect(page.at_css("#vm_request_dns_zone_error a")["href"]).to eq(edit_integration_path("cloudflare"))
@@ -130,35 +131,43 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(ChangeRequest.count).to eq(0)
 
       integration.update_columns(last_check_state: "failed", last_checked_at: Time.current)
-      get new_vm_request_path(project: "fleet")
+      get new_vm_request_path(tenant: "fleet")
       expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare's last connection test failed")
       # A token saved after the last passing check isn't the one it checked.
       cloudflare_checked!("example.net").update_columns(last_checked_at: 1.day.ago)
-      get new_vm_request_path(project: "fleet")
+      get new_vm_request_path(tenant: "fleet")
       expect(page.at_css("select#vm_request_dns_zone")).to be_nil
     end
   end
 
-  it "makes the VM in its project's tenant, offering only projects whose tenant is ready, and says why the others can't (ACCESS-SEGMENTS)" do
-    Tenant.create!(project: "homealert", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "creating")
+  it "makes the VM in a new tenant's own root, offering only new tenants that can take one, and says why the others can't (ADR 0023 point 4)" do
+    new_tenant!("homealert", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "creating")
+    new_tenant!("web", posture: "public", vlan_id: 2802, subnet: "10.28.192.16/28", state: "ready", interface_identifier: "opt11") # root not written yet
     get new_vm_request_path
     expect(page.at_css("select#vm_request_network")).to be_nil # no network to choose
-    options = page.css("select#vm_request_project option").to_h { [ _1["value"], [ _1.text, _1["disabled"].present? ] ] }
-    expect(options).to eq("homealert" => [ "homealert (tenant creating)", true ], "fleet" => [ "fleet", false ],
-                          "shadetree" => [ "shadetree", false ], "platform" => [ "platform (no tenant yet)", true ])
-    expect(page.at_css("select#vm_request_project option[selected]").text).to eq("fleet") # the first that can take a VM
+    options = page.css("select#vm_request_tenant option").to_h { [ _1["value"], [ _1.text, _1["disabled"].present? ] ] }
+    expect(options).to eq("fleet" => [ "fleet", false ], "homealert" => [ "homealert (creating)", true ], "shadetree" => [ "shadetree", false ],
+                          "web" => [ "web (root not written yet)", true ]) # never a legacy tenant
+    expect(page.at_css("select#vm_request_tenant option[selected]").text).to eq("fleet") # the first that can take a VM
     expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_nil
-    expect(page.at_css("#vm_request_project_hint").text).to include("joins the project's tenant")
+    expect(page.at_css("#vm_request_tenant_hint").text).to include("written into the tenant's own root", "Legacy tenants take no new VMs")
 
-    get new_vm_request_path(project: "platform") # by its address, for a project that can't take one: says why at once, chosen for nobody
-    expect(page.at_css("#vm_request_project_error").text).to include("Project platform has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page.")
-    expect(page.at_css("select#vm_request_project option[selected]")).to be_nil # the browser shows the first: the blank one
-    expect(page.at_css("select#vm_request_project option").then { [ _1["value"], _1.text ] }).to eq([ "", "Choose a project" ])
-    expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_present # until a project that can take a VM is chosen
-    expect(page.css("[id$=_error]").map { _1["id"] }).to eq([ "vm_request_project_error" ]) # nothing else yet
-    ask(project: "homealert", name: "ci")
+    get new_vm_request_path(tenant: "legacy/platform") # by its address, for a tenant that can't take one: says why at once, chosen for nobody
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant platform (Legacy) is a legacy tenant: it takes no new VMs. Request the VM in a new tenant.")
+    expect(page.at_css(".notice-alert a")["href"]).to eq(legacy_tenant_path("platform"))
+    expect(page.at_css("select#vm_request_tenant option[selected]")).to be_nil # the browser shows the first: the blank one
+    expect(page.at_css("select#vm_request_tenant option").then { [ _1["value"], _1.text ] }).to eq([ "", "Choose a tenant" ])
+    expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_present # until a tenant that can take a VM is chosen
+    expect(page.css("[id$=_error]").map { _1["id"] }).to eq([ "vm_request_tenant_error" ]) # nothing else yet
+    ask(tenant: "homealert", name: "ci")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#vm_request_project_error").text).to include("Project homealert has a tenant that isn't ready yet (creating): request the VM once it is.")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant homealert isn't ready yet (creating): request the VM once it is.")
+    ask(tenant: "web", name: "ci")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant web has no VM root yet: its VM root isn't written yet")
+    ask(tenant: "legacy/fleet", name: "ci")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet (Legacy) is a legacy tenant")
+    ask(tenant: "../fleet", name: "ci")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant isn't a tenant")
     expect(ChangeRequest.count).to eq(0)
 
     ask(name: "ci")
@@ -170,9 +179,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
   it "refuses a request once the tenant's /28 is full, counting VMs on their way" do
     allow_any_instance_of(Tenant).to receive(:vm_count).and_return(13)
     get new_vm_request_path
-    expect(page.at_css("select#vm_request_project option[value=fleet]").text).to eq("fleet (tenant full)")
+    expect(page.at_css("select#vm_request_tenant option[value=fleet]").text).to eq("fleet (full)")
     ask
-    expect(page.at_css("#vm_request_project_error").text).to include("Project fleet has a full tenant: its /28 has room for 13 VMs.")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet is full: its /28 has room for 13 VMs.")
     expect(ChangeRequest.count).to eq(0)
   end
 
@@ -194,25 +203,32 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to eq("Requested stg-fleet. The worker is pre-registering it in fleet-cmdb, then opening the pull request and planning it.")
     expect(change).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", token_variable: "fleet_token_stg_fleet")
-    expect(Run.sole).to have_attributes(job_type: "fleet_preregister", parameters: { "project" => "fleet", "change_request" => change.id })
+    expect(Run.sole).to have_attributes(job_type: "fleet_preregister", parameters: { "tenant" => "fleet", "change_request" => change.id })
     expect(change.fleet_run).to eq(Run.sole)
     content = change.file_operations.sole.last.content
     expect(content).to include("fleet_token         = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
   end
 
-  it "checks the name: a hostname, not reserved, not an instance, not requested, not in DNS" do
-    Instance.create!(project: "shadetree", name: "taken", address: "module.taken", in_git: true, in_state: true)
+  it "checks the name: a hostname, not reserved, not a VM or a request in any tenant, saying where, not in DNS (ADR 0023 point 8)" do
+    taken = Instance.create!(tenant: "legacy/shadetree", name: "taken", address: "module.taken", in_git: true, in_state: true)
+    Instance.create!(tenant: "legacy/shadetree", name: "gone", address: "module.gone", in_git: true, removed_at: 1.day.ago)
     ask(name: "other")
+    other = ChangeRequest.sole
     allow(VmRequest::Dns).to receive(:taken).with("resolves").and_return("resolves-vm.example.net")
     {
-      "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "is already an instance",
-      "other" => "is already requested", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
+      "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "taken is already a VM in tenant shadetree (Legacy): open taken.",
+      "other" => "other is already requested in tenant fleet (change ##{other.id}): open change ##{other.id}.", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
     }.each do |name, message|
       ask(name:)
       expect(page.at_css("#vm_request_name_error").text).to include(message), name
       expect(page.at_css("#vm_request_name")["aria-invalid"]).to eq("true")
     end
-    expect(ChangeRequest.count).to eq(1)
+    ask(name: "taken")
+    expect(page.at_css("#vm_request_name_error a")["href"]).to eq(instance_path(taken))
+    ask(name: "other")
+    expect(page.at_css("#vm_request_name_error a")["href"]).to eq(change_request_path(other))
+    ask(name: "gone") # a retired VM's name is free again
+    expect(ChangeRequest.count).to eq(2)
   end
 
   it "takes a custom size or a bigger disk, and refuses sizes it doesn't know" do
@@ -253,8 +269,13 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.text).to include("Image: none set")
   end
 
+  it "backs the name with the database: two current instances of one name in any tenants are refused (ADR 0023 point 8)" do
+    Instance.create!(tenant: "legacy/fleet", name: "racing", address: "module.racing")
+    expect { Instance.insert!({ tenant: "fleet", name: "racing", address: "module.racing" }) }.to raise_error(ActiveRecord::RecordNotUnique, /index_instances_current_name/)
+  end
+
   it "checks again under a lock, so two requests at once can't both take a name (review R89-6)" do
-    form = VmRequest.new(project: "fleet", name: "racing", size: small.id.to_s)
+    form = VmRequest.new(tenant: "fleet", name: "racing", size: small.id.to_s)
     allow(form).to receive(:valid?).and_return(true, false) # another request took it in between
     expect(form.submit!(actor: operator)).to be_nil
     expect(ChangeRequest.count).to eq(0)

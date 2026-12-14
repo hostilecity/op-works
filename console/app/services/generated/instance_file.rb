@@ -5,13 +5,13 @@ module Generated
     # A DNS label and an HCL identifier, as modules/vm validates its name: at least two characters, no hyphen at the end
     # (review R87-2).
     NAME = /\A[a-z][a-z0-9-]{0,61}[a-z0-9]\z/
-    # Declared by every project's providers.tf.
+    # Declared by every tenant root's providers.tf.
     RESERVED = %w[placement].freeze
     # The port groups modules/placement looks up, as its network_ids output's keys (a spec keeps them equal). A file is
     # rendered for any of them, so changing console.yml's list never breaks a change already made (R124-2).
     PLACEMENT_NETWORKS = %w[public protected private].freeze
-    # A VM in its project's tenant (ACCESS-SEGMENTS, ADR 0021): the tenant's port group, modules/placement's
-    # tenant_network_id. Every VM requested now goes there; the legacy networks stay for VMs made before.
+    # A VM on a tenant's port group (ACCESS-SEGMENTS, ADR 0021): modules/placement's tenant_network_id. Every VM requested
+    # now goes there; the legacy networks stay for VMs made before.
     TENANT = "tenant".freeze
     # Without console.yml's networks (#50), the two the console has always offered.
     DEFAULT_NETWORKS = { "public" => "Public", "protected" => "Protected" }.freeze
@@ -19,20 +19,20 @@ module Generated
     # An OVA on the worker's volume (P2-REQUEST): an absolute path, no "..", nothing to escape.
     IMAGE = %r{\A/(?!.*\.\./)[A-Za-z0-9._/-]{1,250}\.ova\z}
 
-    attr_reader :project, :name
+    attr_reader :tenant, :name
 
-    # num_cpus, memory_mb and disk_gb: the size. network: which of the project's port groups (modules/placement): its
-    # tenant's, or a legacy one.
+    # tenant: the key of the tenant whose root holds the file. num_cpus, memory_mb and disk_gb: the size. network: which
+    # of the root's port groups (modules/placement): its tenant's, or a legacy one.
     # guest_id: as vSphere knows the OS. dns_zone: the Cloudflare zone of its record, by name, which modules/vm looks up
     # (VM-DNS-ZONE, ADR 0023 point 6); nil only to read a change recorded before it again (its file had
-    # zone_id = var.cloudflare_zone_id), and such a file is never written (written?, Writer). dns_name: the record's name
+    # zone_id = var.cloudflare_zone_id), and such a file is never written (writable?, Writer). dns_name: the record's name
     # when it isn't <name>-vm. fleet_agent: FR-1.3.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
     # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
     # token in its own sensitive variable when fleet_agent is set. Without it, an imported VM's shape: modules/vm/imported,
     # with no source (#102).
-    def initialize(project:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
-      raise ArgumentError, "unknown project #{project.inspect}" unless Rails.configuration.x.console.fetch(:projects).include?(project)
+    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
+      raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
       raise ArgumentError, "unknown network #{network.inspect}" unless [ *PLACEMENT_NETWORKS, TENANT ].include?(network)
@@ -42,7 +42,7 @@ module Generated
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
 
-      @project = project
+      @tenant = tenant
       @name = name
       @dns_zone = dns_zone
       @image_ovf = image_ovf
@@ -75,7 +75,7 @@ module Generated
       end
     end
 
-    def path = Writer.path_for(project, name)
+    def path = Writer.path_for(tenant, name)
 
     def output_name = "#{name}-ipv4"
 
@@ -91,7 +91,7 @@ module Generated
     # TF_VAR_<it>. Hyphens become underscores: names have no underscores, so no two instances share one.
     def token_variable = (requested? && @fleet_agent) ? "fleet_token_#{name.tr('-', '_')}" : nil
 
-    # What this file declares, which no other file of the project may (Writer).
+    # What this file declares, which no other file of its root may (Writer).
     def declarations
       [ [ "module", name ], [ "output", output_name ] ] +
         (requested? ? [ [ "module", cloud_init_name ] ] : []) + (token_variable ? [ [ "variable", token_variable ] ] : [])

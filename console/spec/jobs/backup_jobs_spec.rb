@@ -19,7 +19,7 @@ RSpec.describe "Backup jobs" do
 
   def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
 
-  def host(vars) = fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "shadetree" }.merge(vars) } } }.to_json)
+  def host(vars) = fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "shadetree" }.merge(vars) } } }.to_json)
 
   def play(marker, report, recap: "ok=5 changed=0 unreachable=0 failed=0")
     msg = report.is_a?(String) ? report : "#{marker} #{report.to_json}"
@@ -31,7 +31,7 @@ RSpec.describe "Backup jobs" do
   def json(body, status: 200) = { status:, body: body.to_json, headers: { "Content-Type" => "application/json" } }
 
   def run!(job_type, klass)
-    run = Runs.start_once!(job_type, project: "shadetree", name: "shadetree", actor: operator)
+    run = Runs.start_once!(job_type, tenant: "legacy/shadetree", name: "shadetree", actor: operator)
     klass.perform_now(run.id)
     run.reload
   end
@@ -237,14 +237,14 @@ RSpec.describe "Backup jobs" do
 
   describe Runs::RestoreJob do
     def restore(**parameters)
-      run = Runs.start!(job_type: "restore", parameters: { project: "shadetree", instance: "shadetree", database: "shadetree_production", into: "shadetree_restored" }.merge(parameters), actor: operator)
+      run = Runs.start!(job_type: "restore", parameters: { tenant: "legacy/shadetree", instance: "shadetree", database: "shadetree_production", into: "shadetree_restored" }.merge(parameters), actor: operator)
       described_class.perform_now(run.id)
       run.reload
     end
 
     it "restores pgBackRest to a chosen time into a new database, telling the play what and where, and refuses a time past the archive" do
       host(pgbackrest.merge("postgres_app_user" => "shadetree"))
-      BackupCheck.create!(project: "shadetree", name: "shadetree", kind: "status", state: "ok", checked_at: now, details: { "last_archived_at" => "2026-12-07T06:00:00Z" })
+      BackupCheck.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "status", state: "ok", checked_at: now, details: { "last_archived_at" => "2026-12-07T06:00:00Z" })
       expect(lines(restore(time: "2026-12-07 06:05:00")).last).to eq("Failed: 2026-12-07 06:05:00 UTC is after the newest archived WAL (2026-12-07 06:00:00 UTC, at the last backup check): choose an earlier time, or check backups first")
       fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=9 changed=4 unreachable=0 failed=0\n")
       run = restore(time: "2026-12-07 05:50:00")
@@ -274,7 +274,7 @@ RSpec.describe "Backup jobs" do
     end
 
     it "refuses a restore over the database itself, a bad name, or a time that isn't a past UTC time, before anything runs" do
-      base = { project: "shadetree", instance: "shadetree", database: "shadetree_production" }
+      base = { tenant: "legacy/shadetree", instance: "shadetree", database: "shadetree_production" }
       { { into: "shadetree_production" } => { "into" => "must differ from the database restored" },
         { into: "Bad-Name" } => { "into" => "must be lowercase letters, digits and _, starting with a letter or _" },
         { into: "x", time: "yesterday" } => { "time" => "must be a UTC time as YYYY-MM-DD HH:MM:SS" },

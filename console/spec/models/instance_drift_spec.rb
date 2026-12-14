@@ -2,7 +2,7 @@ require "rails_helper"
 
 # Which instances are drifted (P1-DRIFT): the SQL scope P1-OVERVIEW counts agrees with drifted? (review R79-11).
 RSpec.describe Instance do
-  def instance(name, **attributes) = Instance.create!(project: "fleet", name:, address: "module.#{name}", in_git: true, in_state: true, **attributes)
+  def instance(name, **attributes) = Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true, **attributes)
 
   it "counts setting drift, an instance missing from git or state, and never a removed one" do
     instance("calm")

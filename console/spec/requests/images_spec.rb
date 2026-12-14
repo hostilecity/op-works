@@ -97,7 +97,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
     it "promotes a candidate with a fresh second factor, and new requests use it from then on (AC-3.3)" do
       old.promote!(actor: operator)
-      Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
+      Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
       get images_path
       rows = page.css("tbody tr").to_h { |tr| [ tr.at_css("td").text.strip, tr.css("td").map { _1.text.squish } ] }
       expect(rows["debian13-2026-w46"][2..3]).to eq([ "Default", "1" ])

@@ -8,9 +8,9 @@ module Runs
 
     job_type "backup_check"
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :instance, :name
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     MARKER = "OP_WORKS_BACKUPS ".freeze
     READS_REPORTS = true
@@ -19,10 +19,10 @@ module Runs
     TIMERS = { "pg_dump" => %w[op-works-backup.timer], "pgbackrest" => %w[op-works-backup-full.timer op-works-backup-diff.timer] }.freeze
 
     def execute(run, log)
-      project, name = run.parameters.values_at("project", "instance")
+      tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        host = ansible_host(log, workspace, project, name)
+        host = ansible_host(log, workspace, tenant, name)
         inputs = backup_inputs!
         reader = bucket_reader(log) if inputs["method"] == "pg_dump"
         recap = playbook(log, workspace, host, {}, check: false, file: "backups.yml")
@@ -125,7 +125,7 @@ module Runs
     end
 
     def record!(run, state, method, **values)
-      BackupCheck.create!(project: run.project, name: run.parameters.fetch("instance"), kind: "status", run:, state:, backup_method: method,
+      BackupCheck.create!(tenant: run.root, name: run.parameters.fetch("instance"), kind: "status", run:, state:, backup_method: method,
                           checked_at: Time.current, **values)
     end
   end

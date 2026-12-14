@@ -1,4 +1,4 @@
-<%# A project's Access tab (mockup project-access.html): read-only, from main's access files in the network project. Grants
+<%# A tenant's Access tab (mockup tenant-access.html): read-only, from main's access files in the network project. Grants
     change on the VM they're about, so each row links to its Access tab. %>
 <%# locals: (page:, tenant:, name:) %>
 <% access = page.access %>
@@ -50,7 +50,7 @@
                   <span class="font-mono text-xs"><%= row.egress["alias"] %></span> <span class="hint text-xs">(OPNsense alias)</span>
                   <span class="block hint text-xs"><%= page.placed?(row.instance) ? "From tenant #{name}" : "From #{row.name} (legacy /24)#{"; becomes tenant #{name}'s once it moves" if tenant}" %></span>
                 <% else %>
-                  <%= row.instance ? link_to(row.name, instance_path(row.instance, tab: "access"), class: "text-primary") : row.name %> <span class="hint text-xs">(<%= row.instance&.project || "retired" %>)</span>, <%= row.exposure %>
+                  <%= row.instance ? link_to(row.name, instance_path(row.instance, tab: "access"), class: "text-primary") : row.name %> <span class="hint text-xs">(<%= row.instance ? tenant_label(row.instance.tenant) : "retired" %>)</span>, <%= row.exposure %>
                   <span class="block hint text-xs">From <%= row.grant["from"] == "tenant" ? "tenant #{name}" : "#{row.grant['source']} (legacy /24)" %></span>
                 <% end %>
               </td>
@@ -63,14 +63,14 @@
       </table>
     </div>
   <% end %>
-  <p class="hint"><%= "No other project's VM grants #{name} access." if access.outbound_grants.empty? %><%= " #{name} may reach no OPNsense alias outbound." if access.egress.empty? %> A grant is asked for on the VM it reaches, from its Access tab.</p>
+  <p class="hint"><%= "No other tenant's VM grants #{name} access." if access.outbound_grants.empty? %><%= " #{name} may reach no OPNsense alias outbound." if access.egress.empty? %> A grant is asked for on the VM it reaches, from its Access tab.</p>
 </section>
 <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_inside_heading">
   <h2 id="access_inside_heading" class="text-base font-medium">Inside the tenant</h2>
-  <% if tenant %>
+  <% if !tenant.legacy? %>
     <% legacy = page.to_move %>
     <p><%= name %>'s VMs reach each other freely; no grant is needed.<% if legacy.any? %> <%= legacy.map(&:name).to_sentence %> <%= legacy.one? ? "joins" : "join" %> them once <%= legacy.one? ? "it moves" : "they move" %> from <%= legacy.one? ? "its" : "their" %> legacy /24.<% end %></p>
   <% else %>
-    <p><%= name %> has no tenant: its VMs share their legacy /24s with other projects' VMs, and OPNsense can't filter traffic between VMs on one /24.</p>
+    <p><%= tenant_label(tenant) %> is a legacy tenant: its VMs share their legacy /24s with other tenants' VMs, and OPNsense can't filter traffic between VMs on one /24.<% if page.placed.any? %> <%= page.placed.to_a.sort.to_sentence %> <%= page.placed.one? ? "is" : "are" %> on tenant <%= page.network_tenant.name %>'s network.<% end %></p>
   <% end %>
 </section>

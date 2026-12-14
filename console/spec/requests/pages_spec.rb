@@ -1,12 +1,12 @@
 require "rails_helper"
 
-# P1-APP: the console's layout (FR-S.6) on every area, no global project chooser (PROJECT-PAGES, FR-S.7) and the
+# P1-APP: the console's layout (FR-S.6) on every area, no global tenant chooser (PROJECT-PAGES, FR-S.7) and the
 # security headers (NFR-1).
 RSpec.describe "Console pages", :signed_in do
   areas = {
     "/" => "Overview",
     "/instances" => "Instances",
-    "/projects" => "Projects",
+    "/tenants" => "Tenants",
     "/images" => "Images",
     "/services" => "Services",
     "/backups" => "Backups",
@@ -25,12 +25,12 @@ RSpec.describe "Console pages", :signed_in do
       expect(nav).to match(%r{aria-current="page"[^>]*>.*?#{title}\s*</a>}m)
       # Overview and Activity have data from Phase 1 (P1-OVERVIEW), Images from Phase 3 (P3-BUILD), Services from Phase 4
       # (P4-INSTALL); the others wait.
-      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /services /projects].exclude?(path))
+      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /services /tenants].exclude?(path))
     end
   end
 
-  it "has no project chooser in the top bar: the logo, the bell and the account menu, and plain navigation links (PROJECT-PAGES)" do
-    get "/images", params: { project: "shadetree" }
+  it "has no tenant chooser in the top bar: the logo, the bell and the account menu, and plain navigation links (PROJECT-PAGES)" do
+    get "/images", params: { tenant: "legacy/shadetree" }
 
     page = Nokogiri::HTML(response.body)
     header = page.at_css("body > div > header")
@@ -38,24 +38,24 @@ RSpec.describe "Console pages", :signed_in do
     expect(header.at_css("a")["href"]).to eq("/")
     expect(header.at_css("details.bell")).to be_present
     nav = page.at_css("nav[aria-label=Main]")
-    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Projects Images Services Backups Activity Settings])
-    expect(nav.css("a").pluck("href")).to all(satisfy { !_1.include?("project=") })
+    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Tenants Images Services Backups Activity Settings])
+    expect(nav.css("a").pluck("href")).to all(satisfy { !_1.include?("tenant=") })
     expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Images") # the query string doesn't lose the mark
-    # No page outside the lists reads project: Images ignores it, and no link carries it on.
-    expect(response.body).not_to include("project=")
+    # No page outside the lists reads tenant: Images ignores it, and no link carries it on.
+    expect(response.body).not_to include("tenant=")
   end
 
-  it "marks Projects in the navigation on a project's page and on Create tenant" do
-    [ project_path("fleet"), new_tenant_path ].each do |path|
+  it "marks Tenants in the navigation on a tenant's page and on Create tenant" do
+    [ legacy_tenant_path("fleet"), new_tenant_path ].each do |path|
       get path
-      expect(Nokogiri::HTML(response.body).at_css("nav[aria-label=Main] a[aria-current=page]").text.strip).to eq("Projects")
+      expect(Nokogiri::HTML(response.body).at_css("nav[aria-label=Main] a[aria-current=page]").text.strip).to eq("Tenants")
     end
   end
 
-  it "ignores a project that does not exist" do
-    get "/images", params: { project: "<script>" }
+  it "ignores a tenant that does not exist" do
+    get "/images", params: { tenant: "<script>" }
 
-    expect(response.body).not_to include("project=")
+    expect(response.body).not_to include("tenant=")
     expect(response.body).not_to include("&lt;script&gt;")
   end
 

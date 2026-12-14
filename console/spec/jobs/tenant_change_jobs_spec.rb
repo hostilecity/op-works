@@ -53,9 +53,11 @@ RSpec.describe "Tenant change jobs" do
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
-  # Change 1 for fleet, proposed and planned: waiting for approval.
+  # Change 1 for fleet, proposed and planned: waiting for approval. Create tenant refuses a legacy tenant's name until
+  # TENANT-CREATE lands (TenantRequest), so legacy fleet is set aside here: these examples are about the new tenant alone.
   def proposed
-    change = TenantRequest.new(project: "fleet", posture: "protected").submit!(actor: operator)
+    Tenant.find_by!(key: "legacy/fleet").update!(deleted_at: Time.current)
+    change = TenantRequest.new(name: "fleet", posture: "protected").submit!(actor: operator)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
     change.reload
   end
@@ -73,7 +75,7 @@ RSpec.describe "Tenant change jobs" do
   describe "change 1: the host root, then the network project" do
     it "writes the tenants file and plans both roots, each with its own credentials and no other's, under one fingerprint" do
       change = proposed
-      expect(change).to have_attributes(state: "waiting_for_approval", project: "network", kind: "tenant", roots: %w[host network], pr_number: 42,
+      expect(change).to have_attributes(state: "waiting_for_approval", root: "network", kind: "tenant", roots: %w[host network], pr_number: 42,
                                         plan_hash: combined.fingerprint, target_path: "tf-config/generated/tenants.tfvars")
       expect(change.plan_run.summary).to eq("host: 1 to add, 0 to change, 0 to destroy. network: 1 to add, 0 to change, 0 to destroy.")
       expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/generated/tenants.tfvars" ])
@@ -117,7 +119,7 @@ RSpec.describe "Tenant change jobs" do
       log = lines(change.apply_run).join("\n")
       expect(log).to include("Applied tf-config/projects/host.", "Applied tf-config/projects/network.", "Assigning t_fleet's interface in OPNsense in a run of its own.")
       assign = Run.find_by!(job_type: "tenant_assign")
-      expect(assign).to have_attributes(project: "fleet", parameters: { "project" => "fleet", "step" => "assign" }, started_by_id: operator.id)
+      expect(assign).to have_attributes(root: "fleet", parameters: { "tenant" => "fleet", "step" => "assign" }, started_by_id: operator.id)
       expect(Run.where(job_type: "plan")).to be_empty # neither root has instances to refresh
     end
 
@@ -131,7 +133,7 @@ RSpec.describe "Tenant change jobs" do
       expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha:, head_sha: merge_sha)
       expect(lines(change.apply_run).last).to eq("Failed: main moved after the approved plan: nothing was applied, and the new plan waits for approval")
       expect(tool_calls("terraform", "apply")).to be_empty
-      expect(Tenant.find_by!(project: "fleet").state).to eq("creating") # merged: kept
+      expect(Tenant.find_by!(key: "fleet").state).to eq("creating") # merged: kept
     end
 
     it "applies neither root when one root's merged plan isn't the approved one" do
@@ -164,25 +166,25 @@ RSpec.describe "Tenant change jobs" do
                             resource('vsphere_host_port_group.tenant["shadetree"]', "vsphere_host_port_group", %w[delete create])))
       change = proposed
       expect(change).to have_attributes(state: "failed", failure: %(the plan would remove vsphere_host_port_group.tenant["shadetree"] (host), which creating a tenant never does: nothing was changed))
-      expect(Tenant.exists?(project: "fleet")).to be(false) # never merged: released
+      expect(Tenant.exists?(key: "fleet")).to be(false) # never merged: released
     end
 
     it "releases the tenant's VLAN and /28 when change 1 is rejected or fails unmerged, never once it's merged" do
       change = proposed
-      expect(Tenant.find_by!(project: "fleet")).to have_attributes(change_request_id: change.id, vlan_id: 2701)
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(change_request_id: change.id, vlan_id: 2701)
       change.reject!(actor: operator)
-      expect(Tenant.exists?(project: "fleet")).to be(false)
+      expect(Tenant.exists?(key: "fleet")).to be(false)
 
       answer("push_fails", "")
       failed = proposed
       expect(failed).to have_attributes(state: "failed", plan_again?: false)
-      expect(Tenant.exists?(project: "fleet")).to be(false)
+      expect(Tenant.exists?(key: "fleet")).to be(false)
 
       FileUtils.rm(fake.join("push_fails"))
       merged = proposed
       merged.update!(merge_sha:, merged_at: Time.current)
       merged.failed!(from: "waiting_for_approval", message: "stopped")
-      expect(Tenant.find_by!(project: "fleet").change_request_id).to eq(merged.id)
+      expect(Tenant.find_by!(key: "fleet").change_request_id).to eq(merged.id)
     end
 
     it "keeps the row when the host root applied and the network project failed, and Plan again plans both roots" do
@@ -190,7 +192,7 @@ RSpec.describe "Tenant change jobs" do
       change = applied
       expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true, failure: include("exited with status 1"))
       expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
-      expect(Tenant.find_by!(project: "fleet")).to have_attributes(state: "creating", change_request_id: change.id)
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", change_request_id: change.id)
       expect(Run.where(job_type: "tenant_assign")).to be_empty
 
       FileUtils.rm([ fake.join("apply_fails_network"), fake.join("calls") ])
@@ -199,7 +201,7 @@ RSpec.describe "Tenant change jobs" do
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: merge_sha, plan_hash: combined(host: root_plan).fingerprint)
       expect(tool_calls("terraform", "plan").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
-      expect(Tenant.find_by!(project: "fleet").change_request_id).to eq(change.id)
+      expect(Tenant.find_by!(key: "fleet").change_request_id).to eq(change.id)
     end
 
     it "fails as locked, applying nothing, while another apply holds either root" do
@@ -209,10 +211,10 @@ RSpec.describe "Tenant change jobs" do
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       params = ActiveRecord::Base.connection.raw_connection.conninfo_hash.slice(:host, :port, :dbname, :user, :password).compact
       other = PG.connect(**params)
-      other.exec_params("SELECT pg_advisory_lock(hashtext($1))", [ "terraform:network" ])
+      other.exec_params("SELECT pg_advisory_lock(hashtext($1))", [ "terraform:tf-config/projects/network" ])
       Runs::ApplyJob.perform_now(change.reload.apply_run_id)
       expect(change.apply_run.reload).to have_attributes(state: "failed", failure_reason: "locked")
-      expect(lines(change.apply_run).last).to eq("Failed: another apply holds the network Terraform root")
+      expect(lines(change.apply_run).last).to eq("Failed: another apply holds the tf-config/projects/network Terraform root")
       expect(tool_calls("terraform", "apply")).to be_empty
       expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
     ensure
@@ -223,13 +225,13 @@ RSpec.describe "Tenant change jobs" do
       allow_any_instance_of(Tenant).to receive(:start_assignment!).and_raise(ActiveRecord::ConnectionTimeoutError)
       change = applied
       expect(change.state).to eq("applied")
-      expect(lines(change.apply_run).last).to eq("Couldn't take the tenant's next step (ConnectionTimeoutError); the project's page offers it again.")
+      expect(lines(change.apply_run).last).to eq("Couldn't take the tenant's next step (ConnectionTimeoutError); the tenant's page offers it again.")
       expect(Run.where(job_type: "tenant_assign")).to be_empty
     end
   end
 
   describe "the assignment (Runs::TenantAssignJob)" do
-    let(:tenant) { Tenant.find_by!(project: "fleet") }
+    let(:tenant) { Tenant.find_by!(key: "fleet") }
     let(:assigned) { { "identifier" => "opt9", "descr" => "t_fleet", "if" => "vlan05", "ipaddr" => "10.27.192.1/28", "lock" => "1" } }
     let(:lan) { { "identifier" => "lan", "descr" => "PROTECTED", "if" => "igb1", "ipaddr" => "10.27.0.1/24", "lock" => "0" } }
 
@@ -263,9 +265,9 @@ RSpec.describe "Tenant change jobs" do
       expect(a_request(:post, "#{opnsense}/api/kea/dhcpv4/set").with(body: { dhcpv4: { general: { interfaces: "lan,opt9" } } }.to_json)).to have_been_made
       expect(tenant.reload).to have_attributes(state: "creating", vlan_device: "vlan05", interface_identifier: "opt9", note: nil)
       change = tenant.assign_change_request
-      expect(change).to have_attributes(kind: "tenant", project: "network", tenant_step: "assign", roots: [ "network" ], state: "proposing", title: "Tenant fleet: rules on opt9")
-      expect(change.files.first.dig("tenants", "entries").sole).to include("project" => "fleet", "interface" => "opt9", "name" => "t_fleet", "vlan" => 2701)
-      expect(Run.where(job_type: "propose").order(:id).last.parameters).to eq("project" => "network", "change_request" => change.id)
+      expect(change).to have_attributes(kind: "tenant", root: "network", tenant_step: "assign", roots: [ "network" ], state: "proposing", title: "Tenant fleet: rules on opt9")
+      expect(change.files.first.dig("tenants", "entries").sole).to include("tenant" => "fleet", "interface" => "opt9", "name" => "t_fleet", "vlan" => 2701)
+      expect(Run.where(job_type: "propose").order(:id).last.parameters).to eq("root" => "network", "change_request" => change.id)
       expect(lines(run).join("\n")).to include("Found t_fleet's VLAN device: vlan05 on igb1, tag 2701.")
       expect(lines(run).join("\n")).not_to include(opnsense_secret)
     end
@@ -366,7 +368,7 @@ RSpec.describe "Tenant change jobs" do
       stub_request(:get, %r{/assignment/search_item}).to_return(status: 502, body: "")
       run = assign
       expect(run).to have_attributes(state: "failed", failure_reason: "error")
-      expect(lines(run).last).to eq("Failed: OPNsense answered HTTP 502 for /api/interfaces/assignment/search_item: nothing was assigned by this run; try it again from the project's page")
+      expect(lines(run).last).to eq("Failed: OPNsense answered HTTP 502 for /api/interfaces/assignment/search_item: nothing was assigned by this run; try it again from the tenant's page")
       expect(tenant.reload).to have_attributes(state: "creating", note: nil)
 
       waits = []
@@ -378,7 +380,7 @@ RSpec.describe "Tenant change jobs" do
       expect(waits).to eq([ 10.seconds, 30.seconds, 60.seconds ])
       expect(lines(missing).join("\n")).to include("OPNsense's VLAN rows had the keys device, parent, vlan; the console reads if, tag, vlanif.")
       expect(lines(missing).last).to eq("Failed: OPNsense lists no VLAN device on igb1 tagged 2701: check Interfaces, Devices, VLAN in OPNsense. If it's missing, apply the network " \
-                                        "project (tf-config/bin/tf network apply), then Try again from the project's page")
+                                        "project (tf-config/bin/tf network apply), then Try again from the tenant's page")
       expect(tenant.reload.state).to eq("creating")
       stub_request(:get, "#{opnsense}/api/interfaces/vlan_settings/search_item?current=1&rowCount=-1").to_return(status: 403, body: "{}")
       expect(lines(assign).last).to include("waits to be assigned by hand")
@@ -404,14 +406,14 @@ RSpec.describe "Tenant change jobs" do
     end
 
     it "refuses a run for a tenant not waiting for it, being deleted, or a check OPNsense never refused" do
-      run = Runs.start!(job_type: "tenant_assign", parameters: { project: "shadetree", step: "assign" }, actor: operator)
+      run = Runs.start!(job_type: "tenant_assign", parameters: { tenant: "legacy/shadetree", step: "assign" }, actor: operator)
       Runs::TenantAssignJob.perform_now(run.id)
-      expect(lines(run.reload).last).to eq("Failed: shadetree has no tenant waiting for its interface")
-      check = Runs.start!(job_type: "tenant_assign", parameters: { project: "fleet", step: "verify", interface: "opt9" }, actor: operator)
+      expect(lines(run.reload).last).to eq("Failed: shadetree (Legacy) has no tenant waiting for its interface")
+      check = Runs.start!(job_type: "tenant_assign", parameters: { tenant: "fleet", step: "verify", interface: "opt9" }, actor: operator)
       Runs::TenantAssignJob.perform_now(check.id)
       expect(lines(check.reload).last).to eq("Failed: fleet's interface isn't waiting for a check: OPNsense didn't refuse it")
       tenant.update!(state: "deleting")
-      deleting = Runs.start!(job_type: "tenant_assign", parameters: { project: "fleet", step: "assign" }, actor: operator)
+      deleting = Runs.start!(job_type: "tenant_assign", parameters: { tenant: "fleet", step: "assign" }, actor: operator)
       Runs::TenantAssignJob.perform_now(deleting.id)
       expect(lines(deleting.reload).last).to eq("Failed: fleet has no tenant waiting for its interface")
       expect(a_request(:any, /opnsense\.lan/)).not_to have_been_made
@@ -433,7 +435,7 @@ RSpec.describe "Tenant change jobs" do
   describe "change 2: the network project alone" do
     it "makes the tenant ready only for its own change 2, with its interface recorded" do
       applied
-      tenant = Tenant.find_by!(project: "fleet")
+      tenant = Tenant.find_by!(key: "fleet")
       tenant.assigned!(device: "vlan05", identifier: "opt9")
       change = tenant.propose_assigned!(actor: operator)
       change.update_columns(state: "applied")
@@ -452,7 +454,7 @@ RSpec.describe "Tenant change jobs" do
 
     it "plans and applies only the network project, then the tenant is ready" do
       applied
-      tenant = Tenant.find_by!(project: "fleet")
+      tenant = Tenant.find_by!(key: "fleet")
       tenant.assigned!(device: "vlan05", identifier: "opt9")
       FileUtils.rm(fake.join("calls"))
       answer("head", main_sha)

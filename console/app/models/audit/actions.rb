@@ -27,6 +27,9 @@ module Audit
     CHANGE_SUPERSEDED = "change_request.superseded"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
+    # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
+    TENANTS_RENAMED = "tenants.renamed"
+    TENANTS_RENAME_REVERTED = "tenants.rename_reverted"
     INSTANCE_TYPE_ADDED = "instance_type.added"
     INSTANCE_TYPE_CHANGED = "instance_type.changed"
     INSTANCE_TYPE_REMOVED = "instance_type.removed"
@@ -62,6 +65,8 @@ module Audit
       CHANGE_SUPERSEDED => "Change superseded",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
+      TENANTS_RENAMED => "Projects became tenants",
+      TENANTS_RENAME_REVERTED => "Tenants became projects again",
       INSTANCE_TYPE_ADDED => "Size added",
       INSTANCE_TYPE_CHANGED => "Size changed",
       INSTANCE_TYPE_REMOVED => "Size removed",

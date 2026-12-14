@@ -10,12 +10,12 @@ class BackupCheck < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
   validates :state, inclusion: { in: STATES }
 
-  def self.latest(project, name, kind) = where(project:, name:, kind:).order(:checked_at, :id).last
+  def self.latest(tenant, name, kind) = where(tenant:, name:, kind:).order(:checked_at, :id).last
 
-  # The latest check of a kind for each instance among these, by [project, name], in one query (INSTANCES-TABLE).
-  def self.latest_by_instance(kind, projects:, names:)
-    select("DISTINCT ON (project, name) backup_checks.*").where(kind:, project: projects, name: names)
-      .order(:project, :name, checked_at: :desc, id: :desc).index_by { [ _1.project, _1.name ] }
+  # The latest check of a kind for each instance among these, by [tenant, name], in one query (INSTANCES-TABLE).
+  def self.latest_by_instance(kind, tenants:, names:)
+    select("DISTINCT ON (tenant, name) backup_checks.*").where(kind:, tenant: tenants, name: names)
+      .order(:tenant, :name, checked_at: :desc, id: :desc).index_by { [ _1.tenant, _1.name ] }
   end
 
   def ok? = state == "ok"

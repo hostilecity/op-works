@@ -64,7 +64,7 @@ class Image < ApplicationRecord
   # How long an unused build is kept (console.yml image_retention_weeks, default 8).
   def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
 
-  # OVA paths something still needs. The vSphere provider checks the file of every VM in a project on each plan, so this
+  # OVA paths something still needs. The vSphere provider checks the file of every VM in a root on each plan, so this
   # reads every place one can be named (R114-1): the generated instance files on main (the last merged change for each
   # file, unless it removed it), the changes not settled yet, whatever their age, and those applied or failed lately; each
   # instance's OVA as state or the plan records it; and console.yml's default_image.

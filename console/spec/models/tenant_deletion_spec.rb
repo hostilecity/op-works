@@ -3,15 +3,15 @@ require "rails_helper"
 # Deleting a tenant (ACCESS-SEGMENTS part 5): what refuses it, and the step it takes from each state.
 RSpec.describe TenantDeletion do
   let(:operator) { create(:operator) }
-  let!(:tenant) { Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
+  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
 
   def merged_tenants(step, state: "applied", entries: Tenant.file_entries, pr_number: nil)
-    ChangeRequest.create!(project: "network", title: "x", kind: "tenant", state:, merge_sha: "d" * 40, merged_at: Time.current, pr_number:,
-                          files: [ { "tenants" => { "project" => "fleet", "step" => step, "entries" => entries } } ], **ChangeRequest.requested_by(operator))
+    ChangeRequest.create!(root: "network", title: "x", kind: "tenant", state:, merge_sha: "d" * 40, merged_at: Time.current, pr_number:,
+                          files: [ { "tenants" => { "tenant" => "fleet", "step" => step, "entries" => entries } } ], **ChangeRequest.requested_by(operator))
   end
 
   def access(name, state)
-    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
                           files: [ { "access" => { "name" => name, "state" => state } } ], **ChangeRequest.requested_by(operator))
   end
 
@@ -19,10 +19,10 @@ RSpec.describe TenantDeletion do
 
   it "refuses while VMs, requests or access files use the tenant, another tenant is busy, or the tenants file or a run is" do
     merged_tenants("assign")
-    Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, network: "tenant")
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, network: "tenant")
     expect(deletion.refusal).to eq("sandbox is in tenant fleet, or on the way there: retire it first.")
     Instance.update_all(network: "public")
-    ChangeRequest.create!(project: "fleet", title: "Request stg", kind: "request", state: "waiting_for_approval",
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request stg", kind: "request", state: "waiting_for_approval",
                           files: [ { "write" => { "name" => "stg", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                                   "image_ovf" => "/rails/storage/images/d.ova" } } ], **ChangeRequest.requested_by(operator))
     expect(deletion.refusal).to start_with("stg is in tenant fleet, or on the way there")
@@ -33,20 +33,20 @@ RSpec.describe TenantDeletion do
     expect(deletion.refusal).to eq("The access file of db names tenant fleet: revoke grants from it, and retire its VMs, first.")
     access("db", { "network" => "protected", "host" => "db-vm.hostilecity.net", "exposures" => exposure, "grants" => [], "egress" => [] })
 
-    other = Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "creating")
+    other = new_tenant!("shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "creating")
     expect(deletion.refusal).to eq("Tenant shadetree is being created: one tenant at a time.")
     other.update!(state: "deleting")
     expect(deletion.refusal).to eq("Tenant shadetree is being deleted: one tenant at a time.")
     other.update!(state: "ready")
 
-    open = ChangeRequest.propose!(project: "network", kind: "tenant", title: "x", actor: operator,
-                                  files: [ { "tenants" => { "project" => "shadetree", "step" => "assign", "entries" => Tenant.file_entries } } ])
+    open = ChangeRequest.propose!(root: "network", kind: "tenant", title: "x", actor: operator,
+                                  files: [ { "tenants" => { "tenant" => "shadetree", "step" => "assign", "entries" => Tenant.file_entries } } ])
     expect(deletion.refusal).to eq("Change ##{open.id} for the tenants file is still open: approve or reject it first.")
     open.update!(state: "failed", merge_sha: "e" * 40, merged_at: Time.current)
     expect(deletion.refusal).to eq("Change ##{open.id} for tenant shadetree is merged but not applied: Plan again or finish it first.")
     open.update!(state: "applied")
 
-    run = Runs.start!(job_type: "tenant_unassign", parameters: { project: "fleet", step: "unassign" }, actor: operator)
+    run = Runs.start!(job_type: "tenant_unassign", parameters: { tenant: "fleet", step: "unassign" }, actor: operator)
     expect(deletion.refusal).to eq("A run is unassigning t_fleet now: wait for it to end.")
     run.update!(state: "cancelled")
     expect(deletion.refusal).to be_nil
@@ -55,7 +55,7 @@ RSpec.describe TenantDeletion do
   it "deletes a ready tenant by dropping its interface first" do
     merged_tenants("assign")
     change = deletion.submit!(actor: operator)
-    expect(change).to have_attributes(tenant_step: "drop", project: "network", title: "Tenant fleet: remove its rules from opt9")
+    expect(change).to have_attributes(tenant_step: "drop", root: "network", title: "Tenant fleet: remove its rules from opt9")
     expect(tenant.reload).to have_attributes(state: "deleting", delete_change_request: change, deletion_step: :drop)
   end
 
@@ -63,7 +63,7 @@ RSpec.describe TenantDeletion do
     tenant.update!(state: "awaiting_assignment", interface_identifier: nil, note: "OPNsense refused")
     merged_tenants("create")
     run = deletion.submit!(actor: operator)
-    expect(run).to have_attributes(job_type: "tenant_unassign", parameters: { "project" => "fleet", "step" => "unassign" })
+    expect(run).to have_attributes(job_type: "tenant_unassign", parameters: { "tenant" => "fleet", "step" => "unassign" })
     expect(tenant.reload).to have_attributes(state: "deleting", note: nil)
     tenant.unassigned!
     expect(tenant.deletion_step).to eq(:remove)
@@ -82,20 +82,20 @@ RSpec.describe TenantDeletion do
   end
 
   it "refuses while its change 1 stopped around its merge, since GitHub may still merge it (review of #232)" do
-    change = ChangeRequest.create!(project: "network", title: "x", kind: "tenant", state: "failed", pr_number: 7, approved_at: Time.current,
-                                   files: [ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
+    change = ChangeRequest.create!(root: "network", title: "x", kind: "tenant", state: "failed", pr_number: 7, approved_at: Time.current,
+                                   files: [ { "tenants" => { "tenant" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
     tenant.update!(state: "creating", interface_identifier: nil, change_request: change)
     expect(change.plan_again?).to be(true)
     expect(deletion.refusal).to eq("Change ##{change.id} stopped around its merge, so GitHub may still merge it: Plan again it first, to learn whether it was merged.")
   end
 
   it "clears a row main never held at once, closing its changes' pull requests" do
-    rejected = ChangeRequest.create!(project: "network", title: "x", kind: "tenant", state: "rejected", pr_number: 7,
-                                     files: [ { "tenants" => { "project" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
+    rejected = ChangeRequest.create!(root: "network", title: "x", kind: "tenant", state: "rejected", pr_number: 7,
+                                     files: [ { "tenants" => { "tenant" => "fleet", "step" => "create", "entries" => Tenant.file_entries } } ], **ChangeRequest.requested_by(operator))
     tenant.update!(state: "creating", change_request: rejected)
     expect(deletion.next_step).to eq(:clear)
     expect(deletion.submit!(actor: operator)).to eq(:cleared)
-    expect(Tenant.exists?(project: "fleet")).to be(false)
+    expect(Tenant.exists?(key: "fleet")).to be(false)
     expect(Run.find_by!(job_type: "pull_close").parameters).to eq("change_request" => rejected.id)
     expect(AuditEvent.find_by!(action: Audit::Actions::TENANT_DELETED).target_label).to eq("Tenant fleet")
   end
@@ -111,8 +111,8 @@ RSpec.describe TenantDeletion do
   end
 
   it "closes a released tenant change's pull request, and no other" do
-    change = ChangeRequest.propose!(project: "network", kind: "tenant", title: "x", actor: operator,
-                                    files: [ { "tenants" => { "project" => "fleet", "step" => "assign", "entries" => Tenant.file_entries } } ])
+    change = ChangeRequest.propose!(root: "network", kind: "tenant", title: "x", actor: operator,
+                                    files: [ { "tenants" => { "tenant" => "fleet", "step" => "assign", "entries" => Tenant.file_entries } } ])
     expect(change.close_pull!(actor: operator)).to be_nil # still open
     change.update!(pr_number: 9, state: "waiting_for_approval")
     change.reject!(actor: operator)

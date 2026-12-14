@@ -6,11 +6,11 @@ class ServiceChecksJob < ApplicationJob
   def perform
     return unless Integration.for("vm_access").set_up?
 
-    current = Instance.current.pluck(:project, :name).to_set
+    current = Instance.current.pluck(:tenant, :name).to_set
     InstanceService.where(state: "generated").where.not(services: {}).find_each do |row|
-      next unless current.include?([ row.project, row.name ])
+      next unless current.include?([ row.tenant, row.name ])
 
-      Runs.check_services!(project: row.project, name: row.name, actor: Audit::SYSTEM)
+      Runs.check_services!(tenant: row.tenant, name: row.name, actor: Audit::SYSTEM)
     end
   end
 end

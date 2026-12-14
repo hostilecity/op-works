@@ -31,7 +31,7 @@ Rails.application.routes.draw do
   end
 
   root "pages#overview"
-  # Instances (P1-IMPORT, FR-1.2): every VM in each project's root, as its latest plan saw it. Refresh starts the plans.
+  # Instances (P1-IMPORT, FR-1.2): every VM in each tenant's root, as its latest plan saw it. Refresh starts the plans.
   # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
   get "instances/request" => "vm_requests#new", as: :new_vm_request
   post "instances/request" => "vm_requests#create", as: :vm_request
@@ -50,19 +50,33 @@ Rails.application.routes.draw do
     get :sizes, on: :member
     post :change_access, on: :member
   end
-  # Projects (PROJECT-PAGES, FR-6.7, FR-S.7; mockups projects.html, project*.html): each project in config/console.yml
-  # with its tenant, and a page per project, with tabs, where a VM request starts. An unknown name is a 404.
-  # Create tenant (ACCESS-SEGMENTS, mockup tenant-new.html) comes before the project's page, so it is never a name.
-  get "projects/tenant/new" => "tenants#new", as: :new_tenant
-  post "projects/tenant" => "tenants#create", as: :tenants
-  resources :projects, only: %i[index show], param: :name
-  # The tenant's old temporary page (ACCESS-SEGMENTS part 5) goes to its card on the project's page.
-  get "projects/:project/tenant" => "tenants#show", as: :project_tenant
-  # The assignment's hand step (ADR 0021 section 5's fallback): the owner's identifier checked (verify), or Try again.
-  post "projects/:project/tenant/assign" => "tenants#assign", as: :assign_project_tenant
-  # A tenant's deletion (ACCESS-SEGMENTS part 5): Delete, Cancel, Clear or Continue deleting, on the project's page.
-  post "projects/:project/tenant/delete" => "tenants#destroy", as: :delete_project_tenant
-  post "projects/:project/tenant/unassigned" => "tenants#unassigned", as: :unassigned_project_tenant
+  # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
+  # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy
+  # one's /tenants/legacy/<name> (ADR 0023 point 7), so the two of one name never share a URL. An unknown name is a 404.
+  # Create tenant (ACCESS-SEGMENTS, mockup tenant-new.html) comes before a tenant's page, so new is never read as a name.
+  tenant_name = Tenants::Roots::NAME.source.delete_prefix("\\A").delete_suffix("\\z")
+  get "tenants" => "tenants#index", as: :tenants
+  get "tenants/new" => "tenant_networks#new", as: :new_tenant
+  post "tenants" => "tenant_networks#create"
+  get "tenants/legacy/:name" => "tenants#show", as: :legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
+  get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
+  # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
+  # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).
+  scope "tenants/:name", constraints: { name: /#{tenant_name}/ }, controller: "tenant_networks" do
+    post "assign", action: :assign, as: :assign_tenant
+    post "delete", action: :destroy, as: :delete_tenant
+    post "unassigned", action: :unassigned, as: :unassigned_tenant
+  end
+  # The old project paths (TENANT-RENAME), for bookmarks: each redirects (301) to its tenant's, keeping its query string.
+  # Every old project was legacy, so a project's page is its legacy tenant's; its old tenant paths go to the tenant the
+  # rename mapped it to, else to the legacy tenant. Their POST actions answer 410 Gone, with a link.
+  get "projects" => "old_paths#tenants"
+  get "projects/tenant/new" => "old_paths#new_tenant"
+  post "projects/tenant" => "old_paths#gone"
+  get "projects/:name/tenant" => "old_paths#network", constraints: { name: /#{tenant_name}/ }
+  get "projects/:name/tenant/*rest" => "old_paths#network", constraints: { name: /#{tenant_name}/ }, format: false
+  post "projects/:name/tenant/*rest" => "old_paths#gone", constraints: { name: /#{tenant_name}/ }, format: false
+  get "projects/:name" => "old_paths#legacy", constraints: { name: /#{tenant_name}/ }
   # Images (P3-BUILD): the weekly builds; Build now is a POST to the list.
   resources :images, only: %i[index show create] do
     # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.

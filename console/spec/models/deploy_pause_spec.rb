@@ -7,7 +7,7 @@ RSpec.describe DeployPause do
   def run(job_type, state, parameters: {}) = Run.create!(job_type:, state:, parameters:, **Run.starter_columns(operator))
 
   it "pauses when nothing is applying, and resumes" do
-    run("plan", "running", parameters: { "project" => "fleet" })
+    run("plan", "running", parameters: { "tenant" => "legacy/fleet" })
     freeze_time do
       expect(described_class.pause!(revision: "abc1234")).to have_attributes(paused: true, busy: [])
       expect(described_class.current).to have_attributes(paused_at: Time.current, revision: "abc1234")
@@ -48,7 +48,7 @@ RSpec.describe DeployPause do
   end
 
   it "stops a claim while paused, under the lock claims share" do
-    queued = run("plan", "queued", parameters: { "project" => "fleet" })
+    queued = run("plan", "queued", parameters: { "tenant" => "legacy/fleet" })
     described_class.pause!(revision: nil)
     expect { queued.claim!(worker: "w") }.to raise_error(Runs::Paused)
     expect(queued.reload.state).to eq("queued")

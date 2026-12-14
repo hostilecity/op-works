@@ -72,7 +72,7 @@ RSpec.describe ImageFamilies do
     expect { described_class.check! }.to raise_error(ArgumentError, /ubuntu2604: ubuntu images can't be built yet, so it can't be enabled/)
     described_class.reset!
     allow(Rails.configuration.x).to receive(:image_families).and_call_original
-    Instance.create!(project: "fleet", name: "old", address: "module.old", family: "debian12")
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", family: "debian12")
     expect { described_class.check! }.to raise_error(ArgumentError, /no longer has debian12, which images or instances still use/)
   end
 

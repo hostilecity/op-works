@@ -1,16 +1,18 @@
-<%# Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html). A refusal is said in place of the button. %>
+<%# Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): onto the network of the new
+    tenant of its legacy tenant's name, until TENANT-MOVE's cross-state move replaces it. A refusal is said in place of the
+    button. A legacy tenant's Move VMs out comes here. %>
 <%# locals: (instance:, move:) %>
 <% tenant = move.tenant %>
 <section class="card flex flex-col gap-3" id="move" aria-labelledby="move_heading">
-  <h2 id="move_heading" class="text-base font-medium"><%= move.moved? || tenant.nil? ? "Network" : "Move to tenant #{instance.project}" %></h2>
+  <h2 id="move_heading" class="text-base font-medium"><%= move.moved? || tenant.nil? ? "Network" : "Move to tenant #{tenant.name}" %></h2>
   <% if move.moved? %>
-    <p>In tenant <%= tenant ? link_to(instance.project, project_path(instance.project), class: "text-primary") : instance.project %><% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>.</p>
+    <p>On tenant <%= tenant ? link_to(tenant.name, tenant_path(tenant.name), class: "text-primary") : Tenants::Roots.name_of(instance.tenant) %>'s network<% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>. Its file stays in <%= tenant_label(instance.tenant, link: true, class: "text-primary") %>'s root.</p>
   <% elsif (refusal = move.refusal) %>
     <p><%= status(:warn, "On a legacy /24") %></p>
     <p class="hint"><%= refusal %><% if move.console_vm? %> <%= link_to "Read the runbook", MoveRequest::RUNBOOK_URL, class: "text-primary" %>.<% end %></p>
   <% else %>
     <p>
-      <%= instance.name %> is on a legacy /24<% if move.old_address %> (<span class="font-mono text-xs"><%= move.old_address %></span>)<% end %>, and its project has its own tenant now:
+      <%= instance.name %> is on a legacy /24<% if move.old_address %> (<span class="font-mono text-xs"><%= move.old_address %></span>)<% end %>, and tenant <%= tenant.name %> has its network:
       <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span>, <%= tenant.vm_count %> of <%= Tenants::VM_ADDRESSES %> addresses used.
       Until it moves, OPNsense can't filter traffic between <%= instance.name %> and the other VMs on that /24.
     </p>
@@ -25,7 +27,7 @@
         Grants to <%= instance.name %> name its DNS record, so OPNsense's host alias follows the new address within the record's time to live, up to an hour.
         <% if move.egress.any? %>
           Its egress (<%= move.egress.map { "#{_1['alias']} #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence %>) follows it: once the move is applied, the worker opens a
-          change that writes its access file as tenant <%= instance.project %>'s, so the egress becomes the tenant's rule, leaving out any the tenant has already.
+          change that writes its access file as tenant <%= tenant.name %>'s, so the egress becomes the tenant's rule, leaving out any the tenant has already.
         <% end %>
         No VM has a grant from it, which would stop matching.
       </p>
@@ -42,7 +44,7 @@
       <div class="notice-alert" role="alert"><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
     <%= form_with url: move_instance_path(instance), method: :post, data: { turbo: false } do %>
-      <%= render "shared/confirm_name", name: instance.name, button: "Move #{instance.name} to tenant #{instance.project}", id: "confirm_move_name", action: "move", button_class: "btn" %>
+      <%= render "shared/confirm_name", name: instance.name, button: "Move #{instance.name} to tenant #{tenant.name}", id: "confirm_move_name", action: "move", button_class: "btn" %>
     <% end %>
   <% end %>
 </section>

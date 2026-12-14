@@ -2,7 +2,7 @@ require "ipaddr"
 
 # Tenants' settings from config/console.yml (ACCESS-SEGMENTS, ADR 0021): per posture, the /20 its tenants' /28s come
 # from, its VLAN IDs, OPNsense's parent interface and the ESXi vSwitch; and the networks and VLANs made by hand
-# that none may take in, the legacy /24s among them. Checked at boot (config/initializers/projects.rb), so a bad range fails the deploy, not a tenant's change.
+# that none may take in, the legacy /24s among them. Checked at boot (config/initializers/tenants.rb), so a bad range fails the deploy, not a tenant's change.
 module Tenants
   POSTURES = %w[public protected private].freeze
   POOL_PREFIX = 20
@@ -31,16 +31,12 @@ module Tenants
 
   def cidr(addr, prefix = SUBNET_PREFIX) = "#{addr}/#{prefix}"
 
-  # Project names become t_<name> in OPNsense descriptions and ESXi port group names: short, lower case, and unique once
-  # a dash becomes an underscore.
-  PROJECT_NAME = /\A[a-z][a-z0-9-]{0,23}\z/
-
   def reserved
     r = settings.fetch(:reserved, {})
     { subnets: Array(r[:subnets]).map { IPAddr.new(_1.to_s) }, vlans: Array(r[:vlans]).map { Integer(_1.to_s, 10) } }
   end
 
-  # A legacy network's /24 (PROJECT-PAGES, Projects' VMs to move): the reserved /24 at the start of the /16 of the
+  # A legacy network's /24 (PROJECT-PAGES, Tenants' VMs to move): the reserved /24 at the start of the /16 of the
   # posture of its name (10.28.0.0/24 for public), or nil when none is reserved there.
   def legacy_subnet(network)
     sixteen = IPAddr.new("#{posture_for(network).pool}/16")
@@ -60,11 +56,51 @@ module Tenants
       held[:subnets].each { raise ArgumentError, "tenants: #{p.name}'s pool takes in reserved #{_1}/#{_1.prefix}" if p.pool.include?(_1) || _1.include?(p.pool) }
       held[:vlans].each { raise ArgumentError, "tenants: #{p.name}'s VLAN IDs take in reserved VLAN #{_1}" if p.vlans.cover?(_1) }
     end
-    names = Projects.vm.map { _1.tr("-", "_") }
-    bad = Projects.vm.reject { _1.match?(PROJECT_NAME) }
-    raise ArgumentError, "config/console.yml projects: #{bad.join(', ')}: lower case letters, digits and -, 24 at most" if bad.any?
-    raise ArgumentError, "config/console.yml projects: two names become one tenant name once - is _" if names.uniq.size != names.size
     true
+  end
+
+  # TENANT-RENAME (ADR 0023 point 7): tenants are rows now, so console.yml's projects: list is gone, and a leftover one is
+  # refused rather than ignored. console_vm names its tenant by key.
+  def check_config!(console = Rails.configuration.x.console)
+    raise ArgumentError, "config/console.yml projects: is gone: tenants are rows in the tenants table (TENANT-RENAME)" if console.key?(:projects)
+
+    vm = console.fetch(:console_vm, {})
+    raise ArgumentError, "config/console.yml console_vm: { tenant: legacy/<name>, name: <vm> }" unless Roots::KEY.match?(vm[:tenant].to_s) && Generated::InstanceFile::NAME.match?(vm[:name].to_s)
+
+    bad = console.fetch(:imported_instances, {}).keys.map(&:to_s).reject { Roots::KEY.match?(_1) }
+    raise ArgumentError, "config/console.yml imported_instances: #{bad.join(', ')} isn't a tenant's key" if bad.any?
+
+    true
+  end
+
+  # At boot, once the database has the tenants table's new shape: each legacy tenant's root folder is in the checkout.
+  # Development and CI only: the image has no tf-config/, so the web and worker containers skip it (the worker's clone
+  # is checked again when it plans). repo: the repository's top directory.
+  def check_roots!(repo: Rails.root.join(".."))
+    return true unless repo.join("tf-config").directory? && renamed?
+
+    missing = Tenant.current.where(legacy: true).order(:key).reject { repo.join(_1.root).directory? }
+    raise ArgumentError, "legacy tenant #{missing.map(&:name).join(', ')} has no root folder (#{missing.map(&:root).join(', ')})" if missing.any?
+
+    true
+  end
+
+  # At boot, once the database has the tenants table's new shape: it holds the legacy tenants' rows, which the rename's
+  # migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads from
+  # schema.rb). The server, the worker and a console are checked, not a rake task: db:seed itself boots the app, and so
+  # do tasks such as tailwindcss:build that need no rows. tasks: the rake tasks being run.
+  def check_rows!(tasks: defined?(Rake.application) ? Rake.application.top_level_tasks : [])
+    return true if tasks.any? || !renamed?
+    raise ArgumentError, "the tenants table has no legacy tenants: run bin/rails db:seed (TENANT-RENAME)" unless Tenant.exists?(legacy: true)
+
+    true
+  end
+
+  # Whether the database is there and has the tenants table's new shape (TENANT-RENAME's migration run).
+  def renamed?
+    Tenant.table_exists? && Tenant.column_names.include?("legacy")
+  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError
+    false # no database yet (an image build, db:create): nothing to check
   end
 
   def posture(name, s)

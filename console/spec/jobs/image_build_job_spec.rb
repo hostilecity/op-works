@@ -136,7 +136,7 @@ RSpec.describe Runs::ImageBuildJob do
       Image.create!(family: "debian13", version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: images.join(version, "#{version}.ova").to_s)
     end
     old.first.promote!(actor: operator)
-    Instance.create!(project: "fleet", name: "fleet", address: "module.fleet", ovf_path: old.second.ova_path)
+    Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", ovf_path: old.second.ova_path)
     travel_to(Time.utc(2026, 11, 22, 3)) { described_class.perform_now(run.id) }
     expect(run.reload.state).to eq("succeeded")
     expect(old.map { _1.reload.retired? }).to eq([ false, false, true ])

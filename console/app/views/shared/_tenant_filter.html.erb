@@ -1,0 +1,10 @@
+<%# A list's own Tenant select (PROJECT-PAGES, TENANT-RENAME; mockup instances-project.html): its value is the page's
+    tenant query parameter, a tenant's key, which nothing carries to other pages. It submits on change; without script,
+    Show does. %>
+<%# locals: (url:, selected:, id:) %>
+<%= form_with url:, method: :get, class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
+  <label class="flex items-center gap-2 text-muted" for="<%= id %>">Tenant
+    <%= select_tag :tenant, tenant_filter_options(selected), id:, class: "list-select", data: { action: "change->autosubmit#submit" } %>
+  </label>
+  <noscript><%= submit_tag "Show", name: nil, class: "btn-outline" %></noscript>
+<% end %>

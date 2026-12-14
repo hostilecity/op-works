@@ -13,7 +13,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
   end
 
   def instance(name, **attributes)
-    Instance.create!(project: "fleet", name:, address: "module.#{name}", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40, **attributes)
+    Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40, **attributes)
   end
 
   it "says requests are refused until the totals are set, and sets them with a code, audited with old and new values" do

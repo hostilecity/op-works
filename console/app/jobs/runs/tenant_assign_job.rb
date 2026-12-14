@@ -2,13 +2,13 @@ module Runs
   # Assigns a tenant's interface in OPNsense once its first change is applied (ACCESS-SEGMENTS, ADR 0021 section 5, "How
   # it runs"), with the OPNsense integration's key and nothing else: finds the VLAN device the network project made, by
   # its posture's parent and the tenant's VLAN ID; assigns it as the merged tenants file declares it (described
-  # t_<project>, the gateway address on its /28); adds it to Kea's interfaces; records the device and identifier on the
+  # t_<tenant>, the gateway address on its /28); adds it to Kea's interfaces; records the device and identifier on the
   # tenant; and proposes change 2, the tenants file with its interface set. An action the merged commit asks for, like an
   # apply, never one of its own: it touches only the tenant's own interface (Integrations::Opnsense refuses any other).
   #
   # step assign is the first try, and Try again (after an error, or once the owner has granted the key's privilege).
   # step verify is the fallback's second half: OPNsense refused (a key without Interfaces: Assignments, or a firewall
-  # older than 26.7), so the owner assigned the interface and added it to Kea's interfaces by hand, as the project's page
+  # older than 26.7), so the owner assigned the interface and added it to Kea's interfaces by hand, as the tenant's page
   # shows, and entered the identifier OPNsense gave it (interface). The worker checks it with a read the key can make:
   # the assignment, else the interfaces overview; if it can read neither, it takes the owner's identifier as entered and
   # the tenant's note says it wasn't checked. It never writes to OPNsense on this path.
@@ -17,7 +17,7 @@ module Runs
   # once. One run at a time across tenants, so a check and the write after it never race.
   class TenantAssignJob < RunJob
     job_type "tenant_assign"
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :step, :choice, in: Tenant::ASSIGN_STEPS
     parameter :interface, :identifier, optional: true # verify: the owner's optN
     validate_parameters do |values|
@@ -45,12 +45,12 @@ module Runs
     end
 
     def execute(run, log)
-      tenant = Tenant.find_by(project: run.project)
+      tenant = Tenant.current.networked.find_by(key: run.root)
       step = run.parameters.fetch("step")
       unless tenant&.change_request&.applied? && %w[creating awaiting_assignment].include?(tenant.state)
-        raise Runs::Failure.new("refused", "#{run.project} has no tenant waiting for its interface")
+        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(run.root)} has no tenant waiting for its interface")
       end
-      raise Runs::Failure.new("refused", "#{tenant.project}'s interface isn't waiting for a check: OPNsense didn't refuse it") if step == "verify" && tenant.state != "awaiting_assignment"
+      raise Runs::Failure.new("refused", "#{tenant.name}'s interface isn't waiting for a check: OPNsense didn't refuse it") if step == "verify" && tenant.state != "awaiting_assignment"
 
       @client = Integrations::Opnsense.new(settings: @integration.settings, credential: @credential, beat: -> { run.beat! })
       device, identifier, note = step == "verify" ? verify(tenant, run.parameters.fetch("interface"), log) : assign(tenant, log)
@@ -61,7 +61,7 @@ module Runs
       run.update_columns(summary:)
       log.console(summary)
     rescue Integrations::Opnsense::Unavailable, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing was assigned by this run; try it again from the project's page")
+      raise Runs::Failure.new("error", "#{log.mask(e.message)}: nothing was assigned by this run; try it again from the tenant's page")
     end
 
     private
@@ -73,12 +73,12 @@ module Runs
       begin
         identifier = @client.assign!(device:, name: tenant.interface_name, cidr: tenant.gateway_cidr)
       rescue Integrations::Opnsense::Refused => e
-        refused!(tenant, log, e, "#{tenant.interface_name} waits to be assigned by hand: the project's page shows how, then checks it")
+        refused!(tenant, log, e, "#{tenant.interface_name} waits to be assigned by hand: the tenant's page shows how, then checks it")
       end
       begin
         @client.kea_serve!(name: tenant.interface_name)
       rescue Integrations::Opnsense::Refused => e
-        refused!(tenant, log, e, "#{tenant.interface_name} is assigned as #{identifier}, but isn't in Kea's interfaces yet: add it there by hand as the project's page shows, " \
+        refused!(tenant, log, e, "#{tenant.interface_name} is assigned as #{identifier}, but isn't in Kea's interfaces yet: add it there by hand as the tenant's page shows, " \
                                  "then confirm #{identifier}")
       end
       [ device, identifier, nil ]
@@ -104,9 +104,9 @@ module Runs
       log.console("OPNsense's VLAN rows had the keys #{@client.vlan_keys.join(', ').presence || '(none)'}; the console reads " \
                   "#{Integrations::Opnsense::VLAN_FIELDS.values.join(', ')}.")
       raise Runs::Failure.new("error", "OPNsense lists no VLAN device on #{posture.parent} tagged #{tenant.vlan_id}: check Interfaces, Devices, VLAN in OPNsense. If it's " \
-                                       "missing, apply the network project (tf-config/bin/tf network apply), then Try again from the project's page")
+                                       "missing, apply the network project (tf-config/bin/tf network apply), then Try again from the tenant's page")
     rescue Integrations::Opnsense::Refused => e
-      refused!(tenant, log, e, "#{tenant.interface_name} waits to be assigned by hand: the project's page shows how, then checks it")
+      refused!(tenant, log, e, "#{tenant.interface_name} waits to be assigned by hand: the tenant's page shows how, then checks it")
     end
 
     # The owner's hand step, checked with what the key can read; never a write. [device, identifier, note].

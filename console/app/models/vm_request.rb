@@ -1,11 +1,12 @@
 # Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html): the form's values, checked, and turned into a change
-# request with one generated file (ChangeRequest.propose!). Name, project, size from the catalog or custom, disk, and the
+# request with one generated file (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and the
 # fleet agent, opt-in: the worker then pre-registers the host in fleet-cmdb through its operator API before the pull
 # request opens (ADR 0015), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
 # backups arrive with Phases 4 and 5.
 #
-# The VM is made in its project's tenant (ACCESS-SEGMENTS, ADR 0021): the project needs a ready tenant with an address
-# left, and there's no network to choose. No new VM is made on a legacy /24.
+# The VM is made in a new tenant (ACCESS-SEGMENTS, ADR 0021, ADR 0023 point 4), written into that tenant's own root: the
+# tenant must be ready, its root written, and an address left in its /28; there's no network to choose. No new VM goes
+# into a legacy tenant or onto a legacy /24. Its name is unique across every tenant (ADR 0023 point 8).
 #
 # Its record's DNS zone is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
 # passing check reached (Integrations::Cloudflare), and kept for the VM's life: resizes and moves never offer it.
@@ -18,7 +19,7 @@ class VmRequest
   # The family requests create VMs in until the OS choice arrives (UBI-REQUEST): Debian 13, the one that builds.
   FAMILY = "debian13".freeze
 
-  attribute :project, :string
+  attribute :tenant, :string # the new tenant's key, which is its name
   attribute :name, :string
   attribute :dns_zone, :string
   attribute :size, :string # an InstanceType id, or "custom"
@@ -28,7 +29,7 @@ class VmRequest
   attribute :fleet_agent, :boolean, default: false
   attribute :accept_warning, :boolean, default: false
 
-  validates :project, inclusion: { in: ->(_) { Rails.configuration.x.console.fetch(:projects) }, message: "isn't a project" }
+  validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
   validate :tenant_has_room
   validate :name_is_free
   validate :dns_zone_is_offered
@@ -77,56 +78,74 @@ class VmRequest
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
-      ChangeRequest.propose!(project:, title: "Request #{name} (#{project})", files: [ { "write" => values } ], actor:)
+      ChangeRequest.propose!(root: tenant, title: "Request #{name} in #{Tenants::Roots.label(tenant)}", files: [ { "write" => values } ], actor:)
     end
   end
 
-  # Why project can't take a new VM now, or nil: a VM is made only in its project's ready tenant, with an address left
-  # (ADR 0021 section 1). The form's Project select names it beside each project it can't offer.
-  FULL = "has a full tenant: its /28 has room for #{Tenants::VM_ADDRESSES} VMs.".freeze
+  # Why the tenant (a Tenant, or nil) can't take a new VM now, or nil: a VM is made only in a ready new tenant whose root
+  # is written, with an address left (ADR 0021 section 1, ADR 0023 points 2 and 4). Its page and the form say it.
+  FULL = "is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs.".freeze
+  ROOT_NOT_WRITTEN = "has no VM root yet: its VM root isn't written yet, so no VM can be requested into it until TENANT-CREATE writes it.".freeze
 
-  def self.refusal(project, tenant = Tenant.find_by(project:))
-    return "has no tenant yet: new VMs go only into a project's own tenant; create it on the project's page." unless tenant
-    return "has a tenant that isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the VM once it is." unless tenant.ready?
+  def self.refusal(tenant)
+    return "isn't a tenant." unless tenant
+    return "is a legacy tenant: it takes no new VMs. Request the VM in a new tenant." if tenant.legacy?
+    return "isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the VM once it is." unless tenant.ready?
+    return ROOT_NOT_WRITTEN unless tenant.root_written?
 
     FULL if tenant.full?
   end
 
-  # The projects a VM can be requested in now, and in a word or two why each other one can't, for the form's select:
-  # [[project, short reason or nil]].
-  def self.project_choices
-    tenants = Tenant.where(project: Projects.vm).index_by(&:project)
-    Projects.vm.map do |project|
-      tenant = tenants[project]
-      [ project, if tenant.nil? then "no tenant yet"
-                 elsif !tenant.ready? then "tenant #{tenant.state.humanize(capitalize: false)}"
-                 elsif tenant.full? then "tenant full"
-                 end ]
+  # The new tenants a VM can be requested in now, and in a word or two why each other one can't, for the form's select:
+  # [[key, short reason or nil]]. Legacy tenants take no VMs, so aren't offered.
+  def self.tenant_choices
+    Tenant.current.networked.ordered.map do |tenant|
+      [ tenant.key, if !tenant.ready? then tenant.state.humanize(capitalize: false)
+                    elsif !tenant.root_written? then "root not written yet"
+                    elsif tenant.full? then "full"
+                    end ]
     end
   end
 
-  # The project's tenant, which the VM joins.
-  def tenant = (@tenant ||= Tenant.find_by(project:))
+  # The tenant the VM is made in.
+  def tenant_record = (@tenant_record ||= Tenant.by_key(tenant))
+
+  # What already holds the name when it's taken, for the form's link: an Instance, or a pending ChangeRequest. nil when free.
+  attr_reader :name_holder
+
+  # Where a name is used now, in any tenant (ADR 0023 point 8): a current instance, or a pending request or move. nil
+  # when it's free. The database's unique index on current instances' names backs it against a race.
+  def self.name_holder(name)
+    Instance.current.find_by(name:) ||
+      ChangeRequest.holding.where(kind: %w[request move]).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").order(:id).first
+  end
 
   private
 
   # Checked again under the request lock, with what was found the first time forgotten.
   def reset_checks
     super if defined?(super)
-    @tenant = nil
+    @tenant_record = nil
+    @name_holder = nil
     @zones = nil
   end
 
   def tenant_has_room
-    reason = self.class.refusal(project) if Projects.vm.include?(project)
-    errors.add(:project, "#{project} #{reason}") if reason
+    return unless Tenants::Roots.tenants.include?(tenant)
+
+    reason = self.class.refusal(tenant_record)
+    errors.add(:tenant, "#{Tenants::Roots.label(tenant)} #{reason}") if reason
   end
 
   def name_is_free
     return errors.add(:name, "must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)
     return errors.add(:name, "is reserved") if Generated::InstanceFile::RESERVED.include?(name)
-    return errors.add(:name, "is already an instance") if Instance.current.exists?(name:)
-    return errors.add(:name, "is already requested") if ChangeRequest.holding.where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").exists?
+
+    @name_holder = self.class.name_holder(name)
+    case @name_holder
+    when Instance then return errors.add(:name, :taken, message: "#{name} is already a VM in tenant #{@name_holder.tenant_label}")
+    when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already requested in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})")
+    end
 
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
@@ -157,7 +176,7 @@ class VmRequest
   # A catalog size's disk when none is typed.
   def default_disk_gb(type) = type&.disk_gb
 
-  # Whether <name>-vm already resolves in one of the projects' zones (P2-REQUEST): a record Terraform doesn't manage
+  # Whether <name>-vm already resolves in one of the zones (P2-REQUEST): a record Terraform doesn't manage
   # would make the apply fail, or worse, shadow it.
   module Dns
     TIMEOUT = 1 # per query

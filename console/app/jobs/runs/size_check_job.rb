@@ -7,9 +7,9 @@ module Runs
 
     job_type "size_check"
     NEEDED = %w[github vm_access].freeze
-    parameter :project, :project
+    parameter :tenant, :tenant
     parameter :instance, :name
-    limits_concurrency to: 1, key: ->(run_id) { Run.find(run_id).then { "ansible:#{_1.project}:#{_1.parameters['instance']}" } }, duration: 1.hour
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     MARKER = "OP_WORKS_SIZE ".freeze
     READS_REPORTS = true
@@ -17,10 +17,10 @@ module Runs
     BIGINT = (2**63) - 1
 
     def execute(run, log)
-      project, name = run.parameters.values_at("project", "instance")
+      tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        host = ansible_host(log, workspace, project, name)
+        host = ansible_host(log, workspace, tenant, name)
         recap = playbook(log, workspace, host, {}, check: false, file: "sizes.yml")
         raise Runs::Failure.new("check_failed", "The size check didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
@@ -62,7 +62,7 @@ module Runs
     def bytes?(value) = value.is_a?(Integer) && value.between?(0, BIGINT)
 
     def sample(run, kind, subject, bytes, capacity, taken_at)
-      { project: run.project, name: run.parameters.fetch("instance"), kind:, subject: subject.to_s.first(255), bytes: bytes.to_i,
+      { tenant: run.root, name: run.parameters.fetch("instance"), kind:, subject: subject.to_s.first(255), bytes: bytes.to_i,
         capacity: capacity&.to_i, taken_at:, run_id: run.id }
     end
   end

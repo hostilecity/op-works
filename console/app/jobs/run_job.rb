@@ -4,7 +4,7 @@
 #
 #   class Runs::PlanJob < RunJob
 #     job_type "plan"
-#     parameter :project, :project
+#     parameter :tenant, :tenant
 #     def execute(run, log) = command(log).run(%w[terraform plan], chdir: workspace)
 #   end
 class RunJob < ApplicationJob

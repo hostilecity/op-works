@@ -1,17 +1,24 @@
 <%# Request a VM (P2-REQUEST, FR-2.2; mockup request.html). %>
 <% content_for :title, "Request a VM" %>
 <% errors = @request.errors %>
-<% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "vm_request_#{field}_error", class: "block text-xs") : nil } %>
+<%# A name another tenant's VM or request has says where, with a link to it (ADR 0023 point 8). %>
+<% holder = @request.name_holder %>
+<% name_taken = errors.details[:name].any? { _1[:error] == :taken } && holder %>
+<% field_error = lambda do |field|
+     next nil if errors[field].none?
+     next tag.span(status(:fail, safe_join([ errors.messages_for(:name).first, ": ", link_to(holder.is_a?(Instance) ? "open #{holder.name}" : "open change ##{holder.id}", holder, class: "underline"), "." ])), id: "vm_request_name_error", class: "block text-xs") if field == :name && name_taken
+     tag.span(status(:fail, errors.full_messages_for(field).first), id: "vm_request_#{field}_error", class: "block text-xs")
+   end %>
 <% invalid = ->(field, hint: nil) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": [ "vm_request_#{field}_error", hint ].compact.join(" ") } : (hint ? { "aria-describedby": hint } : {}) } %>
-<% choices = VmRequest.project_choices %>
+<% choices = VmRequest.tenant_choices %>
 <% refused = choices.select(&:last).map(&:first) %>
-<%# A project that can't take a VM is never shown chosen, and Open pull request stays off until one that can is (project-choice). %>
-<% chosen = @request.project unless refused.include?(@request.project) %>
-<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "project-choice dns-preview" } do |f| %>
+<%# A tenant that can't take a VM is never shown chosen, and Open pull request stays off until one that can is (tenant-choice). %>
+<% chosen = @request.tenant if choices.map(&:first).include?(@request.tenant) && !refused.include?(@request.tenant) %>
+<%= form_with model: @request, scope: :vm_request, url: vm_request_path, method: :post, data: { turbo: false, controller: "tenant-choice dns-preview" } do |f| %>
   <% if @refused %>
-    <%# The address named a project that can't take a VM (ACCESS-SEGMENTS' rule, said before the form: PROJECT-PAGES). %>
+    <%# The address named a tenant that can't take a VM (ACCESS-SEGMENTS' rule, said before the form: PROJECT-PAGES). %>
     <div class="notice-alert" role="alert">
-      <p><strong><%= @refused %> can't take a VM now.</strong> It <%= VmRequest.refusal(@refused) %> <%= link_to "Open #{@refused}'s page", project_path(@refused), class: "underline" %>.</p>
+      <p><strong><%= tenant_label(@refused) %> can't take a VM now.</strong> It <%= VmRequest.refusal(Tenant.by_key(@refused)) %> <%= link_to safe_join([ "Open ", tenant_label(@refused), "'s page" ]), tenant_page_path(@refused), class: "underline" %>.</p>
     </div>
   <% end %>
   <% if errors[:base].any? %>
@@ -26,7 +33,7 @@
           <%= f.text_field :name, class: "field-input", required: true, maxlength: 63, autocomplete: "off", spellcheck: false,
                            data: { dns_preview_target: "name", action: "dns-preview#update" }, **invalid.(:name, hint: "vm_request_name_hint") %>
           <%= field_error.(:name) %>
-          <%= tag.span("Also the hostname; its DNS name is <name>-vm in the zone below.", class: "hint", id: "vm_request_name_hint") %>
+          <%= tag.span("Also the hostname, unique across every tenant; its DNS name is <name>-vm in the zone below.", class: "hint", id: "vm_request_name_hint") %>
         </div>
         <%# The record's zone, chosen per VM (VM-DNS-ZONE): with one zone it's chosen, with more none is. %>
         <div class="flex flex-col gap-1">
@@ -46,22 +53,22 @@
           <p class="hint">DNS name: <span class="font-mono" id="vm_request_dns_preview" data-dns-preview-target="preview"><%= @request.dns_preview %></span></p>
         </div>
         <% if @fixed %>
-          <%# Reached from a project's page (or a list filtered to it), whose tenant is ready: the project is fixed. %>
+          <%# Reached from a tenant's page (or a list filtered to it), which is ready: the tenant is fixed. %>
           <div class="flex flex-col gap-1">
-            <span>Project</span>
-            <p><span class="font-medium" id="vm_request_project_fixed"><%= @request.project %></span> <span class="hint">· tenant ready</span> · <%= link_to "Choose another project", new_vm_request_path, class: "text-primary" %></p>
-            <%= f.hidden_field :project %><%= hidden_field_tag :fixed, "1", id: nil %>
-            <%= field_error.(:project) %>
-            <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint") %>
+            <span>Tenant</span>
+            <p><span class="font-medium" id="vm_request_tenant_fixed"><%= tenant_label(@request.tenant) %></span> <span class="hint">· ready</span> · <%= link_to "Choose another tenant", new_vm_request_path, class: "text-primary" %></p>
+            <%= f.hidden_field :tenant %><%= hidden_field_tag :fixed, "1", id: nil %>
+            <%= field_error.(:tenant) %>
+            <%= tag.span("The VM is written into the tenant's own root and takes its next free address.", class: "hint") %>
           </div>
         <% else %>
         <div class="flex flex-col gap-1">
-          <%= f.label :project, "Project" %>
-          <%= f.select :project, choices.map { |project, reason| [ reason ? "#{project} (#{reason})" : project, project ] },
-                       { disabled: refused, selected: chosen.to_s, include_blank: (chosen ? false : "Choose a project") },
-                       class: "field-input w-72", data: { project_choice_target: "select", action: "project-choice#check" }, **invalid.(:project, hint: "vm_request_project_hint") %>
-          <%= field_error.(:project) %>
-          <%= tag.span("The VM joins the project's tenant and takes its next free address.", class: "hint", id: "vm_request_project_hint") %>
+          <%= f.label :tenant, "Tenant" %>
+          <%= f.select :tenant, choices.map { |key, reason| [ reason ? "#{key} (#{reason})" : key, key ] },
+                       { disabled: refused, selected: chosen.to_s, include_blank: (chosen ? false : "Choose a tenant") },
+                       class: "field-input w-72", data: { tenant_choice_target: "select", action: "tenant-choice#check" }, **invalid.(:tenant, hint: "vm_request_tenant_hint") %>
+          <%= field_error.(:tenant) %>
+          <%= tag.span("The VM is written into the tenant's own root and takes its next free address. Legacy tenants take no new VMs.", class: "hint", id: "vm_request_tenant_hint") %>
         </div>
         <% end %>
       </section>
@@ -109,7 +116,7 @@
         <h2 id="happen_heading" class="text-base font-medium">What will happen</h2>
         <ol class="flex list-decimal flex-col gap-1.5 pl-5">
           <% if @request.fleet_agent %><li>Pre-register <%= @request.name.presence || "the host" %> in fleet-cmdb</li><% end %>
-          <li>Open a pull request adding <span class="font-mono text-xs"><%= Generated::Writer.path_for(@request.project.presence || "<project>", @request.name.presence || "<name>") %></span></li>
+          <li>Open a pull request adding <span class="font-mono text-xs"><%= @request.tenant.present? && Tenants::Roots::KEY.match?(@request.tenant) ? Generated::Writer.path_for(@request.tenant, @request.name.presence || "<name>") : "tf-config/tenants/<tenant>/instance_<name>.tf" %></span></li>
           <li>Run terraform plan: one VM and its DNS record</li>
           <li>Wait for your approval and second factor</li>
           <li>Merge, apply, and the VM boots<%= " and enrolls the agent" if @request.fleet_agent %></li>
@@ -131,7 +138,7 @@
         <% end %>
       </section>
       <% if @request.zones %>
-        <button type="submit" class="btn" data-project-choice-target="submit"<%= " disabled" unless chosen %>>Open pull request</button>
+        <button type="submit" class="btn" data-tenant-choice-target="submit"<%= " disabled" unless chosen %>>Open pull request</button>
       <% else %>
         <%# No zone to put the record in: the form stays off until Cloudflare passes a check. %>
         <button type="submit" class="btn" disabled aria-describedby="vm_request_dns_zone_error">Open pull request</button>

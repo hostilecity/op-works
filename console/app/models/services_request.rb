@@ -69,7 +69,7 @@ class ServicesRequest
   def pending_change
     return @pending_change if defined?(@pending_change)
 
-    @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.project, instance.name))
+    @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name))
   end
 
   def vm_change
@@ -84,8 +84,8 @@ class ServicesRequest
 
     RequestLock.hold(self) do
       names = services.keys
-      title ||= names.empty? ? "Remove #{instance.name}'s services (#{instance.project})" : "Services on #{instance.name} (#{instance.project}): #{names.join(', ')}"
-      ChangeRequest.propose!(project: instance.project, title: title.first(120), kind: "services",
+      title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services",
                              files: [ { "services" => { "name" => instance.name, "services" => services } } ], actor:,
                              audit: { "services" => [ current.keys, names ] })
     end
@@ -123,7 +123,7 @@ class ServicesRequest
   end
 
   def services_fit_catalog
-    @file = Generated::ServicesFile.new(project: instance.project, name: instance.name, services:, catalog:)
+    @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
   end

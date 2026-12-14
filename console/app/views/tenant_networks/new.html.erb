@@ -1,32 +1,28 @@
-<%# Create tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021 section 5; mockup tenant-new.html, reached from Projects or a legacy
-    project's page: PROJECT-PAGES): a project without a tenant gets a posture, and change 1 opens, with the posture's
-    next free VLAN ID and /28 held for it. %>
+<%# Create tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021 section 5, ADR 0023 point 3; mockup tenant-new.html, reached from
+    Tenants): a name and a posture, and change 1 opens, with the posture's next free VLAN ID and /28 held for it. %>
 <% content_for :title, "Create tenant" %>
 <% content_for :breadcrumb do %>
-  <%= link_to "Projects", projects_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+  <%= link_to "Tenants", tenants_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
 <% errors = @request.errors %>
-<% legacy = TenantRequest.projects %>
 <% refusal = TenantRequest.refusal %>
 <% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access.",
                     "protected" => "Other tenants and legacy networks can be granted access; never the internet.",
                     "private" => "Nothing inbound from other tenants; outbound as granted." } %>
-<p class="hint">Gives a project already in <span class="font-mono text-xs">config/console.yml</span> its own VLAN and /28, through one change request that plans the host root and the network project. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Creating whole new projects is a later issue.</p>
-<% if legacy.empty? %>
-  <section class="card"><p>Every project has a tenant. <%= link_to "Back to Projects", projects_path, class: "text-primary" %></p></section>
-<% else %>
+<p class="hint">A new tenant gets its own VLAN and /28, through one change request that plans the host root and the network project. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Its own Terraform root, <span class="font-mono text-xs">tf-config/tenants/&lt;name&gt;</span>, is written by a change of its own later (TENANT-CREATE): until then no VM can be requested into it. Legacy tenants are never converted.</p>
   <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "flex flex-col gap-4", data: { turbo: false, controller: "posture-preview" } do |f| %>
     <% if refusal %>
       <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
     <% elsif errors.any? %>
       <div class="notice-alert" role="alert"><% errors.full_messages.each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
-    <section class="card flex flex-col gap-2" aria-labelledby="project_heading">
-      <h2 id="project_heading" class="text-base font-medium">Project</h2>
-      <%= f.label :project, "Project without a tenant", class: "font-medium" %>
-      <%= f.select :project, legacy, {}, class: "field-input w-72", "aria-describedby": "tenant_request_project_hint",
-                   data: { posture_preview_target: "project", action: "posture-preview#update" } %>
-      <span class="hint" id="tenant_request_project_hint">Its VMs stay where they are until you move them, each from its Settings tab.</span>
+    <section class="card flex flex-col gap-2" aria-labelledby="name_heading">
+      <h2 id="name_heading" class="text-base font-medium">Name</h2>
+      <%= f.label :name, "Tenant name", class: "font-medium" %>
+      <%= f.text_field :name, class: "field-input w-72", required: true, maxlength: 24, autocomplete: "off", spellcheck: false, pattern: "[a-z][a-z0-9-]{0,23}",
+                       "aria-describedby": "tenant_request_name_hint", "aria-invalid": (errors[:name].any? ? "true" : nil),
+                       data: { posture_preview_target: "nameInput", action: "input->posture-preview#update" } %>
+      <span class="hint" id="tenant_request_name_hint">1 to 24 lower-case letters, digits and hyphens, starting with a letter. Not legacy, network, host or new.</span>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="posture_heading">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -47,7 +43,7 @@
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="creates_heading">
       <h2 id="creates_heading" class="text-base font-medium">What this creates</h2>
-      <% port_group = "t_#{@request.project.tr('-', '_')}" %>
+      <% port_group = "t_#{@request.name.presence&.tr('-', '_') || '<name>'}" %>
       <% Tenants.postures.each do |name, settings| %>
         <% free = tenant_preview(name) %>
         <div data-posture-preview-target="preview" data-posture="<%= name %>"<%= " hidden" unless name == @request.posture %>>
@@ -73,8 +69,7 @@
         <% else %>
           <button type="submit" class="btn">Open pull request</button>
         <% end %>
-        <%= link_to "Cancel", projects_path, class: "btn-outline" %>
+        <%= link_to "Cancel", tenants_path, class: "btn-outline" %>
       </div>
     </section>
   <% end %>
-<% end %>

@@ -7,16 +7,16 @@ RSpec.describe "Services change jobs" do
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
   let(:services) { { "docker" => {}, "postgres" => { "app_user" => "shadetree", "app_databases" => [ "shadetree_staging" ], "app_password" => { "secret" => "STG_DB_PASSWORD" } } } }
-  let(:file) { Generated::ServicesFile.new(project: "shadetree", name: "stg-shadetree", services:, catalog:) }
+  let(:file) { Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services:, catalog:) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:hostvars) { { "stg-shadetree-vm.hostilecity.net" => { "instance_project" => "shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" } } }
+  let(:hostvars) { { "stg-shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" } } }
 
   # The stand-in's git answers HEAD:ansible with HEAD's id.
   def fingerprint(content, tree: File.read(fake.join("head")).strip) = Runs::ServicesPlan.for(content, tree, nil).fingerprint
 
   def recap(changed: 0, unreachable: 0, failed: 0) = answer("recap", "stg-shadetree-vm.hostilecity.net : ok=9 changed=#{changed} unreachable=#{unreachable} failed=#{failed} skipped=0")
 
-  def propose = ChangeRequest.propose!(project: "shadetree", title: "Services on stg-shadetree", kind: "services", actor: operator,
+  def propose = ChangeRequest.propose!(root: "legacy/shadetree", title: "Services on stg-shadetree", kind: "services", actor: operator,
                                        files: [ { "services" => { "name" => "stg-shadetree", "services" => services } } ])
 
   before do
@@ -84,7 +84,7 @@ RSpec.describe "Services change jobs" do
 
     it "runs one Ansible run per instance at a time, whichever job runs it" do
       propose
-      expect(described_class.ansible_key(Run.find_by!(job_type: "service_propose").id)).to eq("ansible:shadetree:stg-shadetree")
+      expect(described_class.ansible_key(Run.find_by!(job_type: "service_propose").id)).to eq("ansible:stg-shadetree")
     end
 
     it "refuses a services file main already has, and fails the change when VM access isn't set up" do
@@ -115,7 +115,7 @@ RSpec.describe "Services change jobs" do
     before { answer("head", "c" * 40) } # main after the merge
 
     def waiting_change
-      ChangeRequest.create!(project: "shadetree", title: "Services on stg-shadetree", kind: "services", state: "waiting_for_approval", plan_hash: fingerprint(file.content),
+      ChangeRequest.create!(root: "legacy/shadetree", title: "Services on stg-shadetree", kind: "services", state: "waiting_for_approval", plan_hash: fingerprint(file.content),
                             head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1",
                             files: [ { "services" => { "name" => "stg-shadetree", "services" => services } } ], **ChangeRequest.requested_by(operator))
     end
@@ -138,8 +138,8 @@ RSpec.describe "Services change jobs" do
       expect(merge).to have_been_made
       playbook = tool_calls("ansible-playbook").sole
       expect(playbook["args"]).not_to include("--check")
-      expect(Run.where(job_type: "plan", project: "shadetree")).to exist
-      expect(Run.where(job_type: "service_check", project: "shadetree").sole.parameters).to eq("project" => "shadetree", "instance" => "stg-shadetree")
+      expect(Run.where(job_type: "plan", root: "legacy/shadetree")).to exist
+      expect(Run.where(job_type: "service_check", root: "legacy/shadetree").sole.parameters).to eq("tenant" => "legacy/shadetree", "instance" => "stg-shadetree")
     end
 
     it "applies nothing when main's file isn't the approved one, and waits for approval again" do
@@ -177,7 +177,7 @@ RSpec.describe "Services change jobs" do
 
       answer("recap", "")
       change.update!(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "c" * 40)
-      again = Runs.start!(job_type: "service_apply", parameters: { project: "shadetree", change_request: change.id }, actor: operator)
+      again = Runs.start!(job_type: "service_apply", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator)
       described_class.perform_now(again.id)
       expect(change.reload.failure).to eq("Ansible didn't finish on stg-shadetree (no recap)")
     end
@@ -186,7 +186,7 @@ RSpec.describe "Services change jobs" do
       change = waiting_change
       main_has(file.content)
       change.update_columns(state: "applying", approved_plan_hash: "x")
-      run = Runs.start!(job_type: "service_apply", parameters: { project: "shadetree", change_request: change.id }, actor: operator)
+      run = Runs.start!(job_type: "service_apply", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator)
       change.update_columns(approved_head_sha: nil)
       described_class.perform_now(run.id)
       expect(change.reload).to have_attributes(state: "failed", failure: "the change has no approval")

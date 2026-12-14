@@ -1,7 +1,7 @@
 module Generated
   # The fleet agent version file (FR-1.5, ADR 0013): tf-config/generated/fleet_agent.tfvars, holding only
   # fleet_agent_version. VMs created from then on install that release at first boot, and image builds record it. The
-  # worker and tf-config/bin/tf read it after shared.tfvars. The only generated file outside a project's folder.
+  # worker and tf-config/bin/tf read it after shared.tfvars. One of the two generated files outside a tenant's root, with the tenants file.
   class AgentVersionFile
     PATH = "tf-config/generated/fleet_agent.tfvars".freeze
     # A bare release, as fleet-cmdb imports it and the enroll script expects: no leading v (modules/cloud-init).

@@ -126,7 +126,7 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", "example.org")
       stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
-                                      [ false, "Can also see example.org: limit the token to the projects' zones (NFR-1)" ] ])
+                                      [ false, "Can also see example.org: limit the token to the VMs' zones (NFR-1)" ] ])
     end
 
     it "stops at an inactive token, and at zones it can't list" do

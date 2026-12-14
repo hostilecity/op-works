@@ -13,7 +13,7 @@
       the change's page says which.
     </p>
     <% if (lost = retire.tenant_egress).any? %>
-      <div class="notice-alert" role="note"><p>Tenant <%= instance.project %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its VMs once the removal is applied.</p></div>
+      <div class="notice-alert" role="note"><p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its VMs once the removal is applied.</p></div>
     <% end %>
     <% if retire.errors[:base].any? %>
       <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>

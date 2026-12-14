@@ -4,7 +4,7 @@ module Integrations
   # it to Kea's interface list, and undo all three. Only on the worker, with the OPNsense integration's key, whose user
   # needs "Interfaces: Assignments" for this (proved on 26.7.7 by ACCESS-SEGMENTS-SPIKE).
   #
-  # Every call is limited to a tenant's own interface: an assignment described t_<project>, on a VLAN device, identified
+  # Every call is limited to a tenant's own interface: an assignment described t_<tenant>, on a VLAN device, identified
   # optN. Nothing here can touch lan, wan or an interface made by hand, such as the cameras' (Refused before any write).
   # Callers run one at a time (the tenant job's concurrency limit), so a check and the write after it can't race.
   #
@@ -141,7 +141,7 @@ module Integrations
     end
 
     # Kea's interface list holds the hand-made interfaces too: read it, add or remove only the tenant's interface, write it
-    # back, and apply. name is the tenant's (t_<project>); its identifier is looked up, never taken on trust.
+    # back, and apply. name is the tenant's (t_<tenant>); its identifier is looked up, never taken on trust.
     def kea_serve!(name:) = kea_interfaces!(name) { |list, id| list | [ id ] }
 
     # Takes the tenant's interface out of Kea's list. false when no interface is described name: nothing to stop serving.
@@ -191,7 +191,7 @@ module Integrations
     end
 
     def check_name!(name)
-      raise Refused, "#{name.inspect} isn't a tenant's interface name (t_<project>)" unless NAME.match?(name.to_s)
+      raise Refused, "#{name.inspect} isn't a tenant's interface name (t_<tenant>)" unless NAME.match?(name.to_s)
     end
 
     def check!(name:, device:, cidr:)

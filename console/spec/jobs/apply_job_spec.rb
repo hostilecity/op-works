@@ -9,7 +9,7 @@ RSpec.describe Runs::ApplyJob do
   let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("old", "delete")) } # the change retires old
   before { plan_json(plan.instance_variable_get(:@plan)) }
   let(:change) do
-    ChangeRequest.create!(project: "fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                           pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
@@ -48,7 +48,7 @@ RSpec.describe Runs::ApplyJob do
     expect(tool_calls("git", "clone").sole["args"]).to include("--depth", "50", "--branch", "main")
     expect(tool_calls("git", "rev-parse").map { _1["args"].last }).to eq([ "HEAD^{commit}", "#{merge_sha}^1^{commit}" ])
     expect(lines(run).join("\n")).to include("Merged pull request #42 as ccccccc.", "Applied ccccccc.")
-    expect(Run.where(job_type: "plan", project: "fleet").sole.started_by_type).to eq("system")
+    expect(Run.where(job_type: "plan", root: "legacy/fleet").sole.started_by_type).to eq("system")
   end
 
   it "merges nothing until Infra CI has passed, and the change waits for a new approval" do
@@ -124,7 +124,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "the pull request's head moved after the approval: nothing was merged")
 
-    other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label").merge("pr_number" => 42, "state" => "waiting_for_approval"))
+    other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label").merge("pr_number" => 42, "state" => "waiting_for_approval"))
     merge.to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json)
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json)
     answer("apply_fails", "")
@@ -135,7 +135,7 @@ RSpec.describe Runs::ApplyJob do
   end
 
   it "refuses a plan that destroys a protected instance, applying nothing" do
-    Instance.create!(project: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: true)
     json = fleet_plan_with("old", "delete")
     json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
                                   "type" => "vsphere_virtual_machine", "change" => { "actions" => [ "delete" ], "before" => {}, "after" => nil } }
@@ -149,7 +149,7 @@ RSpec.describe Runs::ApplyJob do
 
   it "won't run without an approval" do
     change.update_columns(state: "applying", approved_plan_hash: "f" * 64)
-    applying = Runs.start!(job_type: "apply", parameters: { project: "fleet", change_request: change.id }, actor: operator)
+    applying = Runs.start!(job_type: "apply", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     described_class.perform_now(applying.id)
     expect(change.reload).to have_attributes(state: "failed", failure: "the change has no approval")
     expect(merge).not_to have_been_made
@@ -162,7 +162,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
 
-    other = ChangeRequest.create!(change.attributes.slice("project", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
+    other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
                                     .merge("pr_number" => 42, "state" => "waiting_for_approval"))
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
     pull_request(merged: false, sha: nil)
@@ -196,14 +196,14 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     retire = Run.find_by!(job_type: "fleet_retire")
     expect(change.reload).to have_attributes(state: "applied", fleet_state: "retiring", fleet_run: retire)
-    expect(retire).to have_attributes(parameters: { "project" => "fleet", "change_request" => change.id }, started_by_id: operator.id)
+    expect(retire).to have_attributes(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }, started_by_id: operator.id)
     expect(lines(run).last).to eq("Retiring old's host in fleet-cmdb in a run of its own.")
   end
 
   it "says when a retired VM in a tenant held some of its tenant's egress (review of #230)" do
-    Tenant.create!(project: "fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt9")
-    Instance.create!(project: "fleet", name: "old", address: "module.old", in_git: true, in_state: true, network: "tenant")
-    ChangeRequest.create!(project: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
+    new_tenant!("fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt9")
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true, network: "tenant")
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator),
                           files: [ { "access" => { "name" => "old", "state" => { "network" => "tenant", "tenant" => "fleet", "host" => "old-vm.hostilecity.net", "exposures" => {}, "grants" => [],
                                                                                  "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     approve
@@ -238,7 +238,7 @@ RSpec.describe Runs::ApplyJob do
 
   describe "a fleet agent version change (FR-1.5, review R106-2)" do
     let(:change) do
-      ChangeRequest.create!(project: ChangeRequest.agent_version_project, title: "Fleet agent 0.2.0 for new VMs", state: "waiting_for_approval", plan_hash: plan.fingerprint,
+      ChangeRequest.create!(root: ChangeRequest.agent_version_root, title: "Fleet agent 0.2.0 for new VMs", state: "waiting_for_approval", plan_hash: plan.fingerprint,
                             head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", files: [ { "agent_version" => "0.2.0" } ],
                             kind: "agent_version", **ChangeRequest.requested_by(operator))
     end

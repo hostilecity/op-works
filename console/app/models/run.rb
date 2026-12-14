@@ -29,7 +29,8 @@ class Run < ApplicationRecord
 
   def job_class = Runs.job_classes.fetch(job_type)
 
-  def title = "#{job_type.humanize} ##{id}#{" · #{project}" if project}"
+  # root: the tenant (its key) or system root it ran in, shown with (Legacy) for a legacy tenant.
+  def title = "#{job_type.humanize} ##{id}#{" · #{Tenants::Roots.label(root)}" if root}"
 
   # What the audit log calls this run.
   def audit_label = title

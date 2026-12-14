@@ -14,7 +14,7 @@ Each step links to its section below or to its own runbook.
 6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
 7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the VM through the console, so it comes after the phases above are accepted. Until then lb keeps the `op-works-deploy` label.
 8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue and the volume mockups (#143) are approved.
-9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and comes after tenants (ACCESS-SEGMENTS, ADR 0021): each project gets its own VLAN, OPNsense enforces everything, and access policies become the only allow between tenants. Your current rules keep working until then.
+9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and comes after tenants (ACCESS-SEGMENTS, ADR 0021): each tenant gets its own VLAN, OPNsense enforces everything, and access policies become the only allow between tenants. Your current rules keep working until then.
 
 ## Services (Phase 4)
 
@@ -63,7 +63,7 @@ The console writes OPNsense rules through Terraform's network project (ADR 0016)
 
 ## Tenants (ACCESS-SEGMENTS)
 
-Tenants give each project its own VLAN and /28 (ADR 0021). Before the first one, after the move to Kea (`docs/runbooks/dhcp-kea.md`):
+Each new tenant has its own VLAN and /28 (ADR 0021, ADR 0023). Before the first one, after the move to Kea (`docs/runbooks/dhcp-kea.md`):
 
 1. **Settings → Integrations → ESXi host networking:** the same host as the ESXi host integration, the user `op-works-net`, and its password. The test passes only if that account holds **Host.Config.Network** and nothing that manages VMs, other host configuration or permissions. The console uses it for the host root (`tf-config/projects/host`, tenants' port groups) and nowhere else.
 2. **The OPNsense key's user also needs Interfaces: Assignments,** for the worker to assign each tenant's interface (the spike showed that privilege alone is enough).

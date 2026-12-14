@@ -2,7 +2,7 @@ require "rails_helper"
 
 # A run's log (FR-S.1): batched, capped, and kept in order even when another writer adds a line.
 RSpec.describe RunLog do
-  let(:run) { Run.create!(job_type: "plan", parameters: { "project" => "fleet" }, project: "fleet", **Run.starter_columns(Audit::SYSTEM)) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(Audit::SYSTEM)) }
 
   def lines = run.log_lines.pluck(:position, :stream, :text)
 
