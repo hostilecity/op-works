@@ -23,7 +23,7 @@
   <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
 </section>
 <% if (move = @change.move_change_request) %>
-  <p class="notice-info text-sm" role="note"><%= @change.kind == "tidy" ? "The tidy change of" : "The revert of" %>&nbsp;<%= link_to "move ##{move.id}", change_request_path(move), class: "text-primary" %>: <%= move.title %>.</p>
+  <p class="notice-info text-sm" role="note"><%= @change.kind == "tidy" ? "The tidy change of" : "The revert of" %> <%= link_to "move ##{move.id}", change_request_path(move), class: "text-primary" %>: <%= move.title %>.</p>
 <% end %>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">

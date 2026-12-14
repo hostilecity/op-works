@@ -432,10 +432,10 @@ class ChangeRequest < ApplicationRecord
     last && last.files.first["access"]&.fetch("state")
   end
 
-  # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, its network's (the network project's tenant
+  # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, moves out of it (TENANT-MOVE), its network's (the network project's tenant
   # changes naming it) and its VMs' access changes (the network project's, one file per VM name).
   def self.for_tenant(key, names)
-    where(root: key).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
+    where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
   end
 
