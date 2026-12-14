@@ -91,13 +91,20 @@ RSpec.describe Runs::TerraformPlan do
         %(The plan would change shape-created's disks beyond growing disk0 ("disk0" relabelled "Hard disk 1"): refused.),
         "The plan would change sandbox's disks beyond growing Hard disk 1 (1 disk before, 2 after): refused.",
         %(The plan would change lb's disks beyond growing Hard disk 1 ("Hard disk 1" shrunk from 22 to 20 GB): refused.),
-        %(The plan would change fleet's disks beyond growing Hard disk 1 ("Hard disk 1" shrunk from 22 to an unknown size): refused.),
+        %(The plan would change fleet's disks beyond growing Hard disk 1 ("Hard disk 1"'s new size isn't known before the apply): refused.),
         "The plan would change console's disks beyond growing Hard disk 1 and Hard disk 2 (2 disks before, 1 after): refused.",
         %(The plan would change security's disks beyond growing Hard disk 1 ("Hard disk 1"'s keep_on_remove and thin_provisioned would change): refused.)
       ])
     end
 
-    it "looks only at in-place updates of VMs: a create, a replace, a record and a for_each key's VM by its key" do
+    it "refuses a replace of any VM, which deletes its disks, but leaves a delete alone (a retire's)" do
+      replace = vm_update("sandbox", [ disk("Hard disk 1", 20) ], [ disk("Hard disk 1", 20) ], actions: %w[delete create])
+      before = vm_update("lb", [ disk("Hard disk 1", 20) ], [ disk("Hard disk 1", 20) ], actions: %w[create delete])
+      delete = vm_update("fleet", [ disk("Hard disk 1", 20) ], [], actions: %w[delete])
+      expect(refusals(replace, before, delete)).to eq([ "The plan would replace sandbox, deleting its disks: refused.", "The plan would replace lb, deleting its disks: refused." ])
+    end
+
+    it "looks only at VMs' in-place updates and replaces: a create, a record and a for_each key's VM by its key" do
       create = vm_update("newbox", [], [ disk("disk0", 20) ], actions: %w[create])
       record = { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record",
                  "change" => { "actions" => %w[update], "before" => { "disk" => [] }, "after" => { "disk" => [ 1 ] } } }

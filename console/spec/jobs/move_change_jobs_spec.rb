@@ -223,7 +223,7 @@ RSpec.describe "Move change jobs" do
   it "refuses a plan that replaces the VM, changes more of it than its card, changes more of its module, or doesn't move it" do
     FileUtils.rm_f(fake.join("show_3.json"))
     plan_json(move_plan(vm: :replace))
-    expect(proposed).to have_attributes(state: "failed", failure: "the plan would replace module.sandbox, which a move never does: nothing was changed")
+    expect(proposed).to have_attributes(state: "failed", failure: "The plan would replace sandbox, deleting its disks: refused. Nothing was changed.")
     plan_json(move_plan(vm: :drift))
     expect(proposed).to have_attributes(state: "failed", failure: "the plan would also change module.sandbox's num_cpus, which a move never does: nothing was changed")
     plan_json(move_plan(extra: [ record_change ]))

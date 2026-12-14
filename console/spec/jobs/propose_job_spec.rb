@@ -174,7 +174,8 @@ RSpec.describe Runs::ProposeJob do
     expect(propose.("resize", [ write ]).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf already has this size on main: nothing to resize")
 
     plan_json(fleet_plan_with("stg-fleet", "replace")) # a resize never destroys the VM (review R91-2)
-    expect(propose.("resize", grow).failure).to eq("the plan would replace module.stg-fleet, which a resize never does: nothing was changed")
+    # The disk check, before the kind's (VM-ONE-SHAPE).
+    expect(propose.("resize", grow).failure).to eq("The plan would replace stg-fleet, deleting its disks: refused. Nothing was changed.")
     plan_json(fleet_plan_with("stg-fleet", "update"))
     expect(propose.("resize", grow)).to have_attributes(state: "rejected", failure: nil, needs_power_off: true)
     expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Updated tf-config/projects/fleet/instance_stg-fleet.tf")

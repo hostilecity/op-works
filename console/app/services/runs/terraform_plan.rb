@@ -85,20 +85,24 @@ module Runs
     # The disk check (VM-ONE-SHAPE, spike #239): every in-place update of a VM may change its disks only by a larger size
     # on a disk with the same label. The provider matches disks by label, so a wrong label in a file plans the disk's
     # deletion and a new empty one (an imported or moved VM) or a relabel (a created one), and the provider stops
-    # neither: this is the only guard. One refusal per VM, as words, or none. A replace or delete of a VM is refused
-    # elsewhere (ChangeRequestWork).
+    # neither: this is the only guard. A replace of any VM, which deletes its disks with it, is refused too, whatever the
+    # change; a delete alone is a retire's, checked against its kind (ChangeRequestWork). One refusal per VM, as words, or
+    # none.
     def disk_refusals
       changes.filter_map do |change|
-        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+
+        actions = change.dig("change", "actions")
+        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
+        next unless actions == %w[update]
 
         before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]) }
         unknown = Array(change.dig("change", "after_unknown", "disk"))
         next if before == after
 
         why = disk_difference(before, after, unknown) or next
-        base, key, index = change["module_address"].to_s.match(ADDRESS)&.captures
         labels = before.map { _1["label"] }.compact.uniq
-        "The plan would change #{key || index || base || change['address']}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
+        "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
       end
     end
 
@@ -127,13 +131,20 @@ module Runs
 
     # Why two disk lists differ beyond a grow, or nil when every disk keeps its label and its other settings and none
     # shrinks. A setting only known after the apply (computed) is the provider's, not the change's.
+    # The VM's name as its module instance has it: the key of a for_each or count call, else the call's name.
+    def vm_name(change)
+      base, key, index = change["module_address"].to_s.match(ADDRESS)&.captures
+      key || index || base || change["address"]
+    end
+
     def disk_difference(before, after, unknown)
       return "#{before.size} #{'disk'.pluralize(before.size)} before, #{after.size} after" unless before.size == after.size
 
       before.zip(after).each_with_index do |(old, new), i|
         old, new = old.to_h, new.to_h
         return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
-        return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size'].nil? ? 'an unknown size' : "#{new['size']} GB"}" if !new["size"].is_a?(Integer) || new["size"] < old["size"].to_i
+        return "#{old['label'].inspect}'s new size isn't known before the apply" unless new["size"].is_a?(Integer)
+        return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size']} GB" if new["size"] < old["size"].to_i
 
         computed = unknown[i].is_a?(Hash) ? unknown[i].select { _2 == true }.keys : []
         others = ((old.keys | new.keys) - [ "size", *computed ]).select { old[_1] != new[_1] }.sort
