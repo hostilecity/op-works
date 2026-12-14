@@ -27,7 +27,7 @@
         <span class="flex size-6 flex-none items-center justify-center rounded-full text-xs font-semibold <%= { done: 'bg-ok text-white', failed: 'bg-fail text-white', running: 'bg-primary text-white', waiting: 'border border-line text-muted' }.fetch(state) %>" aria-hidden="true"><%= { done: "✓", failed: "!" }.fetch(state, number.to_s) %></span>
         <div class="flex min-w-0 flex-col gap-0.5">
           <h3 class="text-sm font-medium"><%= number %>. <%= title %> <span class="font-normal text-muted">· <%= { done: "done", failed: "failed", running: "running", waiting: "not started" }.fetch(state) %></span></h3>
-          <ul class="text-sm text-ink-soft">
+          <ul class="text-sm break-all text-ink-soft">
             <% lines.each_with_index do |line, i| %>
               <li><%= move_substep_done?(change, number, i, state) ? "✓ " : "· " %><%= line %></li>
             <% end %>
