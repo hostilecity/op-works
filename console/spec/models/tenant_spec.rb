@@ -152,6 +152,9 @@ RSpec.describe Tenants do
     expect(described_class.check_config!).to be(true)
     expect { described_class.check_config!(shipped.merge(projects: %w[fleet])) }.to raise_error(ArgumentError, /projects: is gone/)
     expect { described_class.check_config!(shipped.merge(console_vm: { project: "platform", name: "console" })) }.to raise_error(ArgumentError, /console_vm: \{ tenant: legacy/)
+    expect { described_class.check_config!(shipped.merge(deleted_legacy_tenants: %w[fleet web])) }
+      .to raise_error(ArgumentError, "config/console.yml deleted_legacy_tenants: web isn't a legacy tenant's name")
+    expect(described_class.check_config!(shipped.merge(deleted_legacy_tenants: %w[fleet]))).to be(true)
     expect { described_class.check_config!(shipped.merge(imported_instances: { platform: %w[lb], "Legacy/x": %w[y] })) }
       .to raise_error(ArgumentError, "config/console.yml imported_instances: Legacy/x isn't a tenant's key")
   end
@@ -179,6 +182,8 @@ RSpec.describe Tenants do
       expect(Tenant.legacy_names(repo:)).to eq(Tenant::LEGACY_NAMES) # no tf-config: the image
       %w[homealert shadetree].each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
       expect(Tenant.legacy_names(repo:)).to eq(%w[homealert shadetree])
+      expect(Tenant.legacy_names(repo:, console: { deleted_legacy_tenants: %w[shadetree] })).to eq(%w[homealert])
+      expect(Tenant.legacy_names(repo: Pathname("/nonexistent"), console: { deleted_legacy_tenants: %w[fleet] })).to eq(%w[homealert shadetree platform]) # the image
 
       expect(Tenant.ensure_legacy!).to eq([]) # the suite's database has its rows
       Tenant.where(legacy: true).delete_all

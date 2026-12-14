@@ -80,13 +80,17 @@ RSpec.describe LegacyTenantDeletion do
     expect(deletion(change: own).refusal).to be_nil # its own apply
   end
 
-  it "refuses while an access file names it, or main records services or a backup policy in its root" do
-    access("security", { "network" => "protected", "tenant" => "legacy/homealert", "host" => "security-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
-    expect(deletion.refusal).to eq("The access file of security names homealert (Legacy): revoke its grants and retire or move its VMs first.")
-    access("web1", { "network" => "tenant", "tenant" => "web", "host" => "web1-vm.hostilecity.net", "exposures" => {}, "egress" => [],
-                     "grants" => [ { "from" => "tenant", "source" => "legacy/homealert", "port" => 443 } ] })
-    expect(deletion.refusal).to eq("The access files of security and web1 name homealert (Legacy): revoke its grants and retire or move its VMs first.")
+  it "refuses while an access file of one of its VMs is on main or open, or main records services or a backup policy in its root" do
+    # A VM retired from it whose access file's removal isn't applied yet: its row is the tenant's, removed.
+    Instance.create!(tenant: "legacy/homealert", name: "security", address: "module.security", in_git: false, in_state: false, removed_at: Time.current)
+    access("security", { "network" => "protected", "host" => "security-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
+    expect(deletion.refusal).to eq("The access file of security is still on main or open: retire that VM fully, or revoke the access, first.")
+    Instance.create!(tenant: "legacy/homealert", name: "cam", address: "module.cam", in_git: false, in_state: false, removed_at: Time.current)
+    access("cam", { "network" => "protected", "host" => "cam-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
+    access("web1", { "network" => "tenant", "tenant" => "web", "host" => "web1-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] }) # another tenant's VM
+    expect(deletion.refusal).to eq("The access files of cam and security are still on main or open: retire those VMs fully, or revoke the access, first.")
     ChangeRequest.where(kind: "access").delete_all
+    Instance.delete_all
 
     InstanceService.create!(tenant: "legacy/homealert", name: "security", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
     expect(deletion.refusal).to eq("Main still has services files for security in homealert (Legacy)'s root: retire or move it first.")

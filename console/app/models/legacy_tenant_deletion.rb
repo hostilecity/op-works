@@ -7,7 +7,7 @@
 # Refused, with the first reason that applies, while:
 #   - a VM is in it (an instance current there), or a request or a move is on its way in or out;
 #   - any change on its root is pending, a move holds it, or a run other than a plan is using it;
-#   - an access file on main or in an open change names it (a VM of it, or a grant from it);
+#   - an access file on main or in an open change is one of its VMs' (by their instance rows);
 #   - main still has services files for its VMs, a backup policy among them, as its last plan read them;
 #   - it holds the console's own VM (config/console.yml console_vm: platform, until CONSOLE-MOVE-RUNBOOK's move);
 #   - a worker plan hasn't read it since its last change, or its state held a managed resource then, or that plan
@@ -114,14 +114,15 @@ class LegacyTenantDeletion
     (run = runs.order(:id).first) ? "Run ##{run.id} (#{run.title}) is using its root: wait for it to end." : nil
   end
 
-  # Access files that name it, on main or in an open change: a VM's of it, or one granting from it.
+  # Access files, on main or in an open change, of VMs whose rows are its own (a VM retired from it whose access file's
+  # removal isn't applied yet, say): their egress is its legacy network's. A grant's tenant source is always a new
+  # tenant (AccessRequest.source_tenants), so none names a legacy one.
   def access_refusal
-    names = ChangeRequest.access_states.filter_map do |name, states|
-      name if states.any? { |s| s["tenant"] == key || s["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == key } }
-    end.sort
+    mine = Instance.where(tenant: key).pluck(:name)
+    names = ChangeRequest.access_states.filter_map { |name, states| name if mine.include?(name) && states.any? }.sort
     return nil if names.empty?
 
-    "The access #{names.one? ? 'file' : 'files'} of #{names.to_sentence} #{names.one? ? 'names' : 'name'} #{label}: revoke its grants and retire or move its VMs first."
+    "The access #{names.one? ? 'file' : 'files'} of #{names.to_sentence} #{names.one? ? 'is' : 'are'} still on main or open: retire #{names.one? ? 'that VM' : 'those VMs'} fully, or revoke the access, first."
   end
 
   # What main still says about its VMs' services and backups, as its last plan read them (Runs::ServicesSync).
@@ -150,7 +151,8 @@ class LegacyTenantDeletion
 
     merged = ChangeRequest.where(root: key).or(ChangeRequest.where(source_root: key)).where(merged_at: tenant.root_checked_at..).where.not(id: change&.id).order(:id).first
     return "Change ##{merged.id} was merged after plan ##{run.id} read its root: Check again." if merged
-    if tenant.root_resources.to_i.positive?
+    return "Plan ##{run.id} couldn't read its state: its backend.tf isn't the state bucket's gcs backend at #{tenant.state_prefix}. Fix it by hand, then Check again." if tenant.root_resources.nil?
+    if tenant.root_resources.positive?
       return "Its state held #{tenant.root_resources} managed #{tenant.root_resources == 1 ? 'resource' : 'resources'} when plan ##{run.id} read it: " \
              "retire or move them out, then Check again."
     end

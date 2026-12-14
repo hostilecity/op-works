@@ -64,23 +64,28 @@ class Tenant < ApplicationRecord
 
   def self.reserved?(name) = RESERVED.include?(name) || name.to_s.start_with?(RESERVED_PREFIX)
 
-  # The legacy tenants a new database starts with (LEGACY-TENANT-DELETE): the four former projects, less those whose
-  # root folder is gone from the checkout, deleted once emptied. Without a checkout (the image has no tf-config/) all
-  # four: only a console's first database is seeded there, and after that its rows, a deleted one's included, are
-  # kept. repo: the repository's top directory.
-  def self.legacy_names(repo: Rails.root.join(".."))
-    return LEGACY_NAMES unless repo.join("tf-config").directory?
+  # The legacy tenants a new database starts with (LEGACY-TENANT-DELETE): the four former projects, less those deleted
+  # once emptied. config/console.yml's deleted_legacy_tenants, which ships in the image, names those, added by the owner
+  # in a pull request after each deletion; where there's a checkout (development, CI), a root folder gone from it counts
+  # too. repo: the repository's top directory.
+  def self.legacy_names(repo: Rails.root.join(".."), console: Rails.configuration.x.console)
+    deleted = Array(console[:deleted_legacy_tenants]).map(&:to_s)
+    names = LEGACY_NAMES - deleted
+    return names unless repo.join("tf-config").directory?
 
-    LEGACY_NAMES.select { repo.join(Tenants::Roots.path(Tenants::Roots.key_for(_1, legacy: true))).directory? }
+    names.select { repo.join(Tenants::Roots.path(Tenants::Roots.key_for(_1, legacy: true))).directory? }
   end
 
   # Makes the legacy tenants' rows as the rename's migration leaves them, for db/seeds.rb (a database loaded from
-  # schema.rb has no rows), on a database that has no legacy row yet: rows are made once, so a deleted legacy tenant is
-  # never made again (LEGACY-TENANT-DELETE). Returns the rows it made.
+  # schema.rb has no rows), on a database that has no legacy row yet, in one transaction under a lock of its own: rows
+  # are made once, so a deleted legacy tenant is never made again (LEGACY-TENANT-DELETE). Returns the rows it made.
   def self.ensure_legacy!(names = legacy_names)
-    return [] if exists?(legacy: true)
+    transaction do
+      connection.execute(sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "tenants.ensure_legacy" ]))
+      next [] if exists?(legacy: true)
 
-    names.map { legacy_row!(_1) }
+      names.map { legacy_row!(_1) }
+    end
   end
 
   # A legacy tenant's row, made when there's none with its key; a deleted one is found, and stays deleted.

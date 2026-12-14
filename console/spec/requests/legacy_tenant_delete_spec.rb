@@ -70,7 +70,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet")
       dump("legacy-delete-ready")
       expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to eq([ "No VMs, and no change open on its root",
-                                                                                 "Its state holds nothing: read by plan ##{check_run.id}, 14 Dec 15:10 UTC Check again",
+                                                                                 "Its state holds no managed resource: read by plan ##{check_run.id}, 14 Dec 15:10 UTC Check again",
                                                                                  "Its last plan shows no changes" ])
       form = card.at_css("form[action='#{delete_legacy_tenant_path('fleet')}']")
       expect(form.at_css("label").text.squish).to eq("Type fleet to confirm")
@@ -185,7 +185,10 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet")
       dump("legacy-delete-deleted-page")
       expect(response).to have_http_status(:ok)
-      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.")
+      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.", "they're in Activity, unfiltered, since its Tenant filter lists current tenants only.")
+      expect(page.at_css("a[href='#{activity_path}']")).to be_present
+      expect(page.at_css("#deleted_config_step").text.squish).to eq("One step left for you: add fleet to deleted_legacy_tenants in console/config/console.yml in a pull request, " \
+                                                                    "so a console database made from scratch never seeds it again.")
       expect(facts).to eq("Deleted" => tenant.deleted_at.utc.strftime("%-d %b %H:%M UTC"), "By" => "Change ##{change.id}, Delete legacy tenant fleet and its root",
                           "Terraform root" => "tf-config/projects/fleet/ (gone from main)", "State" => "gs://tf-state-example/projects/fleet/default.tfstate")
       change.update_columns(state: "waiting_for_approval")
@@ -194,6 +197,9 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
       expect(flash[:alert]).to eq("Nothing was approved: fleet (Legacy) is deleted already.")
 
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(deleted_legacy_tenants: %w[fleet]))
+      get legacy_tenant_path("fleet")
+      expect(page.at_css("#deleted_config_step")).to be_nil
       tenant.update_columns(delete_change_request_id: nil)
       Integration.for("state_bucket").update_columns(settings: {})
       get legacy_tenant_path("fleet")

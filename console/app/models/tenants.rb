@@ -67,6 +67,9 @@ module Tenants
     vm = console.fetch(:console_vm, {})
     raise ArgumentError, "config/console.yml console_vm: { tenant: legacy/<name>, name: <vm> }" unless Roots::KEY.match?(vm[:tenant].to_s) && Generated::InstanceFile::NAME.match?(vm[:name].to_s)
 
+    deleted = Array(console[:deleted_legacy_tenants]).map(&:to_s) - Tenant::LEGACY_NAMES
+    raise ArgumentError, "config/console.yml deleted_legacy_tenants: #{deleted.join(', ')} isn't a legacy tenant's name" if deleted.any?
+
     bad = console.fetch(:imported_instances, {}).keys.map(&:to_s).reject { Roots::KEY.match?(_1) }
     raise ArgumentError, "config/console.yml imported_instances: #{bad.join(', ')} isn't a tenant's key" if bad.any?
 
@@ -89,7 +92,7 @@ module Tenants
   # At boot, once the database has the tenants table's new shape: it was given its legacy tenants' rows, which the
   # rename's migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads
   # from schema.rb). Not that all four are there or current (LEGACY-TENANT-DELETE): a deleted one keeps its row, marked
-  # deleted, and a new database is seeded only with the legacy roots still on main (Tenant.legacy_names). So it's
+  # deleted, and a new database is seeded only with the legacy tenants not deleted (Tenant.legacy_names). So it's
   # refused only while there is a legacy root to seed and no legacy row at all. The server, the worker and a console are
   # checked, not a rake task: db:seed itself boots the app, and so do tasks such as tailwindcss:build that need no rows.
   # tasks: the rake tasks being run.
