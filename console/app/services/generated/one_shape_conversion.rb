@@ -9,8 +9,9 @@ module Generated
   #
   # The label of a value set without one follows from the module its file called then, which fixed the label: one created
   # from an image (image_ovf, modules/vm) has "disk0", any other (modules/vm/imported) vSphere's "Hard disk 1". A file is
-  # converted only when state agrees with that, holds exactly one disk, and the file is exactly what the console would
-  # have written from its values before (so nothing but its source and disk_label lines change). Nothing is written
+  # converted only when live state (the root's last plan) agrees, whatever its values say: exactly one disk, with that
+  # label and the file's disk_gb as its size; and the file is exactly what the console would have written from its values
+  # before (so nothing but its source and disk_label lines change). Nothing is written
   # unless every file can be, and nothing at all while a change of an instance file is open, since its pull request has
   # the old form. Idempotent: values that have a label keep it.
   class OneShapeConversion
@@ -58,7 +59,8 @@ module Generated
       raise Refused, "#{relative(path)} has no values the console generated it from: convert it by hand, or plan #{Tenants::Roots.label(tenant)} first" unless values
       raise Refused, "#{relative(path)} names no DNS zone yet: run bin/rails tenants:convert_dns_zone first" unless values["dns_zone"]
 
-      label = values["disk_label"] || state_label(instance, values, path)
+      label = values["disk_label"] || self.class.label_of(values)
+      check_state!(instance, label, values["disk_gb"], path)
       values = values.symbolize_keys.merge(tenant:)
       file = InstanceFile.new(**values, disk_label: label)
       existing = path.read
@@ -67,16 +69,22 @@ module Generated
       raise Refused, "#{relative(path)} isn't the file the console generated from its last values: not converting it"
     end
 
-    # The label state holds for the VM's one disk, when it's the one its module gave it.
-    def state_label(instance, values, path)
-      unless instance.disk_count == 1
-        raise Refused, "#{relative(path)}: #{instance.disk_count ? "its state holds #{instance.disk_count} disks" : 'its disks are not known'}; " \
-                       "#{instance.disk_count ? 'convert it by hand, in a pull request whose plan shows only moves' : "plan #{instance.tenant_label} first"}"
+    # The file against live state, as the root's last plan found it, whatever the values say: exactly one disk, with the
+    # label and the size the file would give. modules/vm/imported ignored the disk, so a file's disk_gb may never have
+    # matched the real disk; the one shape manages it, and a smaller file would plan a shrink the provider refuses on every
+    # plan of the root, a larger one a grow nobody approved. The owner's hand plan of each root (no disk change at all) is
+    # the real check; this one only catches what the console already knows.
+    def check_state!(instance, label, disk_gb, path)
+      file = relative(path)
+      raise Refused, "#{file}: its disks are not known; plan #{instance.tenant_label} first" if instance.disk_count.nil?
+      raise Refused, "#{file}: its state holds #{instance.disk_count} disks; convert it by hand, in a pull request whose plan shows only moves" unless instance.disk_count == 1
+      unless instance.disk_label == label
+        raise Refused, "#{file}: its state's disk is labelled #{instance.disk_label.inspect}, not #{label.inspect} as its values give it: convert it by hand"
       end
-      expected = self.class.label_of(values)
-      return expected if instance.disk_label == expected
+      return if instance.disk_gb == disk_gb
 
-      raise Refused, "#{relative(path)}: its state's disk is labelled #{instance.disk_label.inspect}, not #{expected.inspect} as its module labelled it: convert it by hand"
+      raise Refused, "#{file}: its state's disk is #{instance.disk_gb.inspect} GB, not the #{disk_gb} GB its values give it: " \
+                     "set the file's disk_gb to state's size first, then run this again"
     end
 
     # The label into every recorded value set without one. Returns how many changes and instances it gave it to.

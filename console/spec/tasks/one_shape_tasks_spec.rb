@@ -33,6 +33,7 @@ RSpec.describe "vms:convert_one_shape" do
     files.each { root.join(_1).tap { |path| path.dirname.mkpath }.write(before_conversion(_1)) }
     values.each do |(legacy, name), file_values|
       Instance.create!(tenant: "legacy/#{legacy}", name:, address: "module.#{name}", in_git: true, in_state: true, observed_at: Time.current, disk_label: "Hard disk 1", disk_count: 1,
+                       disk_gb: file_values["disk_gb"],
                        file_values: { "name" => name, "guest_id" => "debian11_64Guest", "dns_zone" => "hostilecity.net" }.merge(file_values))
     end
   end
@@ -70,7 +71,8 @@ RSpec.describe "vms:convert_one_shape" do
     new_tenant!("web", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", root_written: true)
     api = { "name" => "api", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "hostilecity.net",
             "fleet_agent" => false, "image_ovf" => "/rails/storage/images/d.ova" }
-    Instance.create!(tenant: "web", name: "api", address: "module.api", in_git: true, in_state: true, observed_at: Time.current, file_values: api, disk_label: "disk0", disk_count: 1)
+    Instance.create!(tenant: "web", name: "api", address: "module.api", in_git: true, in_state: true, observed_at: Time.current, file_values: api, disk_label: "disk0", disk_count: 1,
+                     disk_gb: 20)
     path = root.join("tf-config/tenants/web/instance_api.tf").tap { _1.dirname.mkpath }
     path.write(Generated::InstanceFile.new(tenant: "web", **api.symbolize_keys).content)
     expect(run).to include("Wrote tf-config/tenants/web/instance_api.tf.", "Gave 0 recorded changes and 8 instances' recorded values a disk label.")
@@ -96,6 +98,19 @@ RSpec.describe "vms:convert_one_shape" do
     expect(run).to eq("Nothing to convert.\n") # idempotent
   end
 
+  it "checks live state even when the values already have a label, as after the merge" do
+    expect(run).to include("Gave 0 recorded changes and 7 instances' recorded values a disk label.")
+    lb = Instance.find_by!(name: "lb")
+    lb.update!(disk_gb: 40)
+    refused(/instance_lb.tf: its state's disk is 40 GB, not the 20 GB its values give it/)
+    lb.update!(disk_gb: 20, disk_label: "disk0")
+    refused(/instance_lb.tf: its state's disk is labelled "disk0", not "Hard disk 1" as its values give it/)
+    lb.update!(disk_label: "Hard disk 1", disk_count: nil)
+    refused(/instance_lb.tf: its disks are not known; plan platform \(Legacy\) first/)
+    lb.update!(disk_count: 1)
+    expect(run).to eq("Nothing to convert.\n")
+  end
+
   it "needs ROOT where the console has no checkout around it, as in its image" do
     root.join("tf-config").rmtree
     refused(/has no tf-config\/: pass ROOT=<a checkout of op-works>/)
@@ -117,8 +132,10 @@ RSpec.describe "vms:convert_one_shape" do
     instance.update!(disk_count: nil)
     refused(/instance_lb.tf: its disks are not known; plan platform \(Legacy\) first/)
     instance.update!(disk_count: 1, disk_label: "disk0")
-    refused(/instance_lb.tf: its state's disk is labelled "disk0", not "Hard disk 1" as its module labelled it: convert it by hand/)
-    instance.update!(disk_label: "Hard disk 1")
+    refused(/instance_lb.tf: its state's disk is labelled "disk0", not "Hard disk 1" as its values give it: convert it by hand/)
+    instance.update!(disk_label: "Hard disk 1", disk_gb: 30) # the old module ignored the disk: it was grown by hand
+    refused(/instance_lb.tf: its state's disk is 30 GB, not the 20 GB its values give it: set the file's disk_gb to state's size first/)
+    instance.update!(disk_gb: 20)
 
     lb.write(lb.read.sub("memory      = 1024", "memory      = 2048"))
     refused(/instance_lb.tf isn't the file the console generated from its last values/)
