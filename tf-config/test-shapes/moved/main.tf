@@ -1,6 +1,6 @@
-# VM-ONE-SHAPE spike (#239), step 7: shape-created, forgotten in ../shapes.tfstate, imported here in the one shape
-# without ovf_path, at the addresses a TENANT-MOVE target root imports it at. Its own state, ../moved.tfstate. Records
-# which disk label the import writes to state (docs/runbooks/vm-one-shape-spike.md).
+# VM-ONE-SHAPE spike (#239), step 7: shape-created imported here in the one shape without ovf_path, at the addresses a
+# TENANT-MOVE target root imports it at, then forgotten in ../shapes.tfstate by ../forget, in a move's order. Its own
+# state, ../moved.tfstate. Records which disk label the import writes to state (docs/runbooks/vm-one-shape-spike.md).
 #
 # Run by hand from the laptop, never by the console.
 
@@ -10,13 +10,14 @@ terraform {
   }
 
   required_providers {
+    # Exactly what the worker and the projects' lock files use, so the spike proves the provider they run.
     vsphere = {
       source  = "hashicorp/vsphere"
-      version = "~> 2.12"
+      version = "2.12.0"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "~> 4.0"
+      version = "4.52.8"
     }
   }
 }

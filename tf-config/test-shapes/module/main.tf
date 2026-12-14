@@ -13,7 +13,7 @@
 #   disk's deletion, VMDK included (review R103-1): a created VM's disk is "disk0", an imported one's is vSphere's
 #   "Hard disk 1". The caller passes the label state holds; it is never guessed. keep_on_remove is unset (false), as
 #   both shapes' states hold.
-# - Controllers are never managed through Terraform here: the import records their counts.
+# - Controllers are never managed through Terraform here: the import records their counts, all four ignored.
 # - The two moved blocks map modules/vm/imported's addresses here; a moved block whose from isn't in state does nothing.
 
 terraform {
@@ -68,7 +68,7 @@ resource "vsphere_virtual_machine" "this" {
   lifecycle {
     # extra_config: cloud-init reads guestinfo once and clears the user data, and writing it back would restart the VM.
     # ovf_deploy and datacenter_id: creation only (above). The controller counts: as the import records them.
-    ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count]
+    ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count, nvme_controller_count]
   }
 }
 

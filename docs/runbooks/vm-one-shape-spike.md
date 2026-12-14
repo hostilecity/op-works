@@ -23,11 +23,12 @@ Everything is in `tf-config/test-shapes/`:
 | `today/` | Stage 1. `shape-created` is deployed from the OVA through today's `modules/vm`. `shape-imported` is deployed by hand, then imported through today's `modules/vm/imported` with an `import` block, as #102 did. |
 | `one-shape/` | Stage 2 and on. The same two VMs in `module/`, with `disk_label = "disk0"` and `"Hard disk 1"`. |
 | `moved/` | Step 7. `shape-created` imported in the one shape without `ovf_path`, as a TENANT-MOVE target root imports a VM. |
+| `forget/` | Step 7. `one-shape/` without shape-created, plus a `removed` block that forgets it, as a TENANT-MOVE source root does. |
 | `inspect.sh` | Prints what to record from a state or a saved plan, and keeps the full JSON under `out/`. For a VM update it runs the spec's disk check: only a larger `size` on a disk with the same label is allowed. |
 
 The VMs are `shape-created` and `shape-imported` (the spec calls them `shape-new` and `shape-old`), with records `shape-created-vm` and `shape-imported-vm` in hostilecity.net, on Protected Network. No existing VM, record or root is read or changed. `tf-config/bin/tf` runs only `projects/<name>`, so these roots run with `terraform -chdir`.
 
-**State is local.** `today/` and `one-shape/` share `tf-config/test-shapes/shapes.tfstate`, and `moved/` has its own `moved.tfstate`. The state bucket's account reaches only the `projects/` and `tenants/` prefixes, so a `test-shapes/` prefix is out of its reach, and throwaway VMs don't belong in the bucket anyway. Git ignores the state files, `spike.tfvars` and `out/`. Don't commit them: the state holds shape-created's rendered user data.
+**State is local.** `today/`, `one-shape/` and `forget/` share `tf-config/test-shapes/shapes.tfstate`, and `moved/` has its own `moved.tfstate`. The state bucket's account reaches only the `projects/` and `tenants/` prefixes, so a `test-shapes/` prefix is out of its reach, and throwaway VMs don't belong in the bucket anyway. Git ignores the state files, `spike.tfvars` and `out/`. Don't commit them: the state holds shape-created's rendered user data.
 
 ## Before you start
 
@@ -67,6 +68,7 @@ tfs() { r=$1 c=$2; shift 2; terraform -chdir="$r" "$c" -var-file=../../shared.tf
 terraform -chdir=today init
 terraform -chdir=one-shape init
 terraform -chdir=moved init
+terraform -chdir=forget init
 ```
 
 Warnings about undeclared variables from `shared.tfvars` and `terraform.tfvars` are expected, as with `bin/tf`. Apply each step from its saved plan, `terraform -chdir=<root> apply ../out/<name>.tfplan`, so what's applied is exactly what was recorded. A saved plan takes no `-var-file`.
@@ -108,7 +110,7 @@ Don't apply a plan that a step says to only plan.
    ```
    **Record**, for both VMs: the vSphere UUID, each disk's `label`, `size` and `keep_on_remove`, and whether `ovf_deploy` and `datacenter_id` are in state. Expected: shape-created has `"disk0"`, `ovf_deploy` and `datacenter_id`. shape-imported has `"Hard disk 1"` (vSphere's own label, R103-1), `keep_on_remove false`, and neither `ovf_deploy` nor `datacenter_id`.
 
-From here on, run only `one-shape/` (and `moved/` in step 7). `today/` would plan the moves back.
+From here on, run only `one-shape/` (and `moved/` and `forget/` in step 7). `today/` would plan the moves back.
 
 ## 2. No-change conversion of each (must pass)
 
@@ -222,27 +224,23 @@ Put `created_keeps_ovf_path = true` back, and check that the OVA is back at its 
 
 ## 7. Import into the one shape (for TENANT-MOVE)
 
-This forgets `shape-created` in `shapes.tfstate` and imports it into `moved/`, at the addresses a TENANT-MOVE target root imports a VM at, without `ovf_path`. Back up the state, then read the record's import ID:
+This moves `shape-created` from `shapes.tfstate` to `moved/` in a TENANT-MOVE's order. First `moved/` imports it in the one shape, without `ovf_path`, at the addresses a target root imports a VM at. Then `forget/` forgets it in `shapes.tfstate` with a module-wide `removed { from = module.shape-created; lifecycle { destroy = false } }` block, the forget a source root uses. `forget/` is `one-shape/` without shape-created.
+
+Back up the state, then read the record's import ID:
 
 ```sh
 cp shapes.tfstate out/shapes-before-forget.tfstate
 ./inspect.sh state one-shape | grep -A1 'shape-created.cloudflare_record'    # "import id <zone id>/<record id>"
 ```
 
-Add `created_record_id = "<zone id>/<record id>"` to `spike.tfvars`. Then forget shape-created in `one-shape/`. A TENANT-MOVE source root forgets with a `removed` block; #102 already proved that, so here the forget is done by hand:
-
-```sh
-terraform -chdir=one-shape state rm 'module.shape-created.vsphere_virtual_machine.this' 'module.shape-created.cloudflare_record.this[0]'
-```
-
-From now on, **don't plan or apply `one-shape/`** except to destroy it at Cleanup: it would plan a second shape-created. Plan the import with the label the spec carries over (`moved_disk_label = "disk0"`):
+Add `created_record_id = "<zone id>/<record id>"` to `spike.tfvars`. Then plan the import with the label the spec used to carry over (`moved_disk_label = "disk0"`):
 
 ```sh
 tfs moved plan -out=../out/7-import-disk0.tfplan
 ./inspect.sh plan moved out/7-import-disk0.tfplan | tee out/7-import-disk0.txt
 ```
 
-The spec expects 2 to import and 0 to change, with state taking the configuration's label. The provider's source (`DiskImportOperation`, read 2026-12-14) labels an imported disk with vSphere's own label, `"Hard disk 1"`, whatever the configuration says. So the plan likely also updates the VM: `"Hard disk 1"` deleted, `disk0` created, `disk check: REFUSED`. **If it shows any disk change, don't apply it.** Set `moved_disk_label = "Hard disk 1"`, then plan again as `7-import-hard-disk-1`. Apply whichever plan shows 2 to import, 0 to add, change or destroy:
+The provider's source (`DiskImportOperation`, v2.12.0) labels an imported disk with vSphere's own label, `"Hard disk 1"`, whatever the configuration says. So this plan likely also updates the VM: `"Hard disk 1"` deleted, `disk0` created, `disk check: REFUSED`. **If it shows any disk change, don't apply it.** Set `moved_disk_label = "Hard disk 1"`, then plan again as `7-import-hard-disk-1`. Apply whichever plan shows 2 to import, and 0 to add, change or destroy:
 
 ```sh
 terraform -chdir=moved apply ../out/<that plan>.tfplan
@@ -250,12 +248,25 @@ terraform -chdir=moved apply ../out/<that plan>.tfplan
 tfs moved plan     # No changes
 ```
 
+If neither plan is clean, record both, apply neither, and skip the rest of this step: `shapes.tfstate` is untouched.
+
+Otherwise, both states now hold shape-created, as they do between a move's steps 1 and 2. Forget it in the shared state:
+
+```sh
+tfs forget plan -out=../out/7-forget.tfplan
+./inspect.sh plan forget out/7-forget.tfplan | tee out/7-forget.txt
+terraform -chdir=forget apply ../out/7-forget.tfplan
+```
+
+**The forget plan must show** only `module.shape-created.vsphere_virtual_machine.this` and `module.shape-created.cloudflare_record.this[0]` as `forget` ("will no longer be managed by Terraform"), with 0 to add, change or destroy. Anything else: don't apply it.
+
+From now on, run neither `today/` nor `one-shape/`, which would plan a second shape-created. `forget/` manages shape-imported, and `moved/` manages shape-created.
+
 **Record:**
 - Which label imported cleanly.
-- That state has that label, no `ovf_deploy` and no `datacenter_id`, and the same vSphere UUID as in step 2.
-- That the next plan shows no changes.
-
-If neither plan is clean, record both, don't apply either, and restore the state: `cp out/shapes-before-forget.tfstate shapes.tfstate`.
+- That `moved/`'s state has that label, no `ovf_deploy` and no `datacenter_id`, and the same vSphere UUID as in step 2.
+- That `moved/`'s next plan shows no changes.
+- That the forget planned only forgets, and `tfs forget plan` shows no changes afterwards.
 
 ## Cleanup
 

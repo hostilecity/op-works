@@ -1,5 +1,5 @@
-# The same in today/, one-shape/ and moved/, so one spike.tfvars serves all three and a later plan never quietly drops a
-# value (docs/runbooks/vm-one-shape-spike.md). A root ignores the values it doesn't use.
+# The same in today/, one-shape/, moved/ and forget/, so one spike.tfvars serves all four and a later plan never quietly
+# drops a value (docs/runbooks/vm-one-shape-spike.md). A root ignores the values it doesn't use.
 
 # Credentials, from the ignored tf-config/terraform.tfvars, as the project roots read them.
 variable "vsphere_server" {

@@ -15,13 +15,14 @@ terraform {
   }
 
   required_providers {
+    # Exactly what the worker and the projects' lock files use, so the spike proves the provider they run.
     vsphere = {
       source  = "hashicorp/vsphere"
-      version = "~> 2.12"
+      version = "2.12.0"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "~> 4.0"
+      version = "4.52.8"
     }
   }
 }
