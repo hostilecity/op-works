@@ -237,12 +237,55 @@ RSpec.describe Integrations::Check do
 
     def list(prefix, status, body = {}) = stub_request(:get, "#{listing}?#{URI.encode_www_form(prefix:, maxResults: 1, fields: 'items(name)')}").with(headers: { "Authorization" => "Bearer ya29.EXAMPLE-token" }).to_return(json(body, status:))
 
+    # The probe objects (review of #246): uploaded under a prefix as <prefix>_console-check/probe-<hex>, then deleted.
+    def probe(prefix, made: 200, gone: 204, body: {})
+      upload = stub_request(:post, %r{\Ahttps://storage\.googleapis\.com/upload/storage/v1/b/tf-state-example/o\?name=#{Regexp.escape(prefix)}_console-check/probe-\h{12}&uploadType=media\z})
+                 .with(headers: { "Authorization" => "Bearer ya29.EXAMPLE-token" }).to_return(json(body, status: made))
+      delete = stub_request(:delete, %r{\A#{Regexp.escape(listing)}/#{Regexp.escape(prefix.delete_suffix('/'))}(?:%2F|/)_console-check(?:%2F|/)probe-\h{12}\z})
+                 .with(headers: { "Authorization" => "Bearer ya29.EXAMPLE-token" }).to_return(json(body, status: gone))
+      [ upload, delete ]
+    end
+
+    before { %w[projects/ tenants/].each { probe(_1) } }
+
     it "passes an account that lists only its prefix, signing the token request with the key it never sends" do
       list("projects/", 200, items: [])
       list("", 403, error: { message: "denied" })
       expect(results).to eq([ [ true, "Signed in as state@example.iam.gserviceaccount.com" ], [ true, "Lists state under gs://tf-state-example/projects/" ],
-                              [ true, "Refused a listing outside projects/" ] ])
+                              [ true, "Writes and deletes state under gs://tf-state-example/projects/" ], [ true, "Refused a listing outside projects/" ] ])
       expect(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map(&:body).join).not_to include("PRIVATE KEY")
+    end
+
+    # TENANT-CREATE: a list of prefixes, projects/ for legacy state and tenants/ for new tenants', each listed, and refused
+    # outside them all. One that can't list tenants/ stops the check.
+    context "with both prefixes" do
+      let(:settings) { { "bucket" => "tf-state-example", "prefixes" => %w[projects/ tenants/] } }
+
+      it "lists under each prefix and is refused outside them all" do
+        list("projects/", 200, items: [])
+        list("tenants/", 200, items: [])
+        list("", 403, error: { message: "denied" })
+        upload, delete = probe("tenants/")
+        expect(results).to eq([ [ true, "Signed in as state@example.iam.gserviceaccount.com" ], [ true, "Lists state under gs://tf-state-example/projects/" ],
+                                [ true, "Writes and deletes state under gs://tf-state-example/projects/" ], [ true, "Lists state under gs://tf-state-example/tenants/" ],
+                                [ true, "Writes and deletes state under gs://tf-state-example/tenants/" ], [ true, "Refused a listing outside projects/ and tenants/" ] ])
+        expect([ upload, delete ]).to all(have_been_requested.once)
+        list("", 200)
+        expect(results.last).to eq([ false, "Can also list outside projects/ and tenants/: limit the account to those prefixes (NFR-1)" ])
+        list("tenants/", 403, error: { message: "state@ lacks storage.objects.list" })
+        expect(results.last).to eq([ false, "Can't list gs://tf-state-example/tenants/: HTTP 403: state@ lacks storage.objects.list" ])
+      end
+
+      # Review of #246: a missing write or delete on tenants/ shows here, before a tenant's first apply finds it.
+      it "stops when it can't write a probe under a prefix, or can't delete the one it wrote" do
+        list("projects/", 200, items: [])
+        list("tenants/", 200, items: [])
+        list("", 403, error: { message: "denied" })
+        probe("tenants/", made: 403, body: { error: { message: "state@ lacks storage.objects.create" } })
+        expect(results.last).to eq([ false, "Can't write under gs://tf-state-example/tenants/: HTTP 403: state@ lacks storage.objects.create" ])
+        probe("tenants/", gone: 403, body: { error: { message: "state@ lacks storage.objects.delete" } })
+        expect(results.last).to match([ false, %r{\AWrote gs://tf-state-example/tenants/_console-check/probe-\h{12} but can't delete it: HTTP 403: state@ lacks storage.objects.delete\. Delete it by hand, and let the account delete under tenants/\z} ])
+      end
     end
 
     it "fails an account that can list outside its prefix, or gets an odd answer there" do

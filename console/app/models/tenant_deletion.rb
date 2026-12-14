@@ -2,7 +2,8 @@
 # the fallback (Cancel), or a row left creating by a change 1 that failed after its merge, was rejected, or failed
 # unmerged in a way Tenant.release! didn't cover (Clear). Confirmed by typing the tenant's name (ConfirmsName).
 #
-# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; an access file that
+# Refused while anything still uses the tenant: a VM in it, or a request or move on its way there; its root being written
+# (Write its root, TENANT-CREATE); an access file that
 # names it (a VM in it, or a grant from it), on main or in an open change, since those files read its alias and
 # interface from modules/tenant; another tenant being created or deleted, an open change of the tenants file, or a run
 # assigning or unassigning an interface (one tenant at a time). A tenant change merged and stuck (failed after its
@@ -56,6 +57,9 @@ class TenantDeletion
       return "Change ##{stuck.id} stopped around its merge, so GitHub may still merge it: Plan again it first, to learn whether it was merged." unless stuck.merged?
     end
     return "A run is #{tenant.unassigning? ? 'unassigning' : 'assigning'} #{tenant.interface_name} now: wait for it to end." if tenant.assigning? || tenant.unassigning?
+    if (root = tenant.root_change_request)&.pending?
+      return "Change ##{root.id} is writing tenant #{tenant.name}'s root: #{root.merged? ? 'Plan again it and apply it' : 'approve or reject it'} first."
+    end
 
     nil
   end

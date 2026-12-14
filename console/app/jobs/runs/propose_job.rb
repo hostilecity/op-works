@@ -24,6 +24,9 @@ module Runs
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
+          refuse_root_folder!(change, repo)
+          refuse_lookup_gone!(change, repo)
+          check_tenant_removable!(change, workspace, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -79,11 +82,37 @@ module Runs
       log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
     end
 
+    # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the
+    # console never writes into a folder it didn't make, so the change is refused, naming it.
+    def refuse_root_folder!(change, repo)
+      return unless change.writes_root?
+
+      folder = Tenants::Roots.path(change.tenant_key)
+      return unless repo.join(folder).exist? || repo.join(folder).symlink?
+
+      again = change.tenant_step == "root" ? "Write its root again" : "create the tenant again"
+      raise Runs::Failure.new("refused", "#{folder}/ is already on main: remove it in a reviewed pull request first, then #{again}")
+    end
+
+    # An in-place move (ADR 0021 section 4) writes network tenant in its legacy root, which works only while that root's
+    # providers.tf still passes the tenant its port group (ADR 0023 point 1's exception). The web app has no checkout, so
+    # MoveRequest#lookup_kept? judges by the VMs already there; main's file decides, here, before anything is pushed.
+    def refuse_lookup_gone!(change, repo)
+      return unless change.kind == "move" && Tenants::Roots.legacy?(change.root)
+
+      tenant = Tenant.by_key(change.root)&.network_tenant
+      file = repo.join(Tenants::Roots.path(change.root), "providers.tf")
+      return if tenant && file.file? && Tenants::Roots.passes_port_group?(file.read, tenant.name)
+
+      raise Runs::Failure.new("refused", "#{Tenants::Roots.path(change.root)}/providers.tf on main passes no tenant's port group (TENANT-CREATE's hand edit), " \
+                                         "so #{change.instance_name} can't move in place: it moves into a new tenant with TENANT-MOVE")
+    end
+
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
         result = operation == :write ? writer.write(target) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
     rescue Generated::Refused => e
@@ -97,6 +126,18 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ], "move" => [ :updated ] }.freeze
+
+    # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
+    # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
+    # tenants file, which EXPECTED checks.
+    def root_file_expected?(change, operation, target, result)
+      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : Generated::TenantRoot::PATH.match?(target.to_s)
+      return false unless change.kind == "tenant" && root_file
+      return true if result == (operation == :write ? :created : :deleted)
+
+      # A write never finds its file: refuse_root_folder! refused a root folder already on main. A delete may not.
+      raise Runs::Failure.new("refused", "#{operation == :write ? target.path : target} isn't as the #{change.tenant_step} step expects on main (#{result}): nothing was pushed")
+    end
 
     def refuse_unexpected!(change, operation, target, result)
       return if EXPECTED.fetch(change.kind).include?(result)
@@ -118,7 +159,7 @@ module Runs
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
-        "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021).\n\n" if change.kind == 'tenant'}" \
+        "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
         "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

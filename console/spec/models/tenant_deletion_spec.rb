@@ -52,6 +52,20 @@ RSpec.describe TenantDeletion do
     expect(deletion.refusal).to be_nil
   end
 
+  # TENANT-CREATE: Write its root open, or merged and not applied, holds the deletion back; once ended it doesn't.
+  it "refuses while its root is being written" do
+    merged_tenants("assign")
+    root = ChangeRequest.create!(root: "network", title: "Write tenant fleet's root", kind: "tenant", state: "waiting_for_approval", **ChangeRequest.requested_by(operator),
+                                 files: Generated::TenantRoot::FILES.map { { "tenant_root" => { "tenant" => "fleet", "file" => _1, "bucket" => "b-ucket" } } })
+    tenant.update!(root_change_request: root)
+    expect(deletion.refusal).to eq("Change ##{root.id} is writing tenant fleet's root: approve or reject it first.")
+    root.update!(state: "failed", merge_sha: "e" * 40, merged_at: Time.current)
+    expect(deletion.refusal).to eq("Change ##{root.id} is writing tenant fleet's root: Plan again it and apply it first.")
+    expect(tenant.reload.root_on_main?).to be(true) # merged: its files are on main, for the deletion's last change
+    root.update!(state: "applied")
+    expect(deletion.refusal).to be_nil
+  end
+
   it "deletes a ready tenant by dropping its interface first" do
     merged_tenants("assign")
     change = deletion.submit!(actor: operator)

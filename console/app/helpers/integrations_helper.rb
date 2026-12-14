@@ -30,13 +30,14 @@ module IntegrationsHelper
     when "vsphere" then settings["server"] && "#{settings['server']}, user #{settings['user']}"
     when "github" then settings["repository"]
     when "cloudflare" then Array(settings["zones"]).join(", ").presence
-    when "state_bucket" then settings["bucket"] && "gs://#{settings['bucket']}/#{settings['prefix']}"
+    when "state_bucket" then settings["bucket"] && Integrations::Checks::StateBucket.prefixes(settings).map { "gs://#{settings['bucket']}/#{_1}" }.join(", ")
     when "fleet_cmdb", "opnsense" then settings["url"]
     end || "—"
   end
 
   def integration_setting_value(integration, field)
     value = integration.settings[field.name]
-    field.kind == :zones ? Array(value).join(", ") : value
+    value = Integrations::Checks::StateBucket.prefixes(integration.settings) if field.kind == :prefixes # one saved before TENANT-CREATE too
+    %i[zones prefixes].include?(field.kind) ? Array(value).join(", ") : value
   end
 end

@@ -1,10 +1,11 @@
 import { Controller } from "@hotwired/stimulus"
 
 // Create tenant (mockup tenant-new.html): "What this creates" follows the chosen posture and the name typed. The server
-// renders every posture's next free VLAN and /28; this shows the chosen one's and names the tenant's port group and
-// interface. Without script, the posture the page opened with stays shown, and the server checks the choice again.
+// renders every posture's next free VLAN and /28; this shows the chosen one's, names the tenant's port group, interface
+// and root folder, and shows the note for a legacy tenant of the name typed. Without script, the posture and name the
+// page opened with stay shown, and the server checks the choice again.
 export default class extends Controller {
-  static targets = ["posture", "preview", "nameInput", "name"]
+  static targets = ["posture", "preview", "nameInput", "name", "root", "legacy"]
 
   connect() {
     this.update()
@@ -15,5 +16,7 @@ export default class extends Controller {
     this.previewTargets.forEach((preview) => { preview.hidden = preview.dataset.posture !== chosen })
     const name = this.hasNameInputTarget ? this.nameInputTarget.value.trim() : ""
     this.nameTargets.forEach((target) => { target.textContent = `t_${name === "" ? "<name>" : name.replaceAll("-", "_")}` })
+    this.rootTargets.forEach((target) => { target.textContent = name === "" ? "<name>" : name })
+    this.legacyTargets.forEach((note) => { note.hidden = note.dataset.name !== name })
   }
 }

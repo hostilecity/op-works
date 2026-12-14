@@ -37,6 +37,13 @@ class MoveRequest
   # The tenant whose port group it moves onto: the new tenant of its legacy tenant's name, if there is one.
   def tenant = (@tenant ||= Tenant.by_key(instance.tenant)&.network_tenant)
 
+  # Whether its legacy root still passes the tenant its port group: only while VMs of its are on that tenant's network
+  # already, the exception of ADR 0023 point 1 (a mapped ADR 0021 tenant). TENANT-CREATE's hand edit took the lookup out
+  # of every other legacy root, so a VM written there with network tenant would have no port group. The web app has no
+  # checkout to read the root's providers.tf, so this judges by the VMs; the propose run reads main's providers.tf
+  # (Runs::ProposeJob#refuse_lookup_gone!, Tenants::Roots.passes_port_group?) before anything is pushed.
+  def lookup_kept? = Tenant.placed_among(Instance.current.where(tenant: instance.tenant)).any?
+
   # Already in its tenant, as main has it.
   def moved? = Tenant.placed?(instance)
 
@@ -52,6 +59,9 @@ class MoveRequest
   def refusal
     return "#{instance.name} is on tenant #{tenant&.name || Tenants::Roots.name_of(instance.tenant)}'s network." if moved?
     return "#{instance.name} moves out of #{instance.tenant_label} into a new tenant with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet." unless tenant
+    unless lookup_kept?
+      return "#{instance.tenant_label}'s root no longer looks up tenant #{tenant.name}'s port group (TENANT-CREATE's hand edit), so #{instance.name} moves into a new tenant with TENANT-MOVE."
+    end
     return "Tenant #{tenant.name} isn't ready yet (#{tenant.state.humanize(capitalize: false)}): move #{instance.name} once it is." unless tenant.ready?
     return "Tenant #{tenant.name}'s VM root isn't written yet: no VM moves into it until it is." unless tenant.root_written?
     return "#{instance.name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file

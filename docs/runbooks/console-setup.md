@@ -69,10 +69,18 @@ Each new tenant has its own VLAN and /28 (ADR 0021, ADR 0023). Before the first 
 2. **The OPNsense key's user also needs Interfaces: Assignments,** for the worker to assign each tenant's interface (the spike showed that privilege alone is enough).
 3. **`tenant_management`** in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into tenants comes from: the worker's and runner's network and its OPNsense interface, seeded as `legacy_protected = { interface = "lan", net = "10.27.0.0/24" }`. A tenant's plan refuses to run with it empty. When the console and runner move into tenants, add theirs, then drop the legacy one.
 4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
-5. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
-6. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
-7. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.
-8. **The console's own VM** moves last, by hand: `docs/runbooks/move-console-to-tenant.md`.
+5. **The state bucket account reaches `tenants/` as well as `projects/`** (TENANT-CREATE; owner, 2026-12-13). Each new tenant's state is `tenants/<name>`, and Create tenant is refused until the state bucket integration lists both prefixes. Widen the account's IAM condition on the bucket to both, for object access and for listing:
+
+   ```
+   gcloud storage buckets add-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectUser \
+     --condition='title=op-works-state,expression=resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/projects/") || resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/tenants/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("projects/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("tenants/")'
+   ```
+
+   Remove the old binding with the `projects/`-only condition (`gcloud storage buckets remove-iam-policy-binding ... --condition=...`). Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
+6. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
+7. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
+8. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.
+9. **The console's own VM** moves last, by hand: `docs/runbooks/move-console-to-tenant.md`.
 
 ## Database backups (Phase 5, P5-AGENT)
 

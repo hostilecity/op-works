@@ -114,6 +114,98 @@ RSpec.describe "Tenant deletion jobs" do
                           files: [ { "tenants" => { "tenant" => "fleet", "step" => "drop", "entries" => tenant.deletion_entries("drop") } } ], **ChangeRequest.requested_by(operator))
   end
 
+  # TENANT-CREATE: a new tenant's root on main, as change 1 wrote it, goes with the remove step, once the worker has read
+  # its state, under its lock, and found no resource in it, and no legacy root passes the tenant its port group.
+  describe "its root (TENANT-CREATE)" do
+    before do
+      tenant.update!(root_written: true)
+      Generated::TenantRoot.files(tenant: "fleet", bucket: "tf-state-example").each do |file|
+        FileUtils.mkdir_p(fake.join("files", File.dirname(file.path)))
+        fake.join("files", file.path).write(file.content)
+      end
+      unassigned_on_main
+      plans(network: root_plan(device), host: root_plan(port_group))
+    end
+
+    def state(*resources) = answer("state.json", { version: 4, resources: }.to_json)
+
+    it "deletes its three files with the VLAN device and port group, once its state holds only data sources" do
+      allow(Runs::TerraformLock).to receive(:hold).and_call_original
+      state({ mode: "data", type: "vsphere_datacenter", name: "datacenter", module: "module.placement" })
+      remove = Tenant.transaction { tenant.advance_deletion!(actor: operator) }
+      expect(remove).to have_attributes(title: "Delete tenant fleet: its VLAN device and port group and its root", roots: %w[network host],
+                                        paths: [ Generated::TenantsFile::PATH, *Generated::TenantRoot.paths("fleet") ])
+      remove = propose(remove)
+      expect(remove.state).to eq("waiting_for_approval")
+      expect(tool_calls("git", "add").sole["args"].drop(2)).to eq([ Generated::TenantsFile::PATH, *Generated::TenantRoot.paths("fleet") ])
+      expect(Runs::TerraformLock).to have_received(:hold).with("fleet")
+      pull = tool_calls("terraform", "state").sole
+      expect(pull["args"]).to eq(%w[state pull])
+      expect(pull["dir"]).to end_with("/repo/tf-config/tenants/fleet")
+      expect(pull["env"]).to include("GOOGLE_CREDENTIALS" => Integration.for("state_bucket").credential)
+      expect(pull["env"].keys.grep(/\ATF_VAR_/)).to be_empty # no provider's credential
+      expect(tool_calls("terraform", "plan").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/network projects/host])
+      expect(tenant.reload).to have_attributes(root_resources: 0, root_checked_at: be_present)
+      expect(lines(remove.plan_run)).to include("Tenant fleet's root state holds no resource: its files can go.", "Deleted tf-config/tenants/fleet/backend.tf")
+
+      expect(apply(remove).state).to eq("applied")
+      expect(tool_calls("terraform", "state").size).to eq(2) # read again in the apply, before the merge (review of #246)
+      expect(Tenant.exists?(key: "fleet")).to be(false)
+    end
+
+    it "reads the state again before the merge, and merges nothing when it holds a resource now" do
+      state({ mode: "data", type: "vsphere_datacenter", name: "datacenter", module: "module.placement" })
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove.state).to eq("waiting_for_approval")
+      state({ mode: "managed", type: "vsphere_virtual_machine", name: "this", module: "module.web" }) # made by hand since
+      remove = apply(remove)
+      expect(remove).to have_attributes(state: "waiting_for_approval", merge_sha: nil, approved_plan_hash: nil)
+      expect(lines(remove.apply_run).last).to eq("Failed: tenant fleet's root state holds 1 resource (module.web.vsphere_virtual_machine.this): retire or move them out first; nothing was deleted")
+      expect(a_request(:put, %r{/pulls/\d+/merge})).not_to have_been_made
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(tenant.reload.root_resources).to eq(1)
+    end
+
+    it "is refused while its state holds a resource, or a legacy root still passes it its port group, deleting nothing" do
+      state({ mode: "managed", type: "vsphere_virtual_machine", name: "this", module: "module.web" })
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove).to have_attributes(state: "failed", failure: "tenant fleet's root state holds 1 resource (module.web.vsphere_virtual_machine.this): retire or move them out first; nothing was deleted")
+      expect(tenant.reload).to have_attributes(root_resources: 1, state: "deleting")
+      expect(tool_calls("git", "push")).to be_empty
+
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+      fake.join("files/tf-config/projects/fleet/providers.tf").write(%(  tenant_port_group = try(var.tenants["fleet"].interface, null)\n))
+      tenant.update!(delete_change_request: nil)
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove.failure).to eq(%(tf-config/projects/fleet/providers.tf still passes tenant fleet's port group (var.tenants["fleet"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted))
+    end
+
+    it "says when its root isn't on main, and refuses a state it can't read" do
+      FileUtils.rm_rf(fake.join("files/tf-config/tenants"))
+      tenant.update!(root_written: false)
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove.paths).to eq([ Generated::TenantsFile::PATH ])
+      expect(lines(remove.plan_run)).to include("tf-config/tenants/fleet isn't on main: no root to check.")
+
+      tenant.update!(root_written: true, delete_change_request: nil)
+      remove.update_columns(state: "rejected")
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove.failure).to eq("tf-config/tenants is not a folder in the repository.") # a delete never makes the folder (review of #246)
+
+      Generated::TenantRoot.files(tenant: "fleet", bucket: "tf-state-example").each do |file|
+        FileUtils.mkdir_p(fake.join("files", File.dirname(file.path)))
+        fake.join("files", file.path).write(file.content)
+      end
+      FileUtils.rm(fake.join("files/tf-config/tenants/fleet/.terraform.lock.hcl")) # removed by hand on main
+      tenant.update!(delete_change_request: nil)
+      remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
+      expect(remove.failure).to eq("tf-config/tenants/fleet/.terraform.lock.hcl isn't as the remove step expects on main (absent): nothing was pushed")
+      answer("state.json", "not json")
+      tenant.update!(delete_change_request: nil)
+      expect(propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) }).failure).to eq("terraform state pull gave no JSON state")
+    end
+  end
+
   it "keeps a remove whose host root failed after the network project applied for Plan again, never clearing the row early (review of #232)" do
     unassigned_on_main
     plans(network: root_plan(device), host: root_plan(port_group))

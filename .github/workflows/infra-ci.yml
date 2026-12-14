@@ -1,6 +1,8 @@
 # Infrastructure CI (P1-APP, NFR-4): checks that need no credentials and touch nothing.
 #   Terraform: fmt -check over tf-config/, validate in every legacy and new tenant root and the system roots, test in modules with tests (init -backend=false,
-#              so no state is read).
+#              so no state is read). tf-config/test-tenant-root/example/ is a new tenant's root as the console generates it
+#              (Generated::TenantRoot, TENANT-CREATE; a console spec keeps it equal), so fmt and validate check the
+#              generator's output before any tenant exists.
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
@@ -70,11 +72,11 @@ jobs:
           terraform_wrapper: false
       - name: terraform fmt -check
         run: terraform -chdir=tf-config fmt -check -recursive -diff
-      - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, the image test boot's and the spikes')
+      - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's fixture, the image test boot's and the spikes')
         run: |
           # test-shapes/ holds four roots and the module they share (test-shapes/module), validated through them.
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-shapes/today/ tf-config/test-shapes/one-shape/ tf-config/test-shapes/moved/ tf-config/test-shapes/forget/; do
-            [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until TENANT-CREATE writes the first
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-shapes/today/ tf-config/test-shapes/one-shape/ tf-config/test-shapes/moved/ tf-config/test-shapes/forget/; do
+            [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
             terraform -chdir="$root" validate

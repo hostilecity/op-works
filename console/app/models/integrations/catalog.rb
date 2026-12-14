@@ -79,11 +79,13 @@ module Integrations
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
-          Field.new(name: "prefix", label: "Prefix", kind: :prefix, hint: "Where state lives, ending in /: projects/ for legacy tenants' state (projects/<name>); new tenants' state is tenants/<name>")
+          Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes,
+                    hint: "Where state lives, each ending in /, separated by commas: projects/ for legacy tenants' and the system roots' state (projects/<name>), " \
+                          "tenants/ for new tenants' (tenants/<name>). Create tenant needs tenants/")
         ],
         secret: Secret.new(name: "service_account_key", label: "Service account key", kind: :json,
                            hint: "The key file's JSON, for an account limited to projects/ and tenants/: it must reach both (NFR-1)"),
-        checks: [ "Lists state under the prefix", "Refused a listing outside the prefix" ]
+        checks: [ "Lists state under each prefix, and writes and deletes a probe object there", "Refused a listing outside them all" ]
       ),
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
@@ -170,7 +172,7 @@ module Integrations
       when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
       when :bucket then match(value, BUCKET, "must be a bucket name")
-      when :prefix then match(value, PREFIX, "must be a path ending in /, such as projects/")
+      when :prefixes then prefixes(value)
       when :url then url(value)
       when :private_url then private_url(value)
       when :fingerprint then fingerprint(value)
@@ -217,6 +219,17 @@ module Integrations
     def fingerprint(value)
       hex = value.upcase.delete(": ")
       hex.match?(/\A[0-9A-F]{64}\z/) ? [ hex.scan(/../).join(":"), nil ] : [ nil, "must be a SHA-256 fingerprint: 64 hexadecimal digits" ]
+    end
+
+    # State prefixes (TENANT-CREATE): each a path ending in /, as projects/ and tenants/, none inside another.
+    def prefixes(value)
+      list = value.split(/[\s,]+/).reject(&:empty?).uniq.sort
+      bad = list.grep_v(PREFIX)
+      return [ nil, "#{bad.join(', ')} #{bad.one? ? "isn't a path" : "aren't paths"} ending in /, such as projects/" ] if bad.any?
+      return [ nil, "can't be blank" ] if list.empty?
+      return [ nil, "mustn't list a prefix inside another" ] if list.combination(2).any? { |a, b| b.start_with?(a) }
+
+      [ list, nil ]
     end
 
     def zones(value)
