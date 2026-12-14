@@ -99,34 +99,30 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        raise Runs::Failure.new("refused", "it's merged already: Plan again it from its page") if change.merged?
+
         refuse_held!(change)
-        merge_root_deletion!(change, run, log) unless change.merged?
-        ChangeRequest.transaction do # all or none: a failure here leaves it merged, for Plan again to settle
-          change.update!(state: "applied")
-          tenant = Tenant.find_by!(key: change.root)
-          tenant.legacy_deleted!(change)
-          Audit.record(actor: run.starter, action: Audit::Actions::TENANT_DELETED, target: tenant,
-                       changes: { "root" => Tenants::Roots.path(change.root), "change_request" => change.id, "merge" => change.merge_sha })
+        in_workspace(run) do |workspace|
+          merge_root_deletion!(change, run, log, workspace)
+          git(log).run([ "git", "fetch", "--quiet", "--depth=1", "origin", change.merge_sha ], env: git_env(workspace), chdir: workspace.join("repo").to_s)
+          # The merged commit itself must have no folder left: main may have moved between the tree check and the merge.
+          settle_root_deletion!(change, run.starter, workspace, log, revision: change.merge_sha)
         end
-        log.console("#{Tenants::Roots.label(change.root)} is deleted: its folder left main, and nothing was applied. " \
-                    "Its empty state object #{Tenants::Roots.state_prefix(change.root)}/default.tfstate stays in the bucket for you to delete by hand.")
       end
     end
 
     # Its checks again, unmerged: refused, nothing is merged and the change waits again with its plan.
-    def merge_root_deletion!(change, run, log)
+    def merge_root_deletion!(change, run, log, workspace)
       reason = change.root_deletion_refusal
       refuse_unmerged!(change, "#{reason.delete_suffix('.')}; nothing was merged") if reason
 
-      in_workspace(run) do |workspace|
-        main = clone(log, workspace, depth: HISTORY)
-        run.update_columns(commit_sha: main)
-        refuse_root_moved!(change, workspace, log, main)
-        Runs::TerraformLock.hold(change.root) do
-          plan = check_root_deletion!(change, run, workspace, log, locked: true)
-          refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.fingerprint == change.approved_plan_hash
-          merge!(change, log)
-        end
+      main = clone(log, workspace, depth: HISTORY)
+      run.update_columns(commit_sha: main)
+      refuse_root_moved!(change, workspace, log, main)
+      Runs::TerraformLock.hold(change.root) do
+        plan = check_root_deletion!(change, run, workspace, log, locked: true)
+        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.fingerprint == change.approved_plan_hash
+        merge!(change, log)
       end
     rescue Runs::Failure => e
       raise if change.reload.merged? || change.waiting_for_approval?
@@ -141,15 +137,11 @@ module Runs
       now, approved = [ main, change.approved_base_sha ].map { tree_id(log, workspace, "#{_1}:#{folder}") }
       return if now && now == approved
 
+      unless approved
+        refuse_unmerged!(change, "the approved plan's commit #{change.approved_base_sha.to_s.first(7)} isn't in main's last #{HISTORY} commits, so its folder can't be compared: " \
+                                 "reject this change and delete it again; nothing was merged")
+      end
       refuse_unmerged!(change, "#{folder} on main isn't as it was when the deletion was planned: reject this change and delete it again; nothing was merged")
-    end
-
-    # A tree's id from git, or nil when the revision has no such tree.
-    def tree_id(log, workspace, revision)
-      out = workspace.join("tree")
-      status = git(log).run([ "git", "rev-parse", "--verify", "--quiet", revision ], env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s, allow_failure: true)
-      sha = out.read.strip
-      status.zero? && sha.match?(SHA) ? sha : nil
     end
 
     # Applies each root's saved plan in order, holding every root's lock from before the first apply to after the last,

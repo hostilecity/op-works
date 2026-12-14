@@ -17,7 +17,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         recover_merge(change) if !change.merged? && change.pr_number
-        next settle_root_deletion(change, log) if change.merged? && change.kind == "tenant_root"
+        next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
         next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
 
@@ -101,14 +101,14 @@ module Runs
       end
     end
 
-    # A deletion merged whose apply stopped before it was marked applied: main has no folder left, so there is nothing to
-    # plan again; it's marked applied, as its apply would have.
-    def settle_root_deletion(change, log)
-      ChangeRequest.transaction do
-        change.update!(state: "applied")
-        Tenant.find_by!(key: change.root).legacy_deleted!(change)
+    # A deletion merged whose apply stopped before it was marked applied: there is nothing to plan again. It's marked
+    # applied, as its apply would have, once main has no folder left (ChangeRequestWork#settle_root_deletion!).
+    def settle_merged_deletion(change, run, log)
+      in_workspace(run) do |workspace|
+        main = clone(log, workspace)
+        run.update_columns(commit_sha: main)
+        settle_root_deletion!(change, run.starter, workspace, log, revision: main)
       end
-      log.console("#{Tenants::Roots.label(change.root)} is deleted: its folder left main with merge #{change.merge_sha.first(7)}.")
     end
 
     def root_deletion_body(change, deleted)

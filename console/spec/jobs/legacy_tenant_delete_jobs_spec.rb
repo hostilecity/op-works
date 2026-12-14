@@ -10,7 +10,8 @@ RSpec.describe "Legacy tenant deletion jobs" do
   let(:folder) { "tf-config/projects/homealert" }
   let(:tenant) { Tenant.find_by!(key: "legacy/homealert") }
   let(:empty_plan) { { "format_version" => "1.2", "resource_changes" => [], "configuration" => { "root_module" => {} }, "prior_state" => { "values" => { "root_module" => {} } } } }
-  let(:root_files) { { "backend.tf" => %(terraform {\n  backend "gcs" {}\n}\n), "providers.tf" => %(provider "vsphere" {}\n), "variables.tf" => %(variable "vsphere_server" {}\n) } }
+  let(:backend) { %(terraform {\n  backend "gcs" {\n    bucket = "tf-state-example"\n    prefix = "projects/homealert"\n  }\n}\n) }
+  let(:root_files) { { "backend.tf" => backend, "providers.tf" => %(provider "vsphere" {}\n), "variables.tf" => %(variable "vsphere_server" {}\n) } }
 
   def state(*resources) = answer("state.json", { version: 4, terraform_version: "1.17.3", serial: 9, lineage: "x", resources: }.to_json)
 
@@ -64,35 +65,58 @@ RSpec.describe "Legacy tenant deletion jobs" do
   end
 
   describe "a plan of a legacy root" do
-    it "records its state's managed resources, read under its lock, its files and the port groups it passes, with the run" do
+    it "records its state's managed resources, read for the bucket and its prefix without the apply lock, its files and port groups, with the run" do
       allow(Runs::TerraformLock).to receive(:hold).and_call_original
       fake.join("files", folder, "providers.tf").write(%(  tenant_port_group = try(var.tenants["homealert"].interface, null)\n))
       state({ mode: "data", type: "vsphere_datacenter", name: "dc", module: "module.placement" }, { mode: "managed", type: "vsphere_virtual_machine", name: "this", module: "module.security" })
       run = read_root!
       expect(run).to have_attributes(state: "succeeded", summary: "No changes.")
-      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert")
+      expect(Runs::TerraformLock).not_to have_received(:hold) # an apply may run meanwhile (review of #250)
       expect(tenant.reload).to have_attributes(root_resources: 1, root_checked_at: be_present, root_check_run: run, root_files: %w[backend.tf providers.tf variables.tf],
                                                root_port_groups: %w[homealert])
       pull = tool_calls("terraform", "state").sole
       expect(pull["args"]).to eq(%w[state pull])
+      expect(pull["dir"]).to end_with("/scratch/repo/#{folder}")
       expect(pull["env"].keys.grep(/\ATF_VAR_/)).to be_empty # the state bucket's key alone
-      expect(tool_calls("terraform", "init").size).to eq(1) # the plan's own
+      expect(tool_calls("terraform", "init").last["args"]).to eq(%w[init -input=false -no-color -reconfigure -backend-config=bucket=tf-state-example -backend-config=prefix=projects/homealert])
       expect(lines(run)).to include("homealert (Legacy)'s state holds 1 managed resource.")
       expect(lines(run).join("\n")).not_to include("vsphere_datacenter") # nothing of the state is logged
     end
 
-    it "skips the reading while an apply holds the root, and fails on a state it can't read" do
-      allow(Runs::TerraformLock).to receive(:hold).and_raise(Runs::Failure.new("locked", "another apply holds the tf-config/projects/homealert Terraform root"))
+    it "keeps the last reading when the state can't be read, never failing the plan, while an apply holds the root" do
       run = read_root!
-      expect(run.state).to eq("succeeded")
-      expect(lines(run)).to include("An apply holds tf-config/projects/homealert now, so its state wasn't read for its Delete card this time.")
-      expect(tenant.reload.root_checked_at).to be_nil
-
-      allow(Runs::TerraformLock).to receive(:hold).and_call_original
+      expect(tenant.reload.root_check_run).to eq(run)
       answer("state.json", { version: 3, modules: [] }.to_json)
-      run = read_root!
-      expect(run).to have_attributes(state: "failed", failure_reason: "error")
-      expect(lines(run).last).to eq("Failed: terraform state pull gave a state the console can't read (not version 4 with a list of resources): nothing was read as empty")
+      Runs::TerraformLock.hold("legacy/homealert") do # an apply holds the root now, on another connection's behalf
+        later = read_root!
+        expect(later.state).to eq("succeeded")
+        expect(lines(later)).to include("Couldn't read tf-config/projects/homealert's state for its Delete card " \
+                                        "(terraform state pull gave a state the console can't read (not version 4 with a list of resources): nothing was read as empty): it keeps its last reading.")
+      end
+      expect(tenant.reload.root_check_run).to eq(run)
+      allow_any_instance_of(Runs::PlanJob).to receive(:root_contents).and_raise(Errno::EACCES)
+      expect(read_root!.state).to eq("succeeded")
+      expect(tenant.reload.root_check_run).to eq(run)
+    end
+
+    it "records a root whose backend.tf isn't the bucket's gcs backend at its prefix as unreadable, which the card refuses" do
+      {
+        %(terraform {\n  backend "gcs" {\n    bucket = "tf-state-example"\n    prefix = "projects/elsewhere"\n  }\n}\n) => "prefix",
+        %(terraform {\n  backend "local" {}\n}\n) => "local",
+        %(terraform {\n  backend "gcs" {\n    bucket = "other"\n    prefix = "projects/homealert"\n  }\n}\n) => "bucket",
+        "" => "none"
+      }.each do |text, what|
+        fake.join("files", folder, "backend.tf").write(text)
+        run = read_root!
+        expect(tenant.reload).to have_attributes(root_resources: nil, root_check_run: run), what
+        expect(lines(run)).to include("#{folder}/backend.tf isn't the state bucket's gcs backend at prefix projects/homealert (bucket tf-state-example): its state wasn't read for its Delete card.")
+        expect(LegacyTenantDeletion.new(tenant:).refusal)
+          .to eq("Plan ##{run.id} couldn't read its state: its backend.tf isn't the state bucket's gcs backend at projects/homealert. Fix it by hand, then Check again.")
+      end
+      expect(tool_calls("terraform", "state")).to be_empty
+      fake.join("files", folder, "backend.tf").write(%(terraform {\n  backend "gcs" {\n    prefix = "projects/homealert"\n  }\n}\n)) # the bucket from -backend-config
+      read_root!
+      expect(tenant.reload.root_resources).to eq(0)
     end
 
     it "records nothing for a tenant deleted since the run was queued, nor for a new tenant's or a system root" do
@@ -116,7 +140,7 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(plan["dir"]).to end_with("/scratch/repo/#{folder}") # never in the tree the commit is made from
       expect(plan["args"]).to include("-lock-timeout=5m")
       expect(tool_calls("terraform", "state").last["dir"]).to end_with("/scratch/repo/#{folder}")
-      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert").twice # the plan job's, and the propose run's
+      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert").once # the propose run's
       expect(tenant.reload).to have_attributes(root_resources: 0, root_check_run: change.plan_run, root_files: %w[backend.tf providers.tf variables.tf])
       expect(lines(change.plan_run)).to include("homealert (Legacy)'s state holds no managed resource and its plan shows no changes: its folder can go.",
                                                 "Deleted #{folder}/backend.tf", "Deleted #{folder}/providers.tf", "Deleted #{folder}/variables.tf")
@@ -166,6 +190,16 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(tool_calls("git", "push")).to be_empty
     end
 
+    it "is refused, reading no state, when backend.tf isn't the bucket's gcs backend at the tenant's prefix" do
+      read_root!
+      change = LegacyTenantDeletion.new(tenant: tenant.reload).submit!(actor: operator)
+      fake.join("files", folder, "backend.tf").write(backend.sub("projects/homealert", "projects/fleet"))
+      expect(propose(change).failure).to eq("#{folder}/backend.tf isn't the state bucket's gcs backend at prefix projects/homealert (bucket tf-state-example): " \
+                                            "fix it in a reviewed hand edit first; nothing was deleted")
+      expect(tool_calls("terraform", "state").size).to eq(1) # the card's plan's, before the edit
+      expect(tool_calls("git", "push")).to be_empty
+    end
+
     it "is refused when the writer refuses the folder, or the tenant was deleted meanwhile" do
       read_root!
       change = LegacyTenantDeletion.new(tenant: tenant.reload).submit!(actor: operator)
@@ -190,10 +224,11 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(tenant.reload).to have_attributes(deleted_at: be_present, delete_change_request: change)
       expect(tool_calls("terraform", "apply")).to be_empty
       expect(tool_calls("terraform", "state").size).to eq(3) # the card's plan, the proposal, and again before the merge
-      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert").exactly(3).times
+      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert").twice # the proposal's, and the apply's
       expect(a_request(:put, %r{/pulls/42/merge})).to have_been_made.once
-      expect(lines(change.apply_run).last).to eq("homealert (Legacy) is deleted: its folder left main, and nothing was applied. " \
+      expect(lines(change.apply_run).last).to eq("homealert (Legacy) is deleted: its folder left main with merge ccccccc, and nothing was applied. " \
                                                  "Its empty state object projects/homealert/default.tfstate stays in the bucket for you to delete by hand.")
+      expect(tool_calls("git", "fetch").sole["args"]).to eq([ "fetch", "--quiet", "--depth=1", "origin", merge_sha ])
       event = AuditEvent.where(action: Audit::Actions::TENANT_DELETED).sole
       expect(event).to have_attributes(target_label: "Tenant homealert (Legacy)", changeset: { "root" => folder, "change_request" => change.id, "merge" => merge_sha })
       expect(Tenants::Roots.vm).not_to include("legacy/homealert")
@@ -217,7 +252,9 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(lines(change.apply_run).last).to eq("Failed: #{folder} on main isn't as it was when the deletion was planned: reject this change and delete it again; nothing was merged")
       fake.join("tree_#{'f' * 40}").delete
       change = apply(change)
-      expect(change.state).to eq("waiting_for_approval") # no such commit in the clone: refused too
+      expect(change.state).to eq("waiting_for_approval")
+      expect(lines(change.apply_run).last).to eq("Failed: the approved plan's commit fffffff isn't in main's last 50 commits, so its folder can't be compared: " \
+                                                 "reject this change and delete it again; nothing was merged")
       change.update_columns(base_sha: "a" * 40)
 
       Instance.create!(tenant: "legacy/homealert", name: "security", address: "module.security", in_git: true, in_state: true)
@@ -253,9 +290,12 @@ RSpec.describe "Legacy tenant deletion jobs" do
       change.update_columns(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: nil)
       Runs::ApplyJob.perform_now(Runs.start!(job_type: "apply", parameters: { root: "legacy/homealert", change_request: change.id }, actor: operator).id)
       expect(change.reload).to have_attributes(state: "failed", failure: "the change has no approval")
+      change.update_columns(state: "applying", approved_head_sha: "b" * 40, merge_sha:, merged_at: Time.current)
+      Runs::ApplyJob.perform_now(Runs.start!(job_type: "apply", parameters: { root: "legacy/homealert", change_request: change.id }, actor: operator).id)
+      expect(change.reload.failure).to eq("it's merged already: Plan again it from its page")
     end
 
-    it "settles a deletion merged whose apply stopped: Plan again marks it applied, as nothing is left to plan" do
+    it "settles a deletion merged whose apply stopped: Plan again marks it applied and audits it, as nothing is left to plan" do
       change = proposed
       allow_any_instance_of(Tenant).to receive(:legacy_deleted!).and_raise(ActiveRecord::StatementInvalid, "the database went away")
       change = apply(change)
@@ -263,12 +303,34 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(tenant.reload.deleted_at).to be_nil
       allow_any_instance_of(Tenant).to receive(:legacy_deleted!).and_call_original
 
+      answer("head", "d" * 40) # main after the merge: no folder
       expect(change.plan_again!(actor: operator)).to be(true)
       change = propose(change)
       expect(change.state).to eq("applied")
       expect(tenant.reload).to have_attributes(deleted_at: be_present, delete_change_request: change)
-      expect(lines(Run.where(job_type: "propose").order(:id).last).last).to eq("homealert (Legacy) is deleted: its folder left main with merge #{merge_sha.first(7)}.")
+      expect(lines(Run.where(job_type: "propose").order(:id).last).last).to start_with("homealert (Legacy) is deleted: its folder left main with merge #{merge_sha.first(7)}")
+      expect(AuditEvent.where(action: Audit::Actions::TENANT_DELETED).sole).to have_attributes(actor_label: operator.email, changeset: include("change_request" => change.id))
       expect { tenant.legacy_deleted!(ChangeRequest.new(kind: "retire", root: "legacy/homealert")) }.to raise_error(ArgumentError, "legacy/homealert isn't a legacy tenant's deletion's to mark")
+    end
+
+    it "fails for attention, never marking the tenant deleted, when the merge left the folder on main" do
+      change = proposed
+      answer("tree_#{merge_sha}", "#{'9' * 40}\n") # a file pushed to the folder between the tree check and the merge
+      change = apply(change)
+      expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true,
+                                        failure: "#{folder} is still on main at ccccccc: main moved under the merge, and what was added there outlived it. " \
+                                                 "Remove the folder by hand in a reviewed pull request, then Plan again this change; the tenant isn't marked deleted")
+      expect(tenant.reload.deleted_at).to be_nil
+      expect(AuditEvent.where(action: Audit::Actions::TENANT_DELETED)).to be_empty
+
+      answer("head", "d" * 40)
+      answer("tree_#{'d' * 40}", "#{'9' * 40}\n") # not removed yet
+      change.plan_again!(actor: operator)
+      expect(propose(change)).to have_attributes(state: "failed", failure: start_with("#{folder} is still on main at ddddddd"))
+      fake.join("tree_#{'d' * 40}").delete
+      change.plan_again!(actor: operator)
+      expect(propose(change).state).to eq("applied")
+      expect(tenant.reload.deleted_at).to be_present
     end
   end
 end
