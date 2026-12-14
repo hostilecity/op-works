@@ -98,13 +98,13 @@ RSpec.describe Runs::PlanJob do
   end
 
   it "records the values of an instance file in the generated form in main's checkout, and the network each file names (review of #229)" do
-    values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
+    values = { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1", "fleet_agent" => true }
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     fake.join("files/tf-config/projects/fleet/instance_sandbox.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
     json = JSON.parse(file_fixture("plan_fleet.json").read)
     literal = ->(value) { { "constant_value" => value } }
     json["configuration"]["root_module"]["module_calls"]["sandbox"]["expressions"] = {
-      "name" => literal.("sandbox"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"),
+      "name" => literal.("sandbox"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"), "disk_label" => literal.("Hard disk 1"),
       "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement" ] }
     }
     fake.join("plan.json").write(json.to_json)

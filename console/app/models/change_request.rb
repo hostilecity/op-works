@@ -382,7 +382,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The request that created the instance's VM, when the console did: whether its image grows a disk by itself
-  # (guest_grows_disk, review R91-4).
+  # (guest_grows_disk, review R91-4), which its apply copies to the instance (instances.guest_grows_disk).
   def self.creating_request(instance)
     last = last_merged(instance)
     last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil

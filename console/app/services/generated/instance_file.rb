@@ -1,6 +1,7 @@
 module Generated
   # One instance's Terraform file (ADR 0004): a call to modules/vm and the instance's address as an output, in the shape
   # the six hand-written files already have. Rendered from an instance's values; terraform fmt leaves it unchanged.
+  # Since VM-ONE-SHAPE (ADR 0023 point 9) every file calls the one modules/vm, created, imported or moved alike.
   class InstanceFile
     # A DNS label and an HCL identifier, as modules/vm validates its name: at least two characters, no hyphen at the end
     # (review R87-2).
@@ -18,6 +19,12 @@ module Generated
     GUEST_ID = /\A[A-Za-z0-9_]{1,64}\z/
     # An OVA on the worker's volume (P2-REQUEST): an absolute path, no "..", nothing to escape.
     IMAGE = %r{\A/(?!.*\.\./)[A-Za-z0-9._/-]{1,250}\.ova\z}
+    # The disk's label as the VM's state holds it, which modules/vm validates: a VM created from an image has "disk0", and
+    # an imported or moved one vSphere's own "Hard disk 1" (VM-ONE-SHAPE spike, #239). The provider matches disks by
+    # label, so it is read from state, never guessed.
+    DISK_LABELS = [ "disk0", "Hard disk 1" ].freeze
+    # A VM the console requests is created from an image, and its disk labelled so.
+    CREATED_DISK_LABEL = "disk0".freeze
 
     attr_reader :tenant, :name
 
@@ -29,9 +36,12 @@ module Generated
     # when it isn't <name>-vm. fleet_agent: FR-1.3.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
     # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
-    # token in its own sensitive variable when fleet_agent is set. Without it, an imported VM's shape: modules/vm/imported,
-    # with no source (#102).
-    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil)
+    # token in its own sensitive variable when fleet_agent is set. Without it, no source: an imported or moved VM (#102).
+    # disk_label: one of DISK_LABELS, required for every file written; nil only to read a change recorded before
+    # VM-ONE-SHAPE again, which renders the form of then (modules/vm/imported for a VM without image_ovf, no disk_label)
+    # and is never written (writable?).
+    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil,
+                   disk_label: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -41,12 +51,14 @@ module Generated
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
       raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
+      raise ArgumentError, "disk_label must be #{DISK_LABELS.map(&:inspect).join(' or ')}" unless disk_label.nil? || DISK_LABELS.include?(disk_label)
 
       @tenant = tenant
       @name = name
       @dns_zone = dns_zone
       @image_ovf = image_ovf
       @fleet_agent = fleet_agent
+      @disk_label = disk_label
       @arguments = {
         "name" => quoted(name),
         "placement" => "module.placement.placement",
@@ -54,6 +66,7 @@ module Generated
         "num_cpus" => whole(num_cpus, 1..256),
         "memory" => whole(memory_mb, 256..4_194_304),
         "disk_gb" => whole(disk_gb, 1..65_536),
+        "disk_label" => disk_label && quoted(disk_label),
         "guest_id" => quoted(guest_id),
         "ovf_path" => image_ovf && quoted(image_ovf),
         **(dns_zone ? { "dns_zone" => quoted(dns_zone) } : { "zone_id" => "var.cloudflare_zone_id" }),
@@ -81,9 +94,17 @@ module Generated
 
     def requested? = !@image_ovf.nil?
 
-    # Whether it may be written: a file without its zone is the form from before VM-DNS-ZONE, kept only to read old
-    # changes again (their pages, update!, the token variable). Roots no longer declare var.cloudflare_zone_id.
-    def writable? = !@dns_zone.nil?
+    # Whether it may be written: a file without its zone is the form from before VM-DNS-ZONE, and one without its disk
+    # label the form from before VM-ONE-SHAPE, kept only to read old changes again (their pages, update!, the token
+    # variable). Roots no longer declare var.cloudflare_zone_id, and modules/vm/imported is gone.
+    def writable? = !@dns_zone.nil? && !@disk_label.nil?
+
+    # Which form it misses, for the Writer's refusal: :no_zone or :no_disk_label, or nil when writable.
+    def unwritable_reason
+      return :no_zone if @dns_zone.nil?
+
+      :no_disk_label if @disk_label.nil?
+    end
 
     def cloud_init_name = "#{name}_cloud_init"
 
@@ -102,7 +123,7 @@ module Generated
     def body
       [ (token_block if token_variable), (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
         module "#{name}" {
-          source = "../../modules/#{requested? ? 'vm' : 'vm/imported'}"
+          source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
         #{aligned(@arguments)}
         }

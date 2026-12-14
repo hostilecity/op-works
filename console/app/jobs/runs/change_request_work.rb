@@ -55,6 +55,7 @@ module Runs
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root)
+      refuse_disk_changes!(plan)
       refuse_unexpected_plan!(plan, change)
       plan
     end
@@ -91,6 +92,15 @@ module Runs
       return if protected.empty?
 
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
+    end
+
+    # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
+    # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
+    def refuse_disk_changes!(plan)
+      refusals = plan.disk_refusals
+      return if refusals.empty?
+
+      raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
     end
 
     # What a change of each kind must do to its own instance, as the plan shows it (review R91-2): a request creates it,

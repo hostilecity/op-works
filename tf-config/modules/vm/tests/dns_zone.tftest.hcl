@@ -16,6 +16,7 @@ variables {
   num_cpus   = 1
   memory     = 2048
   disk_gb    = 20
+  disk_label = "disk0"
   ovf_path   = "/rails/storage/images/debian13.ova"
   dns_zone   = "hostilecity.net"
 }

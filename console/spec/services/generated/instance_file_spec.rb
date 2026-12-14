@@ -5,10 +5,11 @@ RSpec.describe Generated::InstanceFile do
   let(:repo) { Rails.root.join("..") }
 
   def sandbox(**overrides)
-    described_class.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net", fleet_agent: true, **overrides)
+    described_class.new(tenant: "legacy/fleet", name: "sandbox", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net", fleet_agent: true,
+                       disk_label: "Hard disk 1", **overrides)
   end
 
-  it "renders the seven VM files from before the console exactly as their files on main, converted to the generated form with their zone" do
+  it "renders the seven VM files from before the console exactly as their files on main: generated, with their zone, in the one VM shape" do
     {
       %w[fleet fleet] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20 },
       %w[fleet sandbox] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 20, fleet_agent: false },
@@ -18,7 +19,7 @@ RSpec.describe Generated::InstanceFile do
       %w[shadetree shadetree] => { network: "public", num_cpus: 1, memory_mb: 4096, disk_gb: 40, fleet_agent: false },
       %w[shadetree stg-shadetree] => { network: "public", num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: false }
     }.each do |(tenant, name), values|
-      file = described_class.new(tenant: "legacy/#{tenant}", name:, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net", fleet_agent: true, **values)
+      file = described_class.new(tenant: "legacy/#{tenant}", name:, guest_id: "debian11_64Guest", dns_zone: "hostilecity.net", fleet_agent: true, disk_label: "Hard disk 1", **values)
       expect(repo.join(file.path).read).to eq(file.content), file.path
     end
     expect(sandbox.path).to eq("tf-config/projects/fleet/instance_sandbox.tf")
@@ -41,7 +42,8 @@ RSpec.describe Generated::InstanceFile do
       { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
       { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
       { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,
-      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/
+      { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/,
+      { disk_label: "disk1" } => /disk_label must be "disk0" or "Hard disk 1"/, { disk_label: "Hard disk 2" } => /disk_label must be/
     }.each do |overrides, message|
       expect { sandbox(**overrides) }.to raise_error(ArgumentError, message), overrides.inspect
     end
@@ -57,8 +59,32 @@ RSpec.describe Generated::InstanceFile do
     old = sandbox(dns_zone: nil)
     expect(old.body).to include("  zone_id     = var.cloudflare_zone_id\n").and(satisfy { !_1.include?("dns_zone") })
     expect(old).not_to be_writable
-    # The checksum the conversion committed for sandbox: a generator change that moves it would rewrite every file.
-    expect(sandbox(fleet_agent: false).content[/sha256:(\h+)/, 1]).to eq("f2a2961187aedaa01cd1d2bb68aa52c391de0b257a027db068ce31198b35812f")
+    # The checksum VM-ONE-SHAPE's conversion committed for sandbox: a generator change that moves it would rewrite every
+    # file.
+    expect(sandbox(fleet_agent: false).content[/sha256:(\h+)/, 1]).to eq("984b05446348f068d7526b5fd772cf2c966c3cb9ebafaf21f8cb2b3c25c8e56f")
+  end
+
+  it "calls the one modules/vm with the disk's label, for an imported VM and a requested one alike (VM-ONE-SHAPE)" do
+    expect(sandbox.body).to include(%(  source = "../../modules/vm"
+), %(  disk_label  = "Hard disk 1"
+))
+    requested = sandbox(name: "stg-fleet", image_ovf: "/rails/storage/images/debian13.ova", disk_label: "disk0")
+    expect(requested.body).to include(%(  source = "../../modules/vm"
+), %(  disk_label  = "disk0"
+), %(  ovf_path    = "/rails/storage/images/debian13.ova"
+))
+    expect([ sandbox, requested ]).to all(be_writable)
+    expect(sandbox.unwritable_reason).to be_nil
+    # A change recorded before VM-ONE-SHAPE renders again as its file was, in the module it called then, but is never
+    # written (Writer, :no_disk_label).
+    old = sandbox(disk_label: nil)
+    expect(old.body).to include(%(  source = "../../modules/vm/imported"
+)).and(satisfy { !_1.include?("disk_label") })
+    expect(sandbox(name: "stg-fleet", image_ovf: "/rails/storage/images/debian13.ova", disk_label: nil).body).to include(%(  source = "../../modules/vm"
+)).and(satisfy { !_1.include?("disk_label") })
+    expect(old).not_to be_writable
+    expect(old.unwritable_reason).to eq(:no_disk_label)
+    expect(sandbox(disk_label: nil, dns_zone: nil).unwritable_reason).to eq(:no_zone)
   end
 
   it "joins the network console.yml offers, as modules/placement names it, else public or protected (#50)" do

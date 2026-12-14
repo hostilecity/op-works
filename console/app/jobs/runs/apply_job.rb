@@ -59,6 +59,7 @@ module Runs
           apply_roots(log, workspace, change.roots)
           finish_move_or_refresh(change, workspace, log) if change.kind == "move"
           change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
+          guest_grows_disk_on_instance(change)
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
         end
@@ -257,6 +258,15 @@ module Runs
     # Whether a requested VM boots with cloud-init's grow-root timer, which grows a bigger disk in the guest by itself:
     # whether main's template, which it was created from, has it (review R91-4). Later template changes don't reach it.
     GROW_ROOT_TEMPLATE = "repo/tf-config/modules/cloud-init/templates/cloud-init-userdata.yaml.tftpl".freeze
+
+    # A request's VM grows its disk by itself or not for as long as it exists: recorded on its instance (VM-ONE-SHAPE),
+    # which Resize reads, and which TENANT-MOVE carries with the row. An instance row from a VM of the same name retired
+    # before is the new VM's now; a new name's row is made by the next plan, which copies it (Runs::InstanceSync).
+    def guest_grows_disk_on_instance(change)
+      return unless change.kind == "request"
+
+      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk)
+    end
 
     def grows_disk?(change, workspace)
       template = workspace.join(GROW_ROOT_TEMPLATE)

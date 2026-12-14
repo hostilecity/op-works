@@ -65,6 +65,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(file.content).not_to include("variable ")
     expect(file.content).to include(%(dns_zone    = "example.net"))
     expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
+    expect(change.files.first.dig("write", "disk_label")).to eq("disk0") # created from the image (VM-ONE-SHAPE)
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
   end
 

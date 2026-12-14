@@ -32,9 +32,13 @@ module Runs
 
     def record(found)
       instance = Instance.find_or_initialize_by(tenant: @tenant, name: found.name)
+      appears = instance.new_record? || instance.removed_at
       instance.assign_attributes(**found.to_h.except(:name, :declared), file_values: file_values(found), observed_at: @now, last_plan_run: @run, removed_at: nil)
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.family ||= family_of(instance)
+      # A VM first seen here, or seen again under a retired one's name: whether it grows its disk by itself, from the
+      # request that created it, when the console did (ApplyJob records it too, on a row that exists by then).
+      instance.guest_grows_disk = ChangeRequest.creating_request(instance)&.guest_grows_disk || false if appears
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
     end

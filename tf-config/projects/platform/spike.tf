@@ -49,6 +49,7 @@ module "spike" {
   num_cpus    = 1
   memory      = 2048
   disk_gb     = var.spike_disk_gb
+  disk_label  = "disk0"
   guest_id    = "debian11_64Guest"
   ovf_path    = var.spike_image_ovf
   dns_zone    = "hostilecity.net"

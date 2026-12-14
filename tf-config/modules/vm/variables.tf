@@ -37,6 +37,16 @@ variable "disk_gb" {
   type        = number
 }
 
+variable "disk_label" {
+  description = "The disk's label as the VM's state holds it: \"disk0\" for a VM created from ovf_path, \"Hard disk 1\" for an imported one. The provider matches disks by label: any other value plans the disk's deletion."
+  type        = string
+
+  validation {
+    condition     = contains(["disk0", "Hard disk 1"], var.disk_label)
+    error_message = "disk_label is \"disk0\" (a VM created from ovf_path) or \"Hard disk 1\" (an imported VM), as its state holds it."
+  }
+}
+
 variable "guest_id" {
   description = "vSphere guest OS id. This ESXi accepts debian11_64Guest (used for Debian 13 too) but not debian12_64Guest."
   type        = string
@@ -44,19 +54,13 @@ variable "guest_id" {
 }
 
 variable "ovf_path" {
-  description = "OVF to deploy: the hand-built image for existing VMs, or the Packer image's OVA for new ones. Set this or template_uuid."
-  type        = string
-  default     = null
-}
-
-variable "template_uuid" {
-  description = "UUID of a vSphere template to clone. Needs vCenter; unused on the standalone ESXi host. Set this or ovf_path."
+  description = "The Packer image's OVA a new VM is deployed from. Used only at creation, then ignored; null for an imported or moved VM."
   type        = string
   default     = null
 }
 
 variable "guestinfo" {
-  description = "cloud-init metadata and user data, passed through VMware guestinfo. Null for existing VMs."
+  description = "cloud-init metadata and user data, passed through VMware guestinfo, read once at creation. Null for an imported or moved VM."
   type = object({
     metadata = string
     userdata = string

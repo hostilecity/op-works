@@ -21,6 +21,9 @@ module Runs
 
     def destroying = plans.values.flat_map(&:destroying)
 
+    # Every root's VMs (VM-ONE-SHAPE's disk check).
+    def disk_refusals = plans.values.flat_map(&:disk_refusals)
+
     # Named by root, since two roots may hold one address.
     def removing(pattern) = plans.flat_map { |key, plan| plan.removing(pattern).map { "#{_1} (#{key})" } }
   end

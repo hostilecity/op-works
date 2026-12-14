@@ -69,6 +69,7 @@ class MoveRequest
     unless generated_values
       return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{instance.name} here."
     end
+    return "Its disk label isn't known yet: refresh, then move #{instance.name}." unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first." if pending_access
 

@@ -1,5 +1,7 @@
 # VM-ONE-SHAPE spike: one VM shape for created and imported VMs (#239)
 
+> **Done (2026-12-14), and the kit is gone.** The spike passed; its results are in [#239's comment](https://github.com/hostilecity/op-works/issues/239#issuecomment-7704090461). VM-ONE-SHAPE's pull request removed `tf-config/test-shapes/`: `module/` became `tf-config/modules/vm`, and `today/` called `modules/vm/imported`, which is gone. To run it again, check out #245's merge (`dab18a6`), where the kit is as this runbook describes it.
+
 VM-ONE-SHAPE (#239, [spec](../backlog/specs/vm-one-shape.md), [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 9) puts every VM in one `modules/vm`, with a per-VM `disk_label`, and lets Terraform grow every VM's disk. Before the console or any instance file changes, this spike proves on the real ESXi host, for a VM created by `modules/vm` and a VM imported the way the seven on main were:
 
 1. a no-change conversion to the one shape, planning only `moved` changes;

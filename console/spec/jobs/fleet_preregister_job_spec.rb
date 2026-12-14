@@ -8,7 +8,7 @@ RSpec.describe Runs::FleetPreregisterJob do
   let(:api) { "https://fleet.example.lan/api/operator/v1" }
   let(:token) { "T" * 43 }
   let(:write) do
-    { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true,
+    { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "fleet_agent" => true,
                    "image_ovf" => "/rails/storage/images/d.ova" } }
   end
   let!(:change) { ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet in fleet (Legacy)", files: [ write ], actor: operator) }

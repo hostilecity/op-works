@@ -71,12 +71,12 @@ RSpec.describe ServicesRequest do
     expect(form(inputs: { "postgres" => "not a mapping" }).services["postgres"]).to eq({})
     instance.update!(address: "module.stg-shadetree")
     resize = ChangeRequest.create!(root: "legacy/shadetree", title: "Resize", kind: "resize", state: "waiting_for_approval",
-                                   files: [ { "write" => { "name" => "stg-shadetree", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net" } } ],
+                                   files: [ { "write" => { "name" => "stg-shadetree", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1" } } ],
                                    **ChangeRequest.requested_by(operator))
     expect(form.refusal).to eq("Change ##{resize.id} for stg-shadetree is still open: change its services once it is applied or ended.")
     resize.update!(state: "rejected") # a move is a change of the VM's own file too (ACCESS-SEGMENTS): services and backups wait for it
     move = ChangeRequest.create!(root: "legacy/shadetree", title: "Move", kind: "move", state: "failed", merge_sha: "d" * 40, merged_at: Time.current, failure: "no address",
-                                 files: [ { "write" => { "name" => "stg-shadetree", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net" } } ],
+                                 files: [ { "write" => { "name" => "stg-shadetree", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1" } } ],
                                  **ChangeRequest.requested_by(operator))
     expect(form.refusal).to eq("Change ##{move.id} for stg-shadetree is still open: change its services once it is applied or ended.")
   end
