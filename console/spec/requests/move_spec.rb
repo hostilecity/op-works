@@ -157,8 +157,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       console = vm!("console", tenant: "legacy/platform", network: "protected", file_values: values.merge("name" => "console"), num_cpus: 1, memory_mb: 2048, disk_gb: 20)
       get instance_path(console, tab: "settings")
       dump("move-refused-console")
-      expect(card.text.squish).to include("Can't move now", "console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook " \
-                                                             "(being rewritten for cross-state moves).")
+      expect(card.text.squish).to include("Can't move now", "console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, " \
+                                                             "with the same files and steps.")
       expect(card.at_css("a[href='#{MoveRequest::RUNBOOK_URL}']").text).to eq("Read the runbook")
 
       refusal = -> { get(instance_path(sandbox, tab: "settings")) && card.at_css("p.hint").text }

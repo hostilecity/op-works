@@ -42,6 +42,8 @@ module Audit
     # (terraform state rm of exactly its addresses, ADR 0001's one exception).
     MOVE_RESUMED = "move.resumed"
     MOVE_ABANDONED = "move.abandoned"
+    # CONSOLE-MOVE-RUNBOOK: the console's own VM, moved by hand, and its records moved to its new tenant (ConsoleMove).
+    MOVE_RECORDED_BY_HAND = "move.recorded_by_hand"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -80,7 +82,8 @@ module Audit
       SERVICE_SECRET_SET => "Service secret set",
       SERVICE_SECRET_REMOVED => "Service secret removed",
       MOVE_RESUMED => "Move resumed",
-      MOVE_ABANDONED => "Move's import abandoned"
+      MOVE_ABANDONED => "Move's import abandoned",
+      MOVE_RECORDED_BY_HAND => "Move by hand recorded"
     }.freeze
 
     ALL = LABELS.keys.freeze
