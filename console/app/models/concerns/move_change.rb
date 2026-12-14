@@ -59,7 +59,7 @@ module MoveChange
       pending.where(kind: "move", source_root: instance.tenant).find_by("target_path LIKE ?", "%/#{sanitize_sql_like("instance_#{instance.name}.tf")}")
     end
 
-    # The move's steps a refusal names: [the change on these roots that's open, or the hold on them], words or nil.
+    # Why a change on these roots must wait for a move holding one of them (but except, the move itself), or nil.
     def hold_refusal(keys, except: nil)
       hold = RootHold.on(keys)
       return "#{hold.words.upcase_first}: resume or finish it first." if hold && hold.change_request_id != except
