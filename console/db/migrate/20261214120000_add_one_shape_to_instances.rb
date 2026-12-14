@@ -5,7 +5,8 @@
 # - guest_grows_disk: whether the VM's image grows its root filesystem by itself after a disk grow, which Resize says.
 #   It was read from the request that created the VM; now it lives on the instance, so it moves with the row
 #   (TENANT-MOVE). Copied here from each instance's creating request, as ChangeRequest.creating_request finds it: the
-#   newest merged request for its file, when the newest merged change for that file isn't a retire. Plain SQL: the
+#   newest merged request for its file, when the instance is in git and the newest merged change for that file isn't a
+#   retire (Instance#instance_file needs both). Plain SQL: the
 #   models change with this migration.
 class AddOneShapeToInstances < ActiveRecord::Migration[8.1]
   def up
@@ -16,7 +17,7 @@ class AddOneShapeToInstances < ActiveRecord::Migration[8.1]
     execute(<<~SQL.squish)
       UPDATE instances SET guest_grows_disk = TRUE
       FROM tenants
-      WHERE tenants.key = instances.tenant AND instances.address = 'module.' || instances.name
+      WHERE tenants.key = instances.tenant AND instances.in_git AND instances.address = 'module.' || instances.name
         AND (SELECT kind FROM change_requests c WHERE c.target_path = tenants.root || '/instance_' || instances.name || '.tf' AND c.merged_at IS NOT NULL
              ORDER BY c.merged_at DESC, c.id DESC LIMIT 1) <> 'retire'
         AND (SELECT guest_grows_disk FROM change_requests c WHERE c.target_path = tenants.root || '/instance_' || instances.name || '.tf' AND c.merged_at IS NOT NULL
