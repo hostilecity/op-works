@@ -78,7 +78,19 @@ Apply each step from its saved plan (`terraform -chdir=<root> apply ../out/<name
 
 ## 6. Tear down
 
-`tfs target destroy` (both VMs and records), then remove the scratch port group, `out/`, `spike.tfvars` and the state files. `dig` must print nothing again.
+Tear down from wherever the spike stopped, then remove the scratch port group, `out/`, `spike.tfvars` and the state files. At the end, `dig +short move-created-vm.hostilecity.net move-imported-vm.hostilecity.net` prints nothing and the host client lists no `move-*` VM.
+
+- **After step 4 (the source forgot both VMs), or after step 5:** `tfs target destroy` removes both VMs and both records.
+- **After step 3 was applied but before step 4:** both VMs are in both states. `tfs target destroy` removes the VMs and records; then take them out of the source's state without destroying anything there:
+  ```sh
+  for vm in move-created move-imported; do
+    terraform -chdir=source state rm "module.$vm.vsphere_virtual_machine.this" "module.$vm.cloudflare_record.this[0]"
+  done
+  ```
+  `terraform -chdir=source state list` then shows nothing of either VM.
+- **Before step 3 was applied** (including a step 2 that failed and was abandoned): the target's state holds nothing (`terraform -chdir=target state list` prints nothing; if it doesn't, `state rm` what it lists first). `tfs source destroy` removes both VMs and records.
+- **`move-imported` was never imported** (step 1 stopped before its apply): delete it in the host client (Actions, Delete), as Terraform doesn't know it. Then `tfs source destroy` for whatever step 1 created.
+- **A record left behind** (`dig` still answers): delete `move-created-vm` or `move-imported-vm` in Cloudflare's dashboard (hostilecity.net, DNS).
 
 ## Where results go
 
