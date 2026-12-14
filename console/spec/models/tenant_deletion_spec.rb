@@ -23,7 +23,7 @@ RSpec.describe TenantDeletion do
     expect(deletion.refusal).to eq("sandbox is in tenant fleet, or on the way there: retire it first.")
     Instance.update_all(network: "public")
     ChangeRequest.create!(project: "fleet", title: "Request stg", kind: "request", state: "waiting_for_approval",
-                          files: [ { "write" => { "name" => "stg", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest",
+                          files: [ { "write" => { "name" => "stg", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
                                                   "image_ovf" => "/rails/storage/images/d.ova" } } ], **ChangeRequest.requested_by(operator))
     expect(deletion.refusal).to start_with("stg is in tenant fleet, or on the way there")
     ChangeRequest.where(kind: "request").update_all(state: "rejected")

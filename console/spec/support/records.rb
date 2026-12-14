@@ -10,8 +10,20 @@ module RecordHelpers
   end
 end
 
+# The Cloudflare integration with a passing check that reached these zones (VM-DNS-ZONE): what Request VM offers.
+module CloudflareZones
+  def cloudflare_checked!(*zones, ids: zones.to_h { [ _1, Digest::MD5.hexdigest(_1) ] }, state: "passed")
+    integration = Integration.for("cloudflare")
+    Integration.transaction { integration.change!(settings: { zones: zones.join(", ") }, secret: "cf-token-#{'c' * 30}", actor: Audit::SYSTEM) }
+    results = zones.map { { "ok" => true, "text" => "Reads DNS in #{_1}", "zone" => { "name" => _1, "id" => ids.fetch(_1) } } }
+    integration.update_columns(last_check_state: state, last_checked_at: integration.credential_set_at + 1.second, check_results: results)
+    integration
+  end
+end
+
 RSpec.configure do |config|
   config.include RecordHelpers
+  config.include CloudflareZones
   config.include ActiveSupport::Testing::TimeHelpers
 end
 

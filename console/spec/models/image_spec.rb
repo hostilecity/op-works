@@ -109,7 +109,7 @@ RSpec.describe Image do
       newest = built("debian13-2026-w48", built_at: 1.day.ago)
       instance("fleet", used.ova_path)
       instance("old", gone_vm.ova_path, removed_at: 1.week.ago)
-      values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => requested.ova_path }
+      values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => requested.ova_path }
       ChangeRequest.propose!(project: "fleet", title: "x", files: [ { "write" => values } ], actor: operator)
       expect(described_class.retirable).to contain_exactly(gone_vm, unused)
       expect(described_class.retirable(now: 1.week.ago)).to contain_exactly(gone_vm, unused) # recent stays within the retention
@@ -140,7 +140,7 @@ RSpec.describe Image do
       expect(AuditEvent.where(action: "image.retired").sole.changeset).to eq("ova_path" => [ old.ova_path, nil ])
       expect(old.retire!).to be(false)
       expect(old.promote!(actor: operator)).to be(false)
-      values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => old.ova_path }
+      values = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => old.ova_path }
       expect { ChangeRequest.propose!(project: "fleet", title: "x", files: [ { "write" => values } ], actor: operator) }
         .to raise_error(ActiveRecord::RecordInvalid, /name an image that was retired/)
     end

@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe Runs::ProposeJob do
   include_context "terraform stand-ins"
 
-  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "image_ovf" => "/rails/storage/images/d.ova" } } }
+  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/d.ova" } } }
   let!(:change) { ChangeRequest.propose!(project: "fleet", title: "Add stg-fleet", files: [ write ], actor: operator) }
   let(:run) { Run.find_by!(job_type: "propose") }
   before { plan_json(fleet_plan_with("stg-fleet", "create")) } # the change requests stg-fleet
@@ -136,7 +136,7 @@ RSpec.describe Runs::ProposeJob do
     described_class.perform_now(Run.where(job_type: "propose").last.id)
     expect(tokenless.reload).to have_attributes(state: "failed", failure: "the fleet-cmdb token for fleet_token_stg_fleet isn't held any more: get a new one on the change's page")
 
-    existing = Generated::InstanceFile.new(project: "fleet", name: "stg-two", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", image_ovf: "/rails/storage/images/d.ova")
+    existing = Generated::InstanceFile.new(project: "fleet", name: "stg-two", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net", image_ovf: "/rails/storage/images/d.ova")
     FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
     fake.join("files", existing.path).write(existing.content) # the console's own file, already on main
     again = ChangeRequest.propose!(project: "fleet", title: "Request stg-two", files: [ { "write" => requested["write"].merge("name" => "stg-two", "fleet_agent" => false) } ], actor: operator)

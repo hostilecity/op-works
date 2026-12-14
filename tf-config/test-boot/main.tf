@@ -57,7 +57,7 @@ module "vm" {
   memory     = 2048
   disk_gb    = var.disk_gb
   ovf_path   = var.image_ovf
-  zone_id    = "none"
+  dns_zone   = null
   dns_record = false
   guestinfo  = module.cloud_init.guestinfo
 }

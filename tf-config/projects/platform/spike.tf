@@ -51,7 +51,7 @@ module "spike" {
   disk_gb     = var.spike_disk_gb
   guest_id    = "debian11_64Guest"
   ovf_path    = var.spike_image_ovf
-  zone_id     = var.cloudflare_zone_id
+  dns_zone    = "hostilecity.net"
   guestinfo   = module.spike_cloud_init[each.key].guestinfo
   fleet_agent = true
 }

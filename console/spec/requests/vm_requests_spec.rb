@@ -23,6 +23,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     # A VM is made only in its project's ready tenant (ADR 0021).
     Tenant.create!(project: "fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9")
     Tenant.create!(project: "shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10")
+    cloudflare_checked!("example.net") # one zone: chosen for the operator (VM-DNS-ZONE)
   end
 
   it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
@@ -61,7 +62,81 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
                                     "fleet_agent = false", "fleet_token         = null")
     expect(file.content).not_to include("variable ")
+    expect(file.content).to include(%(dns_zone    = "example.net"))
+    expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "project" => "fleet", "change_request" => change.id })
+  end
+
+  # Review of #243: the legacy roots keep their tenant's port group until TENANT-CREATE, so a VM requested into a ready
+  # ADR 0021 tenant gets a real network. A stand-in for the plan evaluates the root's providers.tf with the tenants file.
+  it "puts a VM requested into a ready tenant on that tenant's port group, which the project's root still looks up" do
+    ask(name: "ci")
+    file = ChangeRequest.sole.file_operations.sole.last
+    expect(file.body).to include("network_id  = module.placement.tenant_network_id")
+    providers = Rails.root.join("../tf-config/projects/fleet/providers.tf").read
+    expression = providers[/^\s*tenant_port_group\s*=\s*(.+)$/, 1]
+    expect(expression).to eq(%(try(var.tenants["fleet"].interface, null) == null ? null : var.tenants["fleet"].name))
+    entry = Generated::TenantsFile.for([ Tenant.find_by!(project: "fleet") ]).entries.sole
+    port_group = entry[:interface].nil? ? nil : entry[:name] # the expression, as Terraform evaluates it
+    expect(port_group).to eq("t_fleet")
+    placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
+    expect(placement).to include("name          = var.tenant_port_group", "value       = one(data.vsphere_network.tenant[*].id)")
+    expect(Rails.root.join("../tf-config/projects/fleet/variables.tf").read).to include(%(variable "tenants" {))
+  end
+
+  describe "the DNS zone (VM-DNS-ZONE, mockup tenant-request.html)" do
+    def zone_options = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
+
+    it "chooses the one zone Cloudflare's last check reached, and shows the name the VM will have" do
+      get new_vm_request_path(project: "fleet")
+      expect(zone_options).to eq([ [ "example.net", "example.net", true ] ])
+      expect(page.at_css("#vm_request_dns_zone_hint").text).to include("The zones the Cloudflare token reached at its last check (", "a resize or a move keeps it")
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.example.net")
+      # It follows the name and zone as they change (dns_preview_controller.js), and the server renders the same text.
+      expect(page.at_css("form[action='#{vm_request_path}']")["data-controller"]).to eq("project-choice dns-preview")
+      expect([ page.at_css("#vm_request_name"), page.at_css("#vm_request_dns_zone") ].map { [ _1["data-dns-preview-target"], _1["data-action"] ] })
+        .to eq([ %w[name dns-preview#update], %w[zone dns-preview#update] ])
+      expect(page.at_css("#vm_request_dns_preview")["data-dns-preview-target"]).to eq("preview")
+      ask(check: true)
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("stg-fleet-vm.example.net")
+    end
+
+    it "chooses none of several, refuses a request without one or with one the check didn't reach, and writes the one chosen" do
+      cloudflare_checked!("example.net", "getshadetree.com")
+      get new_vm_request_path(project: "fleet")
+      expect(zone_options).to eq([ [ "", "Choose a DNS zone", false ], [ "example.net", "example.net", false ], [ "getshadetree.com", "getshadetree.com", false ] ])
+      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.<zone>")
+      ask
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#vm_request_dns_zone_error").text).to eq("Choose a DNS zone")
+      expect(page.at_css("#vm_request_dns_zone")["aria-invalid"]).to eq("true")
+      ask(dns_zone: "elsewhere.org")
+      expect(page.at_css("#vm_request_dns_zone_error").text).to eq("elsewhere.org isn't a zone the Cloudflare token reached at its last check: choose another")
+      expect(ChangeRequest.count).to eq(0)
+      ask(dns_zone: "getshadetree.com")
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone    = "getshadetree.com"))
+    end
+
+    it "refuses the form, with a link to the integration, until Cloudflare passes a check" do
+      integration = Integration.for("cloudflare")
+      integration.update_columns(last_check_state: nil, check_results: [])
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("select#vm_request_dns_zone")).to be_nil
+      expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare isn't checked yet: run its connection test in Settings, Integrations.")
+      expect(page.at_css("#vm_request_dns_zone_error a")["href"]).to eq(edit_integration_path("cloudflare"))
+      expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_present
+      ask
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(ChangeRequest.count).to eq(0)
+
+      integration.update_columns(last_check_state: "failed", last_checked_at: Time.current)
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("#vm_request_dns_zone_error").text).to include("Cloudflare's last connection test failed")
+      # A token saved after the last passing check isn't the one it checked.
+      cloudflare_checked!("example.net").update_columns(last_checked_at: 1.day.ago)
+      get new_vm_request_path(project: "fleet")
+      expect(page.at_css("select#vm_request_dns_zone")).to be_nil
+    end
   end
 
   it "makes the VM in its project's tenant, offering only projects whose tenant is ready, and says why the others can't (ACCESS-SEGMENTS)" do

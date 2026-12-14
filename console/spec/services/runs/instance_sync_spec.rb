@@ -59,10 +59,10 @@ RSpec.describe Runs::InstanceSync do
   end
 
   it "records the network main's file names, and the values of a file in the generated form, byte for byte (review of ACCESS-SEGMENTS part 3)" do
-    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "fleet_agent" => true }
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
     literal = ->(value) { { "constant_value" => value } }
     call = { "source" => "../../modules/vm/imported",
-             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"),
                                 "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] } } }
     json = { "configuration" => { "root_module" => { "module_calls" => { "fleet" => call, "sandbox" => { "source" => "../../modules/vm/imported" } } } } }
     Dir.mktmpdir do |repo|
@@ -86,6 +86,10 @@ RSpec.describe Runs::InstanceSync do
       expect(Instance.find_by!(name: "fleet").file_values).to be_nil # not values the console could write
 
       call["expressions"]["guest_id"] = literal.("debian11_64Guest")
+      zone = call["expressions"].delete("dns_zone") # a file from before VM-DNS-ZONE: its zone was var.cloudflare_zone_id
+      described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "public", file_values: nil)
+      call["expressions"]["dns_zone"] = zone
       call["expressions"]["network_id"] = { "references" => [ "module.placement.tenant_network_id", "module.placement" ] }
       path.delete
       described_class.new(run:, project: "fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call

@@ -5,7 +5,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   let(:image) { "/rails/storage/images/debian13-2026-w47.ova" }
-  let(:values) { { "name" => "sandbox", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "fleet_agent" => true, "image_ovf" => image } }
+  let(:values) { { "name" => "sandbox", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true, "image_ovf" => image } }
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 20) }
   let!(:medium) { InstanceType.create!(name: "Medium", vcpus: 2, memory_gb: 4, disk_gb: 40) }
   let!(:instance) do

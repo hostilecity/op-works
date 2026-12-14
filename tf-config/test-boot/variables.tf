@@ -51,11 +51,6 @@ variable "fleet_server_url" {
 }
 
 # shared.tfvars is passed too, for the fleet settings; its other values are declared so Terraform doesn't warn.
-variable "cloudflare_zone_id" {
-  type    = string
-  default = null
-}
-
 variable "admin_ssh_public_keys" {
   description = "Given to the test VM as to any new VM, so its user data is a real one, and the owner can look inside one left behind."
   type        = list(string)

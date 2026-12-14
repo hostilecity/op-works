@@ -44,7 +44,9 @@ module Integrations
 
     def checks = raise(NotImplementedError)
 
-    def passed(text) = record(true, text)
+    # fields: what the check found, kept with its result (a Cloudflare zone's name and ID): strings, or hashes of them,
+    # masked like the text since a provider's answer could echo what it was sent.
+    def passed(text, fields = {}) = record(true, text, fields)
 
     def failed(text) = record(false, text)
 
@@ -54,12 +56,14 @@ module Integrations
       raise Stop
     end
 
-    def record(ok, text)
+    def record(ok, text, fields = {})
       text = @log.mask(text.to_s)
       @log.console("#{ok ? 'OK' : 'FAILED'}: #{text}")
-      @results << { "ok" => ok, "text" => text }
+      @results << { "ok" => ok, "text" => text, **masked(fields) }
       @beat.call
     end
+
+    def masked(value) = value.is_a?(Hash) ? value.transform_values { masked(_1) } : @log.mask(value.to_s)
 
     def http = @http ||= Http.new(beat: @beat)
 
