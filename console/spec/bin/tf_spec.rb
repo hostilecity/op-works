@@ -34,6 +34,7 @@ RSpec.describe "tf-config/bin/tf" do
   it "refuses a root that isn't one, and a tenant's name that isn't one" do
     expect(tf("tenants/nope", "plan")).to eq([ "", "no such root: tenants/nope (./tenants/nope)\n", 2 ])
     [ "tenants/../projects", "tenants/Web", "tenants/", "tenants/9x" ].each { expect(tf(_1, "plan").last).to eq(2), _1 }
+    expect(tf("tenants/#{'a' * 25}", "plan")[1]).to eq("not a tenant's name: #{'a' * 25} (24 characters at most)\n")
     expect(tf("../etc", "plan")[1]).to eq("no such root: ../etc (a name in ./projects/, or tenants/<name>)\n")
     expect(tf("nowhere", "plan")[1]).to eq("no such root: nowhere (./projects/nowhere)\n")
   end

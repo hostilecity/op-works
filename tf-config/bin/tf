@@ -23,6 +23,7 @@ case "$name" in
     case "$tenant" in
       ""|*[!a-z0-9-]*|[!a-z]*) echo "not a tenant's name: $tenant (lower-case letters, digits and hyphens, starting with a letter)" >&2; exit 2 ;;
     esac
+    [ "${#tenant}" -le 24 ] || { echo "not a tenant's name: $tenant (24 characters at most)" >&2; exit 2; }
     root="$here/tenants/$tenant"
     reads_tenants=1 ;;
   */*|.*) echo "no such root: $name (a name in $here/projects/, or tenants/<name>)" >&2; exit 2 ;;
