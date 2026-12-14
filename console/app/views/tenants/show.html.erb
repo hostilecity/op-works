@@ -92,7 +92,7 @@
             <% if tenant.assign_change_request %>
               Its port group, VLAN device and OPNsense interface are in place. Its second change, for DHCP, the alias and the rules, is
             <% elsif tenant.change_request&.applied? %>
-              Its port group and VLAN device are applied. The worker is assigning the OPNsense interface, then proposes the second change for DHCP, the alias and the rules. Follow it on
+              Its port group, VLAN device<% if tenant.root_written? %> and empty root <span class="font-mono text-xs"><%= tenant.root %></span><% end %> are applied. The worker is assigning the OPNsense interface, then proposes the second change for DHCP, the alias and the rules. Follow it on
             <% else %>
               Its first change, for its port group and VLAN device, is
             <% end %>
@@ -100,8 +100,19 @@
           </p>
           <% if page.retry_assignment? %><%= render "tenants/assign", tenant:, verify: false %><% end %>
         <% elsif !tenant.root_written? %>
-          <h2>Its VM root isn't written yet</h2>
-          <p class="text-sm">Tenant <%= name %>'s network is ready, but its own Terraform root, <span class="font-mono text-xs"><%= tenant.root %></span>, isn't on main yet: no VM can be requested into it, or moved into it, until a change writes it (TENANT-CREATE).</p>
+          <%# Write its root (TENANT-CREATE, ADR 0023 point 7): a tenant made before TENANT-CREATE, or mapped by TENANT-RENAME. %>
+          <% root_request = TenantRootRequest.new(tenant:) %>
+          <h2 id="root_heading" tabindex="-1">Its VM root isn't written yet</h2>
+          <p class="text-sm">Tenant <%= name %>'s network is ready, but its own Terraform root, <span class="font-mono text-xs"><%= tenant.root %></span>, isn't on main yet: no VM can be requested into it, or moved into it, until it's written.
+            Write its root opens one change with the root's four generated files, <span class="font-mono text-xs">backend.tf</span>, <span class="font-mono text-xs">providers.tf</span>, <span class="font-mono text-xs">variables.tf</span> and its provider lock, with state under <span class="font-mono text-xs"><%= tenant.state_prefix %></span>.
+            Its plan must show no changes; its apply writes the root's first, empty state.</p>
+          <% if (pending = root_request.pending) %>
+            <p class="text-sm" id="root_pending"><%= link_to "Change ##{pending.id}", change_request_path(pending), class: "text-primary" %> is writing it (<%= pending.state.humanize(capitalize: false) %>).</p>
+          <% elsif (why = root_request.refusal) %>
+            <p class="text-sm" id="root_refused"><strong>Can't write it now.</strong> <%= why %></p>
+          <% else %>
+            <%= button_to "Write its root", write_tenant_root_path(name), class: "btn self-start", form: { data: { turbo: false } } %>
+          <% end %>
         <% else %>
           <h2>Tenant <%= name %> is full</h2>
           <p class="text-sm">Its /28 has room for <%= Tenants::VM_ADDRESSES %> VMs. Retire one to make room.</p>

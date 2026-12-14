@@ -16,7 +16,10 @@ RSpec.describe MoveRequest do
       "image_ovf" => "/rails/storage/images/d.ova" }
   end
 
-  def tenant(state: "ready") = new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state:, interface_identifier: "opt9", root_written: true)
+  # The mapped tenant fleet, and a VM of legacy fleet already on its port group, so legacy fleet's root keeps the lookup.
+  def tenant(state: "ready", kept: true)
+    new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state:, interface_identifier: "opt9", root_written: true).tap { mapped_vm! if kept }
+  end
 
   def merged(files, kind:, root: "legacy/fleet")
     ChangeRequest.create!(root:, title: "x", kind:, state: "applied", merge_sha: "d" * 40, merged_at: Time.current, files:, **ChangeRequest.requested_by(operator))
@@ -32,7 +35,10 @@ RSpec.describe MoveRequest do
 
   it "says why a VM can't move, in the order the owner can act on" do
     expect(described_class.new(instance: sandbox).refusal).to eq("sandbox moves out of fleet (Legacy) into a new tenant with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet.")
-    t = tenant(state: "creating")
+    t = tenant(state: "creating", kept: false)
+    # TENANT-CREATE's hand edit: legacy fleet's root looks up no tenant's port group unless a VM of its is on one already.
+    expect(described_class.new(instance: sandbox).refusal).to eq("fleet (Legacy)'s root no longer looks up tenant fleet's port group (TENANT-CREATE's hand edit), so sandbox moves into a new tenant with TENANT-MOVE.")
+    mapped_vm!
     expect(described_class.new(instance: sandbox).refusal).to eq("Tenant fleet isn't ready yet (creating): move sandbox once it is.")
     t.update!(state: "ready", root_written: false)
     expect(described_class.new(instance: sandbox).refusal).to eq("Tenant fleet's VM root isn't written yet: no VM moves into it until it is.")
@@ -75,14 +81,14 @@ RSpec.describe MoveRequest do
     again = described_class.new(instance: sandbox)
     expect(again.submit!(actor: operator)).to be_nil
     expect(again.errors[:base]).to eq([ "sandbox already has a change waiting (##{change.id}): finish it first." ])
-    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(1) # the move on its way takes an address
+    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(2) # the move on its way takes an address, beside kept
     expect(Tenant.placed?(sandbox)).to be(false) # not merged yet
     change.update!(state: "failed", merge_sha: "e" * 40, merged_at: 1.second.from_now) # merged, its apply stopped part way: on main, and still pending
     expect(Tenant.placed?(sandbox)).to be(true)
-    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(1) # counted once (review of part 3)
+    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(2) # counted once (review of part 3)
     sandbox.update!(network: "tenant")
     change.update!(state: "applied")
-    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(1)
+    expect(Tenant.find_by!(key: "fleet").vm_count).to eq(2)
   end
 
   it "writes a file the console generated again with the tenant's port group, keeping its values" do

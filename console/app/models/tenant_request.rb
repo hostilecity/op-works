@@ -1,10 +1,13 @@
-# Create a tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021, ADR 0023 point 3; mockup tenant-new.html): a name and a posture,
-# the posture's next free VLAN ID and /28, and change 1, the tenants file with it added, which plans and applies the
-# host root (its port group) and the network project (its VLAN device) under one approval. Allocated and proposed
-# together under the request lock, so two requests can't take one VLAN, /28 or name.
+# Create a tenant (ACCESS-SEGMENTS, TENANT-CREATE, FR-6.7, ADR 0021, ADR 0023 point 3; mockup tenant-new.html): a name
+# and a posture, the posture's next free VLAN ID and /28, and change 1: the tenants file with it added, and its own
+# generated, empty root at tf-config/tenants/<name>/ (Generated::TenantRoot), which plans and applies the host root (its
+# port group), the network project (its VLAN device) and the new root (no changes) under one approval. Allocated and
+# proposed together under the request lock, so two requests can't take one VLAN, /28 or name.
 #
-# A legacy tenant is never converted (ADR 0023 point 2), so Create tenant takes a name, not a project. Its VM root is
-# written later (TENANT-CREATE's Write its root); until then no VM can be requested into it.
+# A legacy tenant is never converted (ADR 0023 point 2), so Create tenant takes a name, not a project, and a legacy
+# tenant's name is free for a new tenant: fleet and legacy/fleet are two tenants, and only the new one has network
+# objects. The legacy roots no longer look a tenant's port group up by their name (TENANT-CREATE's hand edit), so a new
+# fleet never hands its port group to tf-config/projects/fleet.
 #
 # One tenant is created at a time: every tenant change writes the one tenants file, and each change holds the file
 # (ChangeRequest's pending index), so a second tenant waits until the first is ready.
@@ -14,6 +17,14 @@ class TenantRequest
   attr_reader :name, :posture
 
   validate :creatable
+
+  # Why each reserved name is reserved, as the form says it (mockup tenant-new.html).
+  RESERVED_WHY = {
+    "network" => "it's the root that holds the console's OPNsense rules",
+    "host" => "it's the root that holds tenants' port groups",
+    "legacy" => "legacy tenants' pages are under /tenants/legacy/",
+    "new" => "it's Create tenant's own page, /tenants/new"
+  }.freeze
 
   def initialize(name: nil, posture: nil)
     @name = name.to_s.strip
@@ -30,17 +41,44 @@ class TenantRequest
       return "Change ##{open.id} for the tenants file is still open."
     end
 
-    nil
+    state_bucket_refusal
   end
+
+  # A new tenant's state goes under tenants/<name>, so the state bucket integration must list tenants/ among its prefixes
+  # (the owner widened the account's access to it, 2026-12-13), and name the bucket backend.tf writes. Write its root
+  # (TenantRootRequest) is refused the same way.
+  def self.state_bucket_refusal
+    settings = Integration.for("state_bucket").settings
+    return "The state bucket integration isn't set up: set it up in Settings, Integrations, first." if settings["bucket"].blank?
+    return nil if Integrations::Checks::StateBucket.prefixes(settings).include?(Integrations::Checks::StateBucket::TENANTS_PREFIX)
+
+    "The state bucket integration doesn't list #{Integrations::Checks::StateBucket::TENANTS_PREFIX} among its prefixes, so a new tenant's state can't be written: " \
+      "give its service account tenants/ too, then add the prefix in Settings, Integrations, and test it."
+  end
+
+  # Why a posture has no room (no free VLAN ID or /28), for its radio and the form's error, or nil.
+  def self.full(posture)
+    return nil if Tenant.next_free(posture)
+
+    settings = Tenants.posture_for(posture)
+    others = (Tenants::POSTURES - [ posture ]).join(" or ")
+    taken = Tenant.vlan_free?(settings) ? "every /28 in #{settings.pool}/#{settings.pool.prefix}" : "every VLAN ID in #{settings.vlans.first}–#{settings.vlans.last}"
+    "#{posture.capitalize} is full: #{taken} is taken. Delete a #{posture} tenant first, or choose #{others}."
+  end
+
+  # The current legacy tenant with this name, if any: allowed, and the form says so.
+  def legacy_namesake = name.present? ? Tenant.current.find_by(key: Tenants::Roots.key_for(name, legacy: true)) : nil
 
   def submit!(actor:)
     return nil unless valid?
 
     RequestLock.hold(self) do
       tenant = Tenant.allocate!(name:, posture:)
-      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{posture})", actor:,
-                                      files: [ { "tenants" => { "tenant" => name, "step" => "create", "entries" => Tenant.file_entries } } ],
-                                      audit: { "tenant" => name, "posture" => posture, "vlan" => tenant.vlan_id, "subnet" => tenant.cidr })
+      bucket = Integration.for("state_bucket").settings.fetch("bucket")
+      files = [ { "tenants" => { "tenant" => name, "step" => "create", "entries" => Tenant.file_entries } },
+                *Generated::TenantRoot::FILES.map { { "tenant_root" => { "tenant" => name, "file" => _1, "bucket" => bucket } } } ]
+      change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title: "Create tenant #{name} (#{posture})", actor:, files:,
+                                      audit: { "tenant" => name, "posture" => posture, "vlan" => tenant.vlan_id, "subnet" => tenant.cidr, "root" => tenant.root })
       tenant.update!(change_request: change)
       change
     end
@@ -57,19 +95,24 @@ class TenantRequest
   # Checked again under the lock: nothing is remembered from the first check.
   def reset_checks = nil
 
-  # ADR 0023 point 3's refusals. A legacy tenant of the same name is not one: fleet and legacy/fleet are two tenants. Until
-  # TENANT-CREATE takes the tenant lookup (tenant_port_group) out of the legacy roots, a legacy root would hand a new
-  # tenant of its name its port group (TENANT-RENAME's spec), so that name waits.
+  # ADR 0023 point 3's refusals. A legacy tenant of the same name is not one: fleet and legacy/fleet are two tenants.
+  # A refusal of the name shows under its field, of the posture under the postures.
   def creatable
     reason = self.class.refusal
     return errors.add(:base, reason) if reason
-    return errors.add(:name, "must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter") unless Tenants::Roots::NAME.match?(name)
-    return errors.add(:name, "is reserved") if Tenant.reserved?(name)
-    return errors.add(:name, "is already a tenant's") if Tenant.exists?(key: name)
-    if Tenant.current.exists?(key: Tenants::Roots.key_for(name, legacy: true))
-      return errors.add(:name, "is a legacy tenant's, whose root still passes a tenant of that name its port group: it can be taken once TENANT-CREATE lands")
+    return errors.add(:name, "Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.") unless Tenants::Roots::NAME.match?(name)
+    return errors.add(:name, reserved_message) if Tenant.reserved?(name)
+    if (taken = Tenant.find_by(key: name))
+      return errors.add(:name, "#{name} is a tenant already (#{taken.state.humanize(capitalize: false)}). A new name can match a legacy tenant's, never another new tenant's.")
     end
+    return errors.add(:posture, "Choose a posture: #{Tenants::POSTURES.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')}.") unless Tenants::POSTURES.include?(posture)
 
-    errors.add(:posture, "must be #{Tenants::POSTURES.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')}") unless Tenants::POSTURES.include?(posture)
+    full = self.class.full(posture) and errors.add(:posture, full)
+  end
+
+  def reserved_message
+    why = RESERVED_WHY[name] || "names starting #{Tenant::RESERVED_PREFIX} are kept apart from legacy tenants (Ansible's group for legacy/<name> is tenant_legacy_<name>)"
+    others = (Tenant::RESERVED - [ name ]).to_sentence(two_words_connector: " and ", last_word_connector: " and ")
+    "#{name} is reserved: #{why}. #{others} are reserved too."
   end
 end

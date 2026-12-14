@@ -17,7 +17,12 @@
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
 # A tenant change writes [{ "tenants" => { "tenant" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
-# network project, under one approval of both plans; step assign, the network project alone. A move puts a VM on the
+# network project, under one approval of both plans; step assign, the network project alone. Since TENANT-CREATE, step
+# create also writes the tenant's own root, its four files after the tenants file
+# ({ "tenant_root" => { "tenant" =>, "file" => "backend.tf", "bucket" => } }, Generated::TenantRoot), and plans and
+# applies that root first, which must show no changes. Step root writes those four files alone, for a tenant made before
+# TENANT-CREATE (Write its root), and plans that root alone; step remove deletes them ({ "delete" => path }) after the
+# tenants file, when its root is on main. A move puts a VM on the
 # port group of its legacy tenant's namesake (ADR 0021 section 4, a tenant mapped by TENANT-RENAME): its generated file
 # written again with network tenant ([{ "write" => ... }]). source_root: the root a TENANT-MOVE moves a VM out of.
 # A hand-written file is converted to the generated form first, in a pull request of its own.
@@ -38,7 +43,7 @@ class ChangeRequest < ApplicationRecord
   KINDS = %w[request resize retire agent_version services access tenant move].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access tenant].freeze
-  TENANT_STEPS = %w[create assign drop remove].freeze
+  TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
@@ -98,6 +103,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
+      elsif file.key?("tenant_root")
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket").symbolize_keys) ]
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
@@ -120,19 +127,35 @@ class ChangeRequest < ApplicationRecord
   # root's port group and then the network project's VLAN device; every other change is its own root's alone.
   #
   # A tenant's removal (step remove) runs the other way: the network project first, its VLAN device, then the host root,
-  # its port group, so nothing on OPNsense is left using a VLAN ESXi no longer carries.
+  # its port group, so nothing on OPNsense is left using a VLAN ESXi no longer carries. Its root's files go in the same
+  # commit, with nothing to plan: the worker checked its state is empty first (Runs::ProposeJob).
+  #
+  # Since TENANT-CREATE (ADR 0023 point 3), a first change that writes the tenant's root plans and applies it first: its
+  # plan must show no changes, and its apply writes the root's first, empty state. It's the apply most likely to fail on a
+  # first run (the state account's access to tenants/), and first, a failure there leaves nothing made in ESXi or
+  # OPNsense. The order is safe: the root reads nothing the host root or the network project makes, since its
+  # tenant_port_group is null until change 2 sets the tenant's interface, so its placement looks up no port group yet.
+  # Write its root (step root) is that root alone.
   def roots
     return [ root ] unless kind == "tenant"
 
-    { "create" => [ Tenants::Roots::HOST, Tenants::Roots::NETWORK ], "remove" => [ Tenants::Roots::NETWORK, Tenants::Roots::HOST ] }.fetch(tenant_step, [ root ])
+    case tenant_step
+    when "create" then [ *(tenant_key if writes_root?), Tenants::Roots::HOST, Tenants::Roots::NETWORK ]
+    when "remove" then [ Tenants::Roots::NETWORK, Tenants::Roots::HOST ]
+    when "root" then [ tenant_key ]
+    else [ root ]
+    end
   end
 
   # A tenant change's tenant (its key), and its step: create (change 1) or assign (change 2, the interface set); when
   # deleting, drop (its interface taken out: its rules, Kea subnet and alias go) or remove (the tenant taken out: its
-  # VLAN device and port group go).
-  def tenant_key = kind == "tenant" ? files.first.dig("tenants", "tenant") : nil
+  # VLAN device and port group go); root, its root's files alone (Write its root).
+  def tenant_key = kind == "tenant" ? (files.first["tenants"] || files.first["tenant_root"])&.fetch("tenant", nil) : nil
 
-  def tenant_step = kind == "tenant" ? files.first.dig("tenants", "step") : nil
+  def tenant_step = kind == "tenant" ? (files.first.key?("tenant_root") ? "root" : files.first.dig("tenants", "step")) : nil
+
+  # Whether the change writes its tenant's own root (TENANT-CREATE): change 1 since then, or Write its root.
+  def writes_root? = kind == "tenant" && files.any? { _1.key?("tenant_root") }
 
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
@@ -391,7 +414,7 @@ class ChangeRequest < ApplicationRecord
   # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, its network's (the network project's tenant
   # changes naming it) and its VMs' access changes (the network project's, one file per VM name).
   def self.for_tenant(key, names)
-    where(root: key).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ?", key))
+    where(root: key).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
   end
 
@@ -483,8 +506,8 @@ class ChangeRequest < ApplicationRecord
 
     shape = files.map(&:keys)
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
-               "services" => [ [ "services" ] ], "tenant" => [ [ "tenants" ] ] }[kind]
-    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file', 'tenant' => 'tenants file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
+               "services" => [ [ "services" ] ] }[kind]
+    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
     return errors.add(:files, "must be one instance file for a move") if kind == "move" && shape != [ [ "write" ] ]
     return errors.add(:files, "must put the VM on its tenant's port group for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
@@ -493,9 +516,20 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
-  # A tenant change names its tenant, in the file, and its step.
+  # A tenant change names its tenant, in the file, and its step. The tenants file comes first, then the tenant's own root
+  # files: written by change 1 (create), deleted by the last change of its deletion (remove), each all four or none.
+  # Write its root (root) is the four root files alone.
   def tenant_file_matches
+    root_files = files.drop(1)
+    return tenant_root_files_match(files, "write its root") if tenant_step == "root"
+    return errors.add(:files, "must be the tenants file first for a tenant change") unless files.first.keys == [ "tenants" ]
+
     errors.add(:files, "must say which step of a tenant's creation or deletion this is") unless TENANT_STEPS.include?(tenant_step)
+    case tenant_step
+    when "create" then tenant_root_files_match(root_files, "create its tenant") if root_files.any?
+    when "remove" then tenant_root_deletes_match(root_files) if root_files.any?
+    else errors.add(:files, "must be the tenants file alone for this step") if root_files.any?
+    end
     entry = files.first.dig("tenants", "entries").find { _1["tenant"] == tenant_key }
     if tenant_step == "remove"
       errors.add(:files, "must leave out the tenant it removes") if entry
@@ -503,6 +537,21 @@ class ChangeRequest < ApplicationRecord
       errors.add(:files, "must hold the tenant it's for") unless entry
       errors.add(:files, "must leave out the interface of the tenant it drops") if tenant_step == "drop" && entry && entry["interface"]
     end
+  end
+
+  # The tenant's four root files, each once, in the tenant's own root (Generated::TenantRoot).
+  def tenant_root_files_match(list, what)
+    values = list.map { _1["tenant_root"] }
+    return errors.add(:files, "must be the tenant's four root files to #{what}") unless list.all? { _1.keys == [ "tenant_root" ] } && values.all?(Hash)
+    return errors.add(:files, "must name one tenant") unless values.map { _1["tenant"] }.uniq == [ tenant_key ]
+
+    errors.add(:files, "must be #{Generated::TenantRoot::FILES.to_sentence} to #{what}") unless values.map { _1["file"] } == Generated::TenantRoot::FILES
+  end
+
+  def tenant_root_deletes_match(list)
+    return if list.all? { _1.keys == [ "delete" ] } && list.map { _1["delete"] } == Generated::TenantRoot.paths(tenant_key)
+
+    errors.add(:files, "can delete only #{Tenants::Roots.label(tenant_key)}'s root files, all four, when removing it")
   end
 
   # An image retirement deleted (P3-PROMOTE): its OVA is gone, so a plan of the file would fail. propose! holds the image
@@ -527,6 +576,7 @@ class ChangeRequest < ApplicationRecord
         errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s)
         next
       end
+      next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       match = Generated::Writer::PATH.match(target.to_s)
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end

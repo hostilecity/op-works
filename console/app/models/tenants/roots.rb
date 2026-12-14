@@ -22,7 +22,9 @@ module Tenants
     module_function
 
     # Current tenants' keys whose root is written, so has a folder to plan (every legacy tenant's): the roots VMs live in.
-    def vm = Tenant.current.where(root_written: true).order(:key).pluck(:key)
+    # Not a new tenant being deleted: its deletion's last change deletes the root's files, after which a refresh plan of
+    # it would fail, and nothing can go into it meanwhile (its deletion is refused while anything is in it or on its way).
+    def vm = Tenant.current.where(root_written: true).where("legacy OR state <> 'deleting'").order(:key).pluck(:key)
 
     # Every current tenant's key, root written or not.
     def tenants = Tenant.current.order(:key).pluck(:key)
@@ -38,9 +40,18 @@ module Tenants
     # A root with no VMs in it: nothing to record as instances or services after a plan.
     def without_vms?(key) = system?(key)
 
-    # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): every one the console runs. The
-    # host root and the network project make tenants from it; a VM root finds its tenant's port group in it.
-    def reads_tenants?(key) = system?(key) || KEY.match?(key.to_s)
+    # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): the host root and the network
+    # project, which make tenants from it, and new tenants' roots, which find their own port group in it. Legacy roots
+    # stopped reading it with TENANT-CREATE's hand edit (ADR 0023 point 1).
+    def reads_tenants?(key) = system?(key) || (KEY.match?(key.to_s) && !legacy?(key))
+
+    # Whether a root's variables.tf still declares the tenants variable: a legacy root keeping the lookup while a mapped
+    # ADR 0021 tenant's VMs are in it (ADR 0023 point 1's exception), which tf-config/bin/tf passes the file to as well.
+    def declares_tenants?(file) = file.file? && file.read.match?(/^variable "tenants"/)
+
+    # Whether a root's providers.tf text passes tenant name's port group (var.tenants["<name>"]): a legacy root keeping
+    # the lookup for a mapped ADR 0021 tenant (ADR 0023 point 1's exception).
+    def passes_port_group?(text, name) = text.match?(/var\.tenants\[\s*"#{Regexp.escape(name)}"\s*\]/)
 
     def legacy?(key) = key.to_s.start_with?(LEGACY)
 

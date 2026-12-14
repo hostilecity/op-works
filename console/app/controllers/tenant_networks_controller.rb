@@ -2,13 +2,15 @@
 # from Tenants): a name and a posture, and change 1 opens (TenantRequest). Its deletion (part 5), on its page: Delete
 # for a ready tenant, Cancel for one stuck in the fallback, Clear for a row left creating, each once the tenant's name is
 # typed (ConfirmsName). Its assignment's hand step (ADR 0021 section 5's fallback), on its page too: the identifier
-# OPNsense gave it, checked, or Try again. A legacy tenant has no network, so none of these is its.
+# OPNsense gave it, checked, or Try again. Write its root (TENANT-CREATE), on the page of a ready tenant made before
+# TENANT-CREATE: one change with its root's four generated files (TenantRootRequest). A legacy tenant has no network,
+# so none of these is its.
 class TenantNetworksController < ApplicationController
   include ConfirmsName
   include ShowsTenantPage
 
   before_action -> { response.headers["Cache-Control"] = "no-store" }
-  before_action :load_tenant, only: %i[destroy unassigned assign]
+  before_action :load_tenant, only: %i[destroy unassigned assign root]
 
   # The posture starts at protected, or the first with room when protected has none.
   def new
@@ -22,7 +24,16 @@ class TenantNetworksController < ApplicationController
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Creating tenant #{@request.name}. The worker is opening the pull request and planning both roots."
+    redirect_to change_request_path(change), notice: "Creating tenant #{@request.name}. The worker is opening the pull request and planning its three roots."
+  end
+
+  # Write its root: the change, or the page again with why it can't open now.
+  def root
+    request = TenantRootRequest.new(tenant: @tenant)
+    change = request.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "Writing tenant #{@tenant.name}'s root. The worker is opening the pull request and planning it.") if change
+
+    redirect_to tenant_path(@tenant.name, anchor: "root_heading"), alert: "Nothing was opened: #{request.errors.full_messages.to_sentence.downcase_first}"
   end
 
   def destroy

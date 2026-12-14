@@ -165,10 +165,16 @@ module Runs
       elsif Tenants::Roots.host?(key) then host_env(workspace)
       else vm_env(workspace)
       end
+      state_env(workspace).merge(provider).merge(Tenants::Roots.without_vms?(key) ? {} : extra_terraform_env)
+    end
+
+    # Terraform's environment with the state bucket's key alone, no provider's credential: enough to init a root and
+    # read its state (a tenant's deletion, Runs::ProposeJob).
+    def state_env(workspace)
       base_env(workspace).merge(
         "TF_IN_AUTOMATION" => "1", "TF_INPUT" => "0", "CHECKPOINT_DISABLE" => "1", "TF_PLUGIN_CACHE_DIR" => self.class::PLUGIN_CACHE.().to_s,
         "TF_CLI_CONFIG_FILE" => workspace.join("terraformrc").to_s, "GOOGLE_CREDENTIALS" => @credentials["state_bucket"]
-      ).merge(provider).merge(Tenants::Roots.without_vms?(key) ? {} : extra_terraform_env)
+      )
     end
 
     def vm_env(workspace)
@@ -228,11 +234,13 @@ module Runs
     end
 
     # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the roots that
-    # read it (ADR 0021: the host and network roots make tenants from it, and a legacy VM root finds its ADR 0021 tenant's
-    # port group in it until TENANT-CREATE's hand edit, ADR 0023 point 1), then the root's own again so they win (review
-    # R76-2). The worker's -var flags come after.
+    # read it (ADR 0021: the host and network roots make tenants from it, and a new tenant's root finds its port group in
+    # it; a legacy root only while it still declares the tenants variable, the exception of ADR 0023 point 1, as
+    # tf-config/bin/tf has it), then the root's own again so they win (review R76-2). The worker's -var flags come after.
     def var_files(workspace, root)
-      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if Tenants::Roots.reads_tenants?(root_key(workspace, root).to_s)
+      key = root_key(workspace, root).to_s
+      reads = Tenants::Roots.reads_tenants?(key) || Tenants::Roots.declares_tenants?(root.join("variables.tf"))
+      tenants = workspace.join("repo", Generated::TenantsFile::PATH) if reads
       [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
         .compact.select(&:file?).map { "-var-file=#{_1}" }
     end

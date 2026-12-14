@@ -1,28 +1,51 @@
 #!/bin/sh
-# Run Terraform in one project's root with the shared variables file.
-#   tf-config/bin/tf <project> <terraform args...>
-#   tf-config/bin/tf fleet plan
-# Non-secret values shared by every project are committed in tf-config/shared.tfvars, and a project's own in its
+# Run Terraform in one root with the shared variables file.
+#   tf-config/bin/tf <root> <terraform args...>
+#   tf-config/bin/tf fleet plan             a legacy tenant's root, tf-config/projects/fleet (state projects/fleet)
+#   tf-config/bin/tf network plan           a system root: network or host, in tf-config/projects/
+#   tf-config/bin/tf tenants/web plan       a new tenant's root, tf-config/tenants/web (state tenants/web)
+# Non-secret values shared by every root are committed in tf-config/shared.tfvars, and a root's own in its
 # terraform.auto.tfvars (ADR 0012). Credentials (vSphere, Cloudflare) stay in tf-config/terraform.tfvars, ignored by
-# git; it is read last, so it can still hold everything until the plain values are moved out. Variables a project does
+# git; it is read last, so it can still hold everything until the plain values are moved out. Variables a root does
 # not declare are reported as warnings, not errors.
+#
+# The tenants file (tf-config/generated/tenants.tfvars, ADR 0021) goes only to the roots that read it: the host and
+# network roots, which make tenants from it, and new tenants' roots, which find their own port group in it. Legacy roots
+# stopped reading it with TENANT-CREATE's hand edit (ADR 0023 point 1); one that still declares the tenants variable
+# (a mapped ADR 0021 tenant's VMs not yet moved out) gets it too, as the console's worker does.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
-project="${1:?usage: bin/tf <project> <terraform args...>}"
+name="${1:?usage: bin/tf <root> <terraform args...> (fleet, network, host or tenants/<name>)}"
 shift
-root="$here/projects/$project"
-[ -d "$root" ] || { echo "no such project: $project (see $here/projects/)" >&2; exit 2; }
+case "$name" in
+  tenants/*)
+    tenant="${name#tenants/}"
+    case "$tenant" in
+      ""|*[!a-z0-9-]*|[!a-z]*) echo "not a tenant's name: $tenant (lower-case letters, digits and hyphens, starting with a letter)" >&2; exit 2 ;;
+    esac
+    [ "${#tenant}" -le 24 ] || { echo "not a tenant's name: $tenant (24 characters at most)" >&2; exit 2; }
+    root="$here/tenants/$tenant"
+    reads_tenants=1 ;;
+  */*|.*) echo "no such root: $name (a name in $here/projects/, or tenants/<name>)" >&2; exit 2 ;;
+  *)
+    root="$here/projects/$name"
+    case "$name" in
+      network|host) reads_tenants=1 ;;
+      *) if grep -qs '^variable "tenants"' "$root/variables.tf"; then reads_tenants=1; else reads_tenants=0; fi ;;
+    esac ;;
+esac
+[ -d "$root" ] || { echo "no such root: $name ($root)" >&2; exit 2; }
 
 cmd="${1:-}"
 case "$cmd" in
   plan|apply|destroy|refresh|import|console)
     shift
-    # Later files win: shared values, the fleet agent version the console sets (ADR 0013), the tenants file (ADR 0021),
-    # then the project's own (given again so it beats them), then the credentials.
+    # Later files win: shared values, the fleet agent version the console sets (ADR 0013), the tenants file (ADR 0021)
+    # for the roots that read it, then the root's own (given again so it beats them), then the credentials.
     shared="-var-file=$here/shared.tfvars"
     agent_vars="-var-file=$here/generated/fleet_agent.tfvars"
     tenant_vars="-var-file=$here/generated/tenants.tfvars"
-    [ -f "$here/generated/tenants.tfvars" ] || tenant_vars="-var-file=/dev/null"
+    [ -f "$here/generated/tenants.tfvars" ] && [ "$reads_tenants" = 1 ] || tenant_vars="-var-file=/dev/null"
     project_vars="-var-file=$root/terraform.auto.tfvars"
     local_vars="-var-file=$here/terraform.tfvars"
     [ -f "$here/shared.tfvars" ] || shared="-var-file=/dev/null"

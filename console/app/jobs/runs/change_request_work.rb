@@ -60,8 +60,9 @@ module Runs
     end
 
     # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
-    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one, and its
-    # roots are the system roots, so a key is never a legacy/ path here.
+    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one: the system
+    # roots, and since TENANT-CREATE the new tenant's own root, whose name is never host or network (reserved), so a key
+    # is never a legacy/ path here.
     def root_workspaces(workspace, keys)
       return { keys.first => workspace } if keys.one?
 
@@ -163,6 +164,9 @@ module Runs
     # tenant, never by creating one: a plan that would delete or replace any is refused, whatever on main asks for it.
     # Change 1 also only adds: in the host root nothing but tenants' port groups, and no tenant's objects updated (one
     # that exists isn't this change's to alter). Forgetting is fine: it changes nothing in OPNsense or ESXi.
+    #
+    # The tenant's own root (TENANT-CREATE), in change 1 or Write its root, is generated and empty: its plan must show no
+    # changes at all, and its state may hold no resource (a Plan again after its first apply finds only its data sources).
     TENANT_OBJECTS = /\A(?:vsphere_host_port_group\.tenant|module\.tenant)\[/
     PORT_GROUP = /\Avsphere_host_port_group\.tenant\[/
 
@@ -171,9 +175,10 @@ module Runs
 
       removed = plan.removing(TENANT_OBJECTS)
       raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which creating a tenant never does: nothing was changed") if removed.any?
-      return unless change.tenant_step == "create"
+      return unless %w[create root].include?(change.tenant_step)
 
-      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.roots.first => plan }
+      refuse_tenant_root_plan!(plans, change)
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
           host_other = Tenants::Roots.host?(key) && !PORT_GROUP.match?(address)
@@ -184,6 +189,16 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which creating a tenant never does: nothing was changed")
+    end
+
+    def refuse_tenant_root_plan!(plans, change)
+      root = plans[change.tenant_key] or return
+      changed = root.resource_actions.map { |address, actions| "#{address} (#{actions.join(' and ')})" }
+      held = root.state_resources
+      return if changed.empty? && held.empty?
+
+      what = changed.any? ? "would change #{changed.first(3).to_sentence}" : "finds #{held.first(3).to_sentence} in its state"
+      raise Runs::Failure.new("refused", "tenant #{change.tenant_key}'s own root must plan no changes, but its plan #{what}: nothing was changed")
     end
 
     # A tenant's deletion (part 5) only deletes that tenant's own objects: drop, its rules, Kea subnet and alias in
@@ -205,6 +220,56 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which deleting tenant #{change.tenant_key} never does: nothing was changed")
+    end
+
+    # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main (when it's proposed, and
+    # again in its apply, before the merge removes anything): no legacy root may
+    # still pass the tenant its port group (a mapped ADR 0021 tenant's VMs not moved out yet, ADR 0023 point 7), and the
+    # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
+    # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
+    def check_tenant_removable!(change, workspace, log)
+      return unless change.kind == "tenant" && change.tenant_step == "remove"
+
+      tenant = Tenant.by_key(change.tenant_key) or return
+      refuse_port_group_passed!(tenant, workspace)
+      root = workspace.join("repo", tenant.root)
+      return log.console("#{tenant.root} isn't on main: no root to check.") unless root.join("backend.tf").file?
+
+      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root) }
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current)
+      if resources.any?
+        raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
+                                           "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
+      end
+      log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
+    end
+
+    def refuse_port_group_passed!(tenant, workspace)
+      passing = Tenant.current.where(legacy: true).order(:key).select do |legacy|
+        file = workspace.join("repo", legacy.root, "providers.tf")
+        file.file? && Tenants::Roots.passes_port_group?(file.read, tenant.name)
+      end
+      return if passing.empty?
+
+      raise Runs::Failure.new("refused", "#{passing.map { "#{_1.root}/providers.tf" }.to_sentence} still #{passing.one? ? 'passes' : 'pass'} tenant #{tenant.name}'s port group " \
+                                         "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
+    end
+
+    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
+    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential.
+    def state_resources(log, workspace, root)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      return [] if text.strip.empty?
+
+      JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
     end
 
     def committer_env(workspace)

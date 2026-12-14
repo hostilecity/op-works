@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# A tenant's creation (ACCESS-SEGMENTS, ADR 0021 section 5, "How it runs"): change 1 plans and applies the host root and
-# the network project under one approval, the worker assigns the interface in OPNsense, and change 2 adds the rest.
+# A tenant's creation (ACCESS-SEGMENTS, TENANT-CREATE, ADR 0021 section 5, ADR 0023 point 3): change 1 plans and applies
+# the host root, the network project and the tenant's own new root (no changes) under one approval, the worker assigns
+# the interface in OPNsense, and change 2 adds the rest.
 RSpec.describe "Tenant change jobs" do
   include_context "terraform stand-ins"
 
@@ -18,15 +19,33 @@ RSpec.describe "Tenant change jobs" do
   let(:host_plan) { root_plan(resource('vsphere_host_port_group.tenant["fleet"]', "vsphere_host_port_group", [ "create" ])) }
   let(:network_plan) { root_plan(resource('module.tenant["fleet"].opnsense_interfaces_vlan.this', "opnsense_interfaces_vlan", [ "create" ])) }
 
-  # Each root's own plan, as terraform show gives it in that root's folder.
-  def plans(host: host_plan, network: network_plan)
+  # Each root's own plan, as terraform show gives it in that root's folder: the new tenant's root (tf-config/tenants/fleet)
+  # plans no changes.
+  def plans(host: host_plan, network: network_plan, own: root_plan)
     fake.join("plan_host.json").write(host.to_json)
     fake.join("plan_network.json").write(network.to_json)
+    fake.join("plan_fleet.json").write(own.to_json)
   end
 
-  def combined(host: host_plan, network: network_plan) = Runs::CombinedPlan.new("host" => Runs::TerraformPlan.new(host), "network" => Runs::TerraformPlan.new(network))
+  def combined(host: host_plan, network: network_plan, own: root_plan)
+    Runs::CombinedPlan.new("fleet" => Runs::TerraformPlan.new(own), "host" => Runs::TerraformPlan.new(host), "network" => Runs::TerraformPlan.new(network))
+  end
 
+  ROOT = %r{(?:projects|tenants)/\w+\z}
+
+  # Main as the merge leaves it: the change's files, which the clone on main then holds.
+  def on_main(change)
+    change.file_operations.each do |operation, file|
+      next unless operation == :write
+
+      FileUtils.mkdir_p(fake.join("files", File.dirname(file.path)))
+      fake.join("files", file.path).write(file.content)
+    end
+  end
+
+  # Infra CI passed on the pull request, and main holds its files once it's merged.
   def check_runs(change)
+    on_main(change)
     runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
       .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
@@ -53,10 +72,9 @@ RSpec.describe "Tenant change jobs" do
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
-  # Change 1 for fleet, proposed and planned: waiting for approval. Create tenant refuses a legacy tenant's name until
-  # TENANT-CREATE lands (TenantRequest), so legacy fleet is set aside here: these examples are about the new tenant alone.
+  # Change 1 for a new tenant fleet, beside the legacy tenant fleet (ADR 0023 point 7), proposed and planned: waiting for
+  # approval.
   def proposed
-    Tenant.find_by!(key: "legacy/fleet").update!(deleted_at: Time.current)
     change = TenantRequest.new(name: "fleet", posture: "protected").submit!(actor: operator)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
     change.reload
@@ -72,14 +90,16 @@ RSpec.describe "Tenant change jobs" do
     change.reload
   end
 
-  describe "change 1: the host root, then the network project" do
-    it "writes the tenants file and plans both roots, each with its own credentials and no other's, under one fingerprint" do
+  describe "change 1: the tenant's own root, then the host root and the network project" do
+    it "writes the tenants file and the new root, and plans all three roots, each with its own credentials and no other's, under one fingerprint" do
       change = proposed
-      expect(change).to have_attributes(state: "waiting_for_approval", root: "network", kind: "tenant", roots: %w[host network], pr_number: 42,
+      expect(change).to have_attributes(state: "waiting_for_approval", root: "network", kind: "tenant", roots: %w[fleet host network], pr_number: 42,
                                         plan_hash: combined.fingerprint, target_path: "tf-config/generated/tenants.tfvars")
-      expect(change.plan_run.summary).to eq("host: 1 to add, 0 to change, 0 to destroy. network: 1 to add, 0 to change, 0 to destroy.")
-      expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/generated/tenants.tfvars" ])
-      host, network = tool_calls("terraform", "plan")
+      expect(change.plan_run.summary).to eq("fleet: No changes. host: 1 to add, 0 to change, 0 to destroy. network: 1 to add, 0 to change, 0 to destroy.")
+      expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/generated/tenants.tfvars", "tf-config/tenants/fleet/backend.tf",
+                                                            "tf-config/tenants/fleet/providers.tf", "tf-config/tenants/fleet/variables.tf",
+                                                            "tf-config/tenants/fleet/.terraform.lock.hcl" ])
+      own, host, network = tool_calls("terraform", "plan")
       expect(host["dir"]).to end_with("/repo/tf-config/projects/host")
       expect(host["args"]).to include("-var=vsphere_server=esxi.lan", "-var=vsphere_user=op-works-net")
       expect(host["args"].join(" ")).not_to include("opnsense")
@@ -92,7 +112,20 @@ RSpec.describe "Tenant change jobs" do
       expect(network["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key, "TF_VAR_opnsense_api_secret" => opnsense_secret)
       expect(network["env"].keys).not_to include("TF_VAR_vsphere_password", "TF_VAR_cloudflare_api_token")
       expect(network["env"].values).not_to include(net_password)
-      [ host, network ].each { expect(_1["args"].grep(/\A-var-file=/).join).to include("tf-config/generated/tenants.tfvars") }
+      # The new root: the VM account and Cloudflare's token, never OPNsense's key or op-works-net, and the tenants file for
+      # its port group.
+      expect(own["dir"]).to end_with("/roots/fleet/repo/tf-config/tenants/fleet")
+      expect(own["args"]).to include("-var=vsphere_server=esxi.lan", "-var=vsphere_user=svc-console")
+      expect(own["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
+      expect(own["env"].values).not_to include(net_password, opnsense_key, opnsense_secret)
+      expect(own["args"].join(" ")).not_to include("opnsense", "op-works-net")
+      [ host, network, own ].each { expect(_1["args"].grep(/\A-var-file=/).join).to include("tf-config/generated/tenants.tfvars") }
+      # The root's files are the console's own, with the bucket the integration names.
+      written = own["dir"].delete_suffix("/repo/tf-config/tenants/fleet")
+      expect(Generated::TenantRoot.files(tenant: "fleet", bucket: "tf-state-example").map(&:path))
+        .to eq(change.paths.drop(1))
+      expect(change.file_operations.drop(1).map { _1.last.content }.join).to include(%(prefix = "tenants/fleet"), %(bucket = "tf-state-example"), %(var.tenants["fleet"]))
+      expect(written).to end_with("/roots/fleet")
       # Each root in a directory of its own, so neither root's tree holds the other's saved plan.
       expect(host["dir"]).to end_with("/roots/host/repo/tf-config/projects/host")
       expect(network["dir"]).to end_with("/roots/network/repo/tf-config/projects/network")
@@ -100,20 +133,44 @@ RSpec.describe "Tenant change jobs" do
       expect(network["env"]["TF_CLI_CONFIG_FILE"]).to end_with("/roots/network/terraformrc")
       expect(lines(change.plan_run).join("\n")).not_to include(net_password, opnsense_secret) # masked
       expect(a_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
-        .with { JSON.parse(_1.body)["body"].include?("Planned and applied in `tf-config/projects/host`, then `tf-config/projects/network` (ADR 0021).") }).to have_been_made
+        .with { JSON.parse(_1.body)["body"].include?("Planned and applied in `tf-config/tenants/fleet`, then `tf-config/projects/host`, then `tf-config/projects/network` (ADR 0021, ADR 0023). " \
+                                                      "The tenant's own root must plan no changes; its apply writes its first, empty state.") }).to have_been_made
+      # A new fleet beside the legacy one: two tenants, and only the new one has network objects (ADR 0023 point 7).
+      expect(Tenant.where(name: "fleet").order(:legacy).pluck(:key, :vlan_id)).to eq([ [ "fleet", 2701 ], [ "legacy/fleet", nil ] ])
     end
 
-    it "merges once, plans both roots on main holding the state lock, and applies the host root first under both roots' locks" do
+    it "refuses a new root whose plan changes anything, or whose state holds a resource, and a root folder already on main" do
+      plans(own: root_plan(resource("module.x.vsphere_virtual_machine.this", "vsphere_virtual_machine", [ "create" ])))
+      expect(proposed).to have_attributes(state: "failed", failure: "tenant fleet's own root must plan no changes, but its plan would change module.x.vsphere_virtual_machine.this (create): nothing was changed")
+      held = root_plan.merge("prior_state" => { "values" => { "root_module" => { "resources" => [ { "address" => "data.vsphere_datacenter.dc", "mode" => "data" } ],
+                                                                                   "child_modules" => [ { "resources" => [ { "address" => "module.x.cloudflare_record.this[0]", "mode" => "managed" } ] } ] } } })
+      plans(own: held)
+      expect(proposed).to have_attributes(state: "failed", failure: "tenant fleet's own root must plan no changes, but its plan finds module.x.cloudflare_record.this[0] in its state: nothing was changed")
+      plans
+      FileUtils.mkdir_p(fake.join("files/tf-config/tenants/fleet"))
+      fake.join("files/tf-config/tenants/fleet/README.md").write("left by hand\n")
+      FileUtils.rm(fake.join("calls"))
+      expect(proposed).to have_attributes(state: "failed", failure: "tf-config/tenants/fleet/ is already on main: remove it in a reviewed pull request first, then create the tenant again")
+      expect(tool_calls("git", "push")).to be_empty
+      expect(Tenant.exists?(key: "fleet")).to be(false) # never merged: released
+    end
+
+    it "merges once, plans the three roots on main holding the state lock, and applies them in order under their locks, its own root first; the root is written" do
       allow(Runs::TerraformLock).to receive(:hold).and_call_original
       change = applied
       expect(change).to have_attributes(state: "applied", merge_sha:)
       expect(merge).to have_been_made.once
-      expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
-      apply_host, apply_network = tool_calls("terraform", "apply")
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
+      apply_own, apply_host, apply_network = tool_calls("terraform", "apply")
+      expect(apply_own["env"]).to include("TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
+      expect(apply_own["env"].values).not_to include(opnsense_key, net_password)
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(root_written: true, state: "creating")
+      expect(lines(change.apply_run)).to include("Applied tf-config/tenants/fleet.", "Tenant fleet's root tf-config/tenants/fleet is written, with its first, empty state.")
       expect(apply_host["env"]).to include("TF_VAR_vsphere_password" => net_password)
       expect(apply_host["env"].values).not_to include(opnsense_key)
       expect(apply_network["env"]).to include("TF_VAR_opnsense_api_key" => opnsense_key)
       expect(apply_network["env"].values).not_to include(net_password)
+      expect(Runs::TerraformLock).to have_received(:hold).with("fleet").ordered
       expect(Runs::TerraformLock).to have_received(:hold).with("host").ordered
       expect(Runs::TerraformLock).to have_received(:hold).with("network").ordered
       log = lines(change.apply_run).join("\n")
@@ -191,8 +248,8 @@ RSpec.describe "Tenant change jobs" do
       answer("apply_fails_network", "")
       change = applied
       expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true, failure: include("exited with status 1"))
-      expect(tool_calls("terraform", "apply").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
-      expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", change_request_id: change.id)
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", change_request_id: change.id, root_written: false, root_on_main?: true)
       expect(Run.where(job_type: "tenant_assign")).to be_empty
 
       FileUtils.rm([ fake.join("apply_fails_network"), fake.join("calls") ])
@@ -200,8 +257,19 @@ RSpec.describe "Tenant change jobs" do
       expect(change.plan_again!(actor: operator)).to be(true)
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: merge_sha, plan_hash: combined(host: root_plan).fingerprint)
-      expect(tool_calls("terraform", "plan").map { _1["dir"][%r{projects/\w+\z}] }).to eq(%w[projects/host projects/network])
+      expect(tool_calls("terraform", "plan").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet projects/host projects/network])
       expect(Tenant.find_by!(key: "fleet").change_request_id).to eq(change.id)
+    end
+
+    # Review of #246: the new root applies first, so a first run whose state account can't write tenants/ stops before
+    # anything is made in ESXi or OPNsense.
+    it "stops at the new root's apply with nothing made in the host root or the network project" do
+      answer("apply_fails_fleet", "")
+      change = applied
+      expect(change).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq(%w[tenants/fleet])
+      expect(Tenant.find_by!(key: "fleet")).to have_attributes(state: "creating", root_written: false, root_on_main?: true)
+      expect(Run.where(job_type: "tenant_assign")).to be_empty
     end
 
     it "fails as locked, applying nothing, while another apply holds either root" do
@@ -471,6 +539,54 @@ RSpec.describe "Tenant change jobs" do
       expect(tool_calls("terraform").flat_map { _1["env"].values }).not_to include(net_password)
       expect(tenant.reload).to have_attributes(state: "ready", note: nil)
       expect(lines(change.apply_run).last).to eq("Tenant fleet is ready.")
+    end
+  end
+  # Write its root (TENANT-CREATE, ADR 0023 point 7): a tenant made before TENANT-CREATE, or mapped by TENANT-RENAME, gets
+  # its root in a change of its own, which plans and applies that root alone, with no changes.
+  describe "Write its root" do
+    let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
+
+    it "writes the three files, plans only the tenant's root with the VM account, applies it, and the root is written" do
+      allow(Runs::TerraformLock).to receive(:hold).and_call_original
+      change = TenantRootRequest.new(tenant:).submit!(actor: operator)
+      expect(change).to have_attributes(kind: "tenant", tenant_step: "root", tenant_key: "fleet", root: "network", roots: [ "fleet" ], title: "Write tenant fleet's root",
+                                        target_path: "tf-config/tenants/fleet/backend.tf", paths: Generated::TenantRoot.paths("fleet"))
+      expect(tenant.reload.root_change_request).to eq(change)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: Runs::TerraformPlan.new(root_plan).fingerprint)
+      own = tool_calls("terraform", "plan").sole
+      expect(own["dir"]).to end_with("/repo/tf-config/tenants/fleet")
+      expect(own["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}")
+      expect(own["env"].values).not_to include(net_password, opnsense_key)
+      expect(ChangeRequest.for_tenant("fleet", [])).to include(change)
+      expect(TenantRootRequest.new(tenant:).refusal).to eq("Change ##{change.id} is writing tenant fleet's root: approve it, or Plan again it, from its page.")
+
+      check_runs(change)
+      answer("head", merge_sha)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+      expect(tool_calls("terraform", "apply").map { _1["dir"][ROOT] }).to eq([ "tenants/fleet" ])
+      expect(Runs::TerraformLock).to have_received(:hold).with("fleet")
+      expect(tenant.reload).to have_attributes(root_written: true, state: "ready")
+      expect(lines(change.apply_run).last).to eq("Tenant fleet's root tf-config/tenants/fleet is written, with its first, empty state.")
+      expect(Run.where(job_type: "tenant_assign")).to be_empty
+      expect(VmRequest.refusal(tenant)).to be_nil
+    end
+
+    it "refuses a plan that changes anything in the root, and a root folder already on main" do
+      plans(own: root_plan(resource("module.x.vsphere_virtual_machine.this", "vsphere_virtual_machine", [ "create" ])))
+      change = TenantRootRequest.new(tenant:).submit!(actor: operator)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      expect(change.reload.failure).to start_with("tenant fleet's own root must plan no changes")
+      expect(tenant.reload.root_written).to be(false)
+
+      plans
+      FileUtils.mkdir_p(fake.join("files/tf-config/tenants/fleet"))
+      fake.join("files/tf-config/tenants/fleet/backend.tf").write("# by hand\n")
+      change = TenantRootRequest.new(tenant: tenant.reload).submit!(actor: operator)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      expect(change.reload.failure).to eq("tf-config/tenants/fleet/ is already on main: remove it in a reviewed pull request first, then Write its root again")
     end
   end
 end

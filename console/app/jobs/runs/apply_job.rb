@@ -9,7 +9,9 @@ module Runs
   # the approved one, and the host root is applied before the network project, holding both roots' locks. Its run is
   # the network project's, so its concurrency limit is the network project's; only tenant changes apply the host root.
   # Then the worker assigns the tenant's interface in a run of its own (Runs::TenantAssignJob). A tenant's second change
-  # applied, the tenant is ready.
+  # applied, the tenant is ready. Since TENANT-CREATE, change 1 also applies the tenant's own root, first, under its lock
+  # too: its plan shows no changes, so its apply only writes the root's first, empty state (ChangeRequest#roots says why
+  # first); then the root is written (Tenant#root_written!). Write its root applies that root alone.
   #
   # A move (ADR 0021 section 4) goes on after its apply, in the same run: the guest is restarted so it asks the tenant's
   # DHCP for an address, the worker waits for one on the tenant's /28, then plans main again and applies only the VM's
@@ -35,6 +37,7 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        recheck_removable!(change, run, log)
         merged_now = merge!(change, log) unless change.merged?
         # The version file creates or changes no VM: merging it is the whole change, so nothing is planned or applied, and
         # nothing else on main is carried along (FR-1.5, review R106-2).
@@ -68,6 +71,20 @@ module Runs
     end
 
     private
+
+    # A tenant deletion's last change, before its merge deletes the root's files: the propose run's checks again, on main
+    # as it is now (ChangeRequestWork#check_tenant_removable!), since the tenant's root may have changed by hand since.
+    # Refused, nothing is merged and the change waits again, to be rejected or approved once the root is empty.
+    def recheck_removable!(change, run, log)
+      return unless change.kind == "tenant" && change.tenant_step == "remove" && !change.merged?
+
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        check_tenant_removable!(change, workspace, log)
+      end
+    rescue Runs::Failure => e
+      refuse_unmerged!(change, e.message)
+    end
 
     # Applies each root's saved plan in order, holding every root's lock from before the first apply to after the last,
     # so no other apply lands in between.
@@ -204,6 +221,9 @@ module Runs
 
       tenant = Tenant.by_key(change.tenant_key) or return
       return deletion_next(tenant, change, run, log) if %w[drop remove].include?(change.tenant_step)
+
+      log.console("Tenant #{tenant.name}'s root #{tenant.root} is written, with its first, empty state.") if tenant.root_written!(change)
+      return if change.tenant_step == "root"
 
       if change.tenant_step == "assign"
         # Only the tenant's own change 2, for the interface it recorded, makes it ready.

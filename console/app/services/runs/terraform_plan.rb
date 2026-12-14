@@ -84,6 +84,13 @@ module Runs
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = changes.select { _1["mode"] == "managed" }.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 
+    # The managed resources the root's state held when it was planned (prior_state), by address: none for a root that
+    # holds nothing, such as a new tenant's empty root (TENANT-CREATE), whose data sources aren't counted.
+    def state_resources
+      walk = ->(mod) { Array(mod["resources"]).select { _1["mode"] == "managed" }.map { _1["address"] } + Array(mod["child_modules"]).flat_map(&walk) }
+      walk.(@plan.dig("prior_state", "values", "root_module") || {})
+    end
+
     # The managed resources the plan changes in one module instance (module.<name>), as resource_changes has them.
     def module_changes(address) = changes.select { _1["mode"] == "managed" && _1["module_address"] == address }
 

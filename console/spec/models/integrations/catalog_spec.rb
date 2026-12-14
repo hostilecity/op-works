@@ -17,8 +17,14 @@ RSpec.describe Integrations::Catalog do
     expect(clean("cloudflare", { "zones" => "bad_zone, x" }).last).to eq("zones" => "bad_zone, x are not domains")
     expect(clean("cloudflare", { "zones" => "nope" }).last).to eq("zones" => "nope is not a domain")
     expect(clean("cloudflare", { "zones" => " , " }).last).to eq("zones" => "can't be blank")
-    expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects" }).last).to eq("prefix" => "must be a path ending in /, such as projects/")
-    expect(clean("state_bucket", { "bucket" => "A", "prefix" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
+    # The state bucket's prefixes (TENANT-CREATE): a list, each a path ending in /, none inside another.
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => "tenants/, projects/ projects/" })).to eq([ { "bucket" => "tf-state", "prefixes" => %w[projects/ tenants/] }, {} ])
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => "projects" }).last).to eq("prefixes" => "projects isn't a path ending in /, such as projects/")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => "projects, x" }).last).to eq("prefixes" => "projects, x aren't paths ending in /, such as projects/")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => " , " }).last).to eq("prefixes" => "can't be blank")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => "projects/, projects/fleet/" }).last).to eq("prefixes" => "mustn't list a prefix inside another")
+    expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects/" }).last).to eq("prefix" => "is not a setting of State bucket", "prefixes" => "can't be blank")
+    expect(clean("state_bucket", { "bucket" => "A", "prefixes" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
     expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan", "certificate_sha256" => nil)
     expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x", "certificate_sha256" => nil)
     [ "http://fleet.lan", "https://u:p@fleet.lan", "https://fleet.lan?x=1", "https://exa mple", "fleet.lan" ].each do |url|

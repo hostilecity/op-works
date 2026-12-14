@@ -68,21 +68,29 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
   end
 
-  # Review of #243: the legacy roots keep their tenant's port group until TENANT-CREATE, so a legacy VM on the network of
-  # the tenant TENANT-RENAME mapped (network tenant, in legacy/fleet's root) keeps a real network. A stand-in for the plan
-  # evaluates the legacy root's providers.tf with the tenants file.
-  it "keeps a legacy VM on its mapped tenant's port group, which the legacy root still looks up by the tenant's name" do
-    file = Generated::InstanceFile.new(tenant: "legacy/fleet", name: "ci", network: "tenant", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net")
+  # TENANT-CREATE: a VM requested into a new tenant goes in that tenant's own root, whose providers.tf looks its port
+  # group up in the tenants file by the tenant's name, the key the tenants file has it under; and no legacy root looks
+  # one up any more (the hand edit, ADR 0023 point 1), so a new fleet never hands its port group to tf-config/projects/fleet.
+  # A stand-in for the plan evaluates the expression with the tenants file.
+  it "puts a new tenant's VM on its port group, looked up by its own root under the name the tenants file uses, and no legacy root's" do
+    file = Generated::InstanceFile.new(tenant: "fleet", name: "ci", network: "tenant", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net")
+    expect(file.path).to eq("tf-config/tenants/fleet/instance_ci.tf")
     expect(file.body).to include("network_id  = module.placement.tenant_network_id")
-    providers = Rails.root.join("../tf-config/projects/fleet/providers.tf").read
+    providers = Generated::TenantRoot::File.new(tenant: "fleet", file: "providers.tf", bucket: "tf-state-example").body
     expression = providers[/^\s*tenant_port_group\s*=\s*(.+)$/, 1]
-    expect(expression).to eq(%(try(var.tenants["fleet"].interface, null) == null ? null : var.tenants["fleet"].name))
     entry = Generated::TenantsFile.for([ Tenant.find_by!(key: "fleet") ]).entries.sole
+    expect(expression).to eq(%(try(var.tenants[#{entry[:tenant].to_json}].interface, null) == null ? null : var.tenants[#{entry[:tenant].to_json}].name))
+    expect(Generated::TenantsFile.for([ Tenant.find_by!(key: "fleet") ]).body).to include(%(  "fleet" = {\n    name      = "t_fleet"))
     port_group = entry[:interface].nil? ? nil : entry[:name] # the expression, as Terraform evaluates it
     expect(port_group).to eq("t_fleet")
     placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
     expect(placement).to include("name          = var.tenant_port_group", "value       = one(data.vsphere_network.tenant[*].id)")
-    expect(Rails.root.join("../tf-config/projects/fleet/variables.tf").read).to include(%(variable "tenants" {))
+    Tenant::LEGACY_NAMES.each do |name|
+      root = Rails.root.join("../tf-config/projects", name)
+      expect(root.join("providers.tf").read).not_to include("tenant_port_group", "var.tenants")
+      expect(root.join("variables.tf").read).not_to include(%(variable "tenants"))
+      expect(root.glob("*.tf").map(&:read).join).not_to include("tenant_network_id") # no legacy VM is on a tenant's port group
+    end
   end
 
   describe "the DNS zone (VM-DNS-ZONE, mockup tenant-request.html)" do
@@ -163,7 +171,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant homealert isn't ready yet (creating): request the VM once it is.")
     ask(tenant: "web", name: "ci")
-    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant web has no VM root yet: its VM root isn't written yet")
+    expect(page.at_css("#vm_request_tenant_error").text).to eq("Tenant web has no VM root yet: Write its root, on its page, first.")
     ask(tenant: "legacy/fleet", name: "ci")
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet (Legacy) is a legacy tenant")
     ask(tenant: "../fleet", name: "ci")

@@ -1,8 +1,9 @@
 # vSphere lookups shared by every project root (ADR 0010), so each root places VMs
 # identically. Names match the homelab; change them here, not per project.
 #
-# A project's tenant (ACCESS-SEGMENTS, ADR 0021) is looked up by its port group's name, given only once the tenant's
+# A new tenant's root (TENANT-CREATE, ADR 0023) looks its tenant's port group up by name, given only once the tenant's
 # interface is assigned (the tenants file's interface set), so the port group exists before any root asks for it.
+# Legacy roots pass none since TENANT-CREATE's hand edit (ADR 0023 point 1).
 
 terraform {
   required_providers {
@@ -42,7 +43,7 @@ data "vsphere_network" "private" {
 }
 
 variable "tenant_port_group" {
-  description = "The project's tenant port group (t_<project>), once its tenant is ready; null for a project still on legacy networks."
+  description = "The tenant's port group (t_<name>), once its interface is assigned; null for a legacy root, whose VMs are on the legacy networks."
   type        = string
   default     = null
 }
@@ -77,6 +78,6 @@ output "network_ids" {
 }
 
 output "tenant_network_id" {
-  description = "The project's tenant port group, for VMs in the tenant; null until the tenant is ready."
+  description = "The tenant's port group, for VMs in the tenant; null until its interface is assigned, and in a legacy root."
   value       = one(data.vsphere_network.tenant[*].id)
 }

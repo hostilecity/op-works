@@ -1,8 +1,11 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
   # it touches are <root>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL) in a current tenant's root
-  # (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>), tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), and the fleet agent version
-  # file (AgentVersionFile, ADR 0013), never through a symlink;
+  # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
+  # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016), the fleet agent version file (AgentVersionFile,
+  # ADR 0013), the tenants file (TenantsFile), and a current new tenant's four root files, backend.tf, providers.tf,
+  # variables.tf and .terraform.lock.hcl in tf-config/tenants/<name>/ (TenantRoot, TENANT-CREATE), whose folder it makes when it isn't there.
+  # Never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
   # otherwise. Used by the worker when it prepares a pull request (P2-REQUEST, P2-RESIZE).
   class Writer
@@ -20,7 +23,7 @@ module Generated
     # Writes file (an InstanceFile). Returns :created, :updated or :unchanged; raises Refused.
     def write(file)
       path = file.path
-      absolute, folder = checked(path)
+      absolute, folder = checked(path, make: true)
       existing = read(absolute)
       content = file.content
       if file.respond_to?(:writable?) && !file.writable?
@@ -52,12 +55,17 @@ module Generated
 
     # The absolute path for a relative one the console may write, and its folder's identity, or Refused. Every directory
     # on the way must be a real directory inside the checkout, and the file itself, if present, a regular file.
-    def checked(path)
+    # make: a write, which may make a new tenant's root folder; a delete never makes one.
+    def checked(path, make: false)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path)
-      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root])))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a tenant's root, access_<name>.tf in the network project's, #{AgentVersionFile::PATH} and #{TenantsFile::PATH}, not #{path.inspect}.")
+      root_file = TenantRoot::PATH.match(path)
+      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
+             (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf and instance_<name>.services.yml files in a tenant's root, access_<name>.tf in the network project's, " \
+                                          "#{AgentVersionFile::PATH}, #{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end
+      make_root_folder(root_file[:root]) if root_file && make
 
       absolute = File.join(@root, path)
       directory = File.dirname(absolute)
@@ -74,6 +82,19 @@ module Generated
       end
 
       [ absolute, identity(directory) ]
+    end
+
+    # A new tenant's root folder, tf-config/tenants/<name>, and tf-config/tenants itself, each made when it isn't there:
+    # one level at a time, inside a real tf-config folder, never through a link (checked again just after).
+    def make_root_folder(folder)
+      parent = File.join(@root, "tf-config")
+      [ "tenants", File.basename(folder) ].each do |part|
+        break unless File.directory?(parent) && !File.symlink?(parent)
+
+        step = File.join(parent, part)
+        Dir.mkdir(step, 0o755) unless File.exist?(step) || File.symlink?(step)
+        parent = step
+      end
     end
 
     def identity(directory) = File.lstat(directory).then { [ _1.dev, _1.ino, File.realpath(directory) ] }
