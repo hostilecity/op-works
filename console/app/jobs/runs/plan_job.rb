@@ -30,7 +30,35 @@ module Runs
         end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
+        read_legacy_root(run, log, workspace, root) if Tenants::Roots.legacy?(run.root)
       end
+    end
+
+    private
+
+    # What a legacy tenant's Delete card needs (LEGACY-TENANT-DELETE), since the web app has no checkout: its state's
+    # managed resources, read with the state bucket's key alone, for the bucket and the tenant's own prefix, and never
+    # logged; its folder's files and the port groups its providers.tf passes; recorded with this run, whose summary is its
+    # last plan's. Best effort and without the root's apply lock (review of #250): an apply may run meanwhile, and a
+    # reading that fails is logged and the card keeps the last one. A backend.tf that isn't the bucket's gcs backend at
+    # the tenant's prefix is recorded as unreadable, so the card refuses until it's fixed. The proposal and the apply read
+    # it again holding the lock.
+    def read_legacy_root(run, log, workspace, root)
+      tenant = Tenant.current.find_by(key: run.root) or return
+      contents = root_contents(root)
+      if (backend = backend_refusal(root, prefix: tenant.state_prefix))
+        tenant.update!(root_resources: nil, root_checked_at: Time.current, root_check_run: run, **contents)
+        return log.console("#{tenant.root}/#{backend}: its state wasn't read for its Delete card.")
+      end
+
+      dir = scratch(workspace)
+      resources = state_resources(log, dir, root_dir(dir, run.root), prefix: tenant.state_prefix)
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current, root_check_run: run, **contents)
+      log.console("#{tenant.label}'s state holds #{resources.size} managed #{resources.one? ? 'resource' : 'resources'}.")
+    rescue Runs::Failure, StandardError => e
+      log.console("Couldn't read #{tenant.root}'s state for its Delete card (#{e.is_a?(Runs::Failure) ? e.message : e.class.name.demodulize}): it keeps its last reading.")
+    ensure
+      FileUtils.rm_rf(dir) if dir
     end
   end
 end

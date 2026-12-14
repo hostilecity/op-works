@@ -225,7 +225,7 @@ module Runs
       root = workspace.join("repo", tenant.root)
       return log.console("#{tenant.root} isn't on main: no root to check.") unless root.join("backend.tf").file?
 
-      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root) }
+      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root, prefix: tenant.state_prefix) }
       tenant.update!(root_resources: resources.size, root_checked_at: Time.current)
       if resources.any?
         raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
@@ -245,21 +245,69 @@ module Runs
                                          "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
     end
 
-    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
-    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential.
-    def state_resources(log, workspace, root)
-      env = state_env(workspace)
-      tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
-      out = workspace.join("state.json")
-      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
-      text = out.read
-      out.delete
-      return [] if text.strip.empty?
+    # A legacy tenant's deletion (LEGACY-TENANT-DELETE), on main as the workspace has it: its folder holds no instance_,
+    # import_ or removed_ file and its providers.tf passes no tenant's port group; then, holding the root's lock unless
+    # the caller holds it (locked), its state holds no managed resource (terraform state pull, the state bucket's key
+    # alone, never logged) and its plan, in a copy of the checkout, shows no changes with an empty prior state. What it
+    # found is recorded on the tenant, for its card. Returns the plan; Runs::Failure (refused) for anything else.
+    def check_root_deletion!(change, run, workspace, log, locked: false)
+      tenant = Tenant.current.find_by(key: change.root, legacy: true) or raise Runs::Failure.new("refused", "#{Tenants::Roots.label(change.root)} isn't a current legacy tenant")
+      root = root_dir(workspace, change.root)
+      contents = root_contents(root)
+      backend = backend_refusal(root, prefix: tenant.state_prefix)
+      raise Runs::Failure.new("refused", "#{tenant.root}/#{backend}: fix it in a reviewed hand edit first; nothing was deleted") if backend
 
-      JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
-    rescue JSON::ParserError
-      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+      dir = scratch(workspace)
+      copy = root_dir(dir, change.root)
+      refuse_bound_values!(dir, copy)
+      # The plan first, from backend.tf (just checked), then the state, initialised again for the bucket and prefix.
+      read = -> { terraform_plan(log, dir, copy, lock: true).then { |plan| [ state_resources(log, dir, copy, prefix: tenant.state_prefix), plan ] } }
+      resources, plan = locked ? read.() : Runs::TerraformLock.hold(change.root, &read)
+      run.update_columns(summary: plan.summary)
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current, root_check_run: run, **contents)
+      refuse_root_contents!(tenant, contents)
+      if resources.any?
+        raise Runs::Failure.new("refused", "#{tenant.label}'s state holds #{resources.size} managed #{resources.one? ? 'resource' : 'resources'} " \
+                                           "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
+      end
+      unless plan.summary == "No changes." && plan.state_resources.empty?
+        raise Runs::Failure.new("refused", "#{tenant.label}'s plan shows \"#{plan.summary}\", not \"No changes.\": apply main or fix its root by hand first; nothing was deleted")
+      end
+      log.console("#{tenant.label}'s state holds no managed resource and its plan shows no changes: its folder can go.")
+      plan
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+
+    # A legacy tenant's deletion merged (LEGACY-TENANT-DELETE): applied, and the tenant marked deleted and audited, in one
+    # transaction, but only once revision (the merge, or main for Plan again) has no folder left. A file added on main
+    # between the apply's tree check and the merge would outlive the merge (review of #250): then the change fails for
+    # attention, merged, and the tenant isn't marked deleted.
+    def settle_root_deletion!(change, actor, workspace, log, revision:)
+      folder = Tenants::Roots.path(change.root)
+      if tree_id(log, workspace, "#{revision}:#{folder}")
+        raise Runs::Failure.new("refused", "#{folder} is still on main at #{revision.first(7)}: main moved under the merge, and what was added there outlived it. " \
+                                           "Remove the folder by hand in a reviewed pull request, then Plan again this change; the tenant isn't marked deleted")
+      end
+
+      ChangeRequest.transaction do
+        change.update!(state: "applied")
+        tenant = Tenant.find_by!(key: change.root)
+        tenant.legacy_deleted!(change)
+        Audit.record(actor:, action: Audit::Actions::TENANT_DELETED, target: tenant, changes: { "root" => folder, "change_request" => change.id, "merge" => change.merge_sha })
+      end
+      log.console("#{Tenants::Roots.label(change.root)} is deleted: its folder left main with merge #{change.merge_sha.first(7)}, and nothing was applied. " \
+                  "Its empty state object #{Tenants::Roots.state_prefix(change.root)}/default.tfstate stays in the bucket for you to delete by hand.")
+    end
+
+    def refuse_root_contents!(tenant, contents)
+      files = contents[:root_files].grep(LegacyTenantDeletion::VM_FILES)
+      raise Runs::Failure.new("refused", "#{tenant.root} still holds #{files.first(3).to_sentence} on main: retire or move its VMs, and tidy their moves, first; nothing was deleted") if files.any?
+
+      groups = contents[:root_port_groups]
+      return if groups.empty?
+
+      raise Runs::Failure.new("refused", "#{tenant.root}/providers.tf still passes tenant #{groups.to_sentence}'s port group: remove that line in a reviewed hand edit first; nothing was deleted")
     end
 
     def committer_env(workspace)

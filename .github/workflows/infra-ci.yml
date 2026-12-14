@@ -163,7 +163,10 @@ jobs:
           ./inventory.py > /dev/null
           ansible-playbook --syntax-check playbook.yml sizes.yml backups.yml restore_test.yml restore.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
-          echo "# edited" >> ../tf-config/projects/fleet/instance_fleet.services.yml
+          # The first one found, not a named root's: a legacy root goes once it's emptied and deleted (LEGACY-TENANT-DELETE).
+          services="$(ls ../tf-config/projects/*/instance_*.services.yml ../tf-config/tenants/*/instance_*.services.yml 2>/dev/null | head -n 1)"
+          [ -n "$services" ] || { echo "no services file to edit"; exit 1; }
+          echo "# edited" >> "$services"
           if ansible-playbook --syntax-check playbook.yml; then echo "an edited services file was accepted"; exit 1; fi
       # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
       # ansible.builtin. A syntax check too, as Packer's provisioner runs it.

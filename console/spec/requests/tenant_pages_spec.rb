@@ -160,7 +160,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       delete = page.at_css("section#delete")
       expect(delete.at_css("h2").text).to eq("Delete legacy tenant fleet")
       expect(delete.at_css("button.btn-danger[aria-disabled=true]").text).to eq("Delete fleet (Legacy)")
-      expect(delete.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. fleet (Legacy) still has fleet and sandbox: move or retire them first. Deleting a legacy tenant arrives with LEGACY-TENANT-DELETE.")
+      expect(delete.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. fleet (Legacy) still has fleet and sandbox: move or retire them first.")
       expect(page.at_css("form[action^='/tenants/fleet']")).to be_nil # no network to assign or delete
     end
 
@@ -466,7 +466,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(facts).to include("Network" => "No VMs left", "VMs" => "None left")
     expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
     expect(page.at_css("#move_refused").text).to include("shadetree (Legacy) has no VMs left to move.")
-    expect(page.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. Deleting a legacy tenant arrives with LEGACY-TENANT-DELETE.")
+    expect(page.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. Its root hasn't been read for this card yet: Check again runs a plan that reads its state.")
     expect(page.at_css("a[href='#{instances_path(tenant: 'legacy/shadetree')}']")).to be_nil
     get legacy_tenant_path("shadetree", tab: "backups")
     expect(text).to include("No VMs in shadetree yet.")
@@ -477,7 +477,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(facts["Network"]).to eq("Not recorded")
   end
 
-  it "has no page for an unknown, reserved or deleted name, nor for a legacy tenant's name without legacy/" do
+  it "has no page for an unknown or reserved name, nor for a legacy tenant's name without legacy/, and a short one for a deleted legacy tenant" do
     tenant("web")
     [ tenant_path("nope"), tenant_path("fleet"), legacy_tenant_path("web"), legacy_tenant_path("nope"), tenant_path("network"), tenant_path("host"), "/tenants/legacy",
       "/tenants/Fleet", "/tenants/legacy/fleet/x", "/tenants/%3Cscript%3E" ].each do |path|
@@ -486,7 +486,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     end
     Tenant.find_by!(key: "legacy/homealert").update!(deleted_at: Time.current)
     get legacy_tenant_path("homealert")
-    expect(response).to have_http_status(:not_found)
+    expect(page.at_css("#deleted_heading").text).to eq("homealert (Legacy) is deleted") # LEGACY-TENANT-DELETE
     # Only the path picks the legacy tenant: ?legacy=1 on a new tenant's path is ignored.
     get tenant_path("homealert", legacy: "1")
     expect(response).to have_http_status(:not_found)

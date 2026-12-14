@@ -16,6 +16,10 @@ module Runs
   # A move across Terraform states (TENANT-MOVE) runs its five steps here (Runs::MoveWork), and a resume (resume: move)
   # goes on from the first step not done. While a move holds a root (RootHold), every other change's apply on it is
   # refused, but its own revert's; a revert applied lifts the holds and supersedes its move.
+  #
+  # A legacy tenant's deletion (LEGACY-TENANT-DELETE) has nothing to apply: before its merge, its refusals, main's folder
+  # (the same tree as the approved plan's commit), its state and its plan are all checked again, holding the root's
+  # lock through the merge; once merged it's applied, and the tenant marked deleted.
   class ApplyJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -34,6 +38,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       return execute_move(change, run, log) if change.kind == "move"
+      return execute_root_deletion(change, run, log) if change.kind == "tenant_root"
 
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
@@ -88,6 +93,55 @@ module Runs
       end
     rescue Runs::Failure => e
       refuse_unmerged!(change, e.message)
+    end
+
+    def execute_root_deletion(change, run, log)
+      failing_change(change, from: "applying") do
+        raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
+
+        raise Runs::Failure.new("refused", "it's merged already: Plan again it from its page") if change.merged?
+
+        refuse_held!(change)
+        in_workspace(run) do |workspace|
+          merge_root_deletion!(change, run, log, workspace)
+          git(log).run([ "git", "fetch", "--quiet", "--depth=1", "origin", change.merge_sha ], env: git_env(workspace), chdir: workspace.join("repo").to_s)
+          # The merged commit itself must have no folder left: main may have moved between the tree check and the merge.
+          settle_root_deletion!(change, run.starter, workspace, log, revision: change.merge_sha)
+        end
+      end
+    end
+
+    # Its checks again, unmerged: refused, nothing is merged and the change waits again with its plan.
+    def merge_root_deletion!(change, run, log, workspace)
+      reason = change.root_deletion_refusal
+      refuse_unmerged!(change, "#{reason.delete_suffix('.')}; nothing was merged") if reason
+
+      main = clone(log, workspace, depth: HISTORY)
+      run.update_columns(commit_sha: main)
+      refuse_root_moved!(change, workspace, log, main)
+      Runs::TerraformLock.hold(change.root) do
+        plan = check_root_deletion!(change, run, workspace, log, locked: true)
+        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.fingerprint == change.approved_plan_hash
+        merge!(change, log)
+      end
+    rescue Runs::Failure => e
+      raise if change.reload.merged? || change.waiting_for_approval?
+
+      refuse_unmerged!(change, e.message)
+    end
+
+    # The folder on main must be the one the approved commit deletes: the same tree as on the commit's parent. Anything
+    # added or changed in it since would be left behind by the merge, or conflict with it.
+    def refuse_root_moved!(change, workspace, log, main)
+      folder = Tenants::Roots.path(change.root)
+      now, approved = [ main, change.approved_base_sha ].map { tree_id(log, workspace, "#{_1}:#{folder}") }
+      return if now && now == approved
+
+      unless approved
+        refuse_unmerged!(change, "the approved plan's commit #{change.approved_base_sha.to_s.first(7)} isn't in main's last #{HISTORY} commits, so its folder can't be compared: " \
+                                 "reject this change and delete it again; nothing was merged")
+      end
+      refuse_unmerged!(change, "#{folder} on main isn't as it was when the deletion was planned: reject this change and delete it again; nothing was merged")
     end
 
     # Applies each root's saved plan in order, holding every root's lock from before the first apply to after the last,

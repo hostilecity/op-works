@@ -152,6 +152,9 @@ RSpec.describe Tenants do
     expect(described_class.check_config!).to be(true)
     expect { described_class.check_config!(shipped.merge(projects: %w[fleet])) }.to raise_error(ArgumentError, /projects: is gone/)
     expect { described_class.check_config!(shipped.merge(console_vm: { project: "platform", name: "console" })) }.to raise_error(ArgumentError, /console_vm: \{ tenant: <a tenant's key, legacy\/<name> or <name>>/)
+    expect { described_class.check_config!(shipped.merge(deleted_legacy_tenants: %w[fleet web])) }
+      .to raise_error(ArgumentError, "config/console.yml deleted_legacy_tenants: web isn't a legacy tenant's name")
+    expect(described_class.check_config!(shipped.merge(deleted_legacy_tenants: %w[fleet]))).to be(true)
     expect { described_class.check_config!(shipped.merge(imported_instances: { platform: %w[lb], "Legacy/x": %w[y] })) }
       .to raise_error(ArgumentError, "config/console.yml imported_instances: Legacy/x isn't a tenant's key")
   end
@@ -168,6 +171,33 @@ RSpec.describe Tenants do
     Dir.mktmpdir do |dir|
       FileUtils.mkdir_p(File.join(dir, "tf-config"))
       expect(described_class.check_roots!(repo: Pathname(dir))).to be(true)
+    end
+  end
+
+  # LEGACY-TENANT-DELETE: a new database is seeded with the legacy roots still on main, once; a deleted legacy tenant
+  # keeps its row, marked deleted, and is never made again or refused at boot.
+  it "seeds the legacy tenants whose roots are on main, once, never making a deleted one again" do
+    Dir.mktmpdir do |dir|
+      repo = Pathname(dir)
+      expect(Tenant.legacy_names(repo:)).to eq(Tenant::LEGACY_NAMES) # no tf-config: the image
+      %w[homealert shadetree].each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
+      expect(Tenant.legacy_names(repo:)).to eq(%w[homealert shadetree])
+      expect(Tenant.legacy_names(repo:, console: { deleted_legacy_tenants: %w[shadetree] })).to eq(%w[homealert])
+      expect(Tenant.legacy_names(repo: Pathname("/nonexistent"), console: { deleted_legacy_tenants: %w[fleet] })).to eq(%w[homealert shadetree platform]) # the image
+
+      expect(Tenant.ensure_legacy!).to eq([]) # the suite's database has its rows
+      Tenant.where(legacy: true).delete_all
+      expect(Tenant.ensure_legacy!(Tenant.legacy_names(repo:)).map(&:key)).to eq(%w[legacy/homealert legacy/shadetree])
+      Tenant.find_by!(key: "legacy/homealert").update!(deleted_at: Time.current)
+      expect(Tenant.ensure_legacy!(Tenant::LEGACY_NAMES)).to eq([])
+      expect(Tenant.legacy_row!("homealert").deleted_at).to be_present
+      expect(described_class.check_rows!(tasks: [], repo:)).to be(true)
+
+      Tenant.where(legacy: true).delete_all
+      expect { described_class.check_rows!(tasks: [], repo:) }.to raise_error(ArgumentError, /no legacy tenants/)
+      FileUtils.rm_rf(repo.join("tf-config/projects"))
+      FileUtils.mkdir_p(repo.join("tf-config/projects/network"))
+      expect(described_class.check_rows!(tasks: [], repo:)).to be(true) # every legacy root deleted from main: nothing to seed
     end
   end
 
