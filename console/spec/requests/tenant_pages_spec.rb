@@ -145,8 +145,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       # No VM can move yet: tenant fleet's root isn't written, and TENANT-MOVE isn't built.
       expect(page.css("main a.btn")).to be_empty
       expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
-      expect(page.at_css("#move_refused").text.squish).to eq("Move VMs out isn't open yet. Tenant fleet's VM root isn't written yet (TENANT-CREATE), so no VM moves into it; " \
-                                                             "moving into another new tenant arrives with TENANT-MOVE.")
+      expect(page.at_css("#move_refused").text.squish).to eq("Move VMs out isn't open yet. No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written.")
       expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil
       expect(page.at_css("a[href^='#{new_tenant_path}']")).to be_nil
       why = page.at_css("#legacy_why")

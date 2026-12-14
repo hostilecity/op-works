@@ -189,6 +189,10 @@ RSpec.describe "Move jobs" do
       change = proposed
       expect(change).to have_attributes(state: "failed", failure: "sandbox's guest tools report a static address: it wouldn't take one from ci's DHCP")
 
+      allow(guest).to receive(:dhcp).and_raise(VsphereGuestinfo::Error, "unreachable")
+      fake.join("state_shadetree.json").write("")
+      expect(lines(proposed.plan_run || Run.where(job_type: "propose").last)).to include("Couldn't ask vSphere whether sandbox uses DHCP (unreachable): make sure it does before approving.")
+
       allow(guest).to receive(:dhcp).and_return(nil)
       old = source_state.deep_dup.tap { _1["resources"].last["instances"].first.delete("index_key") }
       fake.join("state_shadetree.json").write(old.to_json)
@@ -319,6 +323,14 @@ RSpec.describe "Move jobs" do
       expect(lines(Run.where(job_type: "apply").last)).to include("Failed: Change ##{other.id} is open on network: finish it first: nothing was merged")
       expect(RootHold.count).to eq(0)
       WebMock.reset_executed_requests!
+    end
+
+    it "refuses at merge when another move took a root just now" do
+      change = proposed
+      allow(RootHold).to receive(:take!).and_raise(ActiveRecord::RecordNotUnique)
+      change = approved(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+      expect(lines(Run.where(job_type: "apply").last)).to include("Failed: another move took one of its roots just now: nothing was merged")
     end
 
     it "lets go of the holds when the merge is refused" do

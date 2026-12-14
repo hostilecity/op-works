@@ -76,7 +76,7 @@ class ServicesRequest
   def vm_change
     return @vm_change if defined?(@vm_change)
 
-    @vm_change = ChangeRequest.pending_for(instance)
+    @vm_change = ChangeRequest.pending_for(instance) || ChangeRequest.pending_move_of(instance)
   end
 
   # title: the pull request's, when another form (BackupPolicy) says better what changes.
