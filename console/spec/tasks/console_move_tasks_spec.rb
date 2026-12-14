@@ -95,6 +95,7 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       console.update!(power_state: "on")
       refused(/Refused: record_id must be <zone id>\/<record id>/, "tenants:move_files", { "ROOT" => root.to_s, "RECORD_ID" => "nope" })
       root.join(source_files.last).write("edited\n")
+      refused(/Refused: pass ROOT=<a checkout of main>: the console's image has none/, "tenants:move_files", { "ROOT" => "", "RECORD_ID" => MovePlans::RECORD_ID })
       refused(/Refused: tf-config\/projects\/platform\/instance_console.services.yml isn't on main as the console wrote it/)
       root.join(source_files.first).delete
       refused(/Refused: #{root} has no tf-config\/projects\/platform\/instance_console.tf: pass ROOT=<a checkout of main>/)
@@ -112,7 +113,15 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
     end
   end
 
-  describe "tenants:move_records" do
+  describe "tenants:move_records and tenants:move_records_back" do
+    let(:operator) { create(:operator) }
+    let(:access_before) do
+      { "network" => "protected", "host" => "console-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+        "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] }
+    end
+
+    before { DeployPause.pause!(revision: "console-move") }
+
     it "moves its row, services, backup policy and history to the target, audited, once, and proposes its tidy change" do
       output = run("tenants:move_records")
       tidy = ChangeRequest.find_by!(kind: "tidy")
@@ -127,12 +136,65 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       expect(console.reload.tenant).to eq("platform")
       expect(console.instance_file).to eq("tf-config/tenants/platform/instance_console.tf")
       expect(InstanceService.where(name: "console").pluck(:tenant)).to eq([ "platform" ])
+      expect(ChangeRequest.where(kind: "access")).to be_empty # no access file: nothing to record
       event = AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).sole
       expect([ event.actor_label, event.target_label, event.changeset ]).to eq([ "system", "console in platform", { "from" => "legacy/platform", "to" => "platform" } ])
       refused(/Refused: console is already in tenant platform's records/, "tenants:move_records", {})
+
+      # Until console.yml's console_vm names platform, the console is still the console: its move is refused.
+      expect(MoveRequest.console_vm?(console)).to be(true)
+      expect(MoveRequest.new(instance: console).refusal).to start_with("console runs the console's worker")
+      expect(MoveRequest.new(instance: Instance.new(tenant: "platform", name: "console")).console_vm?).to be(false)
+      lb = Instance.create!(tenant: "platform", name: "lb", address: "module.lb", in_git: true, in_state: true, observed_at: Time.current)
+      expect(MoveRequest.console_vm?(lb)).to be(false)
     end
 
-    it "refuses a target that isn't a ready new tenant" do
+    it "records its access file as the move wrote it, with the operator and merge commit given, and moves it all back for a rollback" do
+      ChangeRequest.create!(root: "network", title: "console's access", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
+                            **ChangeRequest.requested_by(operator), files: [ { "access" => { "name" => "console", "state" => access_before } } ])
+      after = MoveRequest.new(instance: console, target: "platform", by_hand: true).access_after
+      run("tenants:move_records", "ACTOR" => operator.email.upcase, "MERGE_SHA" => "e" * 40)
+      recorded = ChangeRequest.where(kind: "access").order(:id).last
+      expect(recorded).to have_attributes(state: "applied", merge_sha: "e" * 40, root: "network", requested_by_label: operator.email,
+                                          title: "console's access after its move by hand (CONSOLE-MOVE-RUNBOOK)")
+      expect(ChangeRequest.access_state(console.reload)).to eq(after)
+      expect(after).to include("network" => "tenant", "tenant" => "platform", "egress" => access_before["egress"])
+      expect(TenantDeletion.new(tenant: platform).send(:naming)).to eq([ "console" ])
+      event = AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).sole
+      expect([ event.actor_label, event.changeset ]).to eq([ operator.email, { "from" => "legacy/platform", "to" => "platform", "access_change" => recorded.id } ])
+
+      # A rollback: refused while the tidy change is open, then back, the access file as it was before.
+      tidy = ChangeRequest.find_by!(kind: "tidy")
+      refused(/Refused: The tidy change ##{tidy.id} is still open: reject it on its page first/, "tenants:move_records_back", {})
+      tidy.update!(state: "rejected")
+      expect(run("tenants:move_records_back", "ACTOR" => operator.email)).to eq("console's instance, services, backup policy and history, service checks and sizes are platform (Legacy)'s again.\n")
+      expect(console.reload.tenant).to eq("legacy/platform")
+      expect(InstanceService.where(name: "console").pluck(:tenant)).to eq([ "legacy/platform" ])
+      expect(ChangeRequest.access_state(console)).to eq(access_before)
+      expect(ChangeRequest.where(kind: "access").order(:id).last.title).to eq("console's access back as before its move by hand (CONSOLE-MOVE-RUNBOOK)")
+      expect(AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).order(:id).last.changeset).to eq("from" => "platform", "to" => "legacy/platform")
+      refused(/Refused: No instance console in tenant platform's records: nothing to move back/, "tenants:move_records_back", {})
+    end
+
+    it "proposes the tidy change again, once console_vm names the target, from the tenant the move came from" do
+      tidy = ConsoleMove.new(name: "console", target: "platform").record!
+      expect { ConsoleMove.new(name: "console", target: "platform").propose_tidy! }.to raise_error(ConsoleMove::Refused, "The tidy change ##{tidy.id} is still open")
+      expect(MoveRequest.new(instance: console.reload, by_hand: true).refusal).to eq("The tidy change of the console's move by hand (##{tidy.id}) is still open: apply it first.")
+      tidy.update!(state: "rejected")
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "platform", name: "console" }))
+      again = ConsoleMove.new(name: "console", target: "platform").propose_tidy!
+      expect([ again.root, again.source_root, again.paths ]).to eq([ "platform", "legacy/platform", tidy.paths ])
+      expect(MoveRequest.new(instance: console.reload).refusal).to start_with("console runs the console's worker")
+    end
+
+    it "refuses unless runs are paused, an unknown operator, a bad merge commit, and a target that isn't a ready new tenant" do
+      DeployPause.resume!
+      refused(/Refused: Runs aren't paused: pause them as the runbook's step 5 does, so no plan sees console half-moved/, "tenants:move_records", {})
+      refused(/Refused: Runs aren't paused/, "tenants:move_records_back", {})
+      DeployPause.pause!(revision: "console-move")
+      refused(/Refused: No operator nobody@example.com: pass ACTOR=<an operator's email>, or none/, "tenants:move_records", { "ACTOR" => "nobody@example.com" })
+      refused(/Refused: No operator nobody@example.com/, "tenants:move_records_back", { "ACTOR" => "nobody@example.com" })
+      refused(/Refused: MERGE_SHA must be the hand pull request's 40-character merge commit/, "tenants:move_records", { "MERGE_SHA" => "abc" })
       platform.update!(state: "awaiting_assignment")
       refused(/Refused: platform isn't a ready new tenant/, "tenants:move_records", {})
       args.replace(%w[console legacy/fleet])

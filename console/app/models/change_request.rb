@@ -425,12 +425,31 @@ class ChangeRequest < ApplicationRecord
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
-  # The instance's access policies as main has them (ACCESS-POLICIES): its last merged access change's state, or nil
-  # when it has none or the last one deleted the file. A pending one is the change open now.
+  # The instance's access policies as main has them (ACCESS-POLICIES): the state the last merged change that wrote or
+  # deleted its access file left, or nil when there is none or that change deleted the file. A change of any kind
+  # counts: an access change, a move or its revert (TENANT-MOVE), or the console's move by hand (ConsoleMove), each
+  # with an "access" entry for the name. A pending one is the change open now.
   def self.access_state(instance)
-    last = merged_newest_first.find_by(target_path: Generated::AccessFile.path_for(instance.name))
-    last && last.files.first["access"]&.fetch("state")
+    merged_newest_first.touching_access_of(instance.name).first&.access_state_for(instance.name)
   end
+
+  # Changes that write or delete a VM's access file: an access change of the file, or any change whose files hold an
+  # "access" entry for the name.
+  def self.touching_access_of(name)
+    where(kind: "access", target_path: Generated::AccessFile.path_for(name)).or(where("files @> ?", [ { "access" => { "name" => name } } ].to_json))
+  end
+
+  # Every change that writes or deletes an access file.
+  def self.touching_access = where(kind: "access").or(where("files @> ?", [ { "access" => {} } ].to_json))
+
+  # The VM names whose access file this change writes or deletes, with the state it leaves (nil: deleted).
+  def access_entries
+    entries = files.filter_map { |file| file["access"].is_a?(Hash) ? [ file["access"]["name"], file["access"]["state"] ] : nil }
+    entries.empty? && kind == "access" ? [ [ instance_name, nil ] ] : entries
+  end
+
+  # The state this change leaves name's access file in, or nil when it deletes it or doesn't touch it.
+  def access_state_for(name) = access_entries.find { _1.first == name }&.last
 
   # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, moves out of it (TENANT-MOVE), its network's (the network project's tenant
   # changes naming it) and its VMs' access changes (the network project's, one file per VM name).
@@ -442,11 +461,11 @@ class ChangeRequest < ApplicationRecord
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
+  # A change of any kind counts, as for access_state.
   def self.access_states
-    merged = merged_newest_first.where(kind: "access").to_a.uniq(&:target_path)
-    (merged + pending.where(kind: "access").to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
-      state = change.files.first["access"]&.fetch("state")
-      states[change.instance_name] << state if state
+    merged = merged_newest_first.touching_access.flat_map(&:access_entries).uniq(&:first)
+    (merged + pending.touching_access.flat_map(&:access_entries)).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(name, state), states|
+      states[name] << state if state
     end
   end
 

@@ -65,7 +65,7 @@ module Tenants
     raise ArgumentError, "config/console.yml projects: is gone: tenants are rows in the tenants table (TENANT-RENAME)" if console.key?(:projects)
 
     vm = console.fetch(:console_vm, {})
-    raise ArgumentError, "config/console.yml console_vm: { tenant: legacy/<name>, name: <vm> }" unless Roots::KEY.match?(vm[:tenant].to_s) && Generated::InstanceFile::NAME.match?(vm[:name].to_s)
+    raise ArgumentError, "config/console.yml console_vm: { tenant: <a tenant's key, legacy/<name> or <name>>, name: <vm> }" unless Roots::KEY.match?(vm[:tenant].to_s) && Generated::InstanceFile::NAME.match?(vm[:name].to_s)
 
     bad = console.fetch(:imported_instances, {}).keys.map(&:to_s).reject { Roots::KEY.match?(_1) }
     raise ArgumentError, "config/console.yml imported_instances: #{bad.join(', ')} isn't a tenant's key" if bad.any?

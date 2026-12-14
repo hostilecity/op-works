@@ -42,10 +42,14 @@ class MoveRequest
     super()
   end
 
-  # The VM the console itself runs on (config/console.yml console_vm), whose move is refused.
+  # The VM the console itself runs on (config/console.yml console_vm), whose move is refused. Also its VM moved by hand
+  # (ConsoleMove) while console_vm still names its old tenant, until the console.yml change is deployed.
   def self.console_vm?(instance)
     vm = Rails.configuration.x.console[:console_vm].to_h.transform_keys(&:to_s)
-    vm["tenant"] == instance.tenant && vm["name"] == instance.name
+    return false unless vm["name"] == instance.name
+    return true if vm["tenant"] == instance.tenant
+
+    instance.id.present? && AuditEvent.exists?(action: Audit::Actions::MOVE_RECORDED_BY_HAND, target_type: "Instance", target_id: instance.id)
   end
 
   def console_vm? = self.class.console_vm?(instance)
@@ -84,7 +88,7 @@ class MoveRequest
     return "#{name} owns volumes, which don't move with it yet." if instance.disk_count.to_i > 1
     return "#{name}'s services file was edited by hand, so the console can't move it: convert it first." if services&.state == "edited"
     if (tidy = ChangeRequest.pending_tidy_for(name))
-      return "The tidy change of move ##{tidy.move_change_request_id} (##{tidy.id}) is still open: apply it first."
+      return "The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first."
     end
 
     open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal

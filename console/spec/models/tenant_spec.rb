@@ -151,7 +151,7 @@ RSpec.describe Tenants do
     shipped = Rails.configuration.x.console
     expect(described_class.check_config!).to be(true)
     expect { described_class.check_config!(shipped.merge(projects: %w[fleet])) }.to raise_error(ArgumentError, /projects: is gone/)
-    expect { described_class.check_config!(shipped.merge(console_vm: { project: "platform", name: "console" })) }.to raise_error(ArgumentError, /console_vm: \{ tenant: legacy/)
+    expect { described_class.check_config!(shipped.merge(console_vm: { project: "platform", name: "console" })) }.to raise_error(ArgumentError, /console_vm: \{ tenant: <a tenant's key, legacy\/<name> or <name>>/)
     expect { described_class.check_config!(shipped.merge(imported_instances: { platform: %w[lb], "Legacy/x": %w[y] })) }
       .to raise_error(ArgumentError, "config/console.yml imported_instances: Legacy/x isn't a tenant's key")
   end
