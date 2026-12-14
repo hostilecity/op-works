@@ -6,14 +6,16 @@ A Rails console, in [`console/`](console/README.md), that will turn the manual s
 
 ## Running Terraform
 
-VMs live in one Terraform root per project, each with its own state (ADR 0010):
+VMs live in one Terraform root per tenant, each with its own state (ADR 0010, ADR 0023). The legacy tenants' roots are the former projects', `tf-config/projects/<name>/`; `ls tf-config/projects` shows those still on main, beside the two system roots, `network` and `host`. As of 2026-12-14:
 
-| Project | Root | VMs |
+| Legacy tenant | Root | VMs |
 |---|---|---|
 | homealert | `tf-config/projects/homealert/` | `security` |
 | fleet | `tf-config/projects/fleet/` | `fleet`, `sandbox` |
 | shadetree | `tf-config/projects/shadetree/` | `shadetree`, `stg-shadetree` |
 | platform | `tf-config/projects/platform/` | `lb`, and the Phase 0 spike VMs when switched on |
+
+Each one's VMs move out into new tenants from the console, and once its state is empty the console deletes the whole root folder in one reviewed pull request (LEGACY-TENANT-DELETE). Its row then goes from this table, and its commands from those below, by hand; its state object, `projects/<name>/default.tfstate`, stays in the bucket, empty, for you to delete with `gsutil rm` if you want.
 
 Every VM is one file, `instance_<name>.tf`, calling the shared `tf-config/modules/vm/` (ADR 0004), the one VM module for VMs the console created, VMs imported from before it (#102) and VMs moved in from another root (VM-ONE-SHAPE, ADR 0023 point 9). Each file names its disk's label as state holds it: `disk_label = "disk0"` for a VM created from an image, `"Hard disk 1"` (vSphere's own) for an imported or moved one. The provider matches disks by label, so a wrong one plans the disk's deletion; the console refuses any plan that changes a disk beyond growing it, so check a hand-run plan the same way. Terraform grows every VM's disk, and changes its CPU and memory, the same way. There is no Terraform root in `tf-config/` itself any more: Shadetree's own email config moved to the Shadetree repository (#54).
 
@@ -28,7 +30,7 @@ gcloud auth login
 - Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
 
 ```
-tf-config/bin/tf fleet init          # again after adding or changing a module
+tf-config/bin/tf fleet init          # a legacy tenant's root, while it's on main; again after adding or changing a module
 tf-config/bin/tf fleet plan
 tf-config/bin/tf fleet apply
 tf-config/bin/tf tenants/web plan    # a new tenant's root, tf-config/tenants/web

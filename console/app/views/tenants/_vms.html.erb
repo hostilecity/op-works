@@ -1,6 +1,6 @@
 <%# A tenant's VMs tab (mockups tenant.html, tenant-creating.html, tenant-legacy.html): its instances in the Instances
     list's rows, with Network in place of Agent, a callout naming each VM still to move, and the Delete card: a new
-    tenant's own, or for a legacy tenant LEGACY-TENANT-DELETE's, drawn off with its reason until that lands. %>
+    tenant's own, or for a legacy tenant LEGACY-TENANT-DELETE's, which deletes its root once it's empty. %>
 <%# locals: (page:, tenant:, name:) %>
 <% namesakes = page.namesake_vms %>
 <%= render "instances/table", rows: @rows, images: @images, caption: "#{tenant.label}'s VMs", tenant: tenant.key, network: page,
@@ -35,15 +35,8 @@
 </div>
 <div class="grid items-start gap-4 lg:grid-cols-2">
   <% if tenant.legacy? %>
-    <%# LEGACY-TENANT-DELETE's card (mockup tenant-legacy.html), drawn off with its reason until that issue lands. %>
-    <section class="card flex flex-col gap-3" id="delete" aria-labelledby="delete_heading">
-      <h2 id="delete_heading" class="text-base font-medium">Delete legacy tenant <%= name %></h2>
-      <p class="text-sm">Opens a pull request that deletes the whole folder <span class="font-mono text-xs"><%= tenant.root %>/</span>, hand-written files included. Nothing in it is edited, only removed. Its runs, changes and audit entries keep the name <%= tenant.label %>. The empty state object <span class="font-mono text-xs"><%= tenant.state_prefix %></span> stays in the bucket.</p>
-      <div class="callout-note" id="legacy_delete_refused" role="note">
-        <p class="text-sm"><strong>Can't delete now.</strong> <%= page.instances.any? ? "#{tenant.label} still has #{page.instances.map(&:name).to_sentence}: move or retire #{page.instances.one? ? 'it' : 'them'} first. " : "" %>Deleting a legacy tenant arrives with LEGACY-TENANT-DELETE.</p>
-      </div>
-      <div><button type="button" class="btn-danger cursor-not-allowed opacity-45" aria-disabled="true" aria-describedby="legacy_delete_refused">Delete <%= tenant.label %></button></div>
-    </section>
+    <%# LEGACY-TENANT-DELETE's card (mockup tenant-legacy.html): refused with its reason, or ready once the tenant is empty. %>
+    <%= render "tenants/legacy_delete", tenant:, deletion: @deletion %>
   <% else %>
     <%# The tenant's Delete (ACCESS-SEGMENTS part 5): at the foot of the VMs tab. %>
     <%= render "tenants/delete", tenant:, deletion: @deletion %>

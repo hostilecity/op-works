@@ -256,6 +256,39 @@ module Runs
       raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
     end
 
+    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
+    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential, and nothing of the state
+    # is logged: it may hold secrets. No state object at all is an empty state. Anything but a version 4 state with a
+    # list of resources (a state edited by hand, say) is refused rather than read as empty (LEGACY-TENANT-DELETE).
+    # init: false where the run has just initialised the root (a plan's).
+    def state_resources(log, workspace, root, init: true)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) } if init
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      return [] if text.strip.empty?
+
+      state = JSON.parse(text)
+      unless state.is_a?(Hash) && state["version"] == 4 && state["resources"].is_a?(Array) && state["resources"].all?(Hash)
+        raise Runs::Failure.new("error", "terraform state pull gave a state the console can't read (not version 4 with a list of resources): nothing was read as empty")
+      end
+
+      state["resources"].reject { _1["mode"] == "data" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+    end
+
+    # What a root folder holds, for a legacy tenant's Delete card (LEGACY-TENANT-DELETE): its files' names, and the
+    # tenants whose port group its providers.tf passes (var.tenants["<name>"], ADR 0023 point 1's exception).
+    def root_contents(root)
+      providers = root.join("providers.tf")
+      text = providers.file? && !providers.symlink? ? providers.read : ""
+      { root_files: root.children.map { _1.basename.to_s }.sort, root_port_groups: text.scan(/var\.tenants\[\s*"([a-z][a-z0-9-]{0,23})"\s*\]/).flatten.uniq.sort }
+    end
+
     # Applies root/plan.tfplan, the saved plan, exactly as planned, holding Terraform's state lock.
     def terraform_apply(log, workspace, root)
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root_key(workspace, root)), chdir: root.to_s)

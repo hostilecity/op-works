@@ -17,7 +17,9 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         recover_merge(change) if !change.merged? && change.pr_number
+        next settle_root_deletion(change, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
+        next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
 
         refuse_static!(change, log) if change.kind == "move"
 
@@ -69,6 +71,55 @@ module Runs
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} Main, with the change merged, waits for approval.")
       end
+    end
+
+    # A legacy tenant's deletion (LEGACY-TENANT-DELETE, ADR 0023 point 3): on main, its folder and state checked and its
+    # root planned (ChangeRequestWork#check_root_deletion!), then one commit deleting the whole folder, through the writer,
+    # which checks the deletion's refusals again under the request lock. The plan waiting for approval is the root's on
+    # that commit's parent, main: the folder can't be planned once it's gone.
+    def propose_root_deletion(change, run, log)
+      in_workspace(run) do |workspace|
+        base = clone(log, workspace)
+        repo = workspace.join("repo")
+        plan = check_root_deletion!(change, run, workspace, log)
+        run.update_columns(commit_sha: base)
+        git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
+        deleted = begin
+          Generated::Writer.new(repo).delete_root(change.paths.first, change:)
+        rescue Generated::Refused => e
+          raise Runs::Failure.new("refused", e.message)
+        end
+        deleted.each { log.console("Deleted #{_1}") }
+        git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        pull = github.open_pull(branch: change.branch, title: change.title, body: root_deletion_body(change, deleted))
+        change.update!(pr_number: pull[:number])
+        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+        log.console("#{plan.summary} (#{Tenants::Roots.path(change.root)} on main, before the deletion) Waiting for approval: #{pull[:url]}")
+      end
+    end
+
+    # A deletion merged whose apply stopped before it was marked applied: main has no folder left, so there is nothing to
+    # plan again; it's marked applied, as its apply would have.
+    def settle_root_deletion(change, log)
+      ChangeRequest.transaction do
+        change.update!(state: "applied")
+        Tenant.find_by!(key: change.root).legacy_deleted!(change)
+      end
+      log.console("#{Tenants::Roots.label(change.root)} is deleted: its folder left main with merge #{change.merge_sha.first(7)}.")
+    end
+
+    def root_deletion_body(change, deleted)
+      label = Tenants::Roots.label(change.root)
+      "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
+        "Deletes the emptied legacy tenant #{label}'s whole root folder, `#{change.paths.first}/`, hand-written files included (LEGACY-TENANT-DELETE, ADR 0023 point 3, " \
+        "the owner's one exception to ADR 0004). Its state holds no managed resource, read under the root's lock, and its plan on main, this commit's parent, " \
+        "shows no changes. Nothing is applied: once merged, the tenant is marked deleted. The state object `#{Tenants::Roots.state_prefix(change.root)}/default.tfstate` " \
+        "stays in the bucket, empty, for the owner to delete by hand.\n\n" \
+        "The console merges this pull request only after its plan is approved with a second factor, once its checks pass again (FR-S.2).\n\n" \
+        "Deleted files:\n#{deleted.map { "- `#{_1}`" }.join("\n")}"
     end
 
     # A moving VM must take its address from DHCP (review of ACCESS-SEGMENTS part 3): a static one keeps its old /24
@@ -129,17 +180,6 @@ module Runs
       log.console("#{name}'s record imports as #{record_id}#{', and its services file moves unchanged' if change.moves_services?}.")
     ensure
       FileUtils.rm_rf(dir) if dir
-    end
-
-    # A copy of the checkout with a home of its own, for reading a root's state without leaving Terraform's files in the
-    # tree the commit is made from.
-    def scratch(workspace)
-      dir = workspace.join("scratch")
-      FileUtils.rm_rf(dir)
-      FileUtils.mkdir_p(dir.join("home"))
-      dir.join("terraformrc").write("")
-      FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
-      dir
     end
 
     def source_services(change, workspace)

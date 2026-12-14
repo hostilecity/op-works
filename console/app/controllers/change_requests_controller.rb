@@ -11,7 +11,7 @@ class ChangeRequestsController < ApplicationController
   before_action -> { @change = ChangeRequest.find(params[:id]) }
   # Before the second factor, so a missed box doesn't spend the code (review R91-6). approve! checks it again.
   before_action :refuse_without_power_off, only: :approve
-  before_action :refuse_move, only: :approve
+  before_action :refuse_rechecked, only: :approve
   require_second_factor "approve", fresh: true, only: :approve, unless: -> { @change.kind == "tidy" }
   require_second_factor "resume_move", fresh: true, only: :resume
   before_action :refuse_unconfirmed_abandon, only: :abandon
@@ -91,9 +91,10 @@ class ChangeRequestsController < ApplicationController
 
   private
 
-  # A move is checked again at approval (ADR 0023 point 5): the reason, and nothing approved.
-  def refuse_move
-    reason = @change.move_refusal or return
+  # A move and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
+  # nothing approved. approve! checks a deletion once more under the request lock.
+  def refuse_rechecked
+    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

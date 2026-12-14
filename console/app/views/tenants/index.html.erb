@@ -45,8 +45,28 @@
       </tbody>
     </table>
   </div>
-  <p class="hint">Legacy tenants keep their roots in <span class="font-mono text-xs">tf-config/projects/</span> and take no new VMs. One that's empty can be deleted from its page once LEGACY-TENANT-DELETE lands, which removes its root.</p>
+  <p class="hint">Legacy tenants keep their roots in <span class="font-mono text-xs">tf-config/projects/</span> and take no new VMs. One that's empty can be deleted from its page, which removes its root.
+    <% if @deleted_count.positive? && @deleted.nil? %><%= link_to "Show deleted (#{@deleted_count})", tenants_path(deleted: 1, anchor: "deleted_heading"), class: "text-primary" %><% end %></p>
 </section>
+
+<% if @deleted %>
+  <%# Deleted legacy tenants (LEGACY-TENANT-DELETE): hidden from the list above, each still with its own short page. %>
+  <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="deleted_heading">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 id="deleted_heading" class="text-base font-medium">Deleted legacy tenants</h2>
+      <%= link_to "Hide deleted", tenants_path, class: "text-primary text-sm" %>
+    </div>
+    <% if @deleted.empty? %>
+      <p class="hint">None: no legacy tenant has been deleted.</p>
+    <% else %>
+      <ul class="flex flex-col gap-1">
+        <% @deleted.each do |tenant| %>
+          <li><%= tenant_label(tenant, link: true, class: "font-medium text-primary") %> <span class="hint">· deleted <%= clock(tenant.deleted_at) %><% if (change = tenant.delete_change_request) %> by <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %></span></li>
+        <% end %>
+      </ul>
+    <% end %>
+  </section>
+<% end %>
 
 <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="move_heading">
   <h2 id="move_heading" class="text-base font-medium">VMs to move</h2>

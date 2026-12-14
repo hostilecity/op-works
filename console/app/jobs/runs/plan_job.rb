@@ -30,7 +30,25 @@ module Runs
         end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
+        read_legacy_root(run, log, workspace, root) if Tenants::Roots.legacy?(run.root)
       end
+    end
+
+    private
+
+    # What a legacy tenant's Delete card needs (LEGACY-TENANT-DELETE), since the web app has no checkout: its state's
+    # managed resources, read under the root's lock with the state bucket's key alone and never logged, its folder's
+    # files and the port groups its providers.tf passes, recorded with this run, whose summary is its last plan's. An
+    # apply holding the lock now only skips the reading: the card keeps the last one, and Check again reads it later.
+    def read_legacy_root(run, log, workspace, root)
+      tenant = Tenant.current.find_by(key: run.root) or return
+      resources = Runs::TerraformLock.hold(run.root) { state_resources(log, workspace, root, init: false) }
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current, root_check_run: run, **root_contents(root))
+      log.console("#{tenant.label}'s state holds #{resources.size} managed #{resources.one? ? 'resource' : 'resources'}.")
+    rescue Runs::Failure => e
+      raise unless e.reason == "locked"
+
+      log.console("An apply holds #{tenant.root} now, so its state wasn't read for its Delete card this time.")
     end
   end
 end

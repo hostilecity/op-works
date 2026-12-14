@@ -20,6 +20,13 @@
 # root_written. A tenant made before TENANT-CREATE (or mapped from an ADR 0021 tenant by TENANT-RENAME) writes it with
 # Write its root (TenantRootRequest), a change of its own (root_change_request). Its deletion's last change deletes the
 # four files again, once the worker has found its state empty (root_resources, root_checked_at).
+#
+# A legacy tenant emptied of its VMs is deleted (LEGACY-TENANT-DELETE, ADR 0023 point 3; LegacyTenantDeletion): one
+# change (kind tenant_root, delete_change_request) removes its whole root folder, and once it's merged the row is
+# marked deleted (deleted_at), never removed, so its runs, changes and audit entries keep its name and Legacy tag. Each
+# worker plan of a legacy root records what its Delete card needs, since the web app has no checkout: its state's
+# managed resources (root_resources, read under the root's lock), its folder's files (root_files), the tenants whose
+# port group its providers.tf passes (root_port_groups), when, and which plan (root_check_run).
 class Tenant < ApplicationRecord
   STATES = %w[creating awaiting_assignment ready deleting].freeze
   ASSIGN_STEPS = %w[assign verify].freeze
@@ -39,6 +46,8 @@ class Tenant < ApplicationRecord
   belongs_to :delete_change_request, class_name: "ChangeRequest", optional: true
   # Write its root's change (TenantRootRequest), for a tenant whose first change didn't write it.
   belongs_to :root_change_request, class_name: "ChangeRequest", optional: true
+  # The plan run that last read a legacy root for its Delete card (LEGACY-TENANT-DELETE).
+  belongs_to :root_check_run, class_name: "Run", optional: true
 
   validates :name, format: { with: Tenants::Roots::NAME, message: "must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter" }
   validates :key, uniqueness: true
@@ -46,6 +55,8 @@ class Tenant < ApplicationRecord
 
   # Not deleted: every new tenant, and the legacy tenants not yet emptied and deleted.
   scope :current, -> { where(deleted_at: nil) }
+  # Legacy tenants deleted once emptied (LEGACY-TENANT-DELETE): Tenants lists them under Show deleted.
+  scope :deleted, -> { where.not(deleted_at: nil) }
   # New tenants: the ones with a VLAN, a /28 and a posture.
   scope :networked, -> { where(legacy: false) }
   # New tenants first, then legacy ones, each by name (mockup tenants.html).
@@ -53,14 +64,30 @@ class Tenant < ApplicationRecord
 
   def self.reserved?(name) = RESERVED.include?(name) || name.to_s.start_with?(RESERVED_PREFIX)
 
-  # Makes the legacy tenants' rows as the rename's migration leaves them, where they're missing: idempotent, for
-  # db/seeds.rb (a database loaded from schema.rb has no rows). A deleted one stays deleted.
-  def self.ensure_legacy!
-    LEGACY_NAMES.each do |name|
-      key = Tenants::Roots.key_for(name, legacy: true)
-      find_or_create_by!(key:) do |tenant|
-        tenant.assign_attributes(name:, legacy: true, root: Tenants::Roots.path(key), state_prefix: Tenants::Roots.state_prefix(key), root_written: true)
-      end
+  # The legacy tenants a new database starts with (LEGACY-TENANT-DELETE): the four former projects, less those whose
+  # root folder is gone from the checkout, deleted once emptied. Without a checkout (the image has no tf-config/) all
+  # four: only a console's first database is seeded there, and after that its rows, a deleted one's included, are
+  # kept. repo: the repository's top directory.
+  def self.legacy_names(repo: Rails.root.join(".."))
+    return LEGACY_NAMES unless repo.join("tf-config").directory?
+
+    LEGACY_NAMES.select { repo.join(Tenants::Roots.path(Tenants::Roots.key_for(_1, legacy: true))).directory? }
+  end
+
+  # Makes the legacy tenants' rows as the rename's migration leaves them, for db/seeds.rb (a database loaded from
+  # schema.rb has no rows), on a database that has no legacy row yet: rows are made once, so a deleted legacy tenant is
+  # never made again (LEGACY-TENANT-DELETE). Returns the rows it made.
+  def self.ensure_legacy!(names = legacy_names)
+    return [] if exists?(legacy: true)
+
+    names.map { legacy_row!(_1) }
+  end
+
+  # A legacy tenant's row, made when there's none with its key; a deleted one is found, and stays deleted.
+  def self.legacy_row!(name)
+    key = Tenants::Roots.key_for(name, legacy: true)
+    find_or_create_by!(key:) do |tenant|
+      tenant.assign_attributes(name:, legacy: true, root: Tenants::Roots.path(key), state_prefix: Tenants::Roots.state_prefix(key), root_written: true)
     end
   end
 
@@ -163,6 +190,16 @@ class Tenant < ApplicationRecord
   def interface_name = "t_#{name.tr('-', '_')}"
 
   def ready? = state == "ready"
+
+  def deleted? = deleted_at.present?
+
+  # A legacy tenant's deletion merged (LEGACY-TENANT-DELETE): its root folder is gone from main. The row stays, marked
+  # deleted with the change that did it, so its history keeps its name and Legacy tag.
+  def legacy_deleted!(change)
+    raise ArgumentError, "#{key} isn't a legacy tenant's deletion's to mark" unless legacy? && change.kind == "tenant_root" && change.root == key
+
+    update!(deleted_at: deleted_at || Time.current, delete_change_request: change)
+  end
 
   # The tenant keys whose VMs may be on this tenant's port group: its own, and the legacy tenant of its name, whose root
   # still passes it that port group when it was an ADR 0021 tenant (TENANT-RENAME's mapping).

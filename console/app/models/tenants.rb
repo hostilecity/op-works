@@ -73,7 +73,8 @@ module Tenants
     true
   end
 
-  # At boot, once the database has the tenants table's new shape: each legacy tenant's root folder is in the checkout.
+  # At boot, once the database has the tenants table's new shape: each current legacy tenant's root folder is in the
+  # checkout (a deleted one's is gone from main, LEGACY-TENANT-DELETE).
   # Development and CI only: the image has no tf-config/, so the web and worker containers skip it (the worker's clone
   # is checked again when it plans). repo: the repository's top directory.
   def check_roots!(repo: Rails.root.join(".."))
@@ -85,13 +86,18 @@ module Tenants
     true
   end
 
-  # At boot, once the database has the tenants table's new shape: it holds the legacy tenants' rows, which the rename's
-  # migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads from
-  # schema.rb). The server, the worker and a console are checked, not a rake task: db:seed itself boots the app, and so
-  # do tasks such as tailwindcss:build that need no rows. tasks: the rake tasks being run.
-  def check_rows!(tasks: defined?(Rake.application) ? Rake.application.top_level_tasks : [])
+  # At boot, once the database has the tenants table's new shape: it was given its legacy tenants' rows, which the
+  # rename's migration makes on an existing database and db/seeds.rb on a new one (db:prepare seeds a database it loads
+  # from schema.rb). Not that all four are there or current (LEGACY-TENANT-DELETE): a deleted one keeps its row, marked
+  # deleted, and a new database is seeded only with the legacy roots still on main (Tenant.legacy_names). So it's
+  # refused only while there is a legacy root to seed and no legacy row at all. The server, the worker and a console are
+  # checked, not a rake task: db:seed itself boots the app, and so do tasks such as tailwindcss:build that need no rows.
+  # tasks: the rake tasks being run.
+  def check_rows!(tasks: defined?(Rake.application) ? Rake.application.top_level_tasks : [], repo: Rails.root.join(".."))
     return true if tasks.any? || !renamed?
-    raise ArgumentError, "the tenants table has no legacy tenants: run bin/rails db:seed (TENANT-RENAME)" unless Tenant.exists?(legacy: true)
+    if Tenant.legacy_names(repo:).any? && !Tenant.exists?(legacy: true)
+      raise ArgumentError, "the tenants table has no legacy tenants: run bin/rails db:seed (TENANT-RENAME)"
+    end
 
     true
   end

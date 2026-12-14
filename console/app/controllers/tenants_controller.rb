@@ -6,15 +6,20 @@
 class TenantsController < ApplicationController
   include ShowsTenantPage
 
+  # Deleted legacy tenants (LEGACY-TENANT-DELETE) are hidden; ?deleted=1, the list's Show deleted, lists them below.
   def index
     @pages = Tenant.current.ordered.map { TenantPage.new(_1) }
+    @deleted_count = Tenant.deleted.count
+    @deleted = Tenant.deleted.includes(:delete_change_request).order(:name).to_a if params[:deleted] == "1"
   end
 
   # /tenants/<name> is the new tenant of that name, /tenants/legacy/<name> the legacy one: any other is a 404, and nothing
-  # else is ever read as one. Which one is the route's to say, never the query string's (?legacy=1).
+  # else is ever read as one. Which one is the route's to say, never the query string's (?legacy=1). A deleted legacy
+  # tenant's path shows a short page: deleted, when, and by which change.
   def show
     key = Tenants::Roots.key_for(params[:name].to_s, legacy: request.path_parameters[:legacy] == "1")
-    tenant = Tenant.current.by_key(key) or raise ActionController::RoutingError, "no tenant #{key.first(64)}"
+    tenant = Tenant.by_key(key) or raise ActionController::RoutingError, "no tenant #{key.first(64)}"
+    return render(:deleted) if (@tenant = tenant).deleted?
 
     load_tenant_page(tenant)
   end

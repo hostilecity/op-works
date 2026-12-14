@@ -171,6 +171,31 @@ RSpec.describe Tenants do
     end
   end
 
+  # LEGACY-TENANT-DELETE: a new database is seeded with the legacy roots still on main, once; a deleted legacy tenant
+  # keeps its row, marked deleted, and is never made again or refused at boot.
+  it "seeds the legacy tenants whose roots are on main, once, never making a deleted one again" do
+    Dir.mktmpdir do |dir|
+      repo = Pathname(dir)
+      expect(Tenant.legacy_names(repo:)).to eq(Tenant::LEGACY_NAMES) # no tf-config: the image
+      %w[homealert shadetree].each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
+      expect(Tenant.legacy_names(repo:)).to eq(%w[homealert shadetree])
+
+      expect(Tenant.ensure_legacy!).to eq([]) # the suite's database has its rows
+      Tenant.where(legacy: true).delete_all
+      expect(Tenant.ensure_legacy!(Tenant.legacy_names(repo:)).map(&:key)).to eq(%w[legacy/homealert legacy/shadetree])
+      Tenant.find_by!(key: "legacy/homealert").update!(deleted_at: Time.current)
+      expect(Tenant.ensure_legacy!(Tenant::LEGACY_NAMES)).to eq([])
+      expect(Tenant.legacy_row!("homealert").deleted_at).to be_present
+      expect(described_class.check_rows!(tasks: [], repo:)).to be(true)
+
+      Tenant.where(legacy: true).delete_all
+      expect { described_class.check_rows!(tasks: [], repo:) }.to raise_error(ArgumentError, /no legacy tenants/)
+      FileUtils.rm_rf(repo.join("tf-config/projects"))
+      FileUtils.mkdir_p(repo.join("tf-config/projects/network"))
+      expect(described_class.check_rows!(tasks: [], repo:)).to be(true) # every legacy root deleted from main: nothing to seed
+    end
+  end
+
   it "refuses to boot on a database with no legacy tenants, except for a rake task" do
     expect(described_class.check_rows!).to be(true)
     Tenant.where(legacy: true).delete_all
