@@ -32,8 +32,10 @@ The VMs are `shape-created` and `shape-imported` (the spec calls them `shape-new
 
 ## Before you start
 
-- Run from the laptop on the VPN, as for any `tf-config/bin/tf` run. Terraform 1.17 and `jq` must be installed.
+- Run from the laptop, on the VPN: it must reach the ESXi host's API and its host client, as for any `tf-config/bin/tf` run.
+- Install **Terraform 1.17.3 exactly**, as Infra CI and the worker use (`terraform version`), plus `jq` and `dig`.
 - Use a clone of this pull request's branch. `tf-config/terraform.tfvars` must hold the vSphere and Cloudflare credentials, as `bin/tf` uses them.
+- Your SSH key must be one of `admin_ssh_public_keys` in `tf-config/shared.tfvars`. shape-created gets those keys, and step 3 logs in with yours.
 - Keep a local copy of the current promoted image's OVA (`images/output/<version>/<version>.ova`, or the console's Images page).
 - Check that nothing already uses the names. Each of these should print nothing, and the host client should list no `shape-*` VM:
   ```sh
@@ -109,8 +111,13 @@ Don't apply a plan that a step says to only plan.
    tfs today plan     # No changes
    ```
    **Record**, for both VMs: the vSphere UUID, each disk's `label`, `size` and `keep_on_remove`, and whether `ovf_deploy` and `datacenter_id` are in state. Expected: shape-created has `"disk0"`, `ovf_deploy` and `datacenter_id`. shape-imported has `"Hard disk 1"` (vSphere's own label, R103-1), `keep_on_remove false`, and neither `ovf_deploy` nor `datacenter_id`.
+4. **Match `spike.tfvars` to state before step 2.** `modules/vm/imported` ignores `disk`, so `tfs today plan` shows no changes even if shape-imported's disk differs from `spike.tfvars`. The one shape doesn't ignore it, so a mismatch would fail step 2's must-pass plan for the wrong reason. In `out/1-state.txt`, check these:
+   - shape-imported's disk `size`: set `imported_disk_gb` to it if it isn't 10.
+   - shape-created's disk `size` is 20, its `cpus` are 1 and its `memory` is 2048. shape-imported's `cpus` and `memory` match `imported_num_cpus` and `imported_memory`. Set any that differ.
+   - Both disks show `thin true`. The one shape leaves `thin_provisioned` at the provider's default, true. If either is `false`, the VM wasn't deployed thin: record it, then go to Cleanup and start again.
+   - The labels are `"disk0"` (shape-created) and `"Hard disk 1"` (shape-imported). If shape-imported's isn't, set `imported_disk_label` to the label state shows, if it's one of the two, and record it. Otherwise stop and record it.
 
-From here on, run only `one-shape/` (and `moved/` and `forget/` in step 7). `today/` would plan the moves back.
+From here on, run only `one-shape/` (and `moved/` and `forget/` in step 7). **Never run `today/` after step 2's apply.** Its `modules/vm/imported` has no `moved` block back. So it would plan to destroy shape-imported, now at `.this` in state, and import it again at `.vm`.
 
 ## 2. No-change conversion of each (must pass)
 
@@ -158,7 +165,7 @@ Then set `imported_disk_gb = 12`, and do the same with `3-grow-imported`. That p
 - The host client shows each VM's hard disk 1 at the new size.
 - Each VM's vSphere UUID is unchanged in `inspect.sh state`, and nothing was replaced.
 - `tfs one-shape plan` shows no changes afterwards.
-- The guest, for shape-created only: SSH in as `engineer@<address>` (`terraform -chdir=one-shape output`), then run `lsblk -o NAME,SIZE /dev/sda; df -h /`. Record whether `/` grew without a reboot. If it didn't, run `sudo reboot`, then check again and record that. shape-imported was deployed without cloud-init's keys, so nobody can log in to it. Its guest isn't checked: the README's disk-resize runbook is unchanged.
+- The guest, for shape-created only: SSH in as `engineer@<address>` (`terraform -chdir=one-shape output`), then run `lsblk -o NAME,SIZE /dev/sda; df -h /`. Record whether `/` grew without a reboot. If it didn't, run `sudo reboot`, then check again and record that. shape-imported was deployed without cloud-init's keys, so nobody can log in to it. **This spike doesn't cover an imported VM's guest grow:** only its virtual disk is checked. The README's disk-resize runbook grows the filesystem, as it does today.
 
 ## 4. CPU and memory on each
 
@@ -181,7 +188,7 @@ Each plan here is recorded and **never applied**. Put each value back before the
 |---|---|---|
 | `5-label-imported` | `imported_disk_label = "disk0"` | The provider's disk diff runs (no `ovf_deploy` in state). `"Hard disk 1"` shows as deleted (`<deleted>`) and a new `disk0` is created. `disk check: REFUSED`. |
 | `5-label-created` | `created_disk_label = "Hard disk 1"` | Not known. The provider skips its disk diff while `ovf_deploy` is in state, so this may plan a plain relabel. `disk check: REFUSED` either way. |
-| `5-shrink-created` | `created_disk_gb = 20` | Not known, for the same reason: the provider's "cannot be shrunk" check may not run. `disk check: REFUSED (shrunk)`, if it plans at all. |
+| `5-shrink-created` | `created_disk_gb = 20` | Likely plans: the provider's "cannot be shrunk" check is part of the disk diff it skips, and it refuses only at apply (`expandDiskSettings`). `disk check: REFUSED (shrunk)`. |
 | `5-shrink-imported` | `imported_disk_gb = 10` | The provider refuses the plan: `virtual disks cannot be shrunk`. |
 
 For each plan:
@@ -270,26 +277,36 @@ From now on, run neither `today/` nor `one-shape/`, which would plan a second sh
 
 ## Cleanup
 
-This removes both VMs, their records and every local file the spike made. Check each destroy plan before typing `yes`: it must list only `module.shape-created.*` and `module.shape-imported.*` resources.
+This removes both VMs, their records and every local file the spike made, from wherever the spike stopped. Check each destroy plan before typing `yes`: it must list only `module.shape-created.*` and `module.shape-imported.*` resources.
 
+0. **Put the shared state back, if step 7 stopped half-way.** If `forget/` was applied but `moved/`'s import wasn't, no state holds shape-created. Restore the backup:
+   ```sh
+   cp out/shapes-before-forget.tfstate shapes.tfstate
+   ```
+   In the order step 7 runs, this happens only if a forget was applied by mistake before the import.
 1. Make sure the OVA is at its path, and that `created_keeps_ovf_path = true`.
-2. If step 7 was applied, destroy `moved/` (shape-created and its record, 2 to destroy):
+2. If `moved/` was applied, destroy it (shape-created and its record, 2 to destroy):
    ```sh
    tfs moved destroy
    ```
-3. Destroy the shared state's VMs. If you converted (step 2 applied), use `one-shape/`: it destroys shape-imported and its record, and shape-created too if step 7 wasn't applied. If you stopped after step 1, use `today/`, which destroys both VMs and both records:
+3. Destroy what the shared state still holds, from the last root that applied to it:
+   - **`forget/`, if step 7's forget was applied.** It destroys shape-imported and its record.
+   - **`one-shape/`, if step 2 was applied.** It destroys shape-imported and its record, and shape-created and its record too if step 7 wasn't applied.
+   - **`today/`, if you stopped after step 1's apply.** It destroys both VMs and both records.
    ```sh
-   tfs one-shape destroy      # or: tfs today destroy
+   tfs forget destroy      # or: tfs one-shape destroy, or: tfs today destroy
    ```
-   `keep_on_remove` is false in both states, so the disks go with the VMs.
-4. Check:
+   `keep_on_remove` is false in every state, so the disks go with the VMs. If step 1's apply never ran, there's nothing to destroy here.
+4. **Delete any `shape-*` VM that no state holds.** That includes a `shape-imported` deployed by hand in an abandoned step 1, and a VM left by a failed apply. In the host client, power the VM off (Actions → Power → Power off), then delete it (Actions → Delete). Then, under Storage → datastore1 → Browse, delete any leftover `shape-created` or `shape-imported` folder.
+5. **Delete any leftover record.** In the Cloudflare dashboard, under hostilecity.net → DNS → Records, delete `shape-created-vm` or `shape-imported-vm` if either is still there.
+6. **Check:**
    - the host client lists no `shape-created` or `shape-imported`;
-   - Storage → datastore1 → Browse has no `shape-*` folder (delete a leftover one there);
-   - `dig +short shape-created-vm.hostilecity.net shape-imported-vm.hostilecity.net` prints nothing once the hour's TTL has passed (or the Cloudflare dashboard shows neither record).
-5. Once the results are on #239, remove the local files:
+   - datastore1 has no `shape-*` folder;
+   - the Cloudflare dashboard shows neither record, and `dig +short shape-created-vm.hostilecity.net shape-imported-vm.hostilecity.net` prints nothing once the hour's TTL has passed.
+7. **Once the results are on #239, remove the local files:**
    ```sh
-   rm -rf out spike.tfvars shapes.tfstate* moved.tfstate* today/.terraform one-shape/.terraform moved/.terraform
-   rm -f today/.terraform.lock.hcl one-shape/.terraform.lock.hcl moved/.terraform.lock.hcl
+   rm -rf out spike.tfvars shapes.tfstate* moved.tfstate* today/.terraform one-shape/.terraform moved/.terraform forget/.terraform
+   rm -f today/.terraform.lock.hcl one-shape/.terraform.lock.hcl moved/.terraform.lock.hcl forget/.terraform.lock.hcl
    git status --short .       # nothing
    ```
 
@@ -301,14 +318,14 @@ This removes both VMs, their records and every local file the spike made. Check 
 | 1 | state | labels / `keep_on_remove` / `ovf_deploy` / `datacenter_id`, per VM: | |
 | 2 | `2-convert` | | **must pass** |
 | 3 | `3-grow-created` | UUID same? guest `/` grew (without reboot / after reboot)? | **must pass** |
-| 3 | `3-grow-imported` | UUID same? | **must pass** |
+| 3 | `3-grow-imported` | UUID same? (guest grow not covered: no login) | **must pass** |
 | 4 | `4-size` | powered off and on? | |
 | 5 | `5-label-imported` | | recorded |
 | 5 | `5-label-created` | | recorded |
 | 5 | `5-shrink-created` | | recorded |
 | 5 | `5-shrink-imported` | | recorded |
 | 6 | a / b / c | | recorded |
-| 7 | `7-import-disk0` / `7-import-hard-disk-1` | label that imported cleanly: | recorded |
+| 7 | `7-import-disk0` / `7-import-hard-disk-1` / `7-forget` | label that imported cleanly; forget plan only forgets? | recorded |
 | Cleanup | | both VMs, records and local state gone | |
 
 **What unblocks VM-ONE-SHAPE:** steps 2 and 3 pass for both VMs. Then the item goes ahead as the spec has it, with these results folded in:
