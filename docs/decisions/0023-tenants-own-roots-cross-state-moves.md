@@ -108,7 +108,7 @@ Moving a VM is a change of kind `move`, from the VM's Settings tab. It takes the
 **The one reviewed change.** One pull request, one commit, one approval. Its files:
 
 - **Target root** (`tf-config/tenants/<target>/`):
-  - `instance_<vm>.tf`: the VM in the one VM module shape (point 9), on the target's port group (`network = "tenant"`), with the same name, size, `disk_label`, `dns_zone` and `dns_name`. It has no `ovf_path` and no cloud-init module: the VM is imported here, not created.
+  - `instance_<vm>.tf`: the VM in the one VM module shape (point 9), on the target's port group (`network = "tenant"`), with the same name, size, `dns_zone` and `dns_name`, and `disk_label = "Hard disk 1"` (below). It has no `ovf_path` and no cloud-init module: the VM is imported here, not created.
   - `import_<vm>.tf`: two `import` blocks. One is for the VM at `module.<vm>.vsphere_virtual_machine.this` (`id = "/ha-datacenter/vm/<vm>"`). The other is for its record at `module.<vm>.cloudflare_record.this[0]`, with ID `<zone id>/<record id>` read from the source state, at the same address, when the change is proposed.
   - the services file `instance_<vm>.services.yml`, moved from the source root.
 - **Source root:** `instance_<vm>.tf` deleted, and `removed_<vm>.tf` with `removed { from = module.<vm>  lifecycle { destroy = false } }`.
@@ -116,7 +116,7 @@ Moving a VM is a change of kind `move`, from the VM's Settings tab. It takes the
 
 **The one shape.** After VM-ONE-SHAPE every VM, created, imported or moved, is written in the same module shape (point 9), so a moved VM is no different afterwards:
 
-- its disk label carries over from the source (`"disk0"` for a VM the console created, `"Hard disk 1"` for one imported in #102); on import the provider takes the label from the configuration, so state and file agree;
+- its disk label is `"Hard disk 1"`, whatever the source's was: on import the provider labels the disk as vSphere does, not from the configuration, so a created VM's `"disk0"` doesn't carry over (pending step 7 of the spike, #245);
 - its cloud-init module and token variable go, since they matter only at creation;
 - Resize changes its CPU, memory and disk like any other VM's, and the "grows inside the guest" flag (`instances.guest_grows_disk`) moves with its instance row in step 5.
 
@@ -289,18 +289,18 @@ Because `disk` is ignored, an imported VM's disk never changes through Terraform
 **What the provider does** (read in `vmware/terraform-provider-vsphere`'s source, 2026-12-13):
 
 - every `ovf_deploy` field is `ForceNew`, so dropping the block from an existing VM's configuration plans a replacement unless it's ignored;
-- while `ovf_deploy` is in the configuration, every plan checks that the local OVA exists, and the provider skips its disk diff checks;
+- while `ovf_deploy` is in state (which `ignore_changes` keeps it in), every plan checks that the local OVA exists, and the provider skips its disk diff checks;
 - `datacenter_id` is refused without `ovf_deploy`;
 - a change to a disk's `keep_on_remove` alone is still an in-place update in the plan (it's a Terraform-only attribute);
-- on import, a disk takes its label from the configuration when it has one.
+- on import, a disk takes vSphere's own label, `"Hard disk 1"`, not the configuration's (pending step 7 of the spike, #245).
 
 **The shape** (`tf-config/modules/vm`):
 
 - **One resource, `vsphere_virtual_machine.this`,** with the placement, CPU, memory, guest ID and network card as today.
 - **`datacenter_id = var.ovf_path == null ? null : var.placement.datacenter_id`:** set only with an OVF source, and ignored afterwards.
-- **`ovf_deploy` only at creation.** The dynamic block from `ovf_path` stays, and `lifecycle.ignore_changes` lists `ovf_deploy` and `datacenter_id`, so no later edit can replace or touch an existing VM through them. A created VM's file keeps its `ovf_path` literal. The provider checks the OVA on every plan while the block is in the VM's configuration, so the OVA stays on the worker while that VM exists, and image retirement keeps refusing an OVA that a file names (as today). Imported and moved VMs have no `ovf_path`. `clone`, `template_uuid` and the precondition between them go.
+- **`ovf_deploy` only at creation.** The dynamic block from `ovf_path` stays, and `lifecycle.ignore_changes` lists `ovf_deploy` and `datacenter_id`, so no later edit can replace or touch an existing VM through them. A created VM's file keeps its `ovf_path` literal. The provider checks the OVA on every plan while the block is in the VM's state, so the OVA stays on the worker while that VM exists, and image retirement keeps refusing an OVA that a file names (as today). Imported and moved VMs have no `ovf_path`. `clone`, `template_uuid` and the precondition between them go.
 - **One disk, `label = var.disk_label`, `size = var.disk_gb`, `io_share_count = 1000`.** `disk_label` is a required variable, `"disk0"` or `"Hard disk 1"` (a validation). `keep_on_remove` is left unset (false), which is what both shapes' states hold today; the spike confirms it. Because the provider matches disks by label, the console never guesses a label: it reads it from state.
-- **`ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count]`.** `disk` is no longer ignored, for any VM. Controllers are never managed through Terraform here.
+- **`ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count, nvme_controller_count]`.** `disk` is no longer ignored, for any VM. Controllers are never managed through Terraform here.
 - **The record keeps `count = var.dns_record ? 1 : 0`,** for the image test boot.
 - **Two `moved` blocks** inside the module: the existing `cloudflare_record.this` to `this[0]`, and a new `vsphere_virtual_machine.vm` to `vsphere_virtual_machine.this`. A `moved` block whose `from` isn't in state does nothing, so the same module takes both kinds of state. They stay, so a state restored from an old backup still converts.
 
@@ -384,7 +384,7 @@ In **ADR 0004:** the console may also write a new tenant's `backend.tf`, `provid
   - one apply that imports and updates in place;
   - that an import stays in state when the update in the same apply fails;
   - a module-wide `removed` block that plans only forget;
-  - the record's import to `this[0]` and the VM's to `this`, in the one shape, with the disk label taken from the configuration;
+  - the record's import to `this[0]` and the VM's to `this`, in the one shape, with `disk_label = "Hard disk 1"`, the label the import writes (pending step 7 of the spike, #245);
   - the plan shapes above.
 - **One move at a time** (accepted by the owner). Every move holds the network project from merge to its end, and refuses to open while any change there is open. Access changes wait for a move, and moves wait for open access changes.
 - **A move takes three roots out of use while it runs.** From merge to step 5, nothing else applies on the source, the target or the network project.

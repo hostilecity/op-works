@@ -19,7 +19,7 @@ Before any console code, prove these in `tf-config/test-moves/`, with two roots 
 - **A failed update keeps the import.** When that in-place update fails (for example, the target port group is removed before the apply), the imports stay in state. Record what `terraform state list` shows.
 - **A module-wide removed block only forgets.** `removed { from = module.x  lifecycle { destroy = false } }` plans only `forget`.
 - **The target plan is narrow.** After the import, the target plan shows only `network_interface` on the VM and `content` on the record, in the one VM shape (VM-ONE-SHAPE).
-- **Both kinds of VM move cleanly.** A VM the console created (`disk_label = "disk0"`, an `ovf_path` in its source file) and an imported one (`"Hard disk 1"`) each import into the target at `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`, written without `ovf_path`. The disk's label in the new state is the file's, and there's no disk or VM replacement. VM-ONE-SHAPE's spike step 7 starts this.
+- **Both kinds of VM move cleanly.** A VM the console created (`disk_label = "disk0"`, an `ovf_path` in its source file) and an imported one (`"Hard disk 1"`) each import into the target at `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`, written without `ovf_path` and with `disk_label = "Hard disk 1"`: the import labels the disk as vSphere does, so a created VM's `"disk0"` doesn't carry over (pending step 7 of the spike, #245). There's no disk or VM replacement. VM-ONE-SHAPE's spike step 7 starts this.
 - **A disk grow after the move.** Resize's plan on the moved VM grows `disk[0].size` in place.
 - **The abandon command.** `terraform state rm` of the import addresses after a failed first apply leaves the target state as it was before.
 
@@ -59,7 +59,7 @@ Record the plans in the issue.
 
 | Root | File | Content |
 |---|---|---|
-| target `tf-config/tenants/<t>/` | `instance_<vm>.tf` | the one VM shape (VM-ONE-SHAPE) from the VM's last values: the same name, size, `disk_label`, `guest_id`, `dns_zone`, `dns_name` and `fleet_agent`, with `network = "tenant"`. No `ovf_path`, `guestinfo` or cloud-init module: the VM is imported, not created. |
+| target `tf-config/tenants/<t>/` | `instance_<vm>.tf` | the one VM shape (VM-ONE-SHAPE) from the VM's last values: the same name, size, `guest_id`, `dns_zone`, `dns_name` and `fleet_agent`, with `network = "tenant"`. No `ovf_path`, `guestinfo` or cloud-init module: the VM is imported, not created. `disk_label = "Hard disk 1"` for every VM, the label the import writes (pending step 7 of the spike, #245). |
 | target | `import_<vm>.tf` | `import { to = module.<vm>.vsphere_virtual_machine.this, id = "/ha-datacenter/vm/<vm>" }` and `import { to = module.<vm>.cloudflare_record.this[0], id = "<zone id>/<record id>" }`. The record's IDs are read from the source state (`terraform show -json` in a `plan` run) at `module.<vm>.cloudflare_record.this[0]` when the change is proposed. A source state that still has VM-ONE-SHAPE's old addresses (not yet applied) is refused: "Apply <root> once to record VM-ONE-SHAPE's moves first." |
 | target | `instance_<vm>.services.yml` | moved from the source root, unchanged |
 | source | `instance_<vm>.tf`, `instance_<vm>.services.yml` | deleted |

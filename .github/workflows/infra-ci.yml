@@ -74,7 +74,8 @@ jobs:
         run: terraform -chdir=tf-config fmt -check -recursive -diff
       - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's fixture, the image test boot's and the spikes')
         run: |
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/; do
+          # test-shapes/ holds four roots and the module they share (test-shapes/module), validated through them.
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-shapes/today/ tf-config/test-shapes/one-shape/ tf-config/test-shapes/moved/ tf-config/test-shapes/forget/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
