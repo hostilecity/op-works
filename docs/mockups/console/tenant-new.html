@@ -50,7 +50,7 @@
 </dl>
 <h3 style="margin-top:16px">How it's made</h3>
 <ol class="small" style="margin:6px 0 0 20px;line-height:1.6">
-<li><strong>Change 1</strong>, one approval: the port group (host root), the VLAN device (network project) and the new root's files, whose plan must show no changes. Applied in that order.</li>
+<li><strong>Change 1</strong>, one approval: the new root's files, whose plan must show no changes, then the port group (host root) and the VLAN device (network project). Applied in that order, the new root first.</li>
 <li><strong>The worker assigns the interface</strong> in OPNsense through its API. If OPNsense refuses, the tenant's page shows the hand step.</li>
 <li><strong>Change 2</strong>: Kea DHCP, the alias, the rules and the baseline. Once applied, the tenant is ready and takes VMs.</li>
 </ol>

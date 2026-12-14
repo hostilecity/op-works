@@ -649,7 +649,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(previews[1].css("[data-posture-preview-target=root]").map(&:text)).to eq([ "<name>", "<name>" ])
       expect(previews[0].text.squish).to include("2801", "Public's uplink is a direct cable")
       expect(page.css("section[aria-labelledby=creates_heading] ol li").map { _1.text.squish.first(30) })
-        .to eq([ "Change 1, one approval: the po", "The worker assigns the interfa", "Change 2: Kea DHCP, the alias," ])
+        .to eq([ "Change 1, one approval: the ne", "The worker assigns the interfa", "Change 2: Kea DHCP, the alias," ])
       # A note per legacy tenant, shown when its name is typed (posture_preview_controller.js).
       notes = page.css("[data-posture-preview-target=legacy]")
       expect(notes.map { [ _1["data-name"], _1["hidden"].nil? ] }).to eq([ [ "fleet", false ], [ "homealert", false ], [ "platform", false ], [ "shadetree", false ] ]) # all hidden
