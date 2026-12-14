@@ -5,7 +5,7 @@ RSpec.describe ChangeRequest do
   include ActiveJob::TestHelper
 
   let(:operator) { create(:operator) }
-  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/d.ova" } } }
+  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
 
   it "proposes: records the change, names its branch, audits it and starts a propose run, all together" do
     change = described_class.propose!(root: "legacy/fleet", title: "Add stg-fleet", files: [ write ], actor: operator)

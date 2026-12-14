@@ -5,11 +5,12 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   let(:image) { "/rails/storage/images/debian13-2026-w47.ova" }
-  let(:values) { { "name" => "sandbox", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true, "image_ovf" => image } }
+  let(:values) { { "name" => "sandbox", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "fleet_agent" => true, "image_ovf" => image } }
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 20) }
   let!(:medium) { InstanceType.create!(name: "Medium", vcpus: 2, memory_gb: 4, disk_gb: 40) }
   let!(:instance) do
-    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true)
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true,
+                     guest_grows_disk: true)
   end
   let!(:requested) do
     ChangeRequest.create!(root: "legacy/fleet", title: "Request sandbox in fleet (Legacy)", state: "applied", files: [ { "write" => values } ], merge_sha: "c" * 40, merged_at: 1.day.ago,
@@ -127,10 +128,33 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(page.text).to include("sandbox is no longer in git")
   end
 
-  it "says when its image doesn't grow the disk by itself" do
-    requested.update!(guest_grows_disk: false) # created before the grow-root timer (review R91-4)
+  it "says when its image doesn't grow the disk by itself, as its instance records it (VM-ONE-SHAPE)" do
+    instance.update!(guest_grows_disk: false) # created before the grow-root timer (review R91-4)
     get instance_path(instance, tab: "settings")
     expect(page.text).to include("follow the README's disk-resize runbook")
+  end
+
+  it "grows an imported VM's disk like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
+    requested.update!(state: "rejected", merge_sha: nil, merged_at: nil) # no request: the VM was imported (#102)
+    imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")
+    instance.update!(guest_grows_disk: false, file_values: imported, observed_at: Time.current)
+    resize(check: true, size: small.id.to_s, disk_gb: "60")
+    expect(response).to have_http_status(:ok)
+    expect(page.text).to include("Fits", "Disk at least 40 GB: a disk can grow, never shrink.", "follow the README's disk-resize runbook")
+    resize(size: small.id.to_s, disk_gb: "60")
+    change = ChangeRequest.order(:id).last
+    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 1 vCPU, 2 GB, 60 GB")
+    expect(change.files).to eq([ { "write" => imported.merge("disk_gb" => 60) } ])
+    expect(change.file_operations.sole.last.body).to include(%(source = "../../modules/vm"\n), %(disk_gb     = 60\n), %(disk_label  = "Hard disk 1"\n))
+  end
+
+  it "refuses values from before VM-ONE-SHAPE, whose disk label isn't known until they're backfilled or a plan reads the converted file" do
+    requested.update!(files: [ { "write" => values.except("disk_label") } ])
+    get instance_path(instance, tab: "settings")
+    expect(page.at_css("#resize").text).to include("Can't resize here", "Its disk label isn't known yet: refresh, then resize.")
+    resize(disk_gb: "60")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(ChangeRequest.count).to eq(1)
   end
 
   it "retires once the name is typed: a change deleting its file (FR-2.3)" do

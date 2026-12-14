@@ -34,7 +34,7 @@ RSpec.describe "tenants:convert_dns_zone" do
     files.each { root.join(_1).tap { |path| path.dirname.mkpath }.write(before_conversion(_1)) }
     values.each do |(legacy, name), file_values|
       Instance.create!(tenant: "legacy/#{legacy}", name:, address: "module.#{name}", in_git: true, in_state: true, observed_at: Time.current,
-                       file_values: { "name" => name, "guest_id" => "debian11_64Guest" }.merge(file_values))
+                       file_values: { "name" => name, "guest_id" => "debian11_64Guest", "disk_label" => "Hard disk 1" }.merge(file_values))
     end
     cloudflare_checked!("hostilecity.net", "getshadetree.com", ids: { "hostilecity.net" => zone_id, "getshadetree.com" => "f" * 32 })
   end
@@ -107,7 +107,7 @@ RSpec.describe "tenants:convert_dns_zone" do
   it "after the merge, takes the zone the converted files all name, since shared.tfvars no longer has its ID" do
     run
     root.join("tf-config/shared.tfvars").write("admin_ssh_public_keys = []\n")
-    Instance.find_by!(name: "lb").update_columns(file_values: values[%w[platform lb]].merge("name" => "lb", "guest_id" => "debian11_64Guest"))
+    Instance.find_by!(name: "lb").update_columns(file_values: values[%w[platform lb]].merge("name" => "lb", "guest_id" => "debian11_64Guest", "disk_label" => "Hard disk 1"))
     expect(run).to eq("Gave 0 recorded changes and 1 instances' recorded values the zone hostilecity.net.\n")
     root.join("tf-config/projects/platform/instance_lb.tf").write(before_conversion("tf-config/projects/platform/instance_lb.tf"))
     expect { run }.to raise_error(SystemExit).and output(/the instance files don't all name one zone: run this on a checkout from before the conversion/).to_stderr

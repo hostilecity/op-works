@@ -30,9 +30,11 @@ module Runs
     # Attributes the provider fills in or recomputes on every refresh: never drift on their own.
     IGNORED = %w[id moid uuid change_version default_ip_address guest_ip_addresses power_state reboot_required vmx_path
                  imported vapp_transport modified_on created_on hostname metadata ttl].freeze
-    # What the modules' lifecycle ignore_changes lists (tf-config/modules/vm: cloud-init clears its userdata after the
-    # first boot), so a change there outside Terraform is expected and never put back.
-    IGNORED_OUTSIDE = { "vsphere_virtual_machine" => %w[extra_config] }.freeze
+    # What modules/vm's lifecycle ignore_changes lists, so a change there outside Terraform is expected and never put
+    # back: cloud-init clears its userdata after the first boot (extra_config); ovf_deploy and datacenter_id matter only
+    # at creation; and the controller counts are as the import recorded them (VM-ONE-SHAPE).
+    IGNORED_OUTSIDE = { "vsphere_virtual_machine" => %w[extra_config ovf_deploy datacenter_id scsi_controller_count sata_controller_count
+                                                        ide_controller_count nvme_controller_count] }.freeze
     REPLACE = [ %w[delete create], %w[create delete] ].freeze
     WHOLE = { %w[create] => "Would be created", %w[delete] => "Would be deleted" }.freeze
     QUIET = [ %w[no-op], %w[read] ].freeze

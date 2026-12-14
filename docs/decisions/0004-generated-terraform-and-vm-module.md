@@ -13,6 +13,7 @@
 - One module, `tf-config/modules/vm/`, creates a VM and its `<name>-vm` A record from name, size, disk, image and network.
 - Each instance is one generated file, `tf-config/projects/<project>/instance_<name>.tf`, that calls the module. The console writes only `instance_*` files under `tf-config/projects/`, each with a header and a checksum (FR-2.4).
 - The existing VMs move into the module with `moved` blocks; each move is a pull request whose plan shows no changes.
+- Since VM-ONE-SHAPE (ADR 0023 point 9) the module is one shape for every VM, created, imported or moved: `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`, `ovf_deploy` and `datacenter_id` only at creation (ignored afterwards), a required `disk_label` (`"disk0"` created, `"Hard disk 1"` imported or moved, as state holds it), and `disk` managed for every VM, so Terraform grows any VM's disk. Its `moved` blocks map the old `modules/vm/imported` addresses; that module is gone. The console refuses any plan that changes a VM's disks beyond growing one.
 - Hand-written files (`dns.tf` for non-VM records, `shadetree_ses.tf`, `shadetree_email.tf`, `providers.tf`, `backend.tf`, `host.tf`) stay as they are and are never edited by the console.
 
 Rejected: parsing and rewriting the existing files (fragile); a separate Terraform root per VM (shared providers and state per VM multiply credentials and plans).

@@ -27,7 +27,10 @@ module Generated
       existing = read(absolute)
       content = file.content
       if file.respond_to?(:writable?) && !file.writable?
-        raise Refused.new(:no_zone, path, "#{path} names no DNS zone: it is a change from before VM-DNS-ZONE. Run bin/rails tenants:convert_dns_zone, or request it again.")
+        if file.unwritable_reason == :no_zone
+          raise Refused.new(:no_zone, path, "#{path} names no DNS zone: it is a change from before VM-DNS-ZONE. Run bin/rails tenants:convert_dns_zone, or request it again.")
+        end
+        raise Refused.new(:no_disk_label, path, "#{path} names no disk label: it is a change from before VM-ONE-SHAPE. Run bin/rails vms:convert_one_shape, or request it again.")
       end
       return :unchanged if existing == content
 

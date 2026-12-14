@@ -1,7 +1,8 @@
 # Resize an instance (P2-RESIZE-RETIRE, FR-2.3, AC-2.2; mockup instance.html card E): a new size from the catalog or
 # custom, checked against the host's capacity net of the size it has now, and proposed as a change that writes its
-# generated file again with the console's last values and the new size. The disk can grow, never shrink; a protected
-# instance doesn't shrink at all. Only a file the console generated can be resized: a hand-written one is converted in a
+# generated file again with the console's last values and the new size. The disk can grow, never shrink, for every VM,
+# created, imported or moved (VM-ONE-SHAPE): the plan's disk check refuses anything but a grow; a protected instance
+# doesn't shrink at all. Only a file the console generated can be resized: a hand-written one is converted in a
 # pull request first. vCPU or memory changes need the VM off, which approval confirms (ChangeRequest#approve!).
 class ResizeRequest
   include ActiveModel::Model
@@ -42,6 +43,8 @@ class ResizeRequest
     return "#{instance.name} isn't created yet: resize it once main is applied." unless instance.in_state && instance.in_git
     return "Its size isn't known yet: refresh, then resize." unless current.values.all?
     return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then resize here." unless generated_values
+    # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
+    return "Its disk label isn't known yet: refresh, then resize." unless generated_values.key?("disk_label")
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
 
     nil
@@ -50,8 +53,9 @@ class ResizeRequest
   def power_off? = resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
 
   # A bigger disk grows inside the guest by itself only when the VM was created with cloud-init's grow-root timer, as
-  # its request's apply recorded (review R91-4).
-  def grows_in_guest? = ChangeRequest.creating_request(instance)&.guest_grows_disk || false
+  # its request's apply recorded on the instance (review R91-4, VM-ONE-SHAPE). An imported VM's doesn't: the form points
+  # to the README's disk-resize runbook.
+  def grows_in_guest? = instance.guest_grows_disk
 
   def capacity = (@capacity ||= Capacity.new)
 

@@ -77,7 +77,8 @@ class VmRequest
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path] }
+                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path],
+                 "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL } # created from the image (VM-ONE-SHAPE)
       ChangeRequest.propose!(root: tenant, title: "Request #{name} in #{Tenants::Roots.label(tenant)}", files: [ { "write" => values } ], actor:)
     end
   end

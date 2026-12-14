@@ -123,4 +123,11 @@ RSpec.describe Runs::Drift do
     unapplied = { "resource_changes" => [ change("vsphere_virtual_machine", cleared, configured) ] }
     expect(described_class.new(unapplied).for("module.sandbox").first["names"]).to eq(%w[extra_config])
   end
+
+  it "skips the source, datacenter and controller counts modules/vm ignores after creation (VM-ONE-SHAPE)" do
+    created = vm.merge("ovf_deploy" => [ { "local_ovf_path" => "/rails/storage/images/d.ova" } ], "datacenter_id" => "ha-datacenter", "scsi_controller_count" => 1,
+                       "sata_controller_count" => 0, "ide_controller_count" => 2, "nvme_controller_count" => 0)
+    seen = vm.merge("ovf_deploy" => [], "datacenter_id" => nil, "scsi_controller_count" => 2, "sata_controller_count" => 1, "ide_controller_count" => 0, "nvme_controller_count" => 1)
+    expect(described_class.new({ "resource_drift" => [ change("vsphere_virtual_machine", created, seen) ] }).for("module.sandbox")).to eq([])
+  end
 end

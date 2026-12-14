@@ -10,7 +10,7 @@ RSpec.describe "Move change jobs" do
   let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true).tap { mapped_vm! } }
   # Converted to the generated form by hand (owner, 2026-12-12): the last plan found its values in main's file.
   let(:converted) do
-    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
+    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1", "fleet_agent" => true }
   end
   let!(:sandbox) do
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public",
@@ -25,8 +25,8 @@ RSpec.describe "Move change jobs" do
     before = { "name" => name, "num_cpus" => 1, "memory" => 2048, "default_ip_address" => "10.27.0.22", "network_interface" => card.("net-legacy") }
     after = before.except("default_ip_address").merge("network_interface" => card.(vm == :none ? "net-legacy" : "net-tenant"))
     after["num_cpus"] = 2 if vm == :drift
-    actions = { move: %w[update], drift: %w[update], replace: %w[delete create], none: %w[no-op] }.fetch(vm)
-    { "format_version" => "1.2", "configuration" => { "root_module" => { "module_calls" => { name => { "source" => "../../modules/vm/imported" } } } },
+    actions = { move: %w[update], drift: %w[update], replace: %w[delete create], delete: %w[delete], none: %w[no-op] }.fetch(vm)
+    { "format_version" => "1.2", "configuration" => { "root_module" => { "module_calls" => { name => { "source" => "../../modules/vm" } } } },
       "prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "address" => "module.#{name}", "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => before } ] } ] } } },
       "resource_changes" => [ { "address" => "module.#{name}.vsphere_virtual_machine.vm", "module_address" => "module.#{name}", "mode" => "managed", "type" => "vsphere_virtual_machine",
                                 "change" => { "actions" => actions, "before" => before, "after" => after,
@@ -99,7 +99,7 @@ RSpec.describe "Move change jobs" do
     change = proposed
     expect(change).to have_attributes(kind: "move", state: "waiting_for_approval", title: "Move sandbox onto tenant fleet's network",
                                       paths: [ "tf-config/projects/fleet/instance_sandbox.tf" ], instance_name: "sandbox")
-    expect(change.file_operations.sole.last.content).to include(%(source = "../../modules/vm/imported"), "network_id  = module.placement.tenant_network_id")
+    expect(change.file_operations.sole.last.content).to include(%(source = "../../modules/vm"\n), %(disk_label  = "Hard disk 1"), "network_id  = module.placement.tenant_network_id")
     expect(tool_calls("git", "add").sole["args"].last).to eq("tf-config/projects/fleet/instance_sandbox.tf")
     expect(guest).to have_received(:dhcp).with("sandbox")
 
@@ -125,7 +125,7 @@ RSpec.describe "Move change jobs" do
   end
 
   it "moves a VM whose file the console generated, its record counted" do
-    values = { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => false,
+    values = { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "fleet_agent" => false,
                "image_ovf" => "/rails/storage/images/d.ova" }
     stg = Instance.create!(tenant: "legacy/fleet", name: "stg", address: "module.stg", in_git: true, in_state: true, ipv4: "10.27.0.30")
     ChangeRequest.create!(root: "legacy/fleet", title: "Request stg", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
@@ -220,10 +220,12 @@ RSpec.describe "Move change jobs" do
     expect(moving).to have_attributes(state: "failed", failure: "fleet (Legacy) has no ready tenant's network any more: stg's network card moved, but nothing else was done")
   end
 
-  it "refuses a plan that replaces the VM, changes more of it than its card, changes more of its module, or doesn't move it" do
+  it "refuses a plan that replaces or deletes the VM, changes more of it than its card, changes more of its module, or doesn't move it" do
     FileUtils.rm_f(fake.join("show_3.json"))
     plan_json(move_plan(vm: :replace))
-    expect(proposed).to have_attributes(state: "failed", failure: "the plan would replace module.sandbox, which a move never does: nothing was changed")
+    expect(proposed).to have_attributes(state: "failed", failure: "The plan would replace sandbox, deleting its disks: refused. Nothing was changed.")
+    plan_json(move_plan(vm: :delete))
+    expect(proposed).to have_attributes(state: "failed", failure: "the plan would delete module.sandbox, which a move never does: nothing was changed")
     plan_json(move_plan(vm: :drift))
     expect(proposed).to have_attributes(state: "failed", failure: "the plan would also change module.sandbox's num_cpus, which a move never does: nothing was changed")
     plan_json(move_plan(extra: [ record_change ]))

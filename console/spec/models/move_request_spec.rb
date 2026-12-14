@@ -5,14 +5,14 @@ RSpec.describe MoveRequest do
   let(:operator) { create(:operator) }
   # Converted to the generated form by hand: its values come from main, as the last plan found them.
   let(:converted) do
-    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
+    { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1", "fleet_agent" => true }
   end
   let(:sandbox) do
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, ipv4: "10.27.0.22", network: "public", file_values: converted,
                      observed_at: Time.current)
   end
   let(:values) do
-    { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => false,
+    { "name" => "stg", "network" => "protected", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "fleet_agent" => false,
       "image_ovf" => "/rails/storage/images/d.ova" }
   end
 
@@ -52,6 +52,9 @@ RSpec.describe MoveRequest do
     hand = Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, network: "public")
     expect(described_class.new(instance: hand).refusal).to eq("tf-config/projects/fleet/instance_fleet.tf is hand-written: convert it to the generated form first, in a pull request " \
                                                               "whose plan shows no changes, then move fleet here.")
+    old = Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true, network: "public",
+                           file_values: converted.merge("name" => "old").except("disk_label"), observed_at: Time.current) # values from before VM-ONE-SHAPE
+    expect(described_class.new(instance: old).refusal).to eq("Its disk label isn't known yet: refresh, then move old.")
     expect(described_class.new(instance: sandbox).refusal).to be_nil
     allow_any_instance_of(Tenant).to receive(:vm_count).and_return(13)
     expect(described_class.new(instance: sandbox).refusal).to eq("Tenant fleet is full: its /28 has room for 13 VMs.")
@@ -76,7 +79,7 @@ RSpec.describe MoveRequest do
     tenant
     change = described_class.new(instance: sandbox).submit!(actor: operator)
     expect(change).to have_attributes(kind: "move", root: "legacy/fleet", files: [ { "write" => converted.merge("network" => "tenant") } ], target_path: "tf-config/projects/fleet/instance_sandbox.tf")
-    expect(change.file_operations.sole.last.content).to include(%(source = "../../modules/vm/imported"), "network_id  = module.placement.tenant_network_id")
+    expect(change.file_operations.sole.last.content).to include(%(source = "../../modules/vm"\n), %(disk_label  = "Hard disk 1"), "network_id  = module.placement.tenant_network_id")
     expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_PROPOSED).changeset).to include("from" => "10.27.0.22", "tenant" => "10.27.192.0/28")
     again = described_class.new(instance: sandbox)
     expect(again.submit!(actor: operator)).to be_nil

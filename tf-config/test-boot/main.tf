@@ -56,6 +56,7 @@ module "vm" {
   num_cpus   = 1
   memory     = 2048
   disk_gb    = var.disk_gb
+  disk_label = "disk0"
   ovf_path   = var.image_ovf
   dns_zone   = null
   dns_record = false

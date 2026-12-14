@@ -44,7 +44,7 @@
           </div>
         <% end %>
         <% if (result = resize.capacity_result) && result.allowed? && errors.none? %>
-          <p><%= status(result.status == :fits ? :ok : :warn, result.status == :fits ? "Fits" : "Fits, past 80%") %> <span class="text-ink-soft"><%= result.messages.first %></span></p>
+          <p class="flex flex-wrap items-center gap-x-1.5"><%= status(result.status == :fits ? :ok : :warn, result.status == :fits ? "Fits" : "Fits, past 80%") %> <span class="text-ink-soft"><%= result.messages.first %></span></p>
         <% end %>
         <% if errors[:accept_warning].any? %>
           <label class="flex items-start gap-2"><%= f.check_box :accept_warning, class: "mt-1", **invalid.(:accept_warning) %> Resize anyway, past 80% of the host</label>

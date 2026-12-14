@@ -41,10 +41,25 @@ RSpec.describe Runs::InstanceSync do
     expect(Instance.find_by!(name: "newbox").removed_at).to be_nil
   end
 
+  it "records its disks as state holds them, and whether a VM it first sees grows its disk by itself, from its creating request (VM-ONE-SHAPE)" do
+    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request newbox", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, guest_grows_disk: true,
+                                    files: [ { "write" => { "name" => "newbox", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "otherLinux64Guest", "dns_zone" => "example.net",
+                                                            "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } ], **ChangeRequest.requested_by(operator))
+    sync
+    expect(Instance.find_by!(name: "fleet")).to have_attributes(disk_label: "disk0", disk_count: 1, guest_grows_disk: false)
+    expect(Instance.find_by!(name: "newbox")).to have_attributes(guest_grows_disk: true)
+    request.update_columns(guest_grows_disk: false)
+    sync
+    expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(true) # kept: only a VM it first sees takes it
+    Instance.find_by!(name: "newbox").update!(removed_at: Time.current)
+    sync
+    expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(false) # seen again under a retired one's name
+  end
+
   it "records each instance's image family: the imported six as Debian 13, a console build's from its image, the pre-promotion default as Debian 13, others unknown (ADR 0020)" do
     sync
     expect(Instance.order(:name).pluck(:name, :family)).to eq([ [ "fleet", "debian13" ], [ "newbox", nil ], [ "sandbox", "debian13" ] ])
-    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:, network: nil, declared: nil) }
+    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:, network: nil, declared: nil, disk_label: "Hard disk 1", disk_count: 1) }
     build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(operator))
     Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w50", build_run: build, ova_path: "/rails/storage/images/u.ova")
     allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(default_image: { ovf_path: "/rails/storage/images/first.ova" }))
@@ -60,12 +75,12 @@ RSpec.describe Runs::InstanceSync do
   end
 
   it "records the network main's file names, and the values of a file in the generated form, byte for byte (review of ACCESS-SEGMENTS part 3)" do
-    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1", "fleet_agent" => true }
     literal = ->(value) { { "constant_value" => value } }
-    call = { "source" => "../../modules/vm/imported",
-             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"),
+    call = { "source" => "../../modules/vm",
+             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"), "dns_zone" => literal.("example.net"), "disk_label" => literal.("Hard disk 1"),
                                 "fleet_agent" => literal.(true), "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] } } }
-    json = { "configuration" => { "root_module" => { "module_calls" => { "fleet" => call, "sandbox" => { "source" => "../../modules/vm/imported" } } } } }
+    json = { "configuration" => { "root_module" => { "module_calls" => { "fleet" => call, "sandbox" => { "source" => "../../modules/vm" } } } } }
     Dir.mktmpdir do |repo|
       path = Pathname(repo).join("tf-config/projects/fleet/instance_fleet.tf")
       FileUtils.mkdir_p(path.dirname)

@@ -1,8 +1,23 @@
-# One VM and its A record. Instances call this module from their project's instance files
-# (ADR 0004). New VMs are deployed from the Packer image's OVA on the worker's volume, which
-# must stay there while the VM exists: the vSphere provider checks the file on every plan.
-# VMs that existed before the console use modules/vm/imported, which has no source (#102).
-# The clone path (template_uuid) needs vCenter, which this homelab does not have.
+# One VM and its A record, for every VM (VM-ONE-SHAPE, ADR 0023 point 9, ADR 0004): one the console created from the
+# Packer image's OVA, one created before the console and imported (#102), and one moved in from another root. Instances
+# call it from their root's instance files. Terraform manages CPU, memory and disk growth the same way for each.
+#
+# - ovf_deploy and datacenter_id are used only at creation, then ignored. Every ovf_deploy field is ForceNew, so
+#   without the ignore a later edit of ovf_path would replace the VM, and the provider refuses datacenter_id without
+#   ovf_deploy (review R103-2). While a VM's configuration has ovf_deploy, the provider checks on every plan that the
+#   local OVA exists: a created VM's file keeps its ovf_path, so its OVA stays on the worker while the VM exists. Spike
+#   step 6 (#239) found that dropping ovf_path stops that check; the file keeps it until a no-change plan without it is
+#   recorded. Imported and moved VMs have no ovf_path, so the provider has no local file to check when the worker plans.
+# - The disk is matched by label. The provider keys disks on it, so a label that didn't match state would plan the
+#   disk's deletion, VMDK included (review R103-1; spike step 5): a created VM's disk is "disk0", and an imported or
+#   moved one's is vSphere's own "Hard disk 1", whatever the configuration says (spike step 7). The caller passes the
+#   label state holds; it is never guessed. keep_on_remove is unset (false), as both kinds' states hold. The console's
+#   disk check refuses any plan that changes a disk beyond growing it (Runs::TerraformPlan#disk_refusals), since the
+#   provider doesn't stop a relabel.
+# - Controllers are never managed through Terraform here: the import records their counts, all four ignored.
+# - The clone path (template_uuid) went: it needs vCenter, which this homelab doesn't have.
+# - The two moved blocks map modules/vm/imported's addresses (gone with VM-ONE-SHAPE) here. A moved block whose from
+#   isn't in state does nothing; they stay, so a state restored from an older backup still converts.
 
 terraform {
   required_providers {
@@ -19,7 +34,7 @@ terraform {
 
 resource "vsphere_virtual_machine" "this" {
   name             = var.name
-  datacenter_id    = var.placement.datacenter_id
+  datacenter_id    = var.ovf_path == null ? null : var.placement.datacenter_id
   resource_pool_id = var.placement.resource_pool_id
   datastore_id     = var.placement.datastore_id
   host_system_id   = var.placement.host_system_id
@@ -31,8 +46,7 @@ resource "vsphere_virtual_machine" "this" {
     network_id = var.network_id
   }
 
-  # VMs deployed before the Packer image exist from an OVF. Keeping the same block keeps
-  # their plan empty after the move.
+  # Only at creation: ignored afterwards (below).
   dynamic "ovf_deploy" {
     for_each = var.ovf_path == null ? [] : [var.ovf_path]
     content {
@@ -41,24 +55,15 @@ resource "vsphere_virtual_machine" "this" {
     }
   }
 
-  dynamic "clone" {
-    for_each = var.template_uuid == null ? [] : [var.template_uuid]
-    content {
-      template_uuid = clone.value
-    }
-  }
-
   disk {
-    label            = "disk0"
-    size             = var.disk_gb
-    io_share_count   = 1000
-    thin_provisioned = var.template_uuid == null ? null : true
+    label          = var.disk_label
+    size           = var.disk_gb
+    io_share_count = 1000
   }
 
-  # cloud-init reads these through VMware guestinfo (FR-0.2). Null leaves extra_config
-  # unset, so existing VMs see no change. Whether guestinfo is set is not secret, but
-  # Terraform marks the test as sensitive because the variable is; without nonsensitive()
-  # the null result for existing VMs is marked sensitive too, and plans show an update.
+  # cloud-init reads these through VMware guestinfo (FR-0.2). Null for a VM that wasn't created here. Whether guestinfo is
+  # set is not secret, but Terraform marks the test as sensitive because the variable is; without nonsensitive() the
+  # null result is marked sensitive too, and plans show an update.
   extra_config = nonsensitive(var.guestinfo == null) ? null : {
     "guestinfo.metadata"          = base64encode(var.guestinfo.metadata)
     "guestinfo.metadata.encoding" = "base64"
@@ -67,15 +72,9 @@ resource "vsphere_virtual_machine" "this" {
   }
 
   lifecycle {
-    # cloud-init reads guestinfo once, on first boot, and clears the user data afterwards
-    # (redact in the metadata). Ignoring later changes keeps an apply from writing it back,
-    # which would also restart the VM.
-    ignore_changes = [extra_config]
-
-    precondition {
-      condition     = (var.ovf_path == null) != (var.template_uuid == null)
-      error_message = "Set exactly one of ovf_path (existing VMs) or template_uuid (new VMs)."
-    }
+    # extra_config: cloud-init reads guestinfo once and clears the user data, and writing it back would restart the VM.
+    # ovf_deploy and datacenter_id: creation only (above). The controller counts: as the import records them.
+    ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count, nvme_controller_count]
   }
 }
 
@@ -97,7 +96,13 @@ resource "cloudflare_record" "this" {
   ttl     = 3600
 }
 
-# The record became optional for the image test boot (P3-GATES); existing VMs keep theirs at the new address.
+# modules/vm/imported's VM address.
+moved {
+  from = vsphere_virtual_machine.vm
+  to   = vsphere_virtual_machine.this
+}
+
+# The record became optional for the image test boot (P3-GATES); modules/vm/imported's record had no count either.
 moved {
   from = cloudflare_record.this
   to   = cloudflare_record.this[0]

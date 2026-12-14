@@ -222,16 +222,19 @@ RSpec.describe Runs::ApplyJob do
 
   it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
     token = "fleet_prereg_#{'t' * 40}"
-    change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+    change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
                                            "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ])
     requested = fleet_plan_with("stg-fleet", "create")
     plan_json(requested)
     change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
     change.seal_token!(token)
+    # A retired VM's row, of the same name: the new VM's now, so it takes whether the new one grows its disk (VM-ONE-SHAPE).
+    old = Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", removed_at: 1.day.ago, guest_grows_disk: true)
     travel_to(25.hours.from_now) { expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) }
     approve
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "applied", token_box: nil, token_saved_at: nil)
+    expect(change.reload).to have_attributes(state: "applied", token_box: nil, token_saved_at: nil, guest_grows_disk: false)
+    expect(old.reload.guest_grows_disk).to be(false)
     expect(tool_calls("terraform", "apply").sole["env"]).to include("TF_VAR_fleet_token_stg_fleet" => token)
     expect(lines(run).join("\n")).not_to include(token)
   end

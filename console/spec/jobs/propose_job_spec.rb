@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe Runs::ProposeJob do
   include_context "terraform stand-ins"
 
-  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "image_ovf" => "/rails/storage/images/d.ova" } } }
+  let(:write) { { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } }
   let!(:change) { ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet", files: [ write ], actor: operator) }
   let(:run) { Run.find_by!(job_type: "propose") }
   before { plan_json(fleet_plan_with("stg-fleet", "create")) } # the change requests stg-fleet
@@ -59,6 +59,18 @@ RSpec.describe Runs::ProposeJob do
     described_class.perform_now(run.id)
     expect(run.reload.failure_reason).to eq("refused")
     expect(change.reload).to have_attributes(state: "failed", failure: "the plan would destroy sandbox, which is protected: nothing was changed", plan_hash: nil)
+  end
+
+  it "refuses a plan that changes any VM's disks beyond growing one, whatever the change is for (VM-ONE-SHAPE)" do
+    json = fleet_plan_with("stg-fleet", "create")
+    json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
+                                  "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[update], "before" => { "disk" => [ { "label" => "Hard disk 1", "size" => 20 } ] },
+                                                                                       "after" => { "disk" => [ { "label" => "<deleted>", "size" => 20 }, { "label" => "disk0", "size" => 20 } ] } } }
+    plan_json(json)
+    described_class.perform_now(run.id)
+    expect(run.reload.failure_reason).to eq("refused")
+    expect(change.reload).to have_attributes(state: "failed", plan_hash: nil,
+                                             failure: "The plan would change sandbox's disks beyond growing Hard disk 1 (1 disk before, 2 after): refused. Nothing was changed.")
   end
 
   it "fails the change when GitHub won't open the pull request, saying why without the token" do
@@ -162,7 +174,8 @@ RSpec.describe Runs::ProposeJob do
     expect(propose.("resize", [ write ]).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf already has this size on main: nothing to resize")
 
     plan_json(fleet_plan_with("stg-fleet", "replace")) # a resize never destroys the VM (review R91-2)
-    expect(propose.("resize", grow).failure).to eq("the plan would replace module.stg-fleet, which a resize never does: nothing was changed")
+    # The disk check, before the kind's (VM-ONE-SHAPE).
+    expect(propose.("resize", grow).failure).to eq("The plan would replace stg-fleet, deleting its disks: refused. Nothing was changed.")
     plan_json(fleet_plan_with("stg-fleet", "update"))
     expect(propose.("resize", grow)).to have_attributes(state: "rejected", failure: nil, needs_power_off: true)
     expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Updated tf-config/projects/fleet/instance_stg-fleet.tf")

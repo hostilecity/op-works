@@ -16,7 +16,7 @@ RSpec.describe AccessRequest do
 
   def generated(instance, network)
     ChangeRequest.create!(root: instance.tenant, title: "x", kind: "request", state: "applied", merge_sha: "d" * 40, merged_at: Time.current,
-                          files: [ { "write" => { "name" => instance.name, "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+                          files: [ { "write" => { "name" => instance.name, "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
                                                   "image_ovf" => "/rails/storage/images/d.ova", "network" => network } } ], **ChangeRequest.requested_by(operator))
   end
 

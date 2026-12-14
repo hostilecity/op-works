@@ -4,17 +4,21 @@ module Runs
   #
   # A vm module called with for_each or count (platform's spike VMs) is one instance per key, named by its key, from
   # state and the plan's changes; the call itself is not an instance (review R76-3).
+  #
+  # Every instance file calls the one modules/vm (VM-ONE-SHAPE, ADR 0023 point 9). disk_label and disk_count: what state
+  # holds for its disks, which the one-shape conversion reads (Generated::OneShapeConversion).
   class TerraformPlan
     # network and declared: what the instance's module call in git says (review of ACCESS-SEGMENTS part 3), nil for a
     # call with for_each or count or one not in git. network: the port group its network_id names. declared: its values
     # as Generated::InstanceFile takes them, when every one is a literal, for checking the file against that form.
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
-                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent, :ovf_path, :network, :declared)
+                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent, :ovf_path, :network, :declared, :disk_label,
+                           :disk_count)
     # modules/placement's outputs a network_id names: tenant_network_id, or network_ids.<legacy network>.
     NETWORK_REFERENCE = /\Amodule\.placement\.(?:(tenant)_network_id|network_ids\.(public|protected|private))\z/
 
-    # modules/vm, or modules/vm/imported for VMs that existed before the console (#102).
-    VM_MODULE = %r{(?:\A|/)modules/vm(?:/imported)?\z}
+    # modules/vm, the one VM module, for created, imported and moved VMs alike (VM-ONE-SHAPE).
+    VM_MODULE = %r{(?:\A|/)modules/vm\z}
     ADDRESS = /\Amodule\.([^.\[]+)(?:\["([^"\]]+)"\]|\[(\d+)\])?\z/
 
     def initialize(json) = @plan = json
@@ -78,6 +82,30 @@ module Runs
       end
     end
 
+    # The disk check (VM-ONE-SHAPE, spike #239): every in-place update of a VM may change its disks only by a larger size
+    # on a disk with the same label. The provider matches disks by label, so a wrong label in a file plans the disk's
+    # deletion and a new empty one (an imported or moved VM) or a relabel (a created one), and the provider stops
+    # neither: this is the only guard. A replace of any VM, which deletes its disks with it, is refused too, whatever the
+    # change; a delete alone is a retire's, checked against its kind (ChangeRequestWork). One refusal per VM, as words, or
+    # none.
+    def disk_refusals
+      changes.filter_map do |change|
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+
+        actions = change.dig("change", "actions")
+        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
+        next unless actions == %w[update]
+
+        before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]) }
+        unknown = Array(change.dig("change", "after_unknown", "disk"))
+        next if before == after
+
+        why = disk_difference(before, after, unknown) or next
+        labels = before.map { _1["label"] }.compact.uniq
+        "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
+      end
+    end
+
     # Module addresses of instances the plan would destroy, alone or by replacing them.
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
@@ -101,6 +129,30 @@ module Runs
 
     private
 
+    # Why two disk lists differ beyond a grow, or nil when every disk keeps its label and its other settings and none
+    # shrinks. A setting only known after the apply (computed) is the provider's, not the change's.
+    # The VM's name as its module instance has it: the key of a for_each or count call, else the call's name.
+    def vm_name(change)
+      base, key, index = change["module_address"].to_s.match(ADDRESS)&.captures
+      key || index || base || change["address"]
+    end
+
+    def disk_difference(before, after, unknown)
+      return "#{before.size} #{'disk'.pluralize(before.size)} before, #{after.size} after" unless before.size == after.size
+
+      before.zip(after).each_with_index do |(old, new), i|
+        old, new = old.to_h, new.to_h
+        return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
+        return "#{old['label'].inspect}'s new size isn't known before the apply" unless new["size"].is_a?(Integer)
+        return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size']} GB" if new["size"] < old["size"].to_i
+
+        computed = unknown[i].is_a?(Hash) ? unknown[i].select { _2 == true }.keys : []
+        others = ((old.keys | new.keys) - [ "size", *computed ]).select { old[_1] != new[_1] }.sort
+        return "#{old['label'].inspect}'s #{others.first(3).to_sentence} would change" if others.any?
+      end
+      nil
+    end
+
     def instance(address)
       base, key, index = address.match(ADDRESS)&.captures
       return nil unless base && vm_module?(base, address)
@@ -113,13 +165,15 @@ module Runs
       in_git, in_state = in_git?(base, key || index, action), observed.key?(address)
       # An instance not created yet, or no longer in git, is drifted as a whole: no per-resource rows.
       drift = in_git && in_state ? Runs::Drift.new(@plan).for(address) : []
+      disks = Array(vm["disk"])
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
                    dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil,
                    # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence,
-                   network: (network(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)))
+                   network: (network(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)),
+                   disk_label: disks.first&.fetch("label", nil).presence, disk_count: (disks.size if vm.key?("disk")))
     end
 
     def plain?(base, key) = key.nil? && vm_calls.key?(base) && !indexed?(vm_calls.fetch(base))
@@ -130,7 +184,8 @@ module Runs
     end
 
     # The call's arguments as InstanceFile's values, or nil when one it needs isn't a literal: a file from before
-    # VM-DNS-ZONE, whose zone was a variable, has none. image_ovf and dns_name are left out when the call doesn't set them.
+    # VM-DNS-ZONE, whose zone was a variable, has none. image_ovf, dns_name and disk_label (a file from before VM-ONE-SHAPE
+    # has none) are left out when the call doesn't set them.
     def declared(base)
       expressions = vm_calls.fetch(base)["expressions"].to_h
       literal = ->(key) { expressions.dig(key, "constant_value") }
@@ -138,7 +193,7 @@ module Runs
                  "disk_gb" => literal.("disk_gb"), "guest_id" => literal.("guest_id"), "dns_zone" => literal.("dns_zone"), "fleet_agent" => literal.("fleet_agent") }
       return nil if values.values.any?(&:nil?)
 
-      values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path")).compact
+      values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label")).compact
     end
 
     # As the call declares it (P1-AGENTS): its literal, or the module's default when it leaves it out (review R81-3), and

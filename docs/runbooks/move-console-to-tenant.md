@@ -102,7 +102,7 @@ From the other machine:
 
 1. Merge the pull request from step 4.
 2. Pull main.
-3. Run `tf-config/bin/tf platform plan -out=move.tfplan`. The plan must show **1 to change, 0 to add, 0 to destroy**: `module.console.vsphere_virtual_machine.vm` updated in place, with only `network_interface[0].network_id` changing. Anything else, especially a replace, means stop: revert the pull request and find out why.
+3. Run `tf-config/bin/tf platform plan -out=move.tfplan`. The plan must show **1 to change, 0 to add, 0 to destroy**: `module.console.vsphere_virtual_machine.this` (its address since VM-ONE-SHAPE) updated in place, with only `network_interface[0].network_id` changing. Anything else, especially a replace or any `disk` change, means stop: revert the pull request and find out why.
 4. Run `tf-config/bin/tf platform apply move.tfplan`.
 
 The VM's network card is now on the tenant's port group, but the guest still holds its old address, so it's cut off until the restart.
@@ -177,7 +177,7 @@ Delete the snapshot from step 3 once everything has run normally for a day.
 You can roll back at any point after step 6, and do when step 10's checks fail. Use the other machine.
 
 1. Revert the step 4 pull request on GitHub and merge the revert. `network_id` is back to `module.placement.network_ids.protected`.
-2. On main, run `tf-config/bin/tf platform plan -out=back.tfplan`. It must again show only `network_interface[0].network_id` changing. Then run `tf-config/bin/tf platform apply back.tfplan`.
+2. On main, run `tf-config/bin/tf platform plan -out=back.tfplan`. It must again show only `network_interface[0].network_id` changing; any `disk` change, or anything else, means stop. Then run `tf-config/bin/tf platform apply back.tfplan`.
 3. Restart the guest from ESXi's host client, as in step 7. It gets an address on the protected /24 again; Kea's reservation from the DHCP move, if you kept it, gives back the old one.
 4. Point the DNS record back with the targeted plan and apply from step 8, and check it with `dig`.
 5. Put back any variable you changed in step 9, then start the worker and test the integrations as in step 10.
