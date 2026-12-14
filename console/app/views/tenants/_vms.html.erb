@@ -10,7 +10,7 @@
   <div class="callout-note" id="namesake_vms" role="note">
     <p class="text-sm"><strong>On its network:</strong> <%= safe_join(namesakes.map { link_to(_1.name, instance_path(_1), class: "text-primary") }, ", ") %>,
       in the root of <%= tenant_label(namesakes.first.tenant, link: true, class: "text-primary") %>.
-      <%= namesakes.one? ? "It counts" : "They count" %> toward this tenant's <%= Tenants::VM_ADDRESSES %> addresses, and <%= namesakes.one? ? "it moves" : "each moves" %> into its own root with TENANT-MOVE.</p>
+      <%= namesakes.one? ? "It counts" : "They count" %> toward this tenant's <%= Tenants::VM_ADDRESSES %> addresses, and <%= namesakes.one? ? "it moves" : "each moves" %> into its own root with a move from <%= namesakes.one? ? "its" : "each one's" %> Settings tab.</p>
   </div>
 <% end %>
 <% if tenant.legacy? && (moving = page.to_move.select { page.legacy_network(_1) }).any? %>

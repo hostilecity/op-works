@@ -158,3 +158,32 @@ The run logs what may hold the old address (`MoveRequest::HOLDERS`) and when OPN
   - recovery after a worker restart.
 - A system spec of the Settings tab's states: offered with warnings, refused, and in progress (linking to the change).
 - On the homelab: move a throwaway VM from a legacy tenant into a scratch tenant, then into a second one. Record each step's log, and that its vSphere UUID and DNS name didn't change.
+
+## As built
+
+Where this spec and ADR 0023 were silent, the pull request decided as follows. Each is open to the owner's review.
+
+- **Step 4 has three records:** `restarted`, `addressed`, `dns` (the `move_step` values are `target_applied`, `forgotten`, `network_applied`, `restarted`, `addressed`, `dns`, `done`). A resume after the restart waits again without restarting the guest a second time; one after a failure at step 3 restarts it. A guest that already reports an address in the target's /28 is never restarted.
+- **Revert or Abandon** is decided by what the worker last found in the target's state under `module.<vm>` (`change_requests.move_target_state`, managed resources only, data sources left out): read with `terraform state list` under the target's lock when step 1 fails, by every abandon run, and by a revert's propose run. Empty offers Revert; anything else, or not read, offers Abandon, which reads it again before removing anything.
+- **Revert is a change kind of its own** (`revert`, with `move_change_request_id`). The move keeps what it puts back (`move_restore`: the source file's values and the access file's state before the move). Its propose run checks the target's state again and refuses if it holds the VM. Applied, it lifts the holds and supersedes the move, which its page shows as Reverted.
+- **The tidy change** is kind `tidy`. Its plans must show no changes at proposal; approval without a code checks that each root's summary is "No changes.". If opening it fails when the move ends, the move's page offers it again.
+- **Second factors:** Resume asks for a fresh code (`resume_move`), Abandon a fresh code (`abandon_move`) and the VM's name typed. Revert opens a change, which is approved with a code like any.
+- **The record's import ID** is read with `terraform state pull` (the state bucket's key alone, no provider credential), in a scratch copy of the checkout, under the source's lock. The services file's bytes are copied from main, checked intact, and kept on the change. A services file edited by hand refuses the move, since the console can't delete it.
+- **Holds beyond the move's own pages:** `ChangeRequest.propose!` raises `ChangeRequest::Held` for a held root (forms say why through `RequestLock.hold`), and Retire, Resize, Access and Services refuse in place of their buttons. A pending move or revert counts as open on the network project, so a second move waits for the first's review too.
+- **"A VM name already used in the target"** is any instance row of that name in the target (current or removed, since rows are unique by tenant and name) or a pending change of its file there.
+- **Volumes** aren't built yet (ADR 0017), so "owns volumes" is any VM whose state holds more than one disk.
+- **A resume after a hand merge** is refused when `git log <merge>..HEAD` names any of the three roots' folders (the resume clones main in full).
+- **Abandon** removes only addresses that main's `import_<vm>.tf` names, when that file is the console's (header intact) and names exactly the move's two addresses.
+- **Instance and services sync** leave a moving VM's rows alone in both roots until step 5, which moves them (the target's services row, a mirror of main, is replaced). After a move's run ends, both roots are planned again.
+- **Approval** checks the move's refusals again, leaving out the move's own open change and its own place in the target's count.
+- **Pages:** the Settings tab picks the first tenant that can take the VM, and the select reloads the section for another (`?move_target=`); a legacy tenant's Move VMs out opens once any new tenant is ready with its root written; a tenant's Activity lists moves out of it; the bell's item for a stopped move says Resume.
+- **The spike** (`tf-config/test-moves/`, [runbook](../../runbooks/tenant-move-spike.md)) is the owner's to run on the homelab before the first real move. The move check's spec fixtures take the shapes VM-ONE-SHAPE's spike step 7 recorded (#239) until it does.
+- **Removed:** the in-place move (`MoveRequest`'s same-root write, `Runs::ApplyJob#finish_move` and `access_follows`, `AccessRequest.follow_move!`, `Runs::ProposeJob#refuse_lookup_gone!`, `MoveRequest#lookup_kept?`). Kept: `Generated::InstanceFile::TENANT`, the placement output `tenant_network_id` and `Runs::TerraformPlan::NETWORK_REFERENCE`.
+- **Review of #248:**
+  - The holds go at merge only when nothing can have merged (a refusal before GitHub's merge was asked for, or GitHub saying the head moved); on a lost answer they stay, and Plan again releases them if GitHub says it wasn't merged.
+  - The source's first plan must forget exactly the VM and its record; after step 2, the source's state is listed (state key alone, never logged) and the step fails if either is still there.
+  - A revert's applied state, its move's holds and the move's `superseded` commit together.
+  - Resume is refused while the move's revert is open; the move's page shows it.
+  - Abandon refuses when the target's state already has the card on the tenant's port group (Resume finishes the move), needs only GitHub's token and the state key, and logs only the VM's own addresses.
+  - The network check refuses a rule whose interface isn't known and any change beyond its interface and source; step 4's record plan may change `content` alone.
+  - Retire and Resize also refuse while a done move of that name has no tidy change open or applied.

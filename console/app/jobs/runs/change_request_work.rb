@@ -61,9 +61,9 @@ module Runs
     end
 
     # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
-    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one: the system
-    # roots, and since TENANT-CREATE the new tenant's own root, whose name is never host or network (reserved), so a key
-    # is never a legacy/ path here.
+    # the checkout, a home and an empty Terraform CLI configuration. A tenant change plans more than one (the system
+    # roots, and since TENANT-CREATE the new tenant's own root), and so do a move, its tidy change and its revert
+    # (TENANT-MOVE), whose source may be a legacy root (legacy/fleet's folder is roots/legacy_fleet).
     def root_workspaces(workspace, keys)
       return { keys.first => workspace } if keys.one?
 
@@ -113,6 +113,7 @@ module Runs
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
+      return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -121,37 +122,16 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
     end
 
-    # A move changes the VM's network card in place and nothing else of its module (review of ACCESS-SEGMENTS part 3):
-    # its vsphere_virtual_machine updated, before and after differing only in network_interface's network_id, never
-    # replaced (which would destroy its disk). Merged, and planned again after an apply that stopped part way, the card
-    # may already have moved (no change to the VM), and its DNS record may still be to update. Anything else in the
-    # module, drift included, is refused: the operator approves a move, not whatever else the module would do.
-    def refuse_move_plan!(plan, change)
-      address = "module.#{change.instance_name}"
-      vms, others = plan.module_changes(address).partition { _1["type"] == "vsphere_virtual_machine" }
-      if vms.empty?
-        raise Runs::Failure.new("refused", "the plan doesn't change #{address}'s network card, which a move must: nothing was changed") unless change.merged?
-      elsif vms.size == 1 && vms.first.dig("change", "actions") == %w[update]
-        changed = beyond_network(vms.first)
-        raise Runs::Failure.new("refused", "the plan would also change #{address}'s #{changed.first(3).to_sentence}, which a move never does: nothing was changed") if changed.any?
-      else
-        raise Runs::Failure.new("refused", "the plan would #{plan.instances.find { _1.address == address }&.planned_action} #{address}, which a move never does: nothing was changed")
-      end
-      others = others.reject { _1["type"] == "cloudflare_record" && _1.dig("change", "actions") == %w[update] } if change.merged?
-      return if others.empty?
+    # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval
+    # binds them. A resume checks each root's re-plan itself (Runs::MoveWork).
+    def refuse_move_plan!(plan, change) = Runs::MoveCheck.new(change, first: true).check!(plan.plans)
 
-      wrong = others.map { "#{_1['address']} (#{_1.dig('change', 'actions').join(' and ')})" }
-      raise Runs::Failure.new("refused", "the plan would also change #{wrong.first(3).to_sentence}, which a move never does: nothing was changed")
-    end
+    # A move's tidy change and its revert change nothing: each root's plan must show no changes (ADR 0023 point 5).
+    def refuse_unless_empty!(plan, change)
+      changed = plan.plans.flat_map { |key, root| root.resource_actions.map { |address, actions| "#{actions.join(' and ')} #{address} (#{Tenants::Roots.label(key)})" } }
+      return if changed.empty?
 
-    # The VM's attributes an update changes besides its network cards' port group. An attribute only known after the
-    # apply (computed) is left out: the provider sets it, not the change.
-    def beyond_network(vm)
-      before, after, unknown = vm.fetch("change").values_at("before", "after", "after_unknown").map(&:to_h)
-      cards = ->(list, unknowns) { Array(list).each_with_index.map { |card, i| card.to_h.except("network_id", *Array(unknowns)[i].to_h.select { _2 == true }.keys) } }
-      (before.keys | after.keys).reject { unknown[_1] == true }.select do |key|
-        key == "network_interface" ? cards.(before[key], unknown[key]) != cards.(after[key], unknown[key]) : before[key] != after[key]
-      end
+      raise Runs::Failure.new("refused", "a #{change.kind} change's plans must show no changes, but they would #{changed.first(3).to_sentence}: nothing was changed")
     end
 
     # An access change writes one access file, so its plan changes only access files' objects (module.access_<name>),

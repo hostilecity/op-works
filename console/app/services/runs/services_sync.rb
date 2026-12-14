@@ -15,9 +15,10 @@ module Runs
     def call
       catalog = ServiceCatalog.new(@repo)
       StoredCatalog.record!(catalog:, commit_sha: @commit_sha, now: @now)
+      moving = ChangeRequest.moving_names(@tenant) # as Runs::InstanceSync: a move's step 5 moves the row
       InstanceService.transaction do
-        @names.each { record(_1, catalog) }
-        InstanceService.where(tenant: @tenant).where.not(name: @names).delete_all
+        (@names - moving).each { record(_1, catalog) }
+        InstanceService.where(tenant: @tenant).where.not(name: @names + moving).delete_all
       end
     rescue ServiceCatalog::Invalid, Psych::Exception => e
       @log.console("The service catalog on main doesn't check, so services weren't recorded: #{e.message}")

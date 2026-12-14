@@ -21,7 +21,9 @@ module SecondFactors
     "change_host_capacity" => "changing the host's capacity",
     "change_agent_version" => "changing the fleet agent version",
     "promote_image" => "promoting an image",
-    "change_service_secret" => "changing a service secret"
+    "change_service_secret" => "changing a service secret",
+    "resume_move" => "resuming a move",
+    "abandon_move" => "abandoning a move's import"
   }.freeze
 
   class NotEnrolled < StandardError; end

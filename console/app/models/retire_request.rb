@@ -20,6 +20,14 @@ class RetireRequest
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
+    # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
+    if (tidy = ChangeRequest.pending_tidy_for(instance.name))
+      return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
+    end
+    if (move = ChangeRequest.untidy_move_of(instance.name))
+      return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
+    end
+    return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
     # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
 

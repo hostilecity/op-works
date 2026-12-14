@@ -159,17 +159,17 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
-  # Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): a change of the VM's legacy
-  # tenant's root that puts its network card on the new tenant of that name, once the name is typed (it restarts the VM
-  # and changes its address).
+  # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
+  # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
+  # changes its address).
   def move
-    @move = MoveRequest.new(instance: @instance)
+    @move = MoveRequest.new(instance: @instance, target: move_target)
     return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
 
     change = @move.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Moving #{@instance.name} onto tenant #{@move.tenant.name}'s network. The worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Moving #{@instance.name} into tenant #{@move.target.name}. The worker is opening the pull request and planning its three roots."
   end
 
   def refresh
@@ -218,8 +218,16 @@ class InstancesController < ApplicationController
     @instance = Instance.current.find(params[:id])
     @planning = planning([ @instance.tenant ]).any?
     @retire = RetireRequest.new(instance: @instance)
-    @move = MoveRequest.new(instance: @instance)
+    @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
+  end
+
+  # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.
+  def move_target
+    picked = params[:move_target]
+    return picked if picked.is_a?(String) && picked.present?
+
+    MoveRequest.new(instance: @instance).targets.find { _1.reason.nil? }&.tenant&.key
   end
 
   # The resize form as it starts: the size it has, picked from the catalog when one matches.

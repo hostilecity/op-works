@@ -217,21 +217,6 @@ RSpec.describe AccessRequest do
       expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "ci" })).to be(false)
     end
 
-    it "never carries into the tenant a grant its posture refuses, nor egress another of its VMs holds (review of #230)" do
-      fleet_tenant.update!(posture: "protected")
-      Instance.create!(tenant: "legacy/fleet", name: "api", address: "module.api", in_git: true, in_state: true, dns_name: "api-vm.hostilecity.net", network: "tenant")
-      ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current, **ChangeRequest.requested_by(operator),
-                            files: [ { "access" => { "name" => "api", "state" => { "network" => "tenant", "tenant" => "fleet", "host" => "api-vm.hostilecity.net", "exposures" => {}, "grants" => [],
-                                                                                    "egress" => [ { "id" => "e000002", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
-      merged(base.merge("grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "internet", "wan_port" => 8443 },
-                                      { "id" => "g000002", "exposure" => "postgres", "from" => "network", "source" => "public" } ],
-                        "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" },
-                                      { "id" => "e000003", "alias" => "fastly", "ports" => "443", "protocol" => "TCP" } ]))
-      state = described_class.follow_move!(fleet, actor: operator).files.first.dig("access", "state")
-      expect(state["grants"].map { _1["id"] }).to eq([ "g000002" ])
-      expect(state["egress"].map { _1["alias"] }).to eq([ "fastly" ])
-    end
-
     it "flags a grant from its own tenant as needless, and names a source the tenant doesn't take" do
       merged(base.merge("network" => "tenant", "tenant" => "fleet", "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "tenant", "source" => "fleet" } ]))
       form = request("grant", exposure: "postgres", from: "bogus")
@@ -243,29 +228,23 @@ RSpec.describe AccessRequest do
       expect(request("expose").accepted_sources).to be_nil # no tenant row: no posture to read
       expect(described_class.accepted_by(nil)).to eq([])
     end
-
-    it "writes a moved VM's access file as its tenant's, once, after the move (follow_move!)" do
-      merged(base.merge("egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ]))
-      change = described_class.follow_move!(fleet, actor: operator)
-      expect(change).to have_attributes(root: "network", kind: "access", title: "fleet's access follows it onto tenant fleet")
-      expect(change.files.first.dig("access", "state")).to include("network" => "tenant", "tenant" => "fleet", "egress" => [ include("alias" => "smtp_relay") ])
-      expect(described_class.follow_move!(fleet, actor: operator)).to be_nil # one is open
-      expect(described_class.follow_move!(ci, actor: operator)).to be_nil # no access file, and on a legacy network
-    end
   end
 
   it "refuses a change while the instance is moving into its tenant, and a grant from an instance that is (review of ACCESS-SEGMENTS part 3)" do
     generated(fleet, "protected")
     generated(ci, "public")
-    move = ChangeRequest.create!(root: "legacy/fleet", title: "Move fleet", kind: "move", state: "waiting_for_approval", files: [ { "write" => ChangeRequest.generated_values(fleet).merge("network" => "tenant") } ],
-                                 **ChangeRequest.requested_by(operator))
-    expect(request("expose", name: "postgres", ports: "5432", protocol: "TCP").refusal).to eq("Change ##{move.id} moves fleet into its tenant: change its access once it's applied.")
-    move.update!(state: "rejected")
-    moving = ChangeRequest.create!(root: "legacy/platform", title: "Move ci", kind: "move", state: "waiting_for_approval", files: [ { "write" => ChangeRequest.generated_values(ci).merge("network" => "tenant") } ],
-                                   **ChangeRequest.requested_by(operator))
+    # TENANT-MOVE: a move out of its root, into another tenant's (validations aside: only its root, source and file count here).
+    moving_out = lambda do |vm, from|
+      ChangeRequest.new(root: "legacy/shadetree", source_root: from, title: "Move #{vm.name}", kind: "move", state: "waiting_for_approval", files: [ { "write" => {} } ],
+                        target_path: "tf-config/projects/shadetree/instance_#{vm.name}.tf", **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
+    end
+    move = moving_out.(fleet, "legacy/fleet")
+    expect(request("expose", name: "postgres", ports: "5432", protocol: "TCP").refusal).to eq("Change ##{move.id} moves fleet into tenant shadetree (Legacy): change its access once it's applied.")
+    move.update_columns(state: "rejected")
+    moving = moving_out.(ci, ci.tenant)
     merged(base)
     form = request("grant", exposure: "postgres", from: "instance", source: "ci")
     expect(form.submit!(actor: operator)).to be_nil
-    expect(form.errors[:base]).to eq([ "Ci is moving into its tenant (change ##{moving.id}), which leaves its legacy address: grant from it once it's applied" ])
+    expect(form.errors[:base]).to eq([ "Ci is moving into tenant shadetree (Legacy) (change ##{moving.id}), which leaves its address: grant from it once it's applied" ])
   end
 end

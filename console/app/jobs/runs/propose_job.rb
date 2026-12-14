@@ -25,8 +25,9 @@ module Runs
           base = clone(log, workspace)
           repo = workspace.join("repo")
           refuse_root_folder!(change, repo)
-          refuse_lookup_gone!(change, repo)
           check_tenant_removable!(change, workspace, log)
+          read_source!(change, workspace, log) if change.kind == "move"
+          refuse_imported!(change, workspace, log) if change.kind == "revert"
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -51,7 +52,10 @@ module Runs
     # (review R88-2). If it wasn't, there is nothing to plan again: a new request is needed.
     def recover_merge(change)
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
-      raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request") unless merge
+      unless merge
+        RootHold.release!(change) # a move whose merge's answer was lost kept its holds until now (Runs::MoveWork#merge_move!)
+        raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request")
+      end
 
       change.merged!(merge)
     end
@@ -75,7 +79,7 @@ module Runs
       guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
       case guest.dhcp(name)
       when false
-        raise Runs::Failure.new("refused", "#{name}'s guest tools report a static IPv4 address: set its network to DHCP first, or it keeps its legacy address after the move")
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report a static address: it wouldn't take one from #{change.target_label}'s DHCP")
       when nil then log.console("#{name}'s guest tools don't say whether it uses DHCP: make sure it does, or the move stops waiting for its tenant address.")
       end
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
@@ -94,18 +98,71 @@ module Runs
       raise Runs::Failure.new("refused", "#{folder}/ is already on main: remove it in a reviewed pull request first, then #{again}")
     end
 
-    # An in-place move (ADR 0021 section 4) writes network tenant in its legacy root, which works only while that root's
-    # providers.tf still passes the tenant its port group (ADR 0023 point 1's exception). The web app has no checkout, so
-    # MoveRequest#lookup_kept? judges by the VMs already there; main's file decides, here, before anything is pushed.
-    def refuse_lookup_gone!(change, repo)
-      return unless change.kind == "move" && Tenants::Roots.legacy?(change.root)
+    # What a move carries from its source, read from main when it's proposed (TENANT-MOVE): its DNS record's import ID,
+    # from the source's state at module.<vm>.cloudflare_record.this[0] (terraform state pull, the state bucket's key
+    # alone), and its services file's bytes, unchanged. Recorded on the change, so the commit, a revert and a later
+    # look all use the same. A source state with VM-ONE-SHAPE's old addresses, not applied yet, is refused.
+    def read_source!(change, workspace, log)
+      name = change.instance_name
+      dir = scratch(workspace)
+      resources = Runs::TerraformLock.hold(change.source_root) { pulled_state(log, dir, root_dir(dir, change.source_root)) }.select { _1["mode"] == "managed" }
+      vm = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "vsphere_virtual_machine" }
+      record = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "cloudflare_record" }
+      if vm.nil? || record.nil?
+        raise Runs::Failure.new("refused", "#{change.source_label}'s state has no #{vm ? 'DNS record' : 'VM'} at module.#{name}: refresh, and move a VM the console sees in its state")
+      end
+      if vm["name"] != "this" || record["name"] != "this" || record.dig("instances", 0, "index_key") != 0
+        raise Runs::Failure.new("refused", "Apply #{change.source_label} once to record VM-ONE-SHAPE's moves first: its state still has module.#{name}'s old addresses")
+      end
 
-      tenant = Tenant.by_key(change.root)&.network_tenant
-      file = repo.join(Tenants::Roots.path(change.root), "providers.tf")
-      return if tenant && file.file? && Tenants::Roots.passes_port_group?(file.read, tenant.name)
+      attributes = record.dig("instances", 0, "attributes").to_h
+      record_id = [ attributes["zone_id"], attributes["id"] ].join("/")
+      raise Runs::Failure.new("refused", "#{name}'s DNS record in #{change.source_label}'s state has no zone and record ID to import") unless Generated::MoveFiles::RECORD_ID.match?(record_id)
 
-      raise Runs::Failure.new("refused", "#{Tenants::Roots.path(change.root)}/providers.tf on main passes no tenant's port group (TENANT-CREATE's hand edit), " \
-                                         "so #{change.instance_name} can't move in place: it moves into a new tenant with TENANT-MOVE")
+      files = change.files.map do |file|
+        next file.merge("import" => file["import"].merge("record_id" => record_id)) if file.key?("import")
+        next file unless file.key?("services")
+
+        file.merge("services" => file["services"].merge("content" => source_services(change, workspace)))
+      end
+      change.update!(files:)
+      log.console("#{name}'s record imports as #{record_id}#{', and its services file moves unchanged' if change.moves_services?}.")
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+
+    # A copy of the checkout with a home of its own, for reading a root's state without leaving Terraform's files in the
+    # tree the commit is made from.
+    def scratch(workspace)
+      dir = workspace.join("scratch")
+      FileUtils.rm_rf(dir)
+      FileUtils.mkdir_p(dir.join("home"))
+      dir.join("terraformrc").write("")
+      FileUtils.cp_r(workspace.join("repo"), dir.join("repo"))
+      dir
+    end
+
+    def source_services(change, workspace)
+      path = Generated::ServicesFile.path_for(change.source_root, change.instance_name)
+      file = workspace.join("repo", path)
+      text = file.file? && !file.symlink? ? file.read : nil
+      raise Runs::Failure.new("refused", "#{path} isn't on main as the console wrote it: nothing was pushed") unless Generated::Header.state(text) == :intact
+
+      text
+    end
+
+    # A revert (TENANT-MOVE) only while the target's state holds nothing under module.<vm>: read under the target's lock
+    # and recorded on the move, which then offers Abandon again if something is there.
+    def refuse_imported!(change, workspace, log)
+      move = change.move_change_request
+      dir = scratch(workspace)
+      held = Runs::TerraformLock.hold(change.root) { state_list(log, dir, root_dir(dir, change.root)) }.select { _1.start_with?("module.#{change.instance_name}.") }
+      move.update_columns(move_target_state: held, move_checked_at: Time.current)
+      return log.console("#{change.target_label}'s state holds nothing of #{change.instance_name}: its files can go back.") if held.empty?
+
+      raise Runs::Failure.new("refused", "#{change.target_label}'s state holds #{held.first(3).to_sentence}: abandon the move's import first, then revert")
+    ensure
+      FileUtils.rm_rf(dir) if dir
     end
 
     def write_files(change, repo, log)
@@ -124,8 +181,10 @@ module Runs
     # resize changes a VM that exists, so its file is; a retire removes a file that is. Anything else would create or
     # destroy a VM the operator didn't ask for (P2-RESIZE-RETIRE).
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
+    # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
+    # every file they delete there.
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ], "move" => [ :updated ] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
 
     # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
@@ -140,6 +199,7 @@ module Runs
     end
 
     def refuse_unexpected!(change, operation, target, result)
+      return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return if EXPECTED.fetch(change.kind).include?(result)
 
       path = operation == :write ? target.path : target
@@ -151,15 +211,41 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
-        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
-        "move" => result == :unchanged ? "#{path} already puts #{name} in its tenant on main: nothing to move" : "#{path} isn't on main: #{name} was retired"
+        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
+    end
+
+    def refuse_unexpected_move!(change, operation, target, result)
+      path = operation == :write ? target.path : target
+      expected = if operation == :delete then :deleted
+      elsif target.is_a?(Generated::AccessFile) then :updated
+      else :created
+      end
+      return if result == expected
+
+      raise Runs::Failure.new("refused", "#{path} isn't as the #{change.kind} expects on main (#{result}): nothing was pushed")
+    end
+
+    # What a move, its tidy change or its revert does, for the pull request (TENANT-MOVE, ADR 0023 point 5).
+    def move_body(change)
+      return "" unless ChangeRequest::MOVE_KINDS.include?(change.kind)
+
+      paths = change.roots.map { "`#{Tenants::Roots.path(_1)}`" }
+      case change.kind
+      when "move"
+        "Moves `#{change.instance_name}` from #{paths[1]} into #{paths[0]} across Terraform states (TENANT-MOVE, ADR 0023 point 5): planned in #{paths.join(', ')} " \
+          "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the VM and its DNS record and moves its " \
+          "network card, the source's only forgets it, the network project's moves its egress rules; then the VM restarts for its new address and its record follows.\n\n"
+      when "tidy" then "Deletes move ##{change.move_change_request_id}'s import and removed files (TENANT-MOVE). Both plans show no changes.\n\n"
+      else "Puts move ##{change.move_change_request_id}'s files back as they were before it (TENANT-MOVE): every plan shows no changes, and the target's state holds nothing of `#{change.instance_name}`.\n\n"
+      end
     end
 
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
+        "#{move_body(change)}" \
         "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

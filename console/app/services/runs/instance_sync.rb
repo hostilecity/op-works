@@ -16,12 +16,15 @@ module Runs
       @repo = repo
     end
 
+    # A VM a move holds (TENANT-MOVE) is neither recorded in the target nor marked removed from the source until the
+    # move's step 5 moves its row.
     def call
+      moving = ChangeRequest.moving_names(@tenant)
       seen = @plan.instances
       @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
-        seen.each { record(_1) }
-        Instance.where(tenant: @tenant, removed_at: nil).where.not(name: seen.map(&:name)).update_all(removed_at: @now, updated_at: @now)
+        seen.reject { moving.include?(_1.name) }.each { record(_1) }
+        Instance.where(tenant: @tenant, removed_at: nil).where.not(name: seen.map(&:name) + moving).update_all(removed_at: @now, updated_at: @now)
       end
       # Open Instances pages reload (review R76-10).
       Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)

@@ -111,9 +111,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(response).to have_http_status(:not_found)
   end
 
-  it "links an instance on its tenant's network to that tenant's page, and its own legacy tenant's" do
+  it "offers a VM on its mapped tenant's network a move into that tenant's own root (TENANT-MOVE)" do
     vm = Instance.create!(tenant: "legacy/fleet", name: "api", address: "module.api", in_git: true, in_state: true, network: "tenant", dns_name: "api-vm.hostilecity.net")
     get instance_path(vm, tab: "settings")
-    expect(page.css("section#move a").pluck("href")).to eq([ tenant_path("fleet"), legacy_tenant_path("fleet") ])
+    expect(page.at_css("section#move").text).to include("api is powered off: start it first")
   end
 end

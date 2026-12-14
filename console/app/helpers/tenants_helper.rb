@@ -43,19 +43,13 @@ module TenantsHelper
   end
 
   # Move VMs out, a legacy tenant's one action (mockup tenant-legacy.html): the first VM's move, on its Settings tab.
-  # nil when it has no VM left to move.
-  # Why none of a legacy tenant's VMs can move out now, or nil (MoveRequest#refusal's reasons for the whole tenant):
-  # none left; no new tenant to take them until TENANT-MOVE; or the new tenant of its name isn't ready or its root isn't
-  # written (TENANT-CREATE).
+  # Why none of a legacy tenant's VMs can move out now, or nil (TENANT-MOVE): none left, or no new tenant ready with its
+  # root written to take them.
   def tenant_move_refusal(page)
-    target = page.network_tenant
-    if page.instances.empty? then "#{page.tenant.label} has no VMs left to move."
-    elsif target.nil? then "Moving VMs into a new tenant arrives with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet."
-    elsif page.placed.empty? then "#{page.tenant.label}'s root no longer looks up tenant #{target.name}'s port group (TENANT-CREATE's hand edit): its VMs move into a new tenant with TENANT-MOVE."
-    elsif page.to_move.empty? then "Every VM left is on tenant #{target.name}'s network already; moving one into #{target.name}'s own root arrives with TENANT-MOVE."
-    elsif !target.ready? then "Tenant #{target.name} isn't ready yet, so no VM moves onto its network; moving into another new tenant arrives with TENANT-MOVE."
-    elsif !target.root_written? then "Tenant #{target.name}'s VM root isn't written yet (TENANT-CREATE), so no VM moves into it; moving into another new tenant arrives with TENANT-MOVE."
-    end
+    return "#{page.tenant.label} has no VMs left to move." if page.instances.empty?
+    return nil if Tenant.current.networked.exists?(state: "ready", root_written: true)
+
+    "No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written."
   end
 
   def tenant_move_out_path(page)

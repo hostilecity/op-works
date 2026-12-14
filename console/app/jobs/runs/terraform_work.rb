@@ -228,6 +228,34 @@ module Runs
       raise Runs::Failure.new("error", "terraform show gave no JSON plan")
     end
 
+    # The addresses in a root's state, as terraform state list gives them (to a file, read and removed), managed resources
+    # only: a data source changes nothing in vSphere or Cloudflare. Only the state bucket's key goes to Terraform.
+    def state_list(log, workspace, root)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      out = workspace.join("state_list")
+      tool.run(%w[terraform state list], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      text.lines(chomp: true).map(&:strip).reject { _1.empty? || _1.match?(/(?:\A|\.)data\./) }
+    end
+
+    # The state's resources, data sources included (terraform state pull to a file, read and removed), with the state
+    # bucket's key alone: it may hold secrets, so nothing of it is logged.
+    def pulled_state(log, workspace, root)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      text.strip.empty? ? [] : JSON.parse(text).fetch("resources", [])
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+    end
+
     # Applies root/plan.tfplan, the saved plan, exactly as planned, holding Terraform's state lock.
     def terraform_apply(log, workspace, root)
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root_key(workspace, root)), chdir: root.to_s)

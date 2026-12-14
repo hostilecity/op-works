@@ -62,6 +62,7 @@ class ServicesRequest
     return "Change ##{pending_change.id} for #{instance.name}'s services is still open." if pending_change
     # Ansible beside a resize's power cycle or a retire would act on a VM that is going away or off (review R152-5).
     return "Change ##{vm_change.id} for #{instance.name} is still open: change its services once it is applied or ended." if vm_change
+    return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ]) # TENANT-MOVE
 
     nil
   end
@@ -75,7 +76,7 @@ class ServicesRequest
   def vm_change
     return @vm_change if defined?(@vm_change)
 
-    @vm_change = ChangeRequest.pending_for(instance)
+    @vm_change = ChangeRequest.pending_for(instance) || ChangeRequest.pending_move_of(instance)
   end
 
   # title: the pull request's, when another form (BackupPolicy) says better what changes.

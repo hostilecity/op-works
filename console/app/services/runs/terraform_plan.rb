@@ -109,6 +109,9 @@ module Runs
     # Module addresses of instances the plan would destroy, alone or by replacing them.
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
+    # Each managed resource the plan changes or imports, as resource_changes has it (TENANT-MOVE's move check).
+    def managed_changes = changes.select { _1["mode"] == "managed" }
+
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = changes.select { _1["mode"] == "managed" }.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 

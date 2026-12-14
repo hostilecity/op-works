@@ -38,6 +38,10 @@ module Audit
     IMAGE_RETIRED = "image.retired"
     SERVICE_SECRET_SET = "service_secret.set"
     SERVICE_SECRET_REMOVED = "service_secret.removed"
+    # TENANT-MOVE (ADR 0023 point 5): a move resumed from its first step not done, and a half-done import abandoned
+    # (terraform state rm of exactly its addresses, ADR 0001's one exception).
+    MOVE_RESUMED = "move.resumed"
+    MOVE_ABANDONED = "move.abandoned"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -74,7 +78,9 @@ module Audit
       IMAGE_PROMOTED => "Image promoted",
       IMAGE_RETIRED => "Image retired",
       SERVICE_SECRET_SET => "Service secret set",
-      SERVICE_SECRET_REMOVED => "Service secret removed"
+      SERVICE_SECRET_REMOVED => "Service secret removed",
+      MOVE_RESUMED => "Move resumed",
+      MOVE_ABANDONED => "Move's import abandoned"
     }.freeze
 
     ALL = LABELS.keys.freeze
