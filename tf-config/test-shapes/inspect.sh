@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 # VM-ONE-SHAPE spike (#239): what to record from a state or a saved plan (docs/runbooks/vm-one-shape-spike.md).
-# Needs terraform and jq. Prints a summary and writes the full JSON beside it, for the issue and for the disk check's
-# specs (the spec's test notes).
+# Needs terraform and jq. Prints a summary and writes the JSON beside it, for the issue and for the disk check's specs
+# (the spec's test notes). The JSON is safe to post: it drops the plan's root variables (they hold the vSphere password
+# and the Cloudflare token in plain text) and every extra_config (shape-created's guestinfo user data). The .tfplan and
+# .tfstate files keep both: never post those.
 #
 #   ./inspect.sh state <root>              each VM's UUID, size, disks, ovf_deploy and datacenter_id; each record
 #   ./inspect.sh plan <root> <plan file>   each change, move and import; for a VM update, what changes and the disk check
 #
-# <root> is today, one-shape or moved; the plan file is the one plan -out wrote, under out/.
+# <root> is today, one-shape, moved or forget; the plan file is the one plan -out wrote, under out/.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mode=${1:?usage: inspect.sh state <root> | plan <root> <plan file>}
-root=${2:?root: today, one-shape or moved}
+root=${2:?root: today, one-shape, moved or forget}
 [ -d "$here/$root" ] || { echo "no such root: $root" >&2; exit 2; }
 mkdir -p "$here/out"
+
+# What may be posted: no root variables, no guestinfo.
+redact() { jq 'del(.variables) | walk(if type == "object" then del(.extra_config) else . end)'; }
 
 case "$mode" in
   state)
     json="$here/out/state-$root-$(date +%Y%m%d-%H%M%S).json"
-    terraform -chdir="$here/$root" show -json > "$json"
+    terraform -chdir="$here/$root" show -json | redact > "$json"
     echo "== state of $root (full JSON: ${json#"$here"/})"
     jq -r '
       [.values.root_module? // {} | recurse(.child_modules[]?) | .resources[]?] as $all
@@ -34,7 +39,7 @@ case "$mode" in
     plan=${3:?plan file}
     plan="$(cd "$(dirname "$plan")" && pwd)/$(basename "$plan")" # terraform -chdir would read a relative path from the root
     json="${plan%.tfplan}.json"
-    terraform -chdir="$here/$root" show -json "$plan" > "$json"
+    terraform -chdir="$here/$root" show -json "$plan" | redact > "$json"
     echo "== plan $(basename "$plan") in $root (full JSON: ${json#"$here"/})"
     jq -r '
       def verb: .change.actions | if . == ["no-op"] then "no change" elif . == ["create"] then "create"

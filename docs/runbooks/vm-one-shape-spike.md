@@ -75,8 +75,11 @@ Warnings about undeclared variables from `shared.tfvars` and `terraform.tfvars` 
 
 After every plan, run `./inspect.sh plan <root> out/<name>.tfplan | tee out/<name>.txt`. After every apply that a step says to record, run `./inspect.sh state <root> | tee out/<name>-state.txt`. At the end, post one comment on #239 with:
 
-- each step's `out/*.txt` in a collapsed `<details>` block, plus the full plan JSON (`out/*.json`) as attachments or a gist. The disk check's specs use these JSON files as fixtures. They hold no credentials, but they do hold the VMs' addresses and UUIDs, which are throwaway.
+- each step's `out/<name>.txt`, in a collapsed `<details>` block;
+- these plan JSON files, as attachments or a gist, for the disk check's spec fixtures, and no others: `out/2-convert.json`, `out/3-grow-created.json`, `out/3-grow-imported.json`, `out/4-size.json`, `out/5-label-imported.json`, `out/5-label-created.json`, `out/5-shrink-created.json` (if it planned), and `out/7-import-disk0.json` and `out/7-import-hard-disk-1.json` (whichever planned);
 - the results table at the end of this runbook, filled in.
+
+**Never post a `.tfplan`, `.tfstate` or `spike.tfvars` file, or raw `terraform show -json` output.** A saved plan and its raw JSON hold every root variable in plain text, the vSphere password and the Cloudflare token included. They also hold shape-created's guestinfo user data, as the state files do. `inspect.sh` writes its JSON without either: it drops the plan's `variables` and every `extra_config`. What remains is the VMs' names, addresses and UUIDs, which are throwaway. Before posting, `grep -l -e password -e api_token -e guestinfo out/*.json` must print nothing.
 
 Don't apply a plan that a step says to only plan.
 
