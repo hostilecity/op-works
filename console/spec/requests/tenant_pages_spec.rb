@@ -4,6 +4,9 @@ require "rails_helper"
 # tenant-legacy.html, tenant-access/activity/backups.html): the list with new and legacy tenants, each tab of a new and a
 # legacy tenant, a new tenant and a legacy tenant of one name, the old /projects paths, and Create tenant by name.
 RSpec.describe "Tenants", :signed_in, type: :request do
+  # Create tenant and Write its root need the state bucket's tenants/ prefix (TENANT-CREATE).
+  before { state_bucket!(actor: operator) }
+
   def page = Nokogiri::HTML(response.body)
 
   def text = page.text.squish
@@ -120,7 +123,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css(".callout-note a")["href"]).to eq(legacy_tenant_path("fleet"))
       # Its root isn't written yet (a tenant TENANT-RENAME mapped): no VM can be requested into it.
       expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
-      expect(page.at_css("#request_refused").text.squish).to include("Its VM root isn't written yet", "no VM can be requested into it, or moved into it")
+      expect(page.at_css("#request_refused").text.squish).to include("Its VM root isn't written yet", "no VM can be requested into it, or moved into it",
+                                                                     "backend.tf, providers.tf and variables.tf, with state under tenants/fleet", "Its plan must show no changes")
+      expect(page.at_css("#request_refused form")["action"]).to eq(write_tenant_root_path("fleet"))
+      expect(page.at_css("#request_refused form button").text).to eq("Write its root")
       # Legacy fleet's VM on its network: listed apart, counted, and holding up its deletion.
       expect(text).to include("No VMs in fleet's own root yet: none in tf-config/tenants/fleet as its last plan read it.")
       expect(page.at_css("#namesake_vms").text.squish)
@@ -539,20 +545,111 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     end
   end
 
+  # Write its root (TENANT-CREATE, ADR 0023 point 7): a ready tenant without its root, mapped by TENANT-RENAME or made
+  # before TENANT-CREATE, opens one change with the root's three files; refused with the reason otherwise.
+  describe "Write its root" do
+    let!(:web) { tenant("web", posture: "public", vlan: 2801, subnet: "10.28.192.0/28", change_request: change(files: tenant_files("web"))) }
+
+    it "opens the change and goes to it, then the page links to it in place of the button" do
+      post write_tenant_root_path("web")
+      created = ChangeRequest.find_by!(kind: "tenant", target_path: "tf-config/tenants/web/backend.tf")
+      expect(response).to redirect_to(change_request_path(created))
+      expect(flash[:notice]).to eq("Writing tenant web's root. The worker is opening the pull request and planning it.")
+      expect(created).to have_attributes(tenant_step: "root", roots: [ "web" ], title: "Write tenant web's root")
+      expect(web.reload.root_change_request).to eq(created)
+      expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_PROPOSED).changeset).to include("tenant" => "web", "root" => "tf-config/tenants/web")
+
+      get tenant_path("web")
+      expect(page.at_css("#root_pending").text.squish).to eq("Change ##{created.id} is writing it (proposing).")
+      expect(page.at_css("#request_refused form")).to be_nil
+
+      post write_tenant_root_path("web")
+      expect(response).to redirect_to(tenant_path("web", anchor: "root_heading"))
+      expect(flash[:alert]).to eq("Nothing was opened: change ##{created.id} is writing tenant web's root: approve it, or Plan again it, from its page.")
+      expect(ChangeRequest.where(target_path: "tf-config/tenants/web/backend.tf").count).to eq(1)
+    end
+
+    it "says why it can't be written: the state bucket's prefixes, a tenant not ready, a root written, a legacy tenant" do
+      state_bucket!(prefixes: "projects/", actor: operator)
+      get tenant_path("web")
+      expect(page.at_css("#root_refused").text.squish).to start_with("Can't write it now. The state bucket integration doesn't list tenants/ among its prefixes")
+      post write_tenant_root_path("web")
+      expect(flash[:alert]).to start_with("Nothing was opened: the state bucket integration doesn't list tenants/")
+      expect(ChangeRequest.where(kind: "tenant", target_path: "tf-config/tenants/web/backend.tf")).to be_empty
+
+      request = TenantRootRequest.new(tenant: web)
+      expect(request.offered?).to be(true)
+      web.update!(state: "awaiting_assignment")
+      expect(request).to have_attributes(offered?: false, refusal: "Tenant web isn't ready (awaiting assignment): its root is written once it is.")
+      web.update!(state: "ready", root_written: true)
+      expect(request.refusal).to eq("Tenant web's root is written already.")
+      legacy = TenantRootRequest.new(tenant: Tenant.find_by!(key: "legacy/fleet"))
+      expect(legacy).to have_attributes(offered?: false, refusal: "Tenant fleet (Legacy) is a legacy tenant: its root is tf-config/projects/fleet, written by hand.")
+      post write_tenant_root_path("nope")
+      expect(response).to redirect_to(tenants_path)
+    end
+
+    it "says another change took the root's files when the database refuses a second one" do
+      allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
+      post write_tenant_root_path("web")
+      expect(flash[:alert]).to eq("Nothing was opened: another change for tenant web's root was opened just now: open it from Activity.")
+    end
+  end
+
+  # A new tenant's page once its root is written (mockups tenant.html, tenant-creating.html): its root and state prefix,
+  # Request VM into it, and Delete taking its root folder too.
+  describe "a new tenant with its own root (TENANT-CREATE)" do
+    it "offers Request VM into its root once ready, and its Delete says the root folder goes" do
+      made = change(files: tenant_files("ci"))
+      ci = tenant("ci", change_request: made, root_written: true)
+      get tenant_path("ci")
+      expect(facts).to include("Terraform root" => "tf-config/tenants/ci", "State" => "tenants/ci")
+      expect(page.at_css("main a.btn[href='#{new_vm_request_path(tenant: 'ci')}']").text).to eq("Request VM")
+      expect(page.at_css("#request_refused")).to be_nil
+      delete = page.at_css("section#delete")
+      expect(delete.text.squish).to include("its VLAN device and its port group, and its root folder tf-config/tenants/ci/.", "The empty state object stays in the bucket.")
+      expect(page.at_css(".callout-note")).to be_nil # no legacy tenant called ci
+
+      ci.update!(state: "deleting", interface_identifier: nil, unassigned_at: Time.current, root_resources: 2, root_checked_at: Time.utc(2026, 12, 14, 9, 30))
+      get tenant_path("ci")
+      delete = page.at_css("section#delete")
+      expect(delete.text.squish).to include("A change removes its VLAN device (network project), then its port group (host root), and deletes its root's files in tf-config/tenants/ci/, " \
+                                            "under one approval. The worker first checks that the root's state holds no resource.")
+      expect(delete.at_css("#root_state").text.squish).to eq("Its root's state held 2 resources when the worker last checked it (14 Dec 09:30 UTC): retire or move them out, then continue deleting it again.")
+    end
+
+    it "shows a creating tenant's root, written by change 1, and Request VM off until it's ready" do
+      made = change(state: "applied", files: tenant_files("ci"))
+      tenant("ci", state: "creating", change_request: made, root_written: true)
+      get tenant_path("ci")
+      expect(facts).to include("Terraform root" => "tf-config/tenants/ci", "State" => "tenants/ci")
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
+      expect(page.at_css("#request_refused").text.squish).to include("Request VM opens when tenant ci is ready")
+    end
+  end
+
   describe "Create tenant" do
-    it "takes a name and a posture, and shows what each posture creates" do
+    it "takes a name and a posture, and shows what each posture creates, its root included, and how it's made" do
       get new_tenant_path
       expect(response.headers["Cache-Control"]).to include("no-store")
       field = page.at_css("input#tenant_request_name")
       expect(field.attributes.slice("maxlength", "pattern", "required").transform_values(&:value)).to eq("maxlength" => "24", "pattern" => "[a-z][a-z0-9-]{0,23}", "required" => "required")
+      expect(field["aria-describedby"]).to eq("tenant_request_name_hint")
       expect(page.at_css("select")).to be_nil # never a project or legacy tenant to convert
       expect(page.css("input[name='tenant_request[posture]']").pluck("value")).to eq(%w[public protected private])
       expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("protected")
       previews = page.css("[data-posture-preview-target=preview]")
       expect(previews.map { [ _1["data-posture"], _1["hidden"].nil? ] }).to eq([ [ "public", false ], [ "protected", true ], [ "private", false ] ]) # the chosen one shown
       expect(previews[1].text.squish).to include("2701, the next free in 2701–2799", "10.27.192.0/28: gateway 10.27.192.1, 13 VM addresses 10.27.192.2–10.27.192.14",
-                                                 "Port group t_<name> on vSwitch0", "VLAN device on igb1", "alias opw_t_<name>")
+                                                 "Port group t_<name> on vSwitch0", "VLAN device on igb1", "alias opw_t_<name>",
+                                                 "tf-config/tenants/<name>/, state prefix tenants/<name>: backend.tf, providers.tf and variables.tf, generated by the console, with no VMs yet")
+      expect(previews[1].css("[data-posture-preview-target=root]").map(&:text)).to eq([ "<name>", "<name>" ])
       expect(previews[0].text.squish).to include("2801", "Public's uplink is a direct cable")
+      expect(page.css("section[aria-labelledby=creates_heading] ol li").map { _1.text.squish.first(30) })
+        .to eq([ "Change 1, one approval: the po", "The worker assigns the interfa", "Change 2: Kea DHCP, the alias," ])
+      # A note per legacy tenant, shown when its name is typed (posture_preview_controller.js).
+      notes = page.css("[data-posture-preview-target=legacy]")
+      expect(notes.map { [ _1["data-name"], _1["hidden"].nil? ] }).to eq([ [ "fleet", false ], [ "homealert", false ], [ "platform", false ], [ "shadetree", false ] ]) # all hidden
       expect(page.at_css("button[type=submit]")["disabled"]).to be_nil
       expect(page.at_css("main a[href='#{tenants_path}']")).to be_present
     end
@@ -561,8 +658,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       post tenants_path, params: { tenant_request: { name: "web", posture: "private" } }
       created = ChangeRequest.find_by!(kind: "tenant")
       expect(response).to redirect_to(change_request_path(created))
-      expect(flash[:notice]).to eq("Creating tenant web. The worker is opening the pull request and planning both roots.")
+      expect(flash[:notice]).to eq("Creating tenant web. The worker is opening the pull request and planning its three roots.")
       expect(Tenant.find_by!(key: "web")).to have_attributes(posture: "private", vlan_id: 2901, state: "creating", root: "tf-config/tenants/web")
+      expect(created).to have_attributes(roots: %w[host network web], paths: include("tf-config/tenants/web/providers.tf"))
 
       get new_tenant_path
       expect(page.at_css(".notice-alert").text.squish).to eq("Can't create a tenant now. Tenant web is still being created: create one tenant at a time.")
@@ -578,16 +676,41 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       ChangeRequest.update_all(state: "applied")
       post tenants_path, params: { tenant_request: { name: "web", posture: "public" } }
       expect(response).to have_http_status(:unprocessable_content)
-      expect(page.at_css(".notice-alert").text).to include("Name is already a tenant's")
-      expect(page.at_css("input#tenant_request_name")["aria-invalid"]).to eq("true")
+      expect(page.at_css(".notice-alert")).to be_nil # the name's refusal is under its field
+      expect(page.at_css("#tenant_request_name_error").text).to eq("web is a tenant already (ready). A new name can match a legacy tenant's, never another new tenant's.")
+      field = page.at_css("input#tenant_request_name")
+      expect(field.attributes.slice("aria-invalid", "aria-describedby", "value").transform_values(&:value))
+        .to eq("aria-invalid" => "true", "aria-describedby" => "tenant_request_name_hint tenant_request_name_error", "value" => "web")
+      post tenants_path, params: { tenant_request: { name: "network", posture: "public" } }
+      expect(page.at_css("#tenant_request_name_error").text).to eq("network is reserved: it's the root that holds the console's OPNsense rules. Legacy, host and new are reserved too.")
+      post tenants_path, params: { tenant_request: { name: "Fleet DB", posture: "public" } }
+      expect(page.at_css("#tenant_request_name_error").text).to eq("Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.")
       post tenants_path, params: { tenant_request: { name: "ci", posture: "sideways" } }
-      expect(page.at_css(".notice-alert").text).to include("Posture must be public, protected, or private")
+      expect(page.at_css("#tenant_request_posture_error").text).to eq("Choose a posture: public, protected, or private.")
+      expect(page.at_css("fieldset")["aria-describedby"]).to eq("tenant_request_posture_error")
       post tenants_path, params: { tenant_request: "nope" }
       expect(response).to have_http_status(:unprocessable_content)
       expect(Tenant.networked.count).to eq(1)
     end
 
-    it "refuses a full posture, an open tenants-file change, and a create that another beat to the file" do
+    it "takes a legacy tenant's name, saying so, and creates the new tenant beside it" do
+      post tenants_path, params: { tenant_request: { name: "homealert", posture: "protected" } }
+      change = ChangeRequest.find_by!(kind: "tenant")
+      expect(response).to redirect_to(change_request_path(change))
+      expect(Tenant.where(name: "homealert").order(:legacy).pluck(:key)).to eq(%w[homealert legacy/homealert])
+
+      # The form sent back with the name (another refusal): the note shows for it, and the field points to it.
+      post tenants_path, params: { tenant_request: { name: "homealert", posture: "protected" } }
+      note = page.at_css("#legacy_namesake_homealert")
+      expect(note["hidden"]).to be_nil
+      expect(note.text.squish).to include("A legacy tenant is also called homealert. That's allowed: they're separate tenants with separate roots.",
+                                          "the legacy one carries a Legacy tag", "Its root stays in tf-config/projects/homealert, and only the new one gets a VLAN.")
+      expect(page.at_css("#legacy_namesake_fleet")["hidden"]).not_to be_nil
+      expect(page.at_css("input#tenant_request_name")["aria-describedby"]).to eq("tenant_request_name_hint legacy_namesake_homealert")
+      expect(page.at_css("[data-posture=protected]").text.squish).to include("tf-config/tenants/homealert/", "Port group t_homealert")
+    end
+
+    it "refuses a posture run out under the lock, an open tenants-file change, the state bucket's prefixes, and a create that another beat to the file" do
       allow(Tenant).to receive(:allocate!).and_raise(ArgumentError, "every private VLAN ID (2901-2999) is taken")
       post tenants_path, params: { tenant_request: { name: "web", posture: "private" } }
       expect(response).to have_http_status(:unprocessable_content)
@@ -600,6 +723,13 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css(".notice-alert").text).to include("Change ##{open.id} for the tenants file is still open.")
       open.update!(state: "rejected")
 
+      state_bucket!(prefixes: "projects/", actor: operator)
+      get new_tenant_path
+      expect(page.at_css("#tenant_request_refused").text.squish).to start_with("Can't create a tenant now. The state bucket integration doesn't list tenants/ among its prefixes")
+      get tenants_path
+      expect(page.at_css("#create_tenant_refused").text).to include("doesn't list tenants/")
+      state_bucket!(actor: operator)
+
       allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
       post tenants_path, params: { tenant_request: { name: "web", posture: "private" } }
       expect(response).to have_http_status(:unprocessable_content)
@@ -607,7 +737,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(Tenant.networked.count).to eq(0) # the VLAN and /28 it held went back with the transaction
     end
 
-    it "says a posture is full, starting at the first with room" do
+    it "says a posture is full on its radio, starting at the first with room, and refuses it under the postures" do
       allow(Tenant).to receive(:next_free).and_call_original
       allow(Tenant).to receive(:next_free).with("public").and_return(nil)
       allow(Tenant).to receive(:next_free).with("protected").and_return(nil)
@@ -615,7 +745,11 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("[data-posture=public]").text.squish).to include("Public is full")
       expect(page.css("input[name='tenant_request[posture]'][disabled]").pluck("value")).to eq(%w[public protected])
       expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("private")
-      expect(page.text).to include("Full: no VLAN ID or /28 left in its range.")
+      full = "Public is full: every /28 in 10.28.192.0/20 is taken. Delete a public tenant first, or choose protected or private."
+      expect(page.css("label.posture-choice .hint").map(&:text).first).to eq(full)
+      post tenants_path, params: { tenant_request: { name: "web", posture: "public" } }
+      expect(page.at_css("#tenant_request_posture_error").text).to eq(full)
+      expect(ChangeRequest.count).to eq(0)
     end
   end
 end

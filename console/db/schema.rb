@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_13_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -442,10 +442,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_110000) do
     t.string "state_prefix", limit: 255, null: false
     t.boolean "root_written", default: false, null: false
     t.datetime "deleted_at"
+    t.bigint "root_change_request_id"
+    t.integer "root_resources"
+    t.datetime "root_checked_at"
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
     t.index ["key"], name: "index_tenants_on_key", unique: true
+    t.index ["root_change_request_id"], name: "index_tenants_on_root_change_request_id"
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
     t.check_constraint "key::text =\nCASE\n    WHEN legacy THEN ('legacy/'::text || name::text)::character varying\n    ELSE name\nEND::text", name: "tenants_key_from_name"
@@ -472,6 +476,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_110000) do
   add_foreign_key "size_samples", "runs", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "assign_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", column: "delete_change_request_id", on_delete: :nullify
+  add_foreign_key "tenants", "change_requests", column: "root_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'

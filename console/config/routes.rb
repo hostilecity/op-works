@@ -65,6 +65,7 @@ Rails.application.routes.draw do
   scope "tenants/:name", constraints: { name: /#{tenant_name}/ }, controller: "tenant_networks" do
     post "assign", action: :assign, as: :assign_tenant
     post "delete", action: :destroy, as: :delete_tenant
+    post "root", action: :root, as: :write_tenant_root
     post "unassigned", action: :unassigned, as: :unassigned_tenant
   end
   # The old project paths (TENANT-RENAME), for bookmarks: each redirects (301) to its tenant's, keeping its query string.

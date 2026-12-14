@@ -60,8 +60,9 @@ module Runs
     end
 
     # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
-    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one, and its
-    # roots are the system roots, so a key is never a legacy/ path here.
+    # the checkout, a home and an empty Terraform CLI configuration. Only a tenant change plans more than one: the system
+    # roots, and since TENANT-CREATE the new tenant's own root, whose name is never host or network (reserved), so a key
+    # is never a legacy/ path here.
     def root_workspaces(workspace, keys)
       return { keys.first => workspace } if keys.one?
 
@@ -163,6 +164,9 @@ module Runs
     # tenant, never by creating one: a plan that would delete or replace any is refused, whatever on main asks for it.
     # Change 1 also only adds: in the host root nothing but tenants' port groups, and no tenant's objects updated (one
     # that exists isn't this change's to alter). Forgetting is fine: it changes nothing in OPNsense or ESXi.
+    #
+    # The tenant's own root (TENANT-CREATE), in change 1 or Write its root, is generated and empty: its plan must show no
+    # changes at all, and its state may hold no resource (a Plan again after its first apply finds only its data sources).
     TENANT_OBJECTS = /\A(?:vsphere_host_port_group\.tenant|module\.tenant)\[/
     PORT_GROUP = /\Avsphere_host_port_group\.tenant\[/
 
@@ -171,9 +175,10 @@ module Runs
 
       removed = plan.removing(TENANT_OBJECTS)
       raise Runs::Failure.new("refused", "the plan would remove #{removed.first(3).to_sentence}, which creating a tenant never does: nothing was changed") if removed.any?
-      return unless change.tenant_step == "create"
+      return unless %w[create root].include?(change.tenant_step)
 
-      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.root => plan }
+      plans = plan.is_a?(Runs::CombinedPlan) ? plan.plans : { change.roots.first => plan }
+      refuse_tenant_root_plan!(plans, change)
       wrong = plans.flat_map do |key, root|
         root.resource_actions.filter_map do |address, actions|
           host_other = Tenants::Roots.host?(key) && !PORT_GROUP.match?(address)
@@ -184,6 +189,16 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would change #{wrong.first(3).to_sentence}, which creating a tenant never does: nothing was changed")
+    end
+
+    def refuse_tenant_root_plan!(plans, change)
+      root = plans[change.tenant_key] or return
+      changed = root.resource_actions.map { |address, actions| "#{address} (#{actions.join(' and ')})" }
+      held = root.state_resources
+      return if changed.empty? && held.empty?
+
+      what = changed.any? ? "would change #{changed.first(3).to_sentence}" : "finds #{held.first(3).to_sentence} in its state"
+      raise Runs::Failure.new("refused", "tenant #{change.tenant_key}'s own root must plan no changes, but its plan #{what}: nothing was changed")
     end
 
     # A tenant's deletion (part 5) only deletes that tenant's own objects: drop, its rules, Kea subnet and alias in

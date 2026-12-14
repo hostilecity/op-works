@@ -7,7 +7,7 @@ RSpec.describe "Move change jobs" do
   include_context "terraform stand-ins"
 
   let(:merge_sha) { "c" * 40 }
-  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true) }
+  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true).tap { mapped_vm! } }
   # Converted to the generated form by hand (owner, 2026-12-12): the last plan found its values in main's file.
   let(:converted) do
     { "name" => "sandbox", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "fleet_agent" => true }

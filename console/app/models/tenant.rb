@@ -14,6 +14,12 @@
 # identifier, and proposes change 2 (assign_change_request), the tenants file with its interface set. If OPNsense
 # refuses the assignment, the tenant waits for the owner to make it by hand (awaiting_assignment, with note saying why)
 # and for the worker to verify it. Change 2 applied, the tenant is ready.
+#
+# Its own root (TENANT-CREATE, ADR 0023 point 3): change 1 also writes tf-config/tenants/<name>/'s three generated files
+# (Generated::TenantRoot), planned and applied third, with no changes, so the root's first, empty state is written; then
+# root_written. A tenant made before TENANT-CREATE (or mapped from an ADR 0021 tenant by TENANT-RENAME) writes it with
+# Write its root (TenantRootRequest), a change of its own (root_change_request). Its deletion's last change deletes the
+# three files again, once the worker has found its state empty (root_resources, root_checked_at).
 class Tenant < ApplicationRecord
   STATES = %w[creating awaiting_assignment ready deleting].freeze
   ASSIGN_STEPS = %w[assign verify].freeze
@@ -31,6 +37,8 @@ class Tenant < ApplicationRecord
   belongs_to :assign_change_request, class_name: "ChangeRequest", optional: true
   # The change its deletion is on now (TenantDeletion): step drop, then remove.
   belongs_to :delete_change_request, class_name: "ChangeRequest", optional: true
+  # Write its root's change (TenantRootRequest), for a tenant whose first change didn't write it.
+  belongs_to :root_change_request, class_name: "ChangeRequest", optional: true
 
   validates :name, format: { with: Tenants::Roots::NAME, message: "must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter" }
   validates :key, uniqueness: true
@@ -93,6 +101,9 @@ class Tenant < ApplicationRecord
     [ vlan, settings.subnets.find { !taken.include?(Tenants.cidr(_1)) } ]
   end
   private_class_method :free_in
+
+  # Whether the posture (Tenants::Posture) has a VLAN ID left, whatever its /28s.
+  def self.vlan_free?(settings) = free_in(settings).first.present?
 
   # The tenants file's entries for every tenant held now: the ones on main, and the one being created. Only one tenant is
   # created at a time (TenantRequest), so no other change's tenant is in them.
@@ -167,6 +178,17 @@ class Tenant < ApplicationRecord
 
   def full? = vm_count >= Tenants::VM_ADDRESSES
 
+  # Whether its root's files are on main: written by a change applied (root_written), or by one merged whose apply
+  # stopped, or was superseded by this deletion, before it finished. Its deletion's last change deletes them then.
+  def root_on_main? = root_written? || [ change_request, root_change_request ].compact.any? { _1.writes_root? && _1.merged? }
+
+  # Its root's files written and applied: the change's last root applied (Runs::ApplyJob).
+  def root_written!(change)
+    return false unless change.writes_root? && change.tenant_key == key
+
+    update!(root_written: true)
+  end
+
   # The address OPNsense takes on the tenant's VLAN, with the prefix, as the assignment sets it.
   def gateway_cidr = "#{gateway}/#{Tenants::SUBNET_PREFIX}"
 
@@ -225,7 +247,7 @@ class Tenant < ApplicationRecord
     case deletion_step
     when :drop then propose_deletion!(actor:, step: "drop", title: "Tenant #{name}: remove its rules from #{main_entry['interface']}")
     when :unassign then Runs.start!(job_type: "tenant_unassign", parameters: { tenant: key, step: "unassign" }, actor:)
-    when :remove then propose_deletion!(actor:, step: "remove", title: "Delete tenant #{name}: its VLAN device and port group")
+    when :remove then propose_deletion!(actor:, step: "remove", title: "Delete tenant #{name}: its VLAN device and port group#{' and its root' if root_on_main?}")
     when :clear then clear!(actor:)
     else raise ArgumentError, "change ##{delete_change_request_id} is merged but not applied: Plan again it"
     end
@@ -240,6 +262,14 @@ class Tenant < ApplicationRecord
   # The worker assigned the interface, or verified the owner's: what OPNsense named it. note: what the worker couldn't
   # check, kept once the tenant is ready.
   def assigned!(device:, identifier:, note: nil) = update!(state: "creating", vlan_device: device, interface_identifier: identifier, note:)
+
+  # The files of a deletion step: the tenants file, with every other tenant as it is, and this one without its interface
+  # (drop) or left out (remove); and for remove, the deletion of its root's three files, when they're on main.
+  def deletion_files(step)
+    tenants = { "tenants" => { "tenant" => key, "step" => step, "entries" => deletion_entries(step) } }
+    roots = step == "remove" && root_on_main? ? Generated::TenantRoot.paths(key).map { { "delete" => _1 } } : []
+    [ tenants, *roots ]
+  end
 
   # The tenants file for a deletion step: every other tenant as it is, and this one without its interface (drop) or
   # left out (remove).
@@ -269,16 +299,14 @@ class Tenant < ApplicationRecord
   private
 
   def propose_deletion!(actor:, step:, title:)
-    change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title:, actor:,
-                                    files: [ { "tenants" => { "tenant" => key, "step" => step, "entries" => deletion_entries(step) } } ],
-                                    audit: { "tenant" => key, "step" => step })
+    change = ChangeRequest.propose!(root: Tenants::Roots::NETWORK, kind: "tenant", title:, actor:, files: deletion_files(step), audit: { "tenant" => key, "step" => step })
     update!(delete_change_request: change)
     change
   end
 
   # Nothing of it left on main: its changes' pull requests still open on GitHub are closed, and the row goes.
   def clear!(actor:)
-    [ change_request, assign_change_request, delete_change_request ].compact.uniq.each { _1.close_pull!(actor:) }
+    [ change_request, assign_change_request, delete_change_request, root_change_request ].compact.uniq.each { _1.close_pull!(actor:) }
     Audit.record(actor:, action: Audit::Actions::TENANT_DELETED, target: self, changes: { "vlan" => vlan_id, "subnet" => cidr })
     destroy!
     :cleared

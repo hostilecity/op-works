@@ -245,6 +245,24 @@ RSpec.describe Integrations::Check do
       expect(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map(&:body).join).not_to include("PRIVATE KEY")
     end
 
+    # TENANT-CREATE: a list of prefixes, projects/ for legacy state and tenants/ for new tenants', each listed, and refused
+    # outside them all. One that can't list tenants/ stops the check.
+    context "with both prefixes" do
+      let(:settings) { { "bucket" => "tf-state-example", "prefixes" => %w[projects/ tenants/] } }
+
+      it "lists under each prefix and is refused outside them all" do
+        list("projects/", 200, items: [])
+        list("tenants/", 200, items: [])
+        list("", 403, error: { message: "denied" })
+        expect(results).to eq([ [ true, "Signed in as state@example.iam.gserviceaccount.com" ], [ true, "Lists state under gs://tf-state-example/projects/" ],
+                                [ true, "Lists state under gs://tf-state-example/tenants/" ], [ true, "Refused a listing outside projects/ and tenants/" ] ])
+        list("", 200)
+        expect(results.last).to eq([ false, "Can also list outside projects/ and tenants/: limit the account to those prefixes (NFR-1)" ])
+        list("tenants/", 403, error: { message: "state@ lacks storage.objects.list" })
+        expect(results.last).to eq([ false, "Can't list gs://tf-state-example/tenants/: HTTP 403: state@ lacks storage.objects.list" ])
+      end
+    end
+
     it "fails an account that can list outside its prefix, or gets an odd answer there" do
       list("projects/", 200)
       list("", 200)

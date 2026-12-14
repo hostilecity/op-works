@@ -24,6 +24,8 @@ module Runs
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
+          refuse_root_folder!(change, repo)
+          check_tenant_removable!(change, workspace, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -79,11 +81,74 @@ module Runs
       log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
     end
 
+    # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the
+    # console never writes into a folder it didn't make, so the change is refused, naming it.
+    def refuse_root_folder!(change, repo)
+      return unless change.writes_root?
+
+      folder = Tenants::Roots.path(change.tenant_key)
+      return unless repo.join(folder).exist? || repo.join(folder).symlink?
+
+      again = change.tenant_step == "root" ? "Write its root again" : "create the tenant again"
+      raise Runs::Failure.new("refused", "#{folder}/ is already on main: remove it in a reviewed pull request first, then #{again}")
+    end
+
+    # A tenant's deletion's last change (step remove) deletes its root's files, so first, on main: no legacy root may
+    # still pass the tenant its port group (a mapped ADR 0021 tenant's VMs not moved out yet, ADR 0023 point 7), and the
+    # root's state must hold no resource, read under the root's lock and recorded on the tenant. Data sources (its
+    # placement lookups) aren't resources: nothing in ESXi or Cloudflare is left behind by them.
+    def check_tenant_removable!(change, workspace, log)
+      return unless change.kind == "tenant" && change.tenant_step == "remove"
+
+      tenant = Tenant.by_key(change.tenant_key) or return
+      refuse_port_group_passed!(tenant, workspace)
+      root = workspace.join("repo", tenant.root)
+      return log.console("#{tenant.root} isn't on main: no root to check.") unless root.join("backend.tf").file?
+
+      resources = Runs::TerraformLock.hold(tenant.key) { state_resources(log, workspace, root) }
+      tenant.update!(root_resources: resources.size, root_checked_at: Time.current)
+      if resources.any?
+        raise Runs::Failure.new("refused", "tenant #{tenant.name}'s root state holds #{resources.size} #{resources.one? ? 'resource' : 'resources'} " \
+                                           "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
+      end
+      log.console("Tenant #{tenant.name}'s root state holds no resource: its files can go.")
+    end
+
+    PORT_GROUP_PASSED = ->(name) { /var\.tenants\[\s*"#{Regexp.escape(name)}"\s*\]/ }
+
+    def refuse_port_group_passed!(tenant, workspace)
+      passing = Tenant.current.where(legacy: true).order(:key).select do |legacy|
+        file = workspace.join("repo", legacy.root, "providers.tf")
+        file.file? && file.read.match?(PORT_GROUP_PASSED.(tenant.name))
+      end
+      return if passing.empty?
+
+      raise Runs::Failure.new("refused", "#{passing.map { "#{_1.root}/providers.tf" }.to_sentence} still #{passing.one? ? 'passes' : 'pass'} tenant #{tenant.name}'s port group " \
+                                         "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
+    end
+
+    # The managed resources in a root's state (terraform state pull, as JSON to a file of its own, read and removed):
+    # their addresses. Only the state bucket's key goes to Terraform, no provider's credential.
+    def state_resources(log, workspace, root)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      out = workspace.join("state.json")
+      tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
+      text = out.read
+      out.delete
+      return [] if text.strip.empty?
+
+      JSON.parse(text).fetch("resources", []).select { _1["mode"] == "managed" }.map { [ _1["module"], "#{_1['type']}.#{_1['name']}" ].compact.join(".") }.uniq
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "terraform state pull gave no JSON state")
+    end
+
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
       change.file_operations.each do |operation, target|
         result = operation == :write ? writer.write(target) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
     rescue Generated::Refused => e
@@ -97,6 +162,18 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ], "move" => [ :updated ] }.freeze
+
+    # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
+    # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
+    # tenants file, which EXPECTED checks.
+    def root_file_expected?(change, operation, target, result)
+      root_file = operation == :write ? target.is_a?(Generated::TenantRoot::File) : Generated::TenantRoot::PATH.match?(target.to_s)
+      return false unless change.kind == "tenant" && root_file
+      return true if result == (operation == :write ? :created : :deleted)
+
+      path = operation == :write ? target.path : target
+      raise Runs::Failure.new("refused", operation == :write ? "#{path} is already on main: the tenant's root was written before" : "#{path} isn't on main: nothing of the root to delete")
+    end
 
     def refuse_unexpected!(change, operation, target, result)
       return if EXPECTED.fetch(change.kind).include?(result)
@@ -118,7 +195,7 @@ module Runs
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
-        "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021).\n\n" if change.kind == 'tenant'}" \
+        "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
         "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

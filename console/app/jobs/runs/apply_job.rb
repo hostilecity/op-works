@@ -9,7 +9,9 @@ module Runs
   # the approved one, and the host root is applied before the network project, holding both roots' locks. Its run is
   # the network project's, so its concurrency limit is the network project's; only tenant changes apply the host root.
   # Then the worker assigns the tenant's interface in a run of its own (Runs::TenantAssignJob). A tenant's second change
-  # applied, the tenant is ready.
+  # applied, the tenant is ready. Since TENANT-CREATE, change 1 also applies the tenant's own root third, under its lock
+  # too: its plan shows no changes, so its apply only writes the root's first, empty state; then the root is written
+  # (Tenant#root_written!). Write its root applies that root alone.
   #
   # A move (ADR 0021 section 4) goes on after its apply, in the same run: the guest is restarted so it asks the tenant's
   # DHCP for an address, the worker waits for one on the tenant's /28, then plans main again and applies only the VM's
@@ -204,6 +206,9 @@ module Runs
 
       tenant = Tenant.by_key(change.tenant_key) or return
       return deletion_next(tenant, change, run, log) if %w[drop remove].include?(change.tenant_step)
+
+      log.console("Tenant #{tenant.name}'s root #{tenant.root} is written, with its first, empty state.") if tenant.root_written!(change)
+      return if change.tenant_step == "root"
 
       if change.tenant_step == "assign"
         # Only the tenant's own change 2, for the interface it recorded, makes it ready.

@@ -9,6 +9,21 @@ module TenantHelpers
     subnet ||= "#{{ 'protected' => '10.27', 'public' => '10.28', 'private' => '10.29' }.fetch(posture)}.#{192 + (@tenant_sequence / 16)}.#{(@tenant_sequence % 16) * 16}/28"
     Tenant.new_tenant(name:, posture:, vlan_id:, subnet:, state:, root_written:, **attributes).tap(&:save!)
   end
+
+  # A VM of a legacy tenant already on its mapped ADR 0021 tenant's port group (TENANT-RENAME): the one case in which its
+  # legacy root keeps the tenant lookup after TENANT-CREATE's hand edit (ADR 0023 point 1), so an in-place move still
+  # works there (MoveRequest#lookup_kept?).
+  def mapped_vm!(legacy_key = "legacy/fleet", name: "kept")
+    Instance.create!(tenant: legacy_key, name:, address: "module.#{name}", in_git: true, in_state: true, network: Generated::InstanceFile::TENANT, observed_at: Time.current)
+  end
+
+  # The state bucket integration, set up with its prefixes (TENANT-CREATE: Create tenant and Write its root need
+  # tenants/). Its key isn't read by the web app; any service account key file does.
+  def state_bucket!(prefixes: "projects/, tenants/", actor: create(:operator))
+    key = { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n",
+            client_email: "state@example.iam.gserviceaccount.com" }.to_json
+    Integration.transaction { Integration.for("state_bucket").change!(settings: { bucket: "tf-state-example", prefixes: }, secret: key, actor:) }
+  end
 end
 
 RSpec.configure do |config|

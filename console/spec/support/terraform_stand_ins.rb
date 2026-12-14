@@ -43,7 +43,7 @@ RSpec.shared_context "terraform stand-ins" do
     {
       "github" => [ { repository: "hostilecity/op-works" }, token ], "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
       "cloudflare" => [ { zones: "example.net" }, "cf-token-#{'c' * 30}" ],
-      "state_bucket" => [ { bucket: "tf-state-example", prefix: "projects/" },
+      "state_bucket" => [ { bucket: "tf-state-example", prefixes: "projects/, tenants/" },
                           { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
@@ -75,6 +75,7 @@ RSpec.shared_context "terraform stand-ins" do
         show) cat "#{fake}/plan.json" ;;
         apply) [ -f "#{fake}/apply_fails" ] && exit 1; echo "Apply complete! Resources: 2 added, 0 changed, 0 destroyed." ;;
         destroy) [ -f "#{fake}/destroy_fails" ] && exit 1; echo "Destroy complete! Resources: 1 destroyed." ;;
+        state) if [ -f "#{fake}/state.json" ]; then cat "#{fake}/state.json"; fi ;;
       esac
     SH
     FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])

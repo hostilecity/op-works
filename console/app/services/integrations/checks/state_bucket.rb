@@ -1,8 +1,14 @@
 module Integrations
   module Checks
-    # The Terraform state bucket with a service account key (NFR-1): it lists state under the prefix and is refused a
-    # listing outside it. The key signs a short-lived token request; it is never sent anywhere.
+    # The Terraform state bucket with a service account key (NFR-1): it lists state under each of its prefixes and is
+    # refused a listing outside them all (TENANT-CREATE): projects/ for legacy tenants' and the system roots' state
+    # (projects/<name>), tenants/ for new tenants' (tenants/<name>). The key signs a short-lived token request; it is never
+    # sent anywhere.
     class StateBucket < Check
+      LEGACY_PREFIX = "projects/".freeze
+      TENANTS_PREFIX = "tenants/".freeze
+      # Where no prefix lists: the bucket's top, outside both. A listing here must be refused.
+      OUTSIDE = "".freeze
       TOKEN_URI = "https://oauth2.googleapis.com/token".freeze
       SCOPE = "https://www.googleapis.com/auth/devstorage.read_write".freeze
       API = "https://storage.googleapis.com/storage/v1".freeze
@@ -14,6 +20,9 @@ module Integrations
         { "#{name}_id" => key["private_key_id"].to_s, name => lines.join("\n") }.select { _2.length >= RunLog::Masker::MIN_LENGTH }
       end
 
+      # The prefixes the settings list: prefixes, or the one prefix saved before TENANT-CREATE.
+      def self.prefixes(settings) = Array(settings["prefixes"].presence || settings["prefix"].presence)
+
       private
 
       def checks
@@ -22,18 +31,21 @@ module Integrations
 
         token = access_token(key)
         passed("Signed in as #{key['client_email']}")
-        bucket, prefix = @settings.values_at("bucket", "prefix")
+        bucket = @settings["bucket"]
+        prefixes = self.class.prefixes(@settings)
+        prefixes.each do |prefix|
+          inside = list(token, bucket, prefix)
+          inside.ok? ? passed("Lists state under gs://#{bucket}/#{prefix}") : stop("Can't list gs://#{bucket}/#{prefix}: #{said(inside, 'error', 'message')}")
+        end
 
-        inside = list(token, bucket, prefix)
-        inside.ok? ? passed("Lists state under gs://#{bucket}/#{prefix}") : stop("Can't list gs://#{bucket}/#{prefix}: #{said(inside, 'error', 'message')}")
-
-        outside = list(token, bucket, "")
+        named = prefixes.to_sentence(two_words_connector: " and ", last_word_connector: " and ")
+        outside = list(token, bucket, OUTSIDE)
         if outside.status == 403
-          passed("Refused a listing outside #{prefix}")
+          passed("Refused a listing outside #{named}")
         elsif outside.ok?
-          failed("Can also list outside #{prefix}: limit the account to the prefix (NFR-1)")
+          failed("Can also list outside #{named}: limit the account to #{prefixes.one? ? 'the prefix' : 'those prefixes'} (NFR-1)")
         else
-          failed("The listing outside #{prefix} gave #{said(outside, 'error', 'message')}, not a refusal")
+          failed("The listing outside #{named} gave #{said(outside, 'error', 'message')}, not a refusal")
         end
       end
 

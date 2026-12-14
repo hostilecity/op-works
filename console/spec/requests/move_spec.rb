@@ -16,7 +16,10 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
 
   def card = page.at_css("section#move")
 
-  def tenant(state: "ready") = new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state:, interface_identifier: "opt9", root_written: true)
+  # The mapped tenant fleet, and a VM of legacy fleet already on its port group, so legacy fleet's root keeps the lookup.
+  def tenant(state: "ready", kept: true)
+    new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state:, interface_identifier: "opt9", root_written: true).tap { mapped_vm! if kept }
+  end
 
   it "says no new tenant holds its legacy tenant's VMs yet, then offers the move with what holds the old address" do
     get instance_path(sandbox, tab: "settings")
@@ -27,7 +30,7 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     tenant
     get instance_path(sandbox, tab: "settings")
     expect(card.at_css("h2").text).to eq("Move to tenant fleet")
-    expect(card.text.squish).to include("sandbox is on a legacy /24 (10.27.0.22)", "protected, VLAN 2701, 10.27.192.0/28, 0 of 13 addresses used",
+    expect(card.text.squish).to include("sandbox is on a legacy /24 (10.27.0.22)", "protected, VLAN 2701, 10.27.192.0/28, 1 of 13 addresses used",
                                         "Its address changes from 10.27.0.22", "fleet-cmdb's host record", "TRUSTED_PROXIES", "Its network must use DHCP",
                                         "Grants to sandbox name its DNS record", "No VM has a grant from it")
     expect(card.text).not_to include("Its egress") # it has none
@@ -75,6 +78,7 @@ RSpec.describe "Move to tenant", :signed_in, type: :request do
     tenant
     console = Instance.create!(tenant: "legacy/platform", name: "console", address: "module.console", in_git: true, in_state: true, network: "protected")
     new_tenant!("platform", posture: "protected", vlan_id: 2702, subnet: "10.27.192.16/28", state: "ready", interface_identifier: "opt10", root_written: true)
+    mapped_vm!("legacy/platform", name: "kept-platform")
     get instance_path(console, tab: "settings")
     expect(card.text).to include("runs the console's worker, which a move would cut off mid-run: the owner moves it by hand, last, with the runbook.")
     expect(card.at_css("a")["href"]).to eq("https://github.com/hostilecity/op-works/blob/main/docs/runbooks/move-console-to-tenant.md")

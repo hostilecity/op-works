@@ -38,9 +38,14 @@ module Tenants
     # A root with no VMs in it: nothing to record as instances or services after a plan.
     def without_vms?(key) = system?(key)
 
-    # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): every one the console runs. The
-    # host root and the network project make tenants from it; a VM root finds its tenant's port group in it.
-    def reads_tenants?(key) = system?(key) || KEY.match?(key.to_s)
+    # The roots that read the generated tenants file (tf-config/generated/tenants.tfvars): the host root and the network
+    # project, which make tenants from it, and new tenants' roots, which find their own port group in it. Legacy roots
+    # stopped reading it with TENANT-CREATE's hand edit (ADR 0023 point 1).
+    def reads_tenants?(key) = system?(key) || (KEY.match?(key.to_s) && !legacy?(key))
+
+    # Whether a root's variables.tf still declares the tenants variable: a legacy root keeping the lookup while a mapped
+    # ADR 0021 tenant's VMs are in it (ADR 0023 point 1's exception), which tf-config/bin/tf passes the file to as well.
+    def declares_tenants?(file) = file.file? && file.read.match?(/^variable "tenants"/)
 
     def legacy?(key) = key.to_s.start_with?(LEGACY)
 

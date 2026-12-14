@@ -1,5 +1,7 @@
-<%# Create tenant (ACCESS-SEGMENTS, FR-6.7, ADR 0021 section 5, ADR 0023 point 3; mockup tenant-new.html, reached from
-    Tenants): a name and a posture, and change 1 opens, with the posture's next free VLAN ID and /28 held for it. %>
+<%# Create tenant (ACCESS-SEGMENTS, TENANT-CREATE, FR-6.7, ADR 0021 section 5, ADR 0023 point 3; mockup tenant-new.html,
+    reached from Tenants): a name and a posture, and change 1 opens, with the posture's next free VLAN ID and /28 held for
+    it and the tenant's own generated root. A legacy tenant's name is allowed, and said; a refusal of the name shows under
+    its field, of the posture under the postures, and one of the moment (another tenant, the state bucket) at the top. %>
 <% content_for :title, "Create tenant" %>
 <% content_for :breadcrumb do %>
   <%= link_to "Tenants", tenants_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
@@ -9,41 +11,60 @@
 <% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access.",
                     "protected" => "Other tenants and legacy networks can be granted access; never the internet.",
                     "private" => "Nothing inbound from other tenants; outbound as granted." } %>
-<p class="hint">A new tenant gets its own VLAN and /28, through one change request that plans the host root and the network project. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Its own Terraform root, <span class="font-mono text-xs">tf-config/tenants/&lt;name&gt;</span>, is written by a change of its own later (TENANT-CREATE): until then no VM can be requested into it. Legacy tenants are never converted.</p>
+<p class="hint">A new tenant gets its own VLAN and /28 and its own Terraform root, through one change request that plans the host root, the network project and the new root. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Tenants are rows in the console's database, so nothing restarts. Legacy tenants are never converted.</p>
   <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "flex flex-col gap-4", data: { turbo: false, controller: "posture-preview" } do |f| %>
     <% if refusal %>
       <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
-    <% elsif errors.any? %>
-      <div class="notice-alert" role="alert"><% errors.full_messages.each do |message| %><p><%= message %></p><% end %></div>
+    <% elsif errors[:base].any? %>
+      <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
+    <% legacy = Tenant.current.where(legacy: true).order(:name).to_a %>
     <section class="card flex flex-col gap-2" aria-labelledby="name_heading">
-      <h2 id="name_heading" class="text-base font-medium">Name</h2>
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="name_heading" class="text-base font-medium">Name</h2>
+        <span class="hint text-xs">Fixed for the tenant's life</span>
+      </div>
       <%= f.label :name, "Tenant name", class: "font-medium" %>
       <%= f.text_field :name, class: "field-input w-72", required: true, maxlength: 24, autocomplete: "off", spellcheck: false, pattern: "[a-z][a-z0-9-]{0,23}",
-                       "aria-describedby": "tenant_request_name_hint", "aria-invalid": (errors[:name].any? ? "true" : nil),
+                       "aria-describedby": [ "tenant_request_name_hint", ("tenant_request_name_error" if errors[:name].any?), ("legacy_namesake_#{@request.name}" if legacy.any? { _1.name == @request.name }) ].compact.join(" "),
+                       "aria-invalid": (errors[:name].any? ? "true" : nil),
                        data: { posture_preview_target: "nameInput", action: "input->posture-preview#update" } %>
-      <span class="hint" id="tenant_request_name_hint">1 to 24 lower-case letters, digits and hyphens, starting with a letter. Not legacy, network, host or new.</span>
+      <span class="hint" id="tenant_request_name_hint">Lower-case letters, digits and hyphens, starting with a letter; 24 at most. It names the VLAN's port group and OPNsense interface (<span class="font-mono text-xs" data-posture-preview-target="name"><%= "t_#{@request.name.presence&.tr('-', '_') || '<name>'}" %></span>) and the root folder. Not legacy, network, host or new.</span>
+      <% if errors[:name].any? %>
+        <%= tag.span(status(:fail, errors[:name].first), id: "tenant_request_name_error", class: "block text-xs") %>
+      <% end %>
+      <% legacy.each do |namesake| %>
+        <%# Shown for the legacy tenant whose name is typed (posture_preview_controller.js); the server shows it for the name sent. %>
+        <div class="callout-note mt-2" id="legacy_namesake_<%= namesake.name %>" role="note" data-posture-preview-target="legacy" data-name="<%= namesake.name %>"<%= " hidden" unless @request.name == namesake.name %>>
+          <p class="text-sm"><strong>A legacy tenant is also called <%= namesake.name %>.</strong> That's allowed: they're separate tenants with separate roots. Both show as <%= namesake.name %>, and the legacy one carries a <span class="pill off">Legacy</span> tag.
+            Its root stays in <span class="font-mono text-xs"><%= namesake.root %></span>, and only the new one gets a VLAN.</p>
+        </div>
+      <% end %>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="posture_heading">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="posture_heading" class="text-base font-medium">Posture</h2>
         <span class="hint text-xs">Decides the addresses and what may reach it</span>
       </div>
-      <fieldset class="flex flex-wrap gap-2.5">
+      <fieldset class="flex flex-wrap gap-2.5"<%= ' aria-describedby="tenant_request_posture_error"'.html_safe if errors[:posture].any? %>>
         <legend class="sr-only">Posture</legend>
         <% Tenants::POSTURES.each do |posture| %>
-          <% full = tenant_preview(posture).nil? %>
+          <% full = TenantRequest.full(posture) %>
           <label class="posture-choice<%= " cursor-not-allowed opacity-60" if full %>">
-            <%= f.radio_button :posture, posture, class: "mt-1", disabled: full, data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
-            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full ? "Full: no VLAN ID or /28 left in its range." : descriptions.fetch(posture) %></span></span>
+            <%= f.radio_button :posture, posture, class: "mt-1", disabled: full.present?, data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
+            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full || descriptions.fetch(posture) %></span></span>
           </label>
         <% end %>
       </fieldset>
+      <% if errors[:posture].any? %>
+        <%= tag.span(status(:fail, errors[:posture].first), id: "tenant_request_posture_error", class: "block text-xs") %>
+      <% end %>
       <p class="hint">Every tenant gets the baseline: SSH in from the worker and the runner; out to DNS, time, package mirrors and the fleet agent's API.</p>
     </section>
     <section class="card flex flex-col gap-3" aria-labelledby="creates_heading">
       <h2 id="creates_heading" class="text-base font-medium">What this creates</h2>
       <% port_group = "t_#{@request.name.presence&.tr('-', '_') || '<name>'}" %>
+      <% root_name = @request.name.presence || "<name>" %>
       <% Tenants.postures.each do |name, settings| %>
         <% free = tenant_preview(name) %>
         <div data-posture-preview-target="preview" data-posture="<%= name %>"<%= " hidden" unless name == @request.posture %>>
@@ -55,6 +76,7 @@
               <dt class="text-muted">Subnet</dt><dd><span class="font-mono text-xs"><%= Tenants.cidr(subnet) %></span>: gateway <span class="font-mono text-xs"><%= Tenants.gateway(subnet) %></span>, <%= Tenants::VM_ADDRESSES %> VM addresses <span class="font-mono text-xs"><%= first %></span>–<span class="font-mono text-xs"><%= last %></span></dd>
               <dt class="text-muted">ESXi</dt><dd>Port group <span class="font-mono text-xs" data-posture-preview-target="name"><%= port_group %></span> on <%= settings.vswitch %>, rejecting promiscuous mode, MAC changes and forged transmits</dd>
               <dt class="text-muted">OPNsense</dt><dd>VLAN device on <span class="font-mono text-xs"><%= settings.parent %></span>, interface <span class="font-mono text-xs" data-posture-preview-target="name"><%= port_group %></span>, Kea DHCP for the /28, alias <span class="font-mono text-xs">opw_<span data-posture-preview-target="name"><%= port_group %></span></span>, <%= name %> posture rules and the baseline</dd>
+              <dt class="text-muted">Terraform root</dt><dd><span class="font-mono text-xs">tf-config/tenants/<span data-posture-preview-target="root"><%= root_name %></span>/</span>, state prefix <span class="font-mono text-xs">tenants/<span data-posture-preview-target="root"><%= root_name %></span></span>: <span class="font-mono text-xs">backend.tf</span>, <span class="font-mono text-xs">providers.tf</span> and <span class="font-mono text-xs">variables.tf</span>, generated by the console, with no VMs yet</dd>
             </dl>
             <p class="hint mt-2"><%= name == "protected" ? "A protected tenant's VLAN must be in the range the switch allows (#{settings.vlans.first}–#{settings.vlans.last} today)." : "#{name.capitalize}'s uplink is a direct cable to OPNsense, so nothing changes on the switch." %></p>
           <% else %>
@@ -62,6 +84,12 @@
           <% end %>
         </div>
       <% end %>
+      <h3 class="font-medium">How it's made</h3>
+      <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
+        <li><strong>Change 1</strong>, one approval: the port group (host root), the VLAN device (network project) and the new root's files, whose plan must show no changes. Applied in that order.</li>
+        <li><strong>The worker assigns the interface</strong> in OPNsense through its API. If OPNsense refuses, the tenant's page shows the hand step.</li>
+        <li><strong>Change 2</strong>: Kea DHCP, the alias, the rules and the baseline. Once applied, the tenant is ready and takes VMs.</li>
+      </ol>
       <div class="flex flex-wrap gap-2">
         <% if refusal %>
           <%# Shown, but refused: focusable, and read with the reason above. The server refuses it again anyway. %>

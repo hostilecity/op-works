@@ -23,7 +23,7 @@ RSpec.describe Runs::PlanJob do
     save("github", { repository: "hostilecity/op-works" }, token)
     save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
     save("cloudflare", { zones: "example.net" }, cloudflare_token)
-    save("state_bucket", { bucket: "tf-state-example", prefix: "projects/" }, key)
+    save("state_bucket", { bucket: "tf-state-example", prefixes: "projects/, tenants/" }, key)
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     fake.join("plan_exit").write("2")
     # Each stand-in records its arguments, working directory and environment as one JSON line.
@@ -124,14 +124,15 @@ RSpec.describe Runs::PlanJob do
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
       %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
-      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by every root: a VM project finds its tenant's port group (ADR 0021)
+      %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by the system roots and new tenants' roots, no longer a legacy one (TENANT-CREATE)
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
     run = plan
     described_class.perform_now(run.id)
     args = calls.find { _1["args"].first == "plan" }["args"]
     files = args.grep(/\A-var-file=/)
-    # The fleet agent version the console sets comes after the shared values (ADR 0013), then the tenants file.
-    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/generated/tenants.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
+    # The fleet agent version the console sets comes after the shared values (ADR 0013); a legacy root no longer reads the
+    # tenants file (TENANT-CREATE's hand edit, ADR 0023 point 1).
+    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
     expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
     expect(run.reload.agent_version).to eq("0.2.0") # what Settings, Fleet agent shows as on main (FR-1.5)
   end
