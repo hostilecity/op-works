@@ -1,30 +1,42 @@
-# Move a VM onto the port group of the new tenant of its legacy tenant's name (ACCESS-SEGMENTS, ADR 0021 section 4;
-# mockup instance-v2-settings.html, Move to tenant): the in-place move ADR 0021 had, for a legacy tenant whose project had
-# an ADR 0021 tenant that TENANT-RENAME mapped. A change of its legacy tenant's root, approved like a request, once its
-# name is typed (ConfirmsName). Its generated file is written again with network tenant. Refused until that tenant's VM
-# root is written (ADR 0023 point 7); TENANT-MOVE replaces it with the cross-state move. A hand-written file is converted to the generated form first, in a pull request
-# whose plan shows no changes (owner, 2026-12-12): the console never edits one (ADR 0004). The apply changes the card in
-# place, restarts the guest, waits for its tenant address and applies its new DNS record (Runs::ApplyJob).
+# Move a VM into another tenant across Terraform states (TENANT-MOVE, FR-6.7, ADR 0023 point 5; mockup
+# instance-move.html): offered on the instance's Settings tab with a target tenant picked, confirmed by typing its name
+# (ConfirmsName). One change of kind move, in one commit, under one approval of three plans (the target's root, the
+# source's, the network project's): the VM in the one module shape in the target's root with its import file, its
+# services file moved, its source files deleted with a removed block, and its access file written as the target
+# tenant's. The worker runs it in five steps (Runs::MoveWork). It replaces ADR 0021's in-place move, whose code is gone.
 #
-# The console's own VM is refused: it runs the worker that would apply the move, and the change would cut that run off
-# from ESXi, OPNsense, GitHub and the state bucket mid-apply. The owner moves it by hand, last, with the runbook
-# (RUNBOOK; owner, 2026-12-12).
+# Refused, with the reason in place of the button, at proposal and again at approval; the root checks run once more at
+# merge. A static address is checked on the worker (Runs::ProposeJob#refuse_static!), which alone reaches vSphere.
 class MoveRequest
   include ActiveModel::Model
 
   # What may still hold a moved VM's old address, which the console can't change (the move's page and its run say so).
-  HOLDERS = [ "fleet-cmdb's host record", "SSH known_hosts on machines that reach it by address",
+  HOLDERS = [ "fleet-cmdb's host record (it follows when the agent next reports)", "SSH known_hosts on machines that reach it by address",
               "Kamal hosts, and the GitHub variables TRUSTED_PROXIES and IMAGE_BUILD_HTTP, if they name it" ].freeze
-  # How the console's own VM moves (ADR 0021 section 4).
+  # How the console's own VM moves (ADR 0021 section 4, being rewritten by CONSOLE-MOVE-RUNBOOK).
   RUNBOOK = "docs/runbooks/move-console-to-tenant.md".freeze
   RUNBOOK_URL = "https://github.com/hostilecity/op-works/blob/main/#{RUNBOOK}".freeze
+  # The disk's label after an import: vSphere's own, whatever the source's was (VM-ONE-SHAPE spike step 7, #239).
+  IMPORTED_DISK_LABEL = "Hard disk 1".freeze
+  # The values the target's file keeps from the source's: the same VM, without its image or cloud-init (imported, not
+  # created).
+  KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent].freeze
 
-  attr_reader :instance
+  # A tenant the select lists: its words, and why it can't be chosen (nil when it can).
+  Target = Data.define(:tenant, :left, :reason) do
+    def words = "#{tenant.name}: #{tenant.posture}, #{tenant.cidr}, #{left} #{left == 1 ? 'address' : 'addresses'} left#{" (#{reason})" if reason}"
+  end
+
+  attr_reader :instance, :target_key
 
   validate :movable
 
-  def initialize(instance:)
+  # target: the target tenant's key, from the form's select (any string; only a current new tenant's is used). change:
+  # the move itself, when it's checked again at approval, which its own open change and holds don't refuse.
+  def initialize(instance:, target: nil, change: nil)
     @instance = instance
+    @target_key = target.presence&.to_s
+    @change = change
     super()
   end
 
@@ -34,20 +46,22 @@ class MoveRequest
     vm["tenant"] == instance.tenant && vm["name"] == instance.name
   end
 
-  # The tenant whose port group it moves onto: the new tenant of its legacy tenant's name, if there is one.
-  def tenant = (@tenant ||= Tenant.by_key(instance.tenant)&.network_tenant)
-
-  # Whether its legacy root still passes the tenant its port group: only while VMs of its are on that tenant's network
-  # already, the exception of ADR 0023 point 1 (a mapped ADR 0021 tenant). TENANT-CREATE's hand edit took the lookup out
-  # of every other legacy root, so a VM written there with network tenant would have no port group. The web app has no
-  # checkout to read the root's providers.tf, so this judges by the VMs; the propose run reads main's providers.tf
-  # (Runs::ProposeJob#refuse_lookup_gone!, Tenants::Roots.passes_port_group?) before anything is pushed.
-  def lookup_kept? = Tenant.placed_among(Instance.current.where(tenant: instance.tenant)).any?
-
-  # Already in its tenant, as main has it.
-  def moved? = Tenant.placed?(instance)
-
   def console_vm? = self.class.console_vm?(instance)
+
+  # Every new tenant but its own, for the select: ready ones that have room can be chosen; legacy tenants never appear.
+  def targets
+    @targets ||= Tenant.current.networked.where.not(key: instance.tenant).order(:name).map do |tenant|
+      left = Tenants::VM_ADDRESSES - tenant.vm_count
+      reason = if !tenant.ready? then tenant.state.humanize(capitalize: false)
+      elsif !tenant.root_written? then "its root isn't written yet"
+      elsif left <= 0 then "full"
+      end
+      Target.new(tenant:, left: [ left, 0 ].max, reason:)
+    end
+  end
+
+  # The tenant picked, when it's a current new tenant.
+  def target = (@target ||= target_key && Tenant.current.networked.find_by(key: target_key))
 
   def generated_values
     return @generated_values if defined?(@generated_values)
@@ -55,29 +69,46 @@ class MoveRequest
     @generated_values = ChangeRequest.generated_values(instance)
   end
 
-  # Why it can't move here, or nil. Shown in place of the button.
+  # Why it can't move at all, whatever the target, or nil. Shown in place of the form.
   def refusal
-    return "#{instance.name} is on tenant #{tenant&.name || Tenants::Roots.name_of(instance.tenant)}'s network." if moved?
-    return "#{instance.name} moves out of #{instance.tenant_label} into a new tenant with TENANT-MOVE: no new tenant holds this legacy tenant's VMs yet." unless tenant
-    unless lookup_kept?
-      return "#{instance.tenant_label}'s root no longer looks up tenant #{tenant.name}'s port group (TENANT-CREATE's hand edit), so #{instance.name} moves into a new tenant with TENANT-MOVE."
+    name = instance.name
+    if console_vm?
+      return "#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook (being rewritten for cross-state moves)."
     end
-    return "Tenant #{tenant.name} isn't ready yet (#{tenant.state.humanize(capitalize: false)}): move #{instance.name} once it is." unless tenant.ready?
-    return "Tenant #{tenant.name}'s VM root isn't written yet: no VM moves into it until it is." unless tenant.root_written?
-    return "#{instance.name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
-    return "#{instance.name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand, last, with the runbook." if console_vm?
-    unless generated_values
-      return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{instance.name} here."
+    return "#{name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
+    return "#{name} is powered off: start it first, since the move waits for its new address." unless instance.running?
+    return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}." unless generated_values
+    return "Its disk label isn't known yet: refresh, then move #{name}." unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
+    return "#{name} owns volumes, which don't move with it yet." if instance.disk_count.to_i > 1
+    return "#{name}'s services file was edited by hand, so the console can't move it: convert it first." if services&.state == "edited"
+    if (tidy = ChangeRequest.pending_tidy_for(name))
+      return "The tidy change of move ##{tidy.move_change_request_id} (##{tidy.id}) is still open: apply it first."
     end
-    return "Its disk label isn't known yet: refresh, then move #{instance.name}." unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
-    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first." if pending_access
 
-    access_refusal || ("Tenant #{tenant.name} is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs." if tenant.full?)
+    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal
   end
 
-  # Its own egress, which follows it onto its tenant (AccessRequest.follow_move!).
-  def egress = ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a
+  # Why it can't move into the target picked, or nil.
+  def target_refusal
+    return nil unless target_key
+
+    name = instance.name
+    tenant = Tenant.by_key(target_key)
+    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no VMs." if tenant&.legacy?
+    return "#{name} can't move into #{target_key}: there's no such tenant." unless target
+    return "#{name} can't move into #{target.name}: it's already its tenant." if target.key == instance.tenant
+    return "#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}." unless target.ready?
+    return "#{name} can't move into #{target.name}: its root isn't written yet." unless target.root_written?
+    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} VMs)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+    if Instance.exists?(tenant: target.key, name:) || ChangeRequest.pending.where.not(id: @change&.id).exists?(target_path: Generated::Writer.path_for(target.key, name))
+      return "A VM named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
+    end
+
+    open_refusal([ target.key ]) || posture_refusal
+  end
+
+  # Its own egress (its access file's), which becomes the target tenant's.
+  def egress = access_before&.fetch("egress", nil).to_a
 
   # Its current address, which the move replaces.
   def old_address = instance.ipv4
@@ -87,15 +118,76 @@ class MoveRequest
 
   def self.network_of(vm) = ChangeRequest.generated_values(vm)&.fetch("network", nil) || vm.network
 
-  # What stops reaching it the way it does now (review of #229): grants on it from its own legacy /24, never enforced
-  # since that traffic never crossed OPNsense, and the VMs it shares that /24 with, which reach it directly. Once it
-  # moves, both cross OPNsense and need a grant that covers them. A warning, not a refusal: [grant exposures, VM names].
+  # Whether it's on its source tenant's network now (a new tenant's VM, or a mapped ADR 0021 tenant's).
+  def placed? = Tenant.placed?(instance)
+
+  # What stops reaching it the way it does now: grants on it from its own legacy /24, never enforced since that traffic
+  # never crossed OPNsense, and the VMs it shares that /24 or its tenant with. A warning: [grant exposures, VM names].
   def same_network
+    others = Instance.current.where.not(id: instance.id).order(:name)
+    if placed?
+      keys = Tenant.by_key(instance.tenant)&.network_tenant&.placement_keys.to_a
+      return [ [], Tenant.placed_among(others.where(tenant: keys)).map(&:name) ]
+    end
     return [ [], [] ] unless legacy_network
 
-    grants = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.select { _1["from"] == "network" && _1["source"] == legacy_network }.map { _1["exposure"] }
-    neighbours = Instance.current.where.not(id: instance.id).order(:name).select { self.class.network_of(_1) == legacy_network && !Tenant.placed?(_1) }.map(&:name)
+    grants = access_before&.fetch("grants", nil).to_a.select { _1["from"] == "network" && _1["source"] == legacy_network }.map { _1["exposure"] }
+    neighbours = others.select { self.class.network_of(_1) == legacy_network && !Tenant.placed?(_1) }.map(&:name)
     [ grants.uniq, neighbours ]
+  end
+
+  # Grants from its current tenant on other VMs, which no longer cover it once it moves (a new tenant's VM only).
+  def grants_from_source
+    ChangeRequest.access_states.filter_map do |name, states|
+      name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
+    end.sort
+  end
+
+  # Egress its current tenant loses: what its access file holds for the tenant (RetireRequest#tenant_egress).
+  def egress_lost = RetireRequest.new(instance:).tenant_egress
+
+  # [egress the target gains, egress it already has]: a tenant's egress is one rule for all its VMs (owner, 2026-12-13:
+  # a warning, not a refusal).
+  def target_egress
+    return [ [], [] ] unless target
+
+    held = AccessRequest.tenant_egress_of(target, except: instance).map(&:last)
+    egress.partition { |e| held.none? { _1.values_at("alias", "ports", "protocol") == e.values_at("alias", "ports", "protocol") } }
+  end
+
+  # The VMs already in the target, which gain its egress.
+  def target_vms = target ? Tenant.placed_among(Instance.current.where(tenant: target.placement_keys).where.not(id: instance.id).order(:name)).map(&:name) : []
+
+  # Its access file as main has it, and as the move writes it: the target tenant's egress (leaving out what another of
+  # its VMs holds), the grants it keeps. nil when it has none.
+  def access_before = (defined?(@access_before) ? @access_before : (@access_before = ChangeRequest.access_state(instance)))
+
+  def access_after
+    return nil unless access_before && target
+
+    gains, = target_egress
+    state = access_before.merge("network" => Generated::InstanceFile::TENANT, "tenant" => target.key, "egress" => gains)
+    Generated::AccessFile.new(name: instance.name, state:, posture: target.posture).state
+  end
+
+  # Its services file on main (Runs::ServicesSync), or nil.
+  def services = (defined?(@services) ? @services : (@services = InstanceService.for(instance)))
+
+  def services_file? = services&.state == "generated"
+
+  # The target's file, in the one shape: the source's values, without an image, on the tenant's port group, with the
+  # import's disk label.
+  def target_values = generated_values.slice(*KEPT).merge("network" => Generated::InstanceFile::TENANT, "disk_label" => IMPORTED_DISK_LABEL)
+
+  def files
+    name = instance.name
+    after = access_after
+    [ { "write" => target_values }, { "import" => { "name" => name } },
+      *({ "services" => { "name" => name } } if services_file?),
+      { "delete" => instance.instance_file },
+      *({ "delete" => Generated::ServicesFile.path_for(instance.tenant, name) } if services_file?),
+      { "removed" => { "name" => name } },
+      *({ "access" => { "name" => name, "state" => after } } if after && after != access_before) ]
   end
 
   # Under the request lock, checked again there, like requests and resizes.
@@ -103,55 +195,54 @@ class MoveRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      ChangeRequest.propose!(root: instance.tenant, title: "Move #{instance.name} onto tenant #{tenant.name}'s network", actor:, kind: "move",
-                             files: [ { "write" => generated_values.merge("network" => Generated::InstanceFile::TENANT) } ],
-                             audit: { "from" => old_address.to_s, "tenant" => tenant.cidr })
+      ChangeRequest.propose!(root: target.key, source_root: instance.tenant, kind: "move", title: "Move #{instance.name} into tenant #{target.name}", actor:,
+                             files:, move_restore: { "source" => generated_values, "access" => access_before },
+                             audit: { "from" => instance.tenant, "to" => target.key, "address" => old_address.to_s })
     end
   end
 
   private
 
-  def pending_change
-    return @pending_change if defined?(@pending_change)
+  # An open change on any of these roots, or a move holding one (ADR 0023 point 5, "Holds").
+  def open_refusal(keys)
+    held = ChangeRequest.hold_refusal(keys, except: @change&.id)
+    return held if held
 
-    @pending_change = ChangeRequest.pending_for(instance)
+    open = ChangeRequest.open_on(keys, except: @change&.id).first or return nil
+    where = keys.find { open.roots.include?(_1) } || keys.first
+    "Change ##{open.id} is open on #{Tenants::Roots.system?(where) ? "the #{where} project" : "tenant #{Tenants::Roots.label(where)}"}: finish it first."
   end
 
-  def pending_access
-    return @pending_access if defined?(@pending_access)
-
-    @pending_access = ChangeRequest.pending_access(instance)
-  end
-
-  # Grants on it its tenant's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
-  # private one none at all), which the move would carry into the tenant; and grants from it on other VMs: rules that
-  # match its legacy address (modules/access), which would stop matching once it
-  # moves, and which no change rewrites, since each is another VM's. Its own egress follows it: after the move the worker
-  # writes its access file as its tenant's (AccessRequest.follow_move!). Grants to it follow its DNS name.
-  def access_refusal
-    accepted = AccessRequest.accepted_by(tenant.posture)
-    refused = ChangeRequest.access_state(instance)&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
-    if refused.any?
-      named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-      return "Tenant #{tenant.name} is #{tenant.posture}, which takes no #{tenant.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
-             "revoke #{named.to_sentence} on the Access tab first."
-    end
-
+  # Grants on other VMs from it: rules that match its address, which would stop matching once it moves, and which no
+  # change rewrites, since each is another VM's.
+  def source_refusal
     granting = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end
     return nil if granting.empty?
 
-    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its legacy address and would stop once it moves: " \
-      "grant from tenant #{tenant.name} on each, revoke these, then move it."
+    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its current address and would stop once it moves: " \
+      "grant from its new tenant on each, revoke these, then move it."
+  end
+
+  # Grants on it the target's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
+  # private one none at all).
+  def posture_refusal
+    accepted = AccessRequest.accepted_by(target.posture)
+    refused = access_before&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    return nil if refused.empty?
+
+    named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
+    "Tenant #{target.name} is #{target.posture}, which takes no #{target.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
+      "revoke #{named.to_sentence} on the Access tab first."
   end
 
   def reset_checks
-    %i[@pending_change @pending_access @generated_values].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
-    @tenant = nil
+    %i[@generated_values @access_before @services @targets].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    @target = nil
   end
 
   def movable
-    reason = refusal and errors.add(:base, reason)
+    reason = refusal || (target_key ? target_refusal : "Choose a tenant to move #{instance.name} into.") and errors.add(:base, reason)
   end
 end

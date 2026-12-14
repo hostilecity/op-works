@@ -22,14 +22,18 @@
 # ({ "tenant_root" => { "tenant" =>, "file" => "backend.tf", "bucket" => } }, Generated::TenantRoot), and plans and
 # applies that root first, which must show no changes. Step root writes those four files alone, for a tenant made before
 # TENANT-CREATE (Write its root), and plans that root alone; step remove deletes them ({ "delete" => path }) after the
-# tenants file, when its root is on main. A move puts a VM on the
-# port group of its legacy tenant's namesake (ADR 0021 section 4, a tenant mapped by TENANT-RENAME): its generated file
-# written again with network tenant ([{ "write" => ... }]). source_root: the root a TENANT-MOVE moves a VM out of.
-# A hand-written file is converted to the generated form first, in a pull request of its own.
+# tenants file, when its root is on main. A move takes a VM into another tenant's root across Terraform states
+# (TENANT-MOVE, ADR 0023 point 5; MoveChange): root is the target's, source_root the root it leaves; tidy deletes a
+# move's import and removed files once it's done, and revert puts a move's files back after a failed step 1.
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
 class ChangeRequest < ApplicationRecord
+  include MoveChange
+
+  # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
+  class Held < StandardError; end
+
   # superseded: a tenant change merged but stuck (failed after its merge), replaced by its tenant's deletion, which
   # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending.
   STATES = %w[proposing waiting_for_approval applying applied rejected failed superseded].freeze
@@ -40,7 +44,7 @@ class ChangeRequest < ApplicationRecord
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant move].freeze
+  KINDS = %w[request resize retire agent_version services access tenant move tidy revert].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access tenant].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
@@ -63,7 +67,7 @@ class ChangeRequest < ApplicationRecord
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }
-  validates :source_root, inclusion: { in: ->(_) { Tenants::Roots.vm } }, allow_nil: true
+  validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true
   validates :title, presence: true, length: { maximum: 120 }
   validate :files_are_generated_files
   validate :files_match_kind
@@ -98,7 +102,12 @@ class ChangeRequest < ApplicationRecord
   def file_operations
     files.map do |file|
       if file.key?("write")
-        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: root)) ]
+        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root)) ]
+      elsif file.key?("import")
+        values = file.fetch("import")
+        [ :write, Generated::MoveFiles::ImportFile.new(tenant: root, name: values.fetch("name"), record_id: values["record_id"]) ]
+      elsif file.key?("removed")
+        [ :write, Generated::MoveFiles::RemovedFile.new(tenant: source_root, name: file.fetch("removed").fetch("name")) ]
       elsif file.key?("agent_version")
         [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       elsif file.key?("tenants")
@@ -110,8 +119,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
       elsif file.key?("services")
         values = file.fetch("services")
-        if values["content"].is_a?(String)
-          [ :write, Generated::ServicesFile::Rendered.new(tenant: root, name: values.fetch("name"), content: values["content"]) ]
+        if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
+          [ :write, Generated::ServicesFile::Rendered.new(tenant: values["tenant"] || root, name: values.fetch("name"), content: values["content"]) ]
         else
           [ :write, Generated::ServicesFile.new(tenant: root, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
         end
@@ -136,7 +145,12 @@ class ChangeRequest < ApplicationRecord
   # OPNsense. The order is safe: the root reads nothing the host root or the network project makes, since its
   # tenant_port_group is null until change 2 sets the tenant's interface, so its placement looks up no port group yet.
   # Write its root (step root) is that root alone.
+  #
+  # A move plans its target, then its source, then the network project (TENANT-MOVE); its revert the same three, and
+  # its tidy change the target and the source.
   def roots
+    return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
+    return [ root, source_root ] if kind == "tidy"
     return [ root ] unless kind == "tenant"
 
     case tenant_step
@@ -297,10 +311,15 @@ class ChangeRequest < ApplicationRecord
   # the network project), tenant for Ansible's.
   def self.root_parameter(kind) = PROPOSE_JOB[kind] == "propose" ? :root : :tenant
 
-  def self.propose!(root:, title:, files:, actor:, kind: "request", audit: {})
+  # Raises Held, with nothing created, when a move holds one of its roots (MoveChange#not_held). extra: a move's
+  # source_root and move_restore, or a tidy or revert's move_change_request.
+  def self.propose!(root:, title:, files:, actor:, kind: "request", audit: {}, **extra)
     transaction do
       Image.lock_use!
-      change = create!(root:, title:, files:, kind:, **requested_by(actor))
+      change = new(root:, title:, files:, kind:, **extra, **requested_by(actor))
+      raise Held, change.errors[:root].first if !change.valid? && change.errors[:root].any? { _1.include?(" is held by move #") }
+
+      change.save!
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
       if change.token_variable
@@ -336,6 +355,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if token_expired? # the VM would be created without enrolling: a new request with a new token
       next false if needs_power_off && !power_off
+      next false if kind == "tidy" && !tidy_plans_empty?
 
       update!(state: "applying", approved_plan_hash: plan_hash, approved_head_sha: head_sha, approved_base_sha: base_sha,
               approved_by_label: actor.email, approved_at: Time.current, failure: nil)
@@ -351,6 +371,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false unless waiting_for_approval?
+      next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
 
       update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil, token_expires_at: nil)
       Tenant.release!(self)
@@ -431,7 +452,12 @@ class ChangeRequest < ApplicationRecord
 
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
   # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
-  def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?))
+  # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
+  def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?)) && !(kind == "move" && merged?)
+
+  # A tidy change's plans, each root's "No changes." (owner, 2026-12-13): approved without a second factor, and never
+  # with anything to apply.
+  def tidy_plans_empty? = plan_run&.summary == roots.map { "#{_1}: No changes." }.join(" ")
 
   # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged: only the worker
   # holds GitHub's token. Nothing for a change with no pull request, merged, or still open. Returns the run, or nil.
@@ -468,6 +494,7 @@ class ChangeRequest < ApplicationRecord
     if failed && !reload.plan_again?
       forget_token!
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
+      RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
     end
     failed
   end
@@ -509,11 +536,37 @@ class ChangeRequest < ApplicationRecord
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
-    return errors.add(:files, "must be one instance file for a move") if kind == "move" && shape != [ [ "write" ] ]
-    return errors.add(:files, "must put the VM on its tenant's port group for a move") if kind == "move" && files.first.dig("write", "network") != Generated::InstanceFile::TENANT
+    return move_files_match if MOVE_KINDS.include?(kind)
 
     errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
+  end
+
+  # A move's files (MoveChange): the VM's file first, in the one shape on the target's port group, imported (no image,
+  # vSphere's own disk label); its import file; its services file moved, if it has one; its source files deleted; its
+  # removed file; its access file, if it has one. Every file names the one VM. A tidy change deletes the import and removed
+  # files; a revert writes the source's files back first.
+  MOVE_SHAPES = {
+    "move" => [ [ "write" ], [ "import" ], [ "services" ], [ "delete" ], [ "removed" ], [ "access" ] ],
+    "tidy" => [ [ "delete" ] ],
+    "revert" => [ %w[write tenant], [ "services" ], [ "delete" ], [ "access" ] ]
+  }.freeze
+
+  def move_files_match
+    shapes = MOVE_SHAPES.fetch(kind)
+    return errors.add(:files, "aren't a #{kind}'s files") unless files.all? { shapes.include?(_1.keys) }
+    return errors.add(:files, "must all be for one VM") unless paths.map { File.basename(_1)[/\A(?:instance|import|removed|access)_([a-z0-9-]+)\./, 1] }.uniq.size == 1
+
+    case kind
+    when "move"
+      write = files.first["write"].to_h
+      errors.add(:files, "must start with the VM's file") unless files.first.keys == [ "write" ]
+      errors.add(:files, "must put the VM on its tenant's port group for a move") unless write["network"] == Generated::InstanceFile::TENANT
+      errors.add(:files, "must write the imported shape for a move: no image, disk label Hard disk 1") unless write["image_ovf"].nil? && write["disk_label"] == "Hard disk 1"
+      errors.add(:files, "must import the VM and remove it from its source") unless files.count { _1.key?("import") } == 1 && files.count { _1.key?("removed") } == 1
+    when "tidy" then errors.add(:files, "must delete the move's import and removed files") unless paths.sort == [ Generated::MoveFiles::ImportFile.path_for(root, instance_name), Generated::MoveFiles::RemovedFile.path_for(source_root, instance_name) ].sort
+    else errors.add(:files, "must write the VM's file back in its source first") unless files.first["tenant"] == source_root
+    end
   end
 
   # A tenant change names its tenant, in the file, and its step. The tenants file comes first, then the tenant's own root
@@ -563,6 +616,17 @@ class ChangeRequest < ApplicationRecord
     errors.add(:files, "name an image that was retired: request it again") if named.any? && Image.where(ova_path: named).where.not(retired_at: nil).exists?
   end
 
+  # A move deletes the VM's instance and services files in its source; a tidy change its import and removed files; a
+  # revert the target's instance, services and import files and the source's removed file.
+  def move_delete_allowed(path)
+    allowed = { "move" => { source_root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH ] },
+                "tidy" => { root => [ Generated::MoveFiles::ImportFile::PATH ], source_root => [ Generated::MoveFiles::RemovedFile::PATH ] },
+                "revert" => { root => [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::MoveFiles::ImportFile::PATH ],
+                              source_root => [ Generated::MoveFiles::RemovedFile::PATH ] } }.fetch(kind)
+    ok = allowed.any? { |key, patterns| patterns.any? { (match = _1.match(path)) && Tenants::Roots.key_at(match[:root]) == key } }
+    errors.add(:files, "can't delete #{path} in a #{kind}") unless ok
+  end
+
   def files_are_generated_files
     return errors.add(:files, "must list at least one file") unless files.is_a?(Array) && files.any?
     if @services_error
@@ -577,6 +641,8 @@ class ChangeRequest < ApplicationRecord
         next
       end
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
+      next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
+
       match = Generated::Writer::PATH.match(target.to_s)
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end

@@ -13,30 +13,32 @@ module Runs
   # too: its plan shows no changes, so its apply only writes the root's first, empty state (ChangeRequest#roots says why
   # first); then the root is written (Tenant#root_written!). Write its root applies that root alone.
   #
-  # A move (ADR 0021 section 4) goes on after its apply, in the same run: the guest is restarted so it asks the tenant's
-  # DHCP for an address, the worker waits for one on the tenant's /28, then plans main again and applies only the VM's
-  # DNS record, which modules/vm writes from the address at apply time. Anything else in that plan stops the run: the
-  # change is merged, and Plan again shows it for approval.
+  # A move across Terraform states (TENANT-MOVE) runs its five steps here (Runs::MoveWork), and a resume (resume: move)
+  # goes on from the first step not done. While a move holds a root (RootHold), every other change's apply on it is
+  # refused, but its own revert's; a revert applied lifts the holds and supersedes its move.
   class ApplyJob < RunJob
     include TerraformWork
     include ChangeRequestWork
+    include MoveWork
 
     job_type "apply"
     CHANGE_STATE = "applying"
     parameter :change_request, :change_request, state: %w[applying]
+    # A move's Resume (MoveChange#resume!): from its first step not done, without a new approval.
+    parameter :resume, :choice, in: %w[move], optional: true
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
     HISTORY = 50 # commits cloned: enough to read the merge commit's parent
-    # How long a moving VM has to come back with an address on its tenant's /28, and how often the worker looks.
-    MOVE_TIMEOUT = 15.minutes
-    MOVE_POLL = 10.seconds
 
     def execute(run, log)
       change = change_request(run)
+      return execute_move(change, run, log) if change.kind == "move"
+
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        refuse_held!(change)
         recheck_removable!(change, run, log)
         merged_now = merge!(change, log) unless change.merged?
         # The version file creates or changes no VM: merging it is the whole change, so nothing is planned or applied, and
@@ -57,8 +59,8 @@ module Runs
           end
 
           apply_roots(log, workspace, change.roots)
-          finish_move_or_refresh(change, workspace, log) if change.kind == "move"
           change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace))
+          reverted(change, log) if change.kind == "revert"
           guest_grows_disk_on_instance(change)
           change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
@@ -67,7 +69,6 @@ module Runs
       refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
-      access_follows(change, run, log)
       tenant_egress_lost(change, log)
     end
 
@@ -103,99 +104,24 @@ module Runs
       end
     end
 
-    # Restarts the moved VM's guest, waits for its tenant address and applies its DNS record. Raises Runs::Failure, with
-    # the change merged and applied in part, so Plan again picks it up, and starts a plan to refresh the instances, since
-    # the VM's network card has moved. A move that finishes is refreshed once it is marked applied, like any change.
-    def finish_move(change, workspace, log)
-      name = change.instance_name
-      tenant = Tenant.by_key(change.root)&.network_tenant
-      raise Runs::Failure.new("error", "#{Tenants::Roots.label(change.root)} has no ready tenant's network any more: #{name}'s network card moved, but nothing else was done") unless tenant&.ready?
+    # Another change's apply on a root a move holds (TENANT-MOVE) is refused, naming the move; the move's own revert
+    # isn't. Unmerged, the change waits again with its plan.
+    def refuse_held!(change)
+      hold = RootHold.on(change.roots)
+      return unless hold && hold.change_request_id != change.move_change_request_id
 
-      guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
-      before = Instance.current.find_by(tenant: change.root, name:)&.ipv4
-      address = moved_address(guest, name, tenant)
-      address ||= begin
-        restart(guest, name, log)
-        wait_for_address(guest, name, tenant, log)
+      message = "#{hold.words.upcase_first}: resume or finish it first"
+      change.merged? ? raise(Runs::Failure.new("refused", message)) : refuse_unmerged!(change, "#{message}; nothing was merged")
+    end
+
+    # A revert applied: its move's holds lift, and the move is superseded by it (ADR 0023 point 5, "Revert and abandon").
+    def reverted(change, log)
+      move = change.move_change_request
+      ChangeRequest.transaction do
+        RootHold.release!(move)
+        move.update!(state: "superseded")
       end
-      log.console("#{name} has #{address} on tenant #{tenant.name}'s #{tenant.cidr}.")
-      dns(change, workspace, log, name)
-      log.console("Update anything that still holds #{before || "#{name}'s old address"}: #{MoveRequest::HOLDERS.to_sentence}. OPNsense's host alias follows " \
-                  "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
-    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{name}'s network card moved, but the worker couldn't read it over the vSphere API (#{log.mask(e.message)}): Plan again once it can")
-    end
-
-    def finish_move_or_refresh(change, workspace, log)
-      finish_move(change, workspace, log)
-    rescue StandardError
-      refresh(change, log)
-      raise
-    end
-
-    # An address Kea hands out on the tenant's /28: never its network, gateway or broadcast address.
-    def moved_address(guest, name, tenant)
-      first, last = tenant.pool_range
-      guest.ipv4(name)&.then { (first.to_i..last.to_i).cover?(IPAddr.new(_1).to_i) ? _1 : nil }
-    end
-
-    # Restarting needs VirtualMachine.Interact.Reset (owner, 2026-12-12), which the VM account may still lack: then the
-    # owner restarts it by hand, and the worker waits all the same. A VM vSphere doesn't find by name can't come back.
-    def restart(guest, name, log)
-      raise Runs::Failure.new("error", "vSphere has no VM named #{name} to restart: its network card moved; find it, then Plan again") unless guest.reboot(name)
-
-      log.console("Restarting #{name} so it asks the tenant's DHCP for an address.")
-    rescue VsphereGuestinfo::Error => e
-      log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
-    end
-
-    def wait_for_address(guest, name, tenant, log)
-      deadline = monotonic + self.class::MOVE_TIMEOUT.to_i
-      loop do
-        pause(self.class::MOVE_POLL)
-        found = moved_address(guest, name, tenant) and return found
-        next if monotonic < deadline
-
-        raise Runs::Failure.new("error", "#{name} has no address on #{tenant.cidr} after #{self.class::MOVE_TIMEOUT.in_minutes.to_i} minutes: check that its network uses " \
-                                         "DHCP, not a static address, that the uplink carries VLAN #{tenant.vlan_id} and that Kea serves #{tenant.interface_name}, then Plan again")
-      end
-    end
-
-    # The second plan (ADR 0021 section 4), targeted at the VM's record and under the root's lock like any apply: only
-    # that record may change, as its address did.
-    def dns(change, workspace, log, name)
-      root = root_dir(workspace, change.root)
-      Runs::TerraformLock.hold(change.root) do
-        plan = terraform_plan(log, workspace, root, lock: true, target: "module.#{name}.cloudflare_record.this")
-        record = /\Amodule\.#{Regexp.escape(name)}\.cloudflare_record\.this(?:\[0\])?\z/
-        other = plan.resource_actions.reject { |address, actions| record.match?(address) && actions == [ "update" ] }.keys
-        if other.any?
-          raise Runs::Failure.new("refused", "the plan for #{name}'s DNS record also changes #{other.first(3).to_sentence}: nothing more was applied; Plan again to review it")
-        end
-        next log.console("#{name}'s DNS record already has its new address.") if plan.resource_actions.empty?
-
-        terraform_apply(log, workspace, root)
-        log.console("Applied #{name}'s DNS record.")
-      end
-    end
-
-    # A moved VM's access file follows it into its tenant (AccessRequest.follow_move!), in a change of its own. A failure
-    # is only logged: the move is applied, and the VM's Access card writes the file as its tenant's with its next change.
-    def access_follows(change, run, log)
-      return unless change.kind == "move" && change.applied?
-
-      instance = Instance.current.find_by(tenant: change.root, name: change.instance_name) or return
-      onto = Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)
-      if (open = ChangeRequest.pending_access(instance))
-        return log.console("Change ##{open.id} for #{instance.name}'s access is open, so its access file isn't moved onto tenant #{onto} yet: " \
-                           "its Access card does it with its next change.")
-      end
-
-      follow = AccessRequest.follow_move!(instance, actor: run.starter)
-      log.console("Change ##{follow.id} moves #{instance.name}'s access rules onto tenant #{onto}: its egress becomes the tenant's.") if follow
-    rescue StandardError => e
-      log.console("Couldn't open the change that moves #{change.instance_name}'s access rules (#{e.class.name.demodulize}); its Access card does it with its next change.")
-      Rails.error.report(e, handled: true, source: "runs")
+      log.console("Move ##{move.id} is reverted: #{change.instance_name} stays in #{change.source_label}, and the holds on its three roots are lifted.")
     end
 
     # A retired VM in a tenant may hold some of its tenant's egress (AccessRequest#tenant_egress): its access file's
@@ -210,10 +136,6 @@ module Runs
       log.console("Tenant #{Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
                   "add it on another of its VMs once that's applied.")
     end
-
-    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-    def pause(seconds) = sleep(seconds)
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
     # section 5). A failure to start the assignment is only logged: the change is applied, and the tenant's page offers it.
@@ -301,7 +223,7 @@ module Runs
 
     # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
     def refresh(change, log)
-      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: [ change.root, *change.source_root ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
       Rails.error.report(e, handled: true, source: "runs")

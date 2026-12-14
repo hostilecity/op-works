@@ -1,0 +1,100 @@
+<%# A move's page after approval (TENANT-MOVE, ADR 0023 point 5; mockup instance-move-run.html): its five steps, the
+    roots it holds, and its ways on: Resume from the first step not done (a second factor), Revert after a failed step 1
+    that imported nothing, Abandon after one that did (a second factor and the VM's name), and once it's done its tidy
+    change. %>
+<%# locals: (change:) %>
+<% name = change.instance_name %>
+<% target = change.target_tenant %>
+<% current = change.applied? ? 6 : change.move_step_number %>
+<% steps = [
+     [ "Apply tenant #{change.target_label}'s root", [ "Imports #{Generated::MoveFiles.addresses(name).join(' and ')}", "Moves its card to #{target&.interface_name || "the tenant's port group"}, in the same apply, as approved" ] ],
+     [ "Forget in #{change.source_label}'s root", [ "Forgets module.#{name}; destroys nothing" ] ],
+     [ "Move its egress rules", [ change.moves_access? ? "Its access file becomes tenant #{change.target_label}'s, before it has its new address" : "It has no access file: nothing to move" ] ],
+     [ "Restart, address, DNS", [ "Restarted, unless already on its /28", "An address in #{target&.cidr || "the tenant's /28"}", "Its DNS record updated" ] ],
+     [ "Move its records", [ "Its services, backup policy and history move to tenant #{change.target_label}" ] ]
+   ] %>
+<section class="card flex flex-col gap-3" aria-labelledby="move_steps_heading">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="move_steps_heading" class="text-base font-medium">Steps</h2>
+    <% if (apply = change.apply_run) %><%= link_to "#{apply.title} →", run_path(apply), class: "text-primary text-sm" %><% end %>
+  </div>
+  <p class="text-sm">From <%= tenant_label(change.source_root, link: true, class: "text-primary") %>, <span class="font-mono text-xs"><%= Tenants::Roots.path(change.source_root) %></span>,
+    to <%= tenant_label(change.root, link: true, class: "text-primary") %>, <span class="font-mono text-xs"><%= Tenants::Roots.path(change.root) %></span>.</p>
+  <ol class="flex flex-col gap-3">
+    <% steps.each.with_index(1) do |(title, lines), number| %>
+      <% state = move_step_state(change, number, current) %>
+      <li class="flex gap-3" id="move_step_<%= number %>">
+        <span class="flex size-6 flex-none items-center justify-center rounded-full text-xs font-semibold <%= { done: 'bg-ok text-white', failed: 'bg-fail text-white', running: 'bg-primary text-white', waiting: 'border border-line text-muted' }.fetch(state) %>" aria-hidden="true"><%= { done: "✓", failed: "!" }.fetch(state, number.to_s) %></span>
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <h3 class="text-sm font-medium"><%= number %>. <%= title %> <span class="font-normal text-muted">· <%= { done: "done", failed: "failed", running: "running", waiting: "not started" }.fetch(state) %></span></h3>
+          <ul class="text-sm text-ink-soft">
+            <% lines.each_with_index do |line, i| %>
+              <li><%= move_substep_done?(change, number, i, state) ? "✓ " : "· " %><%= line %></li>
+            <% end %>
+          </ul>
+        </div>
+      </li>
+    <% end %>
+  </ol>
+</section>
+<% if change.moving? %>
+  <section class="card flex flex-col gap-2" aria-labelledby="move_held_heading">
+    <h2 id="move_held_heading" class="text-base font-medium">Held until it's done</h2>
+    <p class="text-sm">This move holds three roots: <%= safe_join(change.roots.map { tag.span(Tenants::Roots.path(_1), class: "font-mono text-xs") }, ", ") %>. Other changes on them can't open or apply, and refresh plans still run. Another move waits until this one is done.</p>
+  </section>
+<% end %>
+<% if change.resume? %>
+  <section class="card flex flex-col gap-3" aria-labelledby="move_resume_heading">
+    <h2 id="move_resume_heading" class="text-base font-medium">Resume from step <%= change.move_step_number %></h2>
+    <p class="text-sm"><%= { 1 => "Re-plans tenant #{change.target_label}'s root (what's left of the import, and the card) and applies it",
+                              2 => "Re-plans #{change.source_label}'s root, which may only forget #{name}, and applies it",
+                              3 => "Re-plans the network project's move of its egress rules and applies it",
+                              4 => "Waits up to 15 minutes for #{name}'s address, applies its DNS record",
+                              5 => "Moves its records" }.fetch(change.move_step_number) %><%= ", then goes on to the last step" if change.move_step_number < 5 %>. Each remaining plan must match the move's rules, or the run stops before applying it.</p>
+    <% if change.abandoning? %>
+      <p class="hint">An abandon run is on its way: resume once it ends.</p>
+    <% else %>
+      <%= form_with url: resume_change_request_path(change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
+        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "resume_code" %>
+        <button type="submit" class="btn self-start">Resume</button>
+      <% end %>
+    <% end %>
+    <% if change.revert? %>
+      <div class="flex flex-col gap-2 border-t border-line-soft pt-3">
+        <h3 class="text-sm font-medium">Revert</h3>
+        <p class="text-sm">Tenant <%= change.target_label %>'s state holds nothing of <%= name %> (checked <%= clock(change.move_checked_at) %>). Revert opens a change that puts the three roots' files back as they were; all its plans must show no changes, and once it's applied the holds lift.</p>
+        <%= button_to "Revert", revert_change_request_path(change), class: "btn-outline", form_class: "self-start" %>
+      </div>
+    <% elsif change.abandon? %>
+      <div class="flex flex-col gap-2 border-t border-line-soft pt-3">
+        <h3 class="text-sm font-medium">Abandon</h3>
+        <p class="text-sm"><%= change.move_target_state.nil? ? "Tenant #{change.target_label}'s state wasn't read after the failure." : "#{name} is in both states: tenant #{change.target_label}'s holds #{change.move_target_state.to_sentence}." %>
+          Abandon removes exactly the import's addresses that it holds, with <span class="font-mono text-xs">terraform state rm</span> under its lock, and nothing else; then Revert is offered. It's the one exception to ADR 0001.</p>
+        <%= form_with url: abandon_change_request_path(change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
+          <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "abandon_code" %>
+          <%= render "shared/confirm_name", name:, button: "Abandon the import", id: "confirm_abandon_name", action: "abandon" %>
+        <% end %>
+      </div>
+    <% elsif change.move_step_number > 2 %>
+      <p class="hint text-sm">Revert and Abandon aren't offered: they're only for a failed step 1, and <%= name %> is in tenant <%= change.target_label %>'s state alone now. To put it back by hand: in vSphere, set its card back and restart it; tenant <%= change.target_label %>'s next plan will then want the card back on <%= target&.interface_name %>.<%= " A legacy tenant takes no VMs back, so it stays in tenant #{change.target_label}'s root." if Tenants::Roots.legacy?(change.source_root) %><%= " It can also move back with a new move." unless Tenants::Roots.legacy?(change.source_root) %></p>
+    <% end %>
+  </section>
+<% end %>
+<% if change.applied? %>
+  <section class="card flex flex-col gap-2" aria-labelledby="move_done_heading">
+    <h2 id="move_done_heading" class="text-base font-medium">Done</h2>
+    <% moved = Instance.current.find_by(tenant: change.root, name:) %>
+    <p class="text-sm"><%= name %> is in tenant <%= change.target_label %><%= " at #{moved.ipv4}" if moved&.ipv4 %>. Update anything that still holds its old address: <%= MoveRequest::HOLDERS.to_sentence %>.</p>
+    <% if (tidy = change.tidy_change) %>
+      <p class="text-sm">The tidy change, <%= link_to "##{tidy.id}", change_request_path(tidy), class: "text-primary" %>, deletes the import and removed files<%= tidy.applied? ? ": applied." : ". Both plans show no changes, so you approve it without a code. Until it's applied, #{name} can't be resized or retired." %></p>
+    <% elsif change.tidy_due? %>
+      <p class="text-sm">Its tidy change wasn't opened when the move finished.</p>
+      <%= button_to "Open the tidy change", tidy_change_request_path(change), class: "btn self-start" %>
+    <% end %>
+  </section>
+<% elsif change.superseded? && (revert = change.revert_change) %>
+  <section class="card flex flex-col gap-2" aria-labelledby="move_reverted_heading">
+    <h2 id="move_reverted_heading" class="text-base font-medium">Reverted</h2>
+    <p class="text-sm"><%= link_to "Change ##{revert.id}", change_request_path(revert), class: "text-primary" %> put its files back: <%= name %> stays in <%= change.source_label %>, and the holds are lifted.</p>
+  </section>
+<% end %>

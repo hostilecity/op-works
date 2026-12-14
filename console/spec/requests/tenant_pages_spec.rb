@@ -130,7 +130,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       # Legacy fleet's VM on its network: listed apart, counted, and holding up its deletion.
       expect(text).to include("No VMs in fleet's own root yet: none in tf-config/tenants/fleet as its last plan read it.")
       expect(page.at_css("#namesake_vms").text.squish)
-        .to eq("On its network: fleet, in the root of fleet (Legacy) Legacy. It counts toward this tenant's 13 addresses, and it moves into its own root with TENANT-MOVE.")
+        .to eq("On its network: fleet, in the root of fleet (Legacy) Legacy. It counts toward this tenant's 13 addresses, and it moves into its own root with a move from its Settings tab.")
       expect(page.css("#namesake_vms a").map { _1["href"] }).to eq([ instance_path(fleet), legacy_tenant_path("fleet") ])
       expect(page.at_css("ul[aria-label='Tenant health']")).to be_nil
       expect(page.at_css("section#delete h2").text).to eq("Delete tenant fleet")
@@ -172,10 +172,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#move_refused")).to be_nil
       fleet_tenant.update!(state: "deleting")
       get legacy_tenant_path("fleet")
-      expect(page.at_css("#move_refused").text).to include("Tenant fleet isn't ready yet, so no VM moves onto its network")
-      sandbox.update!(removed_at: Time.current)
+      expect(page.at_css("#move_refused").text).to include("No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written.")
+      Instance.where(tenant: "legacy/fleet").update_all(removed_at: Time.current)
       get legacy_tenant_path("fleet")
-      expect(page.at_css("#move_refused").text).to include("Every VM left is on tenant fleet's network already; moving one into fleet's own root arrives with TENANT-MOVE.")
+      expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no VMs left to move.")
     end
 
     it "shows the legacy tenant's Access tab: ports in, grants out and egress, and its VMs on tenant fleet's network" do
@@ -434,7 +434,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get legacy_tenant_path("platform")
       expect(text).to include("Legacy", "Planning now.")
       expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
-      expect(page.at_css("#move_refused").text).to include("Moving VMs into a new tenant arrives with TENANT-MOVE")
+      expect(page.at_css("#move_refused").text).to include("No new tenant can take its VMs yet")
       expect(page.at_css("#legacy_why a")).to be_nil # no new tenant called platform
       expect(page.at_css("ul[aria-label='Tenant health']")).to be_nil
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Legacy protected /24 Moves last, by hand, from Settings", "Legacy protected /24 Move out from Settings" ])

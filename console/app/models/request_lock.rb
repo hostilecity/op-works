@@ -19,6 +19,9 @@ module RequestLock
 
       yield
     end || nil
+  rescue ChangeRequest::Held => e # a move holds one of its roots (TENANT-MOVE)
+    form.errors.add(:base, e.message)
+    nil
   rescue ActiveRecord::RecordNotUnique
     form.errors.add(:base, form.respond_to?(:conflict_message) ? form.conflict_message : "Another change for this instance was opened just now: open it from Activity, or try again.")
     nil

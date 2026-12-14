@@ -46,6 +46,10 @@ class ResizeRequest
     # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
     return "Its disk label isn't known yet: refresh, then resize." unless generated_values.key?("disk_label")
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
+    if (tidy = ChangeRequest.pending_tidy_for(instance.name)) # TENANT-MOVE
+      return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
+    end
+    return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ])
 
     nil
   end

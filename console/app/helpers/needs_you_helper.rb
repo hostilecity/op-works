@@ -93,12 +93,13 @@ module NeedsYouHelper
   end
 
   # Failed changes Plan again can take up (ChangeRequest.plan_again): merged, or approved with a pull request and then
-  # stopped around the merge. Plan again, on the change's page, plans main and asks again.
+  # stopped around the merge. Plan again, on the change's page, plans main and asks again; a merged move is resumed
+  # there instead (TENANT-MOVE).
   def needs_you_failed_applies
     ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
       failed_at = change.apply_run&.finished_at || change.updated_at
       Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "apply failed #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
-               href: change_request_path(change), action: "Plan again")
+               href: change_request_path(change), action: change.kind == "move" && change.merged? ? "Resume" : "Plan again")
     end
   end
 

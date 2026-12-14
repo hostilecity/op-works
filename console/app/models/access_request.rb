@@ -72,7 +72,7 @@ class AccessRequest
   def pending_move
     return @pending_move if defined?(@pending_move)
 
-    @pending_move = ChangeRequest.pending_for(instance)&.then { _1.kind == "move" ? _1 : nil }
+    @pending_move = ChangeRequest.pending_move_of(instance)
   end
 
   # Why access can't be changed here at all, or nil.
@@ -80,7 +80,8 @@ class AccessRequest
     return "#{instance.name} has no DNS record yet: change its access once main is applied." if instance.dns_name.blank? || !instance.in_state
     return "Change ##{pending_change.id} for #{instance.name}'s access is still open." if pending_change
     # A move stops matching its egress and the grants from it (MoveRequest), so neither is added while one is on its way.
-    return "Change ##{pending_move.id} moves #{instance.name} into its tenant: change its access once it's applied." if pending_move
+    return "Change ##{pending_move.id} moves #{instance.name} into tenant #{pending_move.target_label}: change its access once it's applied." if pending_move
+    return ChangeRequest.hold_refusal([ Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ Tenants::Roots::NETWORK ]) # access changes wait for a move
 
     nil
   end
@@ -121,11 +122,14 @@ class AccessRequest
   def tenant_egress
     return [] unless in_tenant?
 
-    @tenant_egress ||= begin
-      states = ChangeRequest.access_states
-      Tenant.placed_among(Instance.current.where(tenant: tenant&.placement_keys.to_a).where.not(id: instance.id).order(:name))
-            .flat_map { |vm| states[vm.name].flat_map { Array(_1["egress"]) }.uniq { _1.values_at("alias", "ports", "protocol") }.map { [ vm, _1 ] } }
-    end
+    @tenant_egress ||= self.class.tenant_egress_of(tenant, except: instance)
+  end
+
+  # The same for any tenant (a move's target, TENANT-MOVE): its VMs' egress but except's, [[vm, egress]].
+  def self.tenant_egress_of(tenant, except:)
+    states = ChangeRequest.access_states
+    Tenant.placed_among(Instance.current.where(tenant: tenant&.placement_keys.to_a).where.not(id: except.id).order(:name))
+          .flat_map { |vm| states[vm.name].flat_map { Array(_1["egress"]) }.uniq { _1.values_at("alias", "ports", "protocol") }.map { [ vm, _1 ] } }
   end
 
   # Egress a VM in a tenant holds that a tenant of this posture's other VMs hold already, by alias, ports and protocol.
@@ -139,24 +143,6 @@ class AccessRequest
 
   # A grant from an instance on the same network never crosses OPNsense, so it can't be enforced (FR-6.3).
   def same_network?(grant) = grant["from"] == "instance" ? grant["source_network"] == current["network"] : (grant["from"] == "network" && grant["source"] == current["network"])
-
-  # After a move (Runs::ApplyJob): the VM's access file, if it has one, is written again as its tenant's, so its egress
-  # becomes the tenant's (ADR 0021 section 3). A change of the network project, opened by the worker. Returns it, or nil
-  # when there's nothing to follow or a change of its access is already open.
-  #
-  # It never copies what the tenant won't take: grants its posture refuses (MoveRequest refuses such a move, so this is
-  # a backstop), nor egress another VM of the tenant holds already, which would be the same rule twice.
-  def self.follow_move!(instance, actor:)
-    form = new(instance:)
-    state = ChangeRequest.access_state(instance)
-    return nil if state.nil? || !form.in_tenant? || state["network"] == Generated::InstanceFile::TENANT || form.pending_change
-
-    accepted = form.accepted_sources || ACCEPTED.fetch("public")
-    followed = form.current.merge("grants" => form.grants.select { accepted.include?(_1["from"]) }, "egress" => form.egress.reject { form.held_elsewhere?(_1) })
-    file = Generated::AccessFile.new(name: instance.name, state: followed)
-    ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "#{instance.name}'s access follows it onto tenant #{form.tenant.name}", kind: "access",
-                           files: [ { "access" => { "name" => instance.name, "state" => file.state } } ], actor:, audit: { "operation" => "move" })
-  end
 
   def submit!(actor:)
     return nil unless valid?
@@ -251,8 +237,8 @@ class AccessRequest
         raise ArgumentError, "#{placed.name} is in tenant #{on}: grant from tenant #{on}, since OPNsense can't tell one VM in a tenant from another"
       end
       raise ArgumentError, "#{params['source']} isn't an instance a grant can come from" unless source
-      moving = ChangeRequest.pending_for(source)
-      raise ArgumentError, "#{source.name} is moving into its tenant (change ##{moving.id}), which leaves its legacy address: grant from it once it's applied" if moving&.kind == "move"
+      moving = ChangeRequest.pending_move_of(source)
+      raise ArgumentError, "#{source.name} is moving into tenant #{moving.target_label} (change ##{moving.id}), which leaves its address: grant from it once it's applied" if moving
       network = ChangeRequest.generated_values(source)&.fetch("network", "public") || ChangeRequest.access_state(source)&.fetch("network") || params["source_network"].to_s
       raise ArgumentError, "the console doesn't know #{source.name}'s network: choose it as the source's network" if network.blank?
       grant.merge!("source" => source.name, "source_host" => source.dns_name, "source_network" => network)

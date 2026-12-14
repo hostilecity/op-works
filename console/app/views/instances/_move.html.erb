@@ -1,50 +1,118 @@
-<%# Move to tenant (ACCESS-SEGMENTS, ADR 0021 section 4; mockup instance-v2-settings.html): onto the network of the new
-    tenant of its legacy tenant's name, until TENANT-MOVE's cross-state move replaces it. A refusal is said in place of the
-    button. A legacy tenant's Move VMs out comes here. %>
+<%# Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): the target select, what changes,
+    which files move, how it runs, the warnings, and the form; a refusal is said in place of the form. A legacy tenant's
+    Move VMs out comes here. %>
 <%# locals: (instance:, move:) %>
-<% tenant = move.tenant %>
-<section class="card flex flex-col gap-3" id="move" aria-labelledby="move_heading">
-  <h2 id="move_heading" class="text-base font-medium"><%= move.moved? || tenant.nil? ? "Network" : "Move to tenant #{tenant.name}" %></h2>
-  <% if move.moved? %>
-    <p>On tenant <%= tenant ? link_to(tenant.name, tenant_path(tenant.name), class: "text-primary") : Tenants::Roots.name_of(instance.tenant) %>'s network<% if tenant %>: <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span><% end %>. Its file stays in <%= tenant_label(instance.tenant, link: true, class: "text-primary") %>'s root.</p>
+<section class="card flex flex-col gap-4 lg:col-span-2" id="move" aria-labelledby="move_heading">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="move_heading" class="text-base font-medium">Move to another tenant</h2>
+    <span class="hint text-sm">One pull request, approved like a request</span>
+  </div>
+  <% if (moving = ChangeRequest.pending_move_of(instance)) %>
+    <p><%= status(:warn, moving.merged? ? "Moving into tenant #{moving.target_label}" : "A move into tenant #{moving.target_label} is open") %></p>
+    <p class="hint"><%= link_to "Change ##{moving.id}", change_request_path(moving), class: "text-primary" %> moves <%= instance.name %> into tenant <%= moving.target_label %><%= moving.merged? ? ": it's merged and holds its roots until it's done." : "." %></p>
   <% elsif (refusal = move.refusal) %>
-    <p><%= status(:warn, "On a legacy /24") %></p>
+    <p><%= status(:warn, "Can't move now") %></p>
     <p class="hint"><%= refusal %><% if move.console_vm? %> <%= link_to "Read the runbook", MoveRequest::RUNBOOK_URL, class: "text-primary" %>.<% end %></p>
+  <% elsif move.targets.empty? %>
+    <p class="hint">No new tenant to move <%= instance.name %> into yet: create one on <%= link_to "Tenants", tenants_path, class: "text-primary" %> first. Legacy tenants never take VMs.</p>
   <% else %>
-    <p>
-      <%= instance.name %> is on a legacy /24<% if move.old_address %> (<span class="font-mono text-xs"><%= move.old_address %></span>)<% end %>, and tenant <%= tenant.name %> has its network:
-      <%= tenant.posture %>, VLAN <%= tenant.vlan_id %>, <span class="font-mono text-xs"><%= tenant.cidr %></span>, <%= tenant.vm_count %> of <%= Tenants::VM_ADDRESSES %> addresses used.
-      Until it moves, OPNsense can't filter traffic between <%= instance.name %> and the other VMs on that /24.
+    <% target = move.target %>
+    <p class="text-sm">
+      <%= instance.name %> is in <%= Tenants::Roots.legacy?(instance.tenant) ? "legacy tenant" : "tenant" %> <%= tenant_label(instance.tenant) %>,
+      <%= move.placed? ? "on its network" : (move.legacy_network ? "on the legacy #{move.legacy_network} /24, where OPNsense can't filter traffic between it and its neighbours" : "on a network no plan has read") %>.
+      It keeps its name, its disk and its DNS name, and gets an address in the target's /28. Legacy tenants are emptied this way.
     </p>
-    <p class="hint">
-      <strong>Moving</strong> changes its port group in place, restarts it, waits for its new address from the tenant's DHCP, then updates its DNS record in a
-      second plan. Its network must use DHCP: a static address stays on the old /24, and the move stops there.
-    </p>
-    <div class="notice-info" role="note"><div class="flex flex-col gap-1">
-      <p><strong>Its address changes<% if move.old_address %> from <span class="font-mono"><%= move.old_address %></span><% end %></strong>. Update anything that holds the old one once the move is done:</p>
-      <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
-      <p>
-        Grants to <%= instance.name %> name its DNS record, so OPNsense's host alias follows the new address within the record's time to live, up to an hour.
-        <% if move.egress.any? %>
-          Its egress (<%= move.egress.map { "#{_1['alias']} #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence %>) follows it: once the move is applied, the worker opens a
-          change that writes its access file as tenant <%= tenant.name %>'s, so the egress becomes the tenant's rule, leaving out any the tenant has already.
+    <%= form_with url: instance_path(instance), method: :get, class: "flex flex-col gap-1", data: { controller: "autosubmit" } do %>
+      <%= hidden_field_tag :tab, "settings" %>
+      <label for="move_target" class="text-sm font-medium">Target tenant</label>
+      <div class="flex flex-wrap items-center gap-2">
+        <%= select_tag :move_target, options_for_select(move.targets.map { [ _1.words, _1.tenant.key, { disabled: _1.reason.present? } ] }, move.target_key),
+                       id: "move_target", class: "list-select", "aria-describedby": "move_target_hint", data: { action: "change->autosubmit#submit" } %>
+        <noscript><button type="submit" class="btn-outline">Show</button></noscript>
+      </div>
+      <span class="hint text-xs" id="move_target_hint">New tenants that are ready. One being created, being deleted, whose root isn't written or that's full is listed but can't be chosen, with its state. Legacy tenants never take VMs.</span>
+    <% end %>
+    <% if (refused = move.target_refusal) %>
+      <p><%= status(:warn, "Can't move into #{target&.name || move.target_key}") %></p>
+      <p class="hint" id="move_refused"><%= refused %></p>
+    <% elsif target %>
+      <% gains, held = move.target_egress %>
+      <% grants, neighbours = move.same_network %>
+      <section class="flex flex-col gap-2" aria-labelledby="move_changes_heading">
+        <h3 id="move_changes_heading" class="text-sm font-medium">What changes</h3>
+        <div class="overflow-x-auto"><table class="data-table text-sm">
+          <thead><tr><th scope="col">Of <%= instance.name %></th><th scope="col">Now</th><th scope="col">After the move</th></tr></thead>
+          <tbody>
+            <tr><td>Tenant</td><td><%= tenant_label(instance.tenant) %></td><td><%= target.name %></td></tr>
+            <tr><td>Subnet</td><td><%= move.placed? ? "Tenant #{Tenant.by_key(instance.tenant)&.network_tenant&.name}'s /28" : (move.legacy_network ? "Legacy #{move.legacy_network} /24" : "Not recorded") %></td>
+                <td>VLAN <%= target.vlan_id %>, <span class="font-mono text-xs"><%= target.cidr %></span> (<%= target.posture %>)</td></tr>
+            <tr><td>Address</td><td class="font-mono text-xs"><%= move.old_address || "unknown" %></td><td>The next free from <%= target.name %>'s DHCP, in <span class="font-mono text-xs"><%= target.pool_range.map(&:to_s).join("–") %></span></td></tr>
+            <tr><td>Terraform root</td><td class="font-mono text-xs"><%= Tenants::Roots.path(instance.tenant) %></td><td class="font-mono text-xs"><%= target.root %></td></tr>
+            <tr><td>DNS name</td><td class="font-mono text-xs"><%= instance.dns_name %></td><td><span class="font-mono text-xs"><%= instance.dns_name %></span>, unchanged: only its address changes</td></tr>
+            <tr><td>The VM itself</td><td colspan="2">The same VM, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address. Its size, disk included, changes through Resize afterwards, as before.</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+      <section class="flex flex-col gap-2" aria-labelledby="move_files_heading">
+        <h3 id="move_files_heading" class="text-sm font-medium">What the pull request holds</h3>
+        <div class="overflow-x-auto"><table class="data-table text-sm">
+          <thead><tr><th scope="col">File</th><th scope="col">What it does</th></tr></thead>
+          <tbody>
+            <tr><td class="font-mono text-xs"><%= Generated::Writer.path_for(target.key, instance.name) %></td><td><%= instance.name %> in its new root, on <%= target.name %>'s port group, in the one VM shape every VM has: the same size, and its disk label <span class="font-mono text-xs"><%= MoveRequest::IMPORTED_DISK_LABEL %></span> as the import reads it</td></tr>
+            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::ImportFile.path_for(target.key, instance.name) %></td><td>Imports the VM and its DNS record into <%= target.name %>'s state, in the same apply that moves its card</td></tr>
+            <% if move.services_file? %>
+              <tr><td class="font-mono text-xs"><%= Generated::ServicesFile.path_for(target.key, instance.name) %></td><td>Its services and inputs, moved unchanged</td></tr>
+            <% end %>
+            <tr><td class="font-mono text-xs"><%= instance.instance_file %></td><td>Deleted<%= ", with its services file" if move.services_file? %></td></tr>
+            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::RemovedFile.path_for(instance.tenant, instance.name) %></td><td>Takes the VM out of <%= Tenants::Roots.label(instance.tenant) %>'s state without destroying it (<span class="font-mono text-xs">destroy = false</span>)</td></tr>
+            <% if move.access_before %>
+              <tr><td class="font-mono text-xs"><%= Generated::AccessFile.path_for(instance.name) %></td>
+                  <td><% if move.egress.empty? %>Written again as tenant <%= target.name %>'s; it has no egress<% else %>Its egress becomes tenant <%= target.name %>'s:<% if gains.any? %> a new rule for <%= RetireRequest.egress_words(gains) %><% end %><%= ";" if gains.any? && held.any? %><% if held.any? %> none for <%= RetireRequest.egress_words(held) %>, which <%= target.name %> already allows<% end %>.<% end %></td></tr>
+            <% end %>
+          </tbody>
+        </table></div>
+        <p class="hint text-sm">Its backup policy and history, service checks and size history move with it in the console. Its backups in the bucket are kept by its name, so nothing moves there.</p>
+      </section>
+      <section class="flex flex-col gap-2" aria-labelledby="move_steps_heading">
+        <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 id="move_steps_heading" class="text-sm font-medium">How it runs</h3><span class="hint text-xs">Both tenants' roots and the network project are held until it's done</span></div>
+        <ol class="list-decimal pl-5 text-sm leading-relaxed">
+          <li><strong>Apply tenant <%= target.name %>'s root:</strong> import the VM and its record, and move its card to <%= target.interface_name %>. One reviewed plan does both.</li>
+          <li><strong>Forget</strong> in <%= Tenants::Roots.label(instance.tenant) %>'s root, without destroying anything.</li>
+          <li><strong>Move its egress rules</strong> (network project), before it has its new address.</li>
+          <li><strong>Restart</strong>, wait for its new address, then update its DNS record.</li>
+          <li><strong>Move its records</strong> in the console: services, backup policy and history.</li>
+        </ol>
+        <p class="hint text-sm">If a step fails, the move stops there and you resume it from that step. Nothing else can open or apply on the three roots meanwhile, so one move runs at a time.</p>
+      </section>
+      <div class="notice-info" role="note"><div class="flex flex-col gap-1 text-sm">
+        <p><strong>Its address changes<% if move.old_address %> from <span class="font-mono"><%= move.old_address %></span><% end %>.</strong> Update anything that holds the old one once it's done:</p>
+        <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
+        <p>Grants to <%= instance.name %> follow its DNS name. OPNsense's host alias catches up within the record's hour.</p>
+        <% if gains.any? && (vms = move.target_vms).any? %>
+          <p><strong><%= vms.to_sentence %> <%= vms.one? ? "gains" : "gain" %> <%= instance.name %>'s egress.</strong> A tenant's egress is one rule for all its VMs, so once <%= instance.name %> moves, every VM in tenant <%= target.name %> may reach <%= RetireRequest.egress_words(gains) %>.</p>
         <% end %>
-        No VM has a grant from it, which would stop matching.
-      </p>
-    </div></div>
-    <% grants, neighbours = move.same_network %>
-    <% if grants.any? || neighbours.any? %>
-      <div class="notice-alert" role="note"><div class="flex flex-col gap-1">
-        <p><strong>Its legacy /24 stops being a shortcut.</strong> Until now traffic between <%= instance.name %> and the rest of <%= move.legacy_network %>'s /24 never crossed OPNsense. Once it moves, it does, and only a grant lets it through.</p>
-        <% if neighbours.any? %><p>VMs still on that /24, which reach it directly today: <%= neighbours.to_sentence %>. Grant from network <%= move.legacy_network %>, or from their tenants once they move, for what they need.</p><% end %>
-        <% if grants.any? %><p>Grants on <%= instance.name %> from network <%= move.legacy_network %> (<%= grants.to_sentence %>) were never enforced; from the move on they are the only way in from that /24. Check they cover what it needs.</p><% end %>
+        <% if (lost = move.egress_lost).any? %>
+          <p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>, which only <%= instance.name %>'s access file holds.</p>
+        <% end %>
+        <% if neighbours.any? %>
+          <p><%= neighbours.to_sentence %> <%= neighbours.one? ? "shares" : "share" %> <%= move.placed? ? "its tenant" : "the legacy #{move.legacy_network} /24" %> with it today and <%= neighbours.one? ? "reaches" : "reach" %> it directly; after the move <%= neighbours.one? ? "it crosses" : "they cross" %> OPNsense and <%= neighbours.one? ? "needs" : "need" %> a grant.</p>
+        <% end %>
+        <% if grants.any? %>
+          <p>Grants on <%= instance.name %> from network <%= move.legacy_network %> (<%= grants.to_sentence %>) were never enforced; from the move on they are the only way in from that /24.</p>
+        <% end %>
+        <% if (granted = move.grants_from_source).any? %>
+          <p>Grants from tenant <%= Tenants::Roots.name_of(instance.tenant) %> on <%= granted.to_sentence %> no longer cover <%= instance.name %> once it moves.</p>
+        <% end %>
       </div></div>
-    <% end %>
-    <% if move.errors[:base].any? %>
-      <div class="notice-alert" role="alert"><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
-    <% end %>
-    <%= form_with url: move_instance_path(instance), method: :post, data: { turbo: false } do %>
-      <%= render "shared/confirm_name", name: instance.name, button: "Move #{instance.name} to tenant #{tenant.name}", id: "confirm_move_name", action: "move", button_class: "btn" %>
+      <% if move.errors[:base].any? %>
+        <div class="notice-alert" role="alert"><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+      <% end %>
+      <%= form_with url: move_instance_path(instance), method: :post, data: { turbo: false } do %>
+        <%= hidden_field_tag :move_target, target.key, id: "move_target_confirmed" %>
+        <%= render "shared/confirm_name", name: instance.name, button: "Open pull request", id: "confirm_move_name", action: "move", button_class: "btn" %>
+      <% end %>
+    <% else %>
+      <p class="hint">None of these tenants can take <%= instance.name %> now: each says why.</p>
     <% end %>
   <% end %>
 </section>

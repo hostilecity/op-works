@@ -8,7 +8,9 @@
 <% end %>
 <% states = { "proposing" => [ :warn, @change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ], "waiting_for_approval" => [ :warn, "Waiting for your approval" ],
               "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ],
-              "superseded" => [ :warn, "Superseded by its tenant's deletion" ] } %>
+              "superseded" => [ :warn, @change.kind == "move" ? "Reverted" : "Superseded by its tenant's deletion" ] } %>
+<% states["failed"] = [ :fail, "Failed at step #{@change.move_step_number}" ] if @change.resume? %>
+<% states["applying"] = [ :warn, "Applying, step #{@change.move_step_number} of 5" ] if @change.kind == "move" && @change.merged? %>
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
   <span><%= status(*states.fetch(@change.state)) %></span>
@@ -20,8 +22,14 @@
   <% if @change.failure %><span><%= @change.failure %></span><% end %>
   <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
 </section>
+<% if (move = @change.move_change_request) %>
+  <p class="notice-info text-sm" role="note"><%= @change.kind == "tidy" ? "The tidy change of" : "The revert of" %>&nbsp;<%= link_to "move ##{move.id}", change_request_path(move), class: "text-primary" %>: <%= move.title %>.</p>
+<% end %>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
+    <% if @change.kind == "move" && (@change.merged? || @change.applying?) %>
+      <%= render "move", change: @change %>
+    <% end %>
     <section class="card flex flex-col gap-2" aria-labelledby="plan_heading">
       <div class="flex flex-wrap justify-between gap-2">
         <h2 id="plan_heading" class="text-base font-medium">Plan</h2>
@@ -70,6 +78,10 @@
     <% elsif @change.waiting_for_approval? %>
       <% if @change.kind == "services" %>
         <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
+      <% elsif @change.kind == "tidy" %>
+        <p class="hint">Both plans show no changes, so this needs no code (owner, 2026-12-13): it merges once Infra CI has passed, and its applies change nothing.</p>
+      <% elsif @change.kind == "move" %>
+        <p class="hint">One approval of the three plans. Merges the pull request once Infra CI has passed and the three roots are free, holds them, then runs the move's five steps from main, and only if the merged commit's plans are these.</p>
       <% else %>
         <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
       <% end %>
@@ -79,10 +91,12 @@
           <p><%= status(:warn, "Needs the VM off") %></p>
           <label class="flex items-start gap-2"><%= check_box_tag :power_off, "1", false, required: true, class: "mt-1" %> I understand the VM is powered off and started again while vCPU or memory change.</label>
         <% end %>
-        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" %>
+        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" unless @change.kind == "tidy" %>
         <button type="submit" class="btn self-start">Approve and apply</button>
       <% end %>
-      <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+      <% unless @change.kind == "move" && @change.merged? %>
+        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+      <% end %>
     <% elsif @change.plan_again? %>
       <p><%= @change.merged? ? "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan." :
                "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so." %></p>
@@ -90,7 +104,7 @@
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => "Merged, then replaced by its tenant's deletion, which wrote the tenants file again.", "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number && @change.kind != 'tenant'}#{'A worker run closes its pull request on GitHub. ' if @change.pr_number && @change.kind == 'tenant'}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (@change.kind == "move" ? "Merged, then reverted: its files are back as they were." : "Merged, then replaced by its tenant's deletion, which wrote the tenants file again."), "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number && @change.kind != 'tenant'}#{'A worker run closes its pull request on GitHub. ' if @change.pr_number && @change.kind == 'tenant'}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
   </section>
