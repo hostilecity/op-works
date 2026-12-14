@@ -1,8 +1,8 @@
 require "rails_helper"
 
 # A new tenant's own root (TENANT-CREATE, ADR 0023 point 3, FR-2.4): three generated files, each with the header and a
-# stable checksum, in the shape terraform fmt leaves alone. tf-config/test-tenant-root/ is the same render for a tenant
-# called example, which Infra CI checks with fmt -check and validate.
+# stable checksum, in the shape terraform fmt leaves alone. tf-config/test-tenant-root/example/ is the same render for a
+# tenant called example, which Infra CI checks with fmt -check and validate.
 RSpec.describe Generated::TenantRoot do
   def files(tenant = "web", bucket: "tf-state-example") = described_class.files(tenant:, bucket:)
 
@@ -39,14 +39,14 @@ RSpec.describe Generated::TenantRoot do
     expect(network).to include(%(variable "tenants" {))
   end
 
-  it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-tenant-root)" do
-    fixture = Rails.root.join("../tf-config/test-tenant-root")
+  it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-tenant-root/example)" do
+    fixture = Rails.root.join("../tf-config/test-tenant-root/example")
     expect(fixture.children.map { _1.basename.to_s }.sort).to eq(described_class::FILES)
     files("example").each do |file|
       expect(fixture.join(file.file).read).to eq(file.content), "#{file.file} differs: render it again with " \
-                                                                 "bin/rails runner 'Generated::TenantRoot.files(tenant: \"example\", bucket: \"tf-state-example\").each { File.write(\"../tf-config/test-tenant-root/\#{_1.file}\", _1.content) }'"
+                                                                 "bin/rails runner 'Generated::TenantRoot.files(tenant: \"example\", bucket: \"tf-state-example\").each { File.write(\"../tf-config/test-tenant-root/example/\#{_1.file}\", _1.content) }'"
     end
-    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tenant-root/")
+    expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-tenant-root/*/")
   end
 
   it "refuses a name that isn't a new tenant's, a file that isn't a root's, and a bucket that isn't one" do

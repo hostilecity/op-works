@@ -9,7 +9,8 @@ module Generated
   # - variables.tf: as a legacy root's after VM-DNS-ZONE (no cloudflare_zone_id), and the tenants variable.
   #
   # Its VMs' instance files go beside them (Request VM). terraform fmt leaves each file unchanged: Infra CI checks a
-  # rendered copy, tf-config/test-tenant-root/, which a spec keeps equal to what this renders.
+  # rendered copy, tf-config/test-tenant-root/example/ (as deep as tf-config/tenants/<name>/, so ../../modules resolves),
+  # which a spec keeps equal to what this renders.
   class TenantRoot
     FILES = %w[backend.tf providers.tf variables.tf].freeze
     # A root file's path: tf-config/tenants/<name>/<file>.
