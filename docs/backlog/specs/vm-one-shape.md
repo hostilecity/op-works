@@ -23,10 +23,10 @@ On main (2026-12-13) there are two modules:
 What the vSphere provider does (its source, `vmware/terraform-provider-vsphere`, read 2026-12-13), which the shape below is built around:
 
 - every field of `ovf_deploy` is `ForceNew`;
-- while `ovf_deploy` is in the configuration, each plan checks that the local OVA exists (`os.Stat`), and the provider skips `DiskDiffOperation`;
+- while `ovf_deploy` is in **state**, each plan checks that the local OVA exists (`os.Stat`), and the provider skips `DiskDiffOperation`. With `ovf_deploy` in `ignore_changes`, Terraform hands the provider state's block even after `ovf_path` leaves the file, so a created VM keeps both for as long as it stays in its root (spike step 6 confirms);
 - `datacenter_id` without `ovf_deploy` is an error;
 - `keep_on_remove` is Terraform-only, but a change to it alone still shows as an in-place update;
-- an imported disk takes its label from the configuration when there is one.
+- an imported disk takes vSphere's own device label, `"Hard disk 1"`, whatever the configuration says (`DiskImportOperation`; `disk<N>` only when vSphere has none). So every imported or moved VM's state holds `"Hard disk 1"`, a created one's included (pending step 7 of the spike, #245).
 
 ## Scope
 
@@ -40,7 +40,7 @@ Before any console code, in `tf-config/test-shapes/`, with local state as `tf-co
 4. **CPU and memory on each.** An in-place update with the provider's power-off, as Resize does today.
 5. **A wrong label.** `disk_label = "disk0"` on `shape-old`: record the plan (expected: the disk deleted and a new one added). The console's disk check must refuse that JSON.
 6. **The OVA after creation.** With `shape-new`'s OVA renamed, record whether its plan fails. Then drop `ovf_path` from its file, with `ovf_deploy` and `datacenter_id` ignored, and record the plan and whether the OVA check still runs. This informs a later decision on freeing an OVA; it doesn't block this issue.
-7. **Import into the shape.** Forget `shape-new` with a `removed` block and import it into a second test root written in this shape without `ovf_path`, at `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`. The next plan shows no changes, and state has the configuration's label and no `ovf_deploy`. TENANT-MOVE's spike builds on this.
+7. **Import into the shape.** Forget `shape-new` with a `removed` block and import it into a second test root written in this shape without `ovf_path`, at `vsphere_virtual_machine.this` and `cloudflare_record.this[0]`. Expected from the provider's source: with `disk_label = "disk0"` the plan relabels the disk (refused, not applied), and with `"Hard disk 1"` it imports cleanly; the next plan shows no changes, and state has `"Hard disk 1"` and no `ovf_deploy`. TENANT-MOVE's spike builds on this.
 
 Steps 2 and 3, for both VMs, must pass. If either fails, stop: the issue goes back to the owner, and TENANT-MOVE stays blocked. Record every plan in the issue.
 
@@ -80,7 +80,7 @@ resource "vsphere_virtual_machine" "this" {
   extra_config = ...as today...
 
   lifecycle {
-    ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count]
+    ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count, nvme_controller_count]
   }
 }
 
@@ -135,8 +135,8 @@ Before it merges, the worker plans each VM root on the pull request's head. Each
   - disk growth for every VM, with no shape-based refusal (the refusal TENANT-MOVE planned isn't built);
   - values without `disk_label` (a change merged before this issue and not planned since) are refused with "Its disk label isn't known yet: refresh, then resize.";
   - `grows_in_guest?` reads a new `instances.guest_grows_disk`. `Runs::ApplyJob` sets it on the instance when the creating request is applied, from `change.guest_grows_disk` as today, and the migration copies it from each instance's creating request. TENANT-MOVE's step 5 moves it with the row. An imported VM is false, so the form keeps pointing to the README's disk-resize runbook for the filesystem.
-- **`MoveRequest`** (TENANT-MOVE) writes this shape from the VM's last values: no `ovf_path` and no cloud-init module, `disk_label` kept.
-- **`Runs::Drift`:** `IGNORED_OUTSIDE` adds `ovf_deploy`, `datacenter_id` and the three controller counts.
+- **`MoveRequest`** (TENANT-MOVE) writes this shape from the VM's last values: no `ovf_path` and no cloud-init module, and `disk_label = "Hard disk 1"` for every moved VM, since the import labels the disk as vSphere does, a created VM's `"disk0"` included (pending step 7 of the spike, #245).
+- **`Runs::Drift`:** `IGNORED_OUTSIDE` adds `ovf_deploy`, `datacenter_id` and the four controller counts (`scsi`, `sata`, `ide`, `nvme`).
 - **Docs:** ADR 0004's module section, `modules/vm`'s header, and the README's Terraform section.
 
 ## Edge cases
