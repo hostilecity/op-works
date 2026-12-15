@@ -31,7 +31,7 @@
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
 <% if @planning_run %>
-  <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere… <%= link_to "#{@planning_run.title} →", run_path(@planning_run), class: "text-primary" %> reads <%= @instance.name %> again, and this page updates when it ends: no need to press Refresh.</p>
+  <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
 <% end %>
 <ul class="signal-rail" aria-label="Health">
   <% instance_signals(@instance, planning: @planning).each do |signal| %>
