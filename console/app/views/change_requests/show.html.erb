@@ -108,6 +108,10 @@
       <%= button_to "Plan again", plan_again_change_request_path(@change), class: "btn self-start" %>
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
+      <% if @change.rejectable_while_waiting? %>
+        <p class="hint">Nothing is merged while the apply waits, so you can still reject it: the apply stops.</p>
+        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Its apply stops, and nothing is merged or applied." } } %>
+      <% end %>
     <% else %>
       <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (@change.kind == "move" ? "Merged, then reverted: its files are back as they were." : "Merged, then replaced by its tenant's deletion, which wrote the tenants file again."), "failed" => "Nothing was merged or applied. #{'The pull request stays open on GitHub: close it there. ' if @change.pr_number && @change.kind != 'tenant'}#{'A worker run closes its pull request on GitHub. ' if @change.pr_number && @change.kind == 'tenant'}#{if @change.kind == 'agent_version' then 'Propose it again in Settings, Fleet agent.' elsif @change.new_token? then 'Pre-register again below, or make a new request.' else 'Make a new request to try again.' end}" }.fetch(@change.state, "") %></p>
     <% end %>

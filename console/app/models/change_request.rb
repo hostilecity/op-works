@@ -388,23 +388,40 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # What an apply run says while it waits for Infra CI before the merge (Runs::ApplyJob#await_checks!), as its summary.
-  def ci_wait_note = "Waiting for Infra CI to pass on pull request ##{pr_number}, then merging and applying."
+  # Whether its apply waits before the merge (Runs::ApplyJob#await_checks!): for CI, or for an earlier apply on its root
+  # ("behind"). The run's ci_wait says which; nil when it doesn't wait.
+  def apply_wait = (applying? && !merged? && apply_run&.running? && apply_run.ci_wait&.fetch("state")) || nil
 
-  # Whether the apply is waiting for Infra CI now: approved, unmerged, its run running with that summary.
-  def waiting_for_ci? = applying? && !merged? && apply_run&.running? && apply_run.summary == ci_wait_note
+  def waiting_for_ci? = apply_wait.present?
+
+  # Approved, its apply parked while it waits before the merge (Runs::ApplyJob#await_checks!): nothing is merged, so it
+  # may still be rejected (review of #253).
+  def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
 
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false unless waiting_for_approval?
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false unless waiting_for_approval? || stop_waiting_apply!(actor)
 
       update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true
     end
+  end
+
+  # Ends the parked apply run, under its row lock: its job, back, then finds it ended and stops (Run#unpark!). False when
+  # the run isn't parked now (its job is looking at CI this moment, or it has moved on to the merge).
+  def stop_waiting_apply!(actor)
+    return false unless applying? && !merged? && apply_run
+
+    run = Run.lock.find(apply_run_id)
+    return false unless run.parked?
+
+    RunLog.new(run).console("Stopped: #{actor.email} rejected the change while the apply waited. Nothing was merged.")
+    run.update_columns(parked_until: nil, ci_wait: nil, summary: nil)
+    run.finish!("cancelled", reason: "rejected", actor:)
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by

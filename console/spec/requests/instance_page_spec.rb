@@ -132,7 +132,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     get instance_path(fleet, tab: "backups")
     expect(rail.first.last).to eq("Configuration | In step | Planning now")
     # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
-    expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere… #{plan.title} → reads fleet again, and this page updates when it ends: no need to press Refresh.")
+    expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere: Plan ##{plan.id} is reading fleet again. This page updates when it ends.")
     expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))
     File.write(File.join(ENV["RUN_DUMPS"], "instance-updating.html"), response.body) if ENV["RUN_DUMPS"]
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # instances and runs

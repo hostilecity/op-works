@@ -103,10 +103,7 @@ RSpec.describe "Services change jobs" do
   end
 
   describe Runs::ServiceApplyJob do
-    let!(:checks) do
-      runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } } ]
-      stub_request(:get, %r{/actions/workflows/infra-ci.yml/runs}).to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
-    end
+    let!(:checks) { stub_ci(ci_passed) }
     let!(:merge) do
       stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
         .to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
@@ -140,6 +137,25 @@ RSpec.describe "Services change jobs" do
       expect(playbook["args"]).not_to include("--check")
       expect(Run.where(job_type: "plan", root: "legacy/shadetree")).to exist
       expect(Run.where(job_type: "service_check", root: "legacy/shadetree").sole.parameters).to eq("tenant" => "legacy/shadetree", "instance" => "stg-shadetree")
+    end
+
+    it "waits for CI, parked, before the merge, and refuses one that failed (review of #253)" do
+      stub_ci([ { status: "in_progress" } ], ci_passed)
+      change = waiting_change
+      main_has(file.content)
+      recap(changed: 1)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      run = change.reload.apply_run
+      expect(until_unparked(described_class, run)).to eq(1)
+      expect(change.reload).to have_attributes(state: "applied", merge_sha: "c" * 40)
+      expect(lines(run)).to include("Waiting for CI on pull request #42: Infra CI running and Console CI running.")
+
+      stub_ci([ { status: "completed", conclusion: "failure" } ])
+      other = waiting_change
+      other.approve!(actor: operator, plan_hash: other.plan_hash)
+      described_class.perform_now(other.reload.apply_run_id)
+      expect(other.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+      expect(other.failure).to start_with("Infra CI and Console CI failed on pull request #42: nothing was merged.")
     end
 
     it "applies nothing when main's file isn't the approved one, and waits for approval again" do

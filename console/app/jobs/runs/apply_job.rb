@@ -1,10 +1,10 @@
 module Runs
-  # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if Infra CI passed and its
-  # head is the approved commit (waiting first, holding nothing, while Infra CI still runs: await_checks!), then plans
-  # the merged commit on main and applies only when main didn't move under it and the plan's fingerprint is the approved
-  # one. Otherwise the new plan waits for a new approval and nothing is applied. One apply at a time per Terraform root:
-  # Solid Queue's concurrency limit queues the others (an apply waiting for CI too, so applies on a root merge in the
-  # order approved), the apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
+  # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if CI passed and its head
+  # is the approved commit (waiting first while CI runs, holding nothing and parked between looks: await_checks!), then
+  # plans the merged commit on main and applies only when main didn't move under it and the plan's fingerprint is the
+  # approved one. Otherwise the new plan waits for a new approval and nothing is applied. One apply at a time per
+  # Terraform root: Solid Queue's concurrency limit queues the others (await_checks! keeps that order while one waits,
+  # parked), the apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
   #
   # A tenant's first change spans two roots (ADR 0021 section 5): both are planned, their combined fingerprint must be
   # the approved one, and the host root is applied before the network project, holding both roots' locks. Its run is
@@ -35,12 +35,15 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
     HISTORY = 50 # commits cloned: enough to read the merge commit's parent
-    # Waiting for Infra CI before the merge (owner, 2026-12-14): a change approved moments after its pull request opened
-    # finds CI still running, which takes some minutes. Asked again every CI_POLL; given up after CI_WAIT, or after
-    # CI_START_WAIT when no run of it has appeared at all.
+    # Waiting for CI before the merge (owner, 2026-12-14): a change approved moments after its pull request opened finds
+    # CI still running, which takes some minutes. Looked at every CI_POLL, the run parked in between (Runs::Parked), so
+    # no worker thread waits; given up after CI_WAIT, or after CI_START_WAIT when no required workflow has a run at all.
     CI_POLL = 30.seconds
     CI_WAIT = 30.minutes
     CI_START_WAIT = 10.minutes
+    # A new VM's fleet-cmdb token must outlast the apply: approval closes an hour before it expires, and CI may take
+    # CI_WAIT of that, so it's checked again before the merge.
+    TOKEN_LEFT = 30.minutes
 
     def execute(run, log)
       change = change_request(run)
@@ -260,87 +263,106 @@ module Runs
       change.kind == "request" && template.file? && template.read.include?("grow-root.timer")
     end
 
-    # Waits, before anything is locked, held or merged, for Infra CI to finish on the approved head, so an approval given
-    # while it runs merges once it passes instead of failing (owner, 2026-12-14). No lock is held meanwhile: not the
-    # roots' Terraform locks (taken only for the plan and apply after the merge, or a deletion's merge), nor a move's
-    # holds (taken by merge_move!, after this). The approval and its plan are checked as before once it passes. The run
-    # beats while it waits; the change's page says it is waiting (ChangeRequest#waiting_for_ci?). Fails, unmerged, when
-    # CI fails or is cancelled, or doesn't start or finish in time: the change then waits for approval again.
+    # Waits, before anything is locked, held or merged, for an earlier apply on the same root to end, then for CI to pass
+    # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner,
+    # 2026-12-14). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
+    # enqueued again, so no worker thread sleeps (review of #253). What it has seen is kept in the run's ci_wait.
+    #
+    # Nothing is held meanwhile: not the roots' Terraform locks (taken after the merge for the plan and apply, or for a
+    # deletion's merge), nor a move's holds (taken by merge_move!, after this). Solid Queue's concurrency limit is let go
+    # between looks too, so the order applies on a root were approved in is kept here: a later apply waits for an earlier
+    # one still running, parked or not. The approval and its plan are checked as before once CI passes.
+    #
+    # Fails, unmerged, with the change waiting for approval again, when CI doesn't start or finish in time. A failed or
+    # cancelled check, or a merge GitHub still refuses, is merge!'s to refuse. GitHub not answering is tried again until
+    # the deadline.
     def await_checks!(change, run, log)
-      return if change.merged?
+      earlier = Run.where(job_type: run.job_type, root: run.root, state: "running").where(id: ...run.id).order(:id).first
+      return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title} on the same root to end first." }) if earlier
+      return ci_waited(run) if change.merged?
 
-      started = Time.current
-      seen = nil
-      loop do
-        checks = github.checks(change.approved_head_sha, branch: change.branch)
-        break unless %i[pending missing].include?(checks)
-
-        waited = Time.current - started
-        ci_not_finished!(change, checks, waited) if waited >= (checks == :missing ? CI_START_WAIT : CI_WAIT)
-        seen = ci_waiting(change, run, log, checks, seen)
-        pause(CI_POLL)
+      wait = run.ci_wait.to_h
+      since = wait["since"]&.then { Time.zone.parse(_1) } || Time.current
+      states, error = begin
+        [ github.check_states(change.approved_head_sha, branch: change.branch), nil ]
+      rescue Runs::Failure => e
+        [ nil, e.message ]
       end
-    ensure
-      ci_waited(change, run) if seen
+      verdict = states && Integrations::Github.verdict(states)
+      return ci_passed!(change, run) unless verdict.nil? || %i[pending missing].include?(verdict)
+
+      waited = Time.current - since
+      ci_not_finished!(change, run, states, waited, error) if waited >= (verdict == :missing ? CI_START_WAIT : CI_WAIT)
+      ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
     end
 
-    # Says, once per state, what it is waiting for: in the log, and in the run's summary, which the change's page shows.
-    def ci_waiting(change, run, log, checks, seen)
-      return seen if checks == seen
-
-      log.console("Waiting for Infra CI on pull request ##{change.pr_number}: #{checks == :missing ? 'not started yet' : 'running'}…")
-      unless seen
-        run.update_columns(summary: change.ci_wait_note)
-        Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
+    # Parks the run until the next look, saying what it waits for when that changed: in the log and the run's summary,
+    # and live on the run's page and its change's (Run#broadcast_state).
+    def ci_wait!(run, log, wait)
+      said = wait["said"]
+      unless run.ci_wait.to_h["said"] == said
+        log.console(said)
+        run.update_columns(summary: said)
+        run.broadcast_state
       end
-      checks
+      run.update_columns(ci_wait: wait)
+      raise Runs::Parked, CI_POLL
     end
 
-    def ci_waited(change, run)
-      run.update_columns(summary: nil) if run.reload.summary == change.ci_wait_note
-      Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
+    # What it waits for now: each required workflow that hasn't passed, or why GitHub couldn't be read.
+    def ci_words(change, states, error)
+      return "Couldn't read CI on pull request ##{change.pr_number} (#{error}): trying again." if error
+
+      waiting = states.reject { |_, state| state == :passed }.map { |name, state| "#{name} #{state == :missing ? 'not started yet' : 'running'}" }
+      "Waiting for CI on pull request ##{change.pr_number}: #{waiting.to_sentence}."
     end
 
-    def ci_not_finished!(change, checks, waited)
+    def ci_waited(run)
+      return if run.ci_wait.nil?
+
+      run.update_columns(summary: (run.summary == run.ci_wait["said"] ? nil : run.summary), ci_wait: nil)
+      run.broadcast_state
+    end
+
+    # CI passed (or failed, for merge! to say): the wait ends, and a new VM's token must still have long enough left.
+    def ci_passed!(change, run)
+      ci_waited(run)
+      return unless change.token_variable && change.token_expires_at && change.token_expires_at < Time.current + TOKEN_LEFT
+
+      refuse_unmerged!(change, "The fleet-cmdb token expires in under #{TOKEN_LEFT.inspect}, too soon to create the VM with it: nothing was merged. " \
+                               "Reject this change and request the VM again.")
+    end
+
+    def ci_not_finished!(change, run, states, waited, error)
+      ci_waited(run)
       minutes = (waited / 60).floor
-      if checks == :missing
-        refuse_unmerged!(change, "Infra CI hasn't started on pull request ##{change.pr_number} after #{minutes} minutes: nothing was merged. " \
-                                 "The change waits for your approval again: check in GitHub that Infra CI runs on it, then approve and apply again once it has passed")
+      number = "pull request ##{change.pr_number}"
+      if error
+        refuse_unmerged!(change, "CI on #{number} couldn't be read for #{minutes} minutes (#{error}): nothing was merged. " \
+                                 "The change waits for your approval again: approve again once GitHub answers.")
       end
-      refuse_unmerged!(change, "Infra CI hasn't finished on pull request ##{change.pr_number} after #{minutes} minutes: nothing was merged. " \
-                               "The change waits for your approval again: approve and apply again once it has passed")
+      if states.values.all?(:missing)
+        refuse_unmerged!(change, "CI hasn't started on #{number} after #{minutes} minutes: nothing was merged. The change waits for your approval again: " \
+                                 "check in GitHub that #{states.keys.to_sentence} run on it, then approve again once they have passed.")
+      end
+      waiting = states.reject { |_, state| state == :passed }.keys
+      refuse_unmerged!(change, "#{waiting.to_sentence} #{waiting.one? ? "hasn't" : "haven't"} finished on #{number} after #{minutes} minutes: nothing was merged. " \
+                               "The change waits for your approval again: approve again once #{waiting.one? ? 'it has' : 'they have'} passed.")
     end
 
-    # Sleeps between two looks at CI, beating meanwhile; a run ended elsewhere stops here.
-    def pause(seconds)
-      (seconds / Runs::HEARTBEAT_EVERY).ceil.times do
-        raise Runs::Ended unless @run.beat!
-
-        sleep(Runs::HEARTBEAT_EVERY)
-      end
-    end
-
-    # Merges the approved head, once Infra CI passed on it (await_checks! waited for that). Returns the merge commit.
+    # Merges the approved head, once CI passed on it (await_checks! waited for that). Returns the merge commit.
     def merge!(change, log)
-      case (checks = github.checks(change.approved_head_sha, branch: change.branch))
-      when :passed then nil
-      when :pending, :missing
-        refuse_unmerged!(change, "Infra CI hasn't passed on pull request ##{change.pr_number} yet (it's still running, or hasn't started): nothing was merged. " \
-                                 "The change waits for your approval again: approve it once Infra CI has passed")
-      else
-        names = checks[1].first(3).to_sentence
-        if checks[2] == :cancelled
-          refuse_unmerged!(change, "#{names} was cancelled on pull request ##{change.pr_number}: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed")
-        else
-          refuse_unmerged!(change, "Infra CI failed on pull request ##{change.pr_number} (#{names}): nothing was merged. Its log on GitHub says why. " \
-                                   "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change")
-        end
-      end
+      checks = github.checks(change.approved_head_sha, branch: change.branch)
+      refuse_checks!(change, checks) unless checks == :passed
       @merge_asked = true # from here on, the merge may have happened (Runs::MoveWork#merge_move!)
       merge = begin
         github.merge(change.pr_number, sha: change.approved_head_sha, title: "#{change.title} (change ##{change.id})")
       rescue Integrations::Github::HeadMoved
         raise
+      rescue Integrations::Github::MergeRefused => e
+        # GitHub's definite no, as for a required check still running: unless it was merged after all, nothing was.
+        github.merged_commit(change.pr_number, head: change.approved_head_sha) ||
+          refuse_unmerged!(change, "#{e.message}: nothing was merged. The change waits for your approval again: approve again once its required checks have passed.")
       rescue Runs::Failure
         # The answer was lost, or it was merged already: what GitHub says the pull request is decides (review R88-2).
         github.merged_commit(change.pr_number, head: change.approved_head_sha) || raise
@@ -367,6 +389,22 @@ module Runs
     rescue StandardError => e
       log.console("Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
+    end
+
+    # Why the checks stop the merge: one failed or was cancelled, or (a re-run since the wait) one runs again.
+    def refuse_checks!(change, checks)
+      number = "pull request ##{change.pr_number}"
+      if checks.is_a?(Symbol) # pending or missing
+        refuse_unmerged!(change, "CI hasn't passed on #{number} yet: nothing was merged. The change waits for your approval again: approve again once it has passed.")
+      end
+      names = checks[1].first(3)
+      if checks[2] == :cancelled
+        refuse_unmerged!(change, "#{names.to_sentence} #{names.one? ? 'was' : 'were'} cancelled on #{number}: nothing was merged. " \
+                                 "Re-run #{names.one? ? 'it' : 'them'} in GitHub, then approve the change again once #{names.one? ? 'it has' : 'they have'} passed.")
+      end
+      refuse_unmerged!(change, "#{names.to_sentence} failed on #{number}: nothing was merged. #{names.one? ? 'Its log' : 'Their logs'} on GitHub say#{'s' if names.one?} why. " \
+                               "The change waits for your approval again: re-run #{names.one? ? 'it' : 'them'} in GitHub if it was a flake and approve again " \
+                               "once #{names.one? ? 'it passes' : 'they pass'}, or reject the change.")
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on

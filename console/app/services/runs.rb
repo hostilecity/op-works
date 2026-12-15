@@ -31,6 +31,17 @@ module Runs
 
   class Ended < Error; end
 
+  # The job waits for something outside the console (CI, before an apply's merge) without holding a worker thread:
+  # RunJob parks the run, still running, and enqueues its job again after wait (review of #253).
+  class Parked < Error
+    attr_reader :wait
+
+    def initialize(wait)
+      @wait = wait
+      super("parked for #{wait.inspect}")
+    end
+  end
+
   HEARTBEAT_EVERY = 15.seconds
   # A running run with no heartbeat for this long has lost its worker (NFR-2).
   STALE_AFTER = 90.seconds

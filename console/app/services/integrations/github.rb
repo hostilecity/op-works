@@ -5,14 +5,20 @@ module Integrations
   class Github
     API = "https://api.github.com".freeze
     PASSING = %w[success neutral skipped].freeze
-    # The workflow that must pass before a merge (FR-S.2), by its file, so another workflow given the same name doesn't
-    # count (review R88-3). Read through Actions: a fine-grained token can't be given Checks, which only GitHub Apps get.
-    REQUIRED = { "Infra CI" => "infra-ci.yml" }.freeze
+    # The workflows that must pass before a merge (FR-S.2), by their files, so another workflow given the same name
+    # doesn't count (review R88-3): the ones branch protection requires on main (docs/backlog/specs/ops-actions-lockdown.md),
+    # so GitHub never refuses a merge for one still running (review of #253). Console CI always runs, and passes when
+    # console/ wasn't touched. Read through Actions: a fine-grained token can't be given Checks, which only GitHub Apps
+    # get, nor read branch protection without Administration. Infra CI first: Settings' connection test reads it.
+    REQUIRED = { "Infra CI" => "infra-ci.yml", "Console CI" => "console-ci.yml" }.freeze
     # A whole workflow run passes only on success: one that ran nothing ends skipped (review R99-2).
     WORKFLOW_PASSING = %w[success].freeze
 
     # The pull request's head moved after the approval: GitHub refused the merge, so nothing was merged.
     class HeadMoved < Runs::Failure; end
+
+    # GitHub answered that the pull request can't be merged now: nothing was merged.
+    class MergeRefused < Runs::Failure; end
 
     def initialize(repository:, token:, beat: -> { })
       @repository = repository
@@ -27,35 +33,36 @@ module Integrations
       { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
     end
 
-    # :passed when every required workflow finished as passing on the change's own pull request at sha, :missing while
-    # none has a run yet (a pull request just opened, before GitHub starts them), :pending while one hasn't run or
-    # finished, or [:failed, names] (with :cancelled when cancellations were the only failures). Runs from forks
-    # or other branches on the same commit don't count, so nobody else can block a change (review R99-1).
-    # A re-run replaces its run's result; another run on sha that failed or was cancelled still blocks (review R99-5).
-    def checks(sha, branch:)
-      results = REQUIRED.map do |name, file|
+    # Each required workflow's state on the change's own pull request at sha, by name: :passed, :failed or :cancelled
+    # once its runs finished, :pending while one hasn't, or :missing when it has none yet (a pull request just opened,
+    # before GitHub starts them). Runs from forks or other branches on the same commit don't count, so nobody else can
+    # block a change (review R99-1). A re-run replaces its run's result; another run on sha that failed or was cancelled
+    # still blocks (review R99-5).
+    def check_states(sha, branch:)
+      REQUIRED.to_h do |name, file|
         response = call(:get, "/repos/#{@repository}/actions/workflows/#{file}/runs?head_sha=#{sha}&branch=#{ERB::Util.url_encode(branch)}&event=pull_request&per_page=100")
         refuse(response, "read the checks on #{sha[0, 7]}") unless response.ok?
         all = Array(response.json["workflow_runs"])
         raise Runs::Failure.new("error", "GitHub has more runs of #{name} on #{sha[0, 7]} than one page: nothing was merged") if response.json["total_count"].to_i > all.size # R99-4
 
         runs = all.select { ours?(_1, sha, branch) }
-        next :missing if runs.empty?
-        next :pending if runs.any? { _1["status"] != "completed" }
-
-        failing = runs.reject { WORKFLOW_PASSING.include?(_1["conclusion"]) }
-        next :passed if failing.empty?
-
-        failing.all? { _1["conclusion"] == "cancelled" } ? [ name, :cancelled ] : [ name, :failed ]
+        [ name, run_state(runs) ]
       end
-      return :missing if results.all?(:missing)
-      return :pending if results.include?(:pending) || results.include?(:missing)
-
-      failed = results - [ :passed ]
-      return :passed if failed.empty?
-
-      [ :failed, failed.map(&:first), (:cancelled if failed.all? { _1.last == :cancelled }) ].compact
     end
+
+    # What the states add up to: [:failed, names] (with :cancelled when cancellations were the only failures) as soon as
+    # one failed, whatever else still runs (review of #253); else :missing while none has a run, :pending while one
+    # hasn't finished, and :passed when all passed.
+    def self.verdict(states)
+      failed = states.select { |_, state| %i[failed cancelled].include?(state) }
+      return [ :failed, failed.keys, (:cancelled if failed.values.all?(:cancelled)) ].compact if failed.any?
+      return :missing if states.values.all?(:missing)
+      return :pending if states.values.any? { _1 != :passed }
+
+      :passed
+    end
+
+    def checks(sha, branch:) = self.class.verdict(check_states(sha, branch:))
 
     # The merge commit of a pull request merged at head, or nil: for a merge whose answer was lost (review R88-2).
     def merged_commit(number, head:)
@@ -88,6 +95,9 @@ module Integrations
     def merge(number, sha:, title:)
       response = call(:put, "/repos/#{@repository}/pulls/#{number}/merge", { sha:, merge_method: "merge", commit_title: title })
       raise HeadMoved.new("error", "the pull request's head moved after the approval: nothing was merged") if response.status == 409
+      # Not mergeable (405), as while a required check runs or after a review is dismissed, or refused as invalid (422):
+      # GitHub's definite no, so nothing was merged.
+      raise MergeRefused.new("refused", "GitHub refused to merge pull request ##{number} (#{answer(response)})") if [ 405, 422 ].include?(response.status)
       refuse(response, "merge pull request ##{number}") unless response.ok? && response.json["merged"] == true
 
       merged = response.json.fetch("sha").to_s
@@ -97,6 +107,16 @@ module Integrations
     end
 
     private
+
+    def run_state(runs)
+      return :missing if runs.empty?
+      return :pending if runs.any? { _1["status"] != "completed" }
+
+      failing = runs.reject { WORKFLOW_PASSING.include?(_1["conclusion"]) }
+      return :passed if failing.empty?
+
+      failing.all? { _1["conclusion"] == "cancelled" } ? :cancelled : :failed
+    end
 
     def ours?(run, sha, branch)
       run["head_sha"] == sha && run["event"] == "pull_request" && run["head_branch"] == branch &&
@@ -112,13 +132,16 @@ module Integrations
       raise Runs::Failure.new("error", "GitHub: #{e.message}")
     end
 
-    def refuse(response, what)
+    def refuse(response, what) = raise(Runs::Failure.new("error", "GitHub wouldn't #{what} (#{answer(response)})"))
+
+    # The status and GitHub's own short message, never a header or the token.
+    def answer(response)
       said = begin
         response.json["message"].to_s.first(200).presence
       rescue Http::Unreachable
         nil
       end
-      raise Runs::Failure.new("error", "GitHub wouldn't #{what} (HTTP #{response.status}#{": #{said}" if said})")
+      "HTTP #{response.status}#{": #{said}" if said}"
     end
   end
 end

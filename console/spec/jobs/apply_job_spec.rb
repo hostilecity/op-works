@@ -13,17 +13,10 @@ RSpec.describe Runs::ApplyJob do
                           pr_number: 42, branch: "console/change-1", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator))
   end
   let(:run) { change.apply_run }
-  let!(:checks) { check_runs([ { status: "completed", conclusion: "success" } ]) }
+  let!(:checks) { stub_ci(ci_passed) }
   let!(:merge) do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" })
-  end
-
-  # Infra CI's runs on the change's own pull request (review R99-1).
-  def check_runs(runs)
-    runs = runs.map { { head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } }.merge(_1) }
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=console%2Fchange-1&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: runs.size, workflow_runs: runs }.to_json)
   end
 
   def pull_request(merged:, head: "b" * 40, sha: merge_sha)
@@ -51,87 +44,178 @@ RSpec.describe Runs::ApplyJob do
     expect(Run.where(job_type: "plan", root: "legacy/fleet").sole.started_by_type).to eq("system")
   end
 
-  # Waiting for Infra CI (owner, 2026-12-14): an approval given while CI runs merges once it passes. Each pause between
-  # two looks moves the clock on instead of sleeping.
-  def travel_on_pause = allow_any_instance_of(described_class).to(receive(:pause)) { |_, seconds| travel(seconds) }
+  # Waiting for CI (owner, 2026-12-14; review of #253): an approval given while CI runs merges once it passes, the run
+  # parked between two looks, its job enqueued again rather than sleeping on a worker thread.
+  def advisory_locks = ActiveRecord::Base.connection.select_value(ActiveRecord::Base.sanitize_sql([ "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid::int = hashtext(?)",
+                                                                                                     Tenants::Roots.lock_key("legacy/fleet") ]))
 
-  def check_sequence(*answers)
-    runs = answers.map { |list| list.map { { head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } }.merge(_1) } }
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=console%2Fchange-1&event=pull_request&per_page=100")
-      .to_return(*runs.map { { status: 200, body: { total_count: _1.size, workflow_runs: _1 }.to_json } })
-  end
+  def state_stream = Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])
 
-  it "waits for Infra CI to start and pass, saying so, then merges and applies as approved, holding no lock meanwhile" do
-    check_sequence([], [ { status: "queued" } ], [ { status: "in_progress" } ], [ { status: "in_progress" } ], [ { status: "completed", conclusion: "success" } ])
+  it "waits, parked, for every required workflow to start and pass, saying so live, then merges and applies as approved" do
+    stub_ci(workflows: { "infra-ci.yml" => [ [], [ { status: "queued" } ], [ { status: "in_progress" } ], ci_passed ],
+                         "console-ci.yml" => [ [ { status: "in_progress" } ], [ { status: "in_progress" } ], ci_passed ] })
     approve
-    summaries = []
-    allow_any_instance_of(described_class).to receive(:pause).and_wrap_original do |_, seconds|
-      advisory = ActiveRecord::Base.connection.select_value(ActiveRecord::Base.sanitize_sql([ "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid::int = hashtext(?)",
-                                                                                               Tenants::Roots.lock_key("legacy/fleet") ]))
-      summaries << [ run.reload.summary, change.reload.waiting_for_ci?, advisory, RootHold.count ]
-      travel(seconds)
+    expect { described_class.perform_now(run.id) }
+      .to have_enqueued_job(described_class).with(run.id)
+      .and have_broadcasted_to(state_stream).exactly(4).times # header and change card, claimed, then "waiting for CI"
+    expect(run.reload).to have_attributes(state: "running", parked_until: be_within(1.second).of(30.seconds.from_now), heartbeat_at: run.parked_until,
+                                          summary: "Waiting for CI on pull request #42: Infra CI not started yet and Console CI running.")
+    expect(change.reload).to have_attributes(state: "applying", apply_wait: "pending")
+    seen = []
+    3.times do
+      seen << [ advisory_locks, RootHold.count, change.reload.waiting_for_ci? ]
+      travel_to(run.reload.parked_until)
+      described_class.perform_now(run.id)
     end
-    described_class.perform_now(run.id)
-    expect(run.reload).to have_attributes(state: "succeeded")
-    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
-    expect(summaries.map(&:first).uniq).to eq([ "Waiting for Infra CI to pass on pull request #42, then merging and applying." ])
-    expect(summaries.map { _1.drop(1) }.uniq).to eq([ [ true, 0, 0 ] ]) # waiting, no Terraform lock and no hold taken
+    expect(seen.uniq).to eq([ [ 0, 0, true ] ]) # no Terraform lock and no hold while it waits
+    expect(run.reload).to have_attributes(state: "succeeded", ci_wait: nil, parked_until: nil)
     expect(run.summary).not_to include("Waiting") # the plan's, once merged
-    expect(lines(run)).to include("Waiting for Infra CI on pull request #42: not started yet…", "Waiting for Infra CI on pull request #42: running…", "Merged pull request #42 as ccccccc.")
-    expect(lines(run).count { _1.start_with?("Waiting for Infra CI") }).to eq(2) # once per state, not once per look
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+    expect(lines(run).grep(/Waiting for CI/)).to eq([ "Waiting for CI on pull request #42: Infra CI not started yet and Console CI running.",
+                                                      "Waiting for CI on pull request #42: Infra CI running and Console CI running.",
+                                                      "Waiting for CI on pull request #42: Infra CI running." ]) # once for each change, not each look
+    expect(lines(run)).to include("Merged pull request #42 as ccccccc.")
   end
 
-  it "merges nothing when Infra CI fails, is cancelled, or doesn't start or finish in time: the change waits for a new approval, saying why" do
-    travel_on_pause
-    check_runs([ { status: "completed", conclusion: "failure" } ])
+  it "merges nothing when CI fails, is cancelled, or doesn't start, finish or answer in time: the change waits for a new approval, saying why" do
+    stub_ci(workflows: { "infra-ci.yml" => [ [ { status: "completed", conclusion: "failure" } ] ], "console-ci.yml" => [ [ { status: "in_progress" } ] ] })
     approve
-    described_class.perform_now(run.id)
+    described_class.perform_now(run.id) # a failure is said at once, whatever else still runs
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
     expect(change.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, approved_by_label: nil, merge_sha: nil)
-    failed = "Infra CI failed on pull request #42 (Infra CI): nothing was merged. Its log on GitHub says why. " \
-             "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change"
+    failed = "Infra CI failed on pull request #42: nothing was merged. Its log on GitHub says why. " \
+             "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change."
     expect(lines(run).last).to eq("Failed: #{failed}")
     expect(change.failure).to eq(failed) # its page says why it waits again
 
-    check_runs([ { status: "completed", conclusion: "cancelled" } ])
+    stub_ci([ { status: "completed", conclusion: "failure" } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
-    expect(lines(change.apply_run).last).to eq("Failed: Infra CI was cancelled on pull request #42: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed")
+    expect(lines(change.apply_run).last).to start_with("Failed: Infra CI and Console CI failed on pull request #42: nothing was merged. Their logs on GitHub say why.")
 
-    check_runs([ { status: "in_progress" } ])
+    stub_ci([ { status: "completed", conclusion: "cancelled" } ], workflows: { "infra-ci.yml" => [ ci_passed ] })
     approve
     described_class.perform_now(change.reload.apply_run_id)
-    expect(lines(change.apply_run).last).to eq("Failed: Infra CI hasn't finished on pull request #42 after 30 minutes: nothing was merged. " \
-                                               "The change waits for your approval again: approve and apply again once it has passed")
-    expect(change.apply_run.summary).to be_nil
+    expect(lines(change.apply_run).last).to eq("Failed: Console CI was cancelled on pull request #42: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed.")
+
+    stub_ci([ { status: "in_progress" } ], workflows: { "infra-ci.yml" => [ ci_passed ] })
+    approve
+    expect(until_unparked(described_class, change.reload.apply_run)).to eq(60)
+    expect(lines(change.apply_run).last).to eq("Failed: Console CI hasn't finished on pull request #42 after 30 minutes: nothing was merged. " \
+                                               "The change waits for your approval again: approve again once it has passed.")
+    expect(change.apply_run.reload).to have_attributes(summary: nil, ci_wait: nil)
     expect(change.reload.state).to eq("waiting_for_approval")
 
-    check_runs([])
+    stub_ci([])
     approve
-    described_class.perform_now(change.reload.apply_run_id)
-    expect(lines(change.apply_run).last).to eq("Failed: Infra CI hasn't started on pull request #42 after 10 minutes: nothing was merged. " \
-                                               "The change waits for your approval again: check in GitHub that Infra CI runs on it, then approve and apply again once it has passed")
+    expect(until_unparked(described_class, change.reload.apply_run)).to eq(20)
+    expect(lines(change.apply_run).last).to eq("Failed: CI hasn't started on pull request #42 after 10 minutes: nothing was merged. " \
+                                               "The change waits for your approval again: check in GitHub that Infra CI and Console CI run on it, then approve again once they have passed.")
+
+    stub_request(:get, %r{/actions/workflows/infra-ci.yml/runs}).to_return(status: 502)
+    approve
+    expect(until_unparked(described_class, change.reload.apply_run)).to eq(60)
+    expect(lines(change.apply_run).grep(/Couldn't read CI/)).to eq([ "Couldn't read CI on pull request #42 (GitHub wouldn't read the checks on bbbbbbb (HTTP 502)): trying again." ])
+    expect(lines(change.apply_run).last).to eq("Failed: CI on pull request #42 couldn't be read for 30 minutes (GitHub wouldn't read the checks on bbbbbbb (HTTP 502)): nothing was merged. " \
+                                               "The change waits for your approval again: approve again once GitHub answers.")
     expect(fake.join("calls")).not_to exist
     expect(merge).not_to have_been_made
   end
 
-  it "refuses the merge when Infra CI is running again by the time of the merge (a re-run started just after it passed)" do
-    check_sequence([ { status: "completed", conclusion: "success" } ], [ { status: "in_progress" } ])
+  it "tries GitHub again while it waits, and merges once it answers that CI passed" do
+    stub_request(:get, %r{/actions/workflows/infra-ci.yml/runs}).to_return({ status: 502 }, { status: 200, body: { total_count: 1, workflow_runs: [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } } ] }.to_json })
+    approve
+    expect(until_unparked(described_class, run)).to eq(1)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
+  it "refuses the merge when CI runs again by then (a re-run started just after it passed), or GitHub won't merge" do
+    stub_ci(ci_passed, [ { status: "in_progress" } ])
     approve
     described_class.perform_now(run.id)
-    expect(lines(run).last).to eq("Failed: Infra CI hasn't passed on pull request #42 yet (it's still running, or hasn't started): nothing was merged. " \
-                                  "The change waits for your approval again: approve it once Infra CI has passed")
+    expect(lines(run).last).to eq("Failed: CI hasn't passed on pull request #42 yet: nothing was merged. The change waits for your approval again: approve again once it has passed.")
+
+    stub_ci(ci_passed)
+    pull_request(merged: false)
+    [ 405, 422 ].each do |status|
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status:, body: { message: "Required status check \"Console CI\" is expected." }.to_json)
+      approve
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil, approved_plan_hash: nil)
+      expect(change.failure).to eq("GitHub refused to merge pull request #42 (HTTP #{status}: Required status check \"Console CI\" is expected.): nothing was merged. " \
+                                   "The change waits for your approval again: approve again once its required checks have passed.")
+    end
+    pull_request(merged: true) # it was merged after all: the apply goes on
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
+  it "refuses, unmerged, a root a move holds by the time CI passed, as soon as it does" do
+    other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applied", "merge_sha" => "d" * 40))
+    stub_ci([ { status: "in_progress" } ], ci_passed)
+    approve
+    described_class.perform_now(run.id)
+    RootHold.take!(other, [ "legacy/fleet" ]) # taken while CI ran: refused at the next look
+    travel_to(run.reload.parked_until) { described_class.perform_now(run.id) }
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+    expect(lines(run).last).to start_with("Failed: Tenant fleet (Legacy) is held by move ##{other.id}")
+
+    RootHold.release!(other)
+    stub_ci(ci_passed)
+    allow_any_instance_of(Integrations::Github).to receive(:check_states).and_wrap_original do |original, *args, **kwargs|
+      original.call(*args, **kwargs).tap { RootHold.take!(other, [ "legacy/fleet" ]) } # taken just as CI passed: the check after the wait
+    end
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
     expect(merge).not_to have_been_made
   end
 
-  it "beats while it waits between two looks, and stops when the run was ended elsewhere" do
+  it "waits for an earlier apply on the same root, parked or not, before its own CI, keeping the order approvals came in" do
+    earlier = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => 0 }, root: "legacy/fleet", state: "running",
+                          parked_until: 1.minute.from_now, heartbeat_at: 1.minute.from_now, **Run.starter_columns(operator))
+    approve
+    described_class.perform_now(run.id)
+    expect(run.reload).to be_parked
+    expect(change.reload.apply_wait).to eq("behind")
+    expect(lines(run)).to eq([ "Waiting for #{earlier.title} on the same root to end first." ])
+    earlier.update_columns(state: "succeeded", parked_until: nil)
+    travel_to(run.parked_until) { described_class.perform_now(run.id) }
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
+  it "refuses before the merge a new VM's token that CI's wait left too little time" do
+    approve
+    allow(change).to receive(:token_variable).and_return("fleet_token_old")
+    change.update_columns(token_expires_at: 40.minutes.from_now)
     job = described_class.new
-    job.instance_variable_set(:@run, instance_double(Run, beat!: true))
-    allow(job).to receive(:sleep)
-    job.send(:pause, 30.seconds)
-    expect(job).to have_received(:sleep).with(Runs::HEARTBEAT_EVERY).twice
-    job.instance_variable_set(:@run, instance_double(Run, beat!: false))
-    expect { job.send(:pause, 30.seconds) }.to raise_error(Runs::Ended)
+    expect { job.send(:ci_passed!, change, run) }.not_to raise_error
+    change.update_columns(token_expires_at: 20.minutes.from_now)
+    expect { job.send(:ci_passed!, change, run) }.to raise_error(Runs::Failure)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+    expect(change.failure).to eq("The fleet-cmdb token expires in under 30 minutes, too soon to create the VM with it: nothing was merged. Reject this change and request the VM again.")
+  end
+
+  it "stops a parked apply when its change is rejected: its job, back, does nothing" do
+    stub_ci([ { status: "in_progress" } ])
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload.rejectable_while_waiting?).to be(true)
+    expect(change.reject!(actor: operator)).to be(true)
+    expect(run.reload).to have_attributes(state: "cancelled", failure_reason: "rejected", parked_until: nil, ci_wait: nil, summary: nil)
+    expect(lines(run).last).to eq("Stopped: #{operator.email} rejected the change while the apply waited. Nothing was merged.")
+    expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email)
+    travel_to(1.minute.from_now) { described_class.perform_now(run.id) }
+    expect(run.reload.state).to eq("cancelled")
+    expect(merge).not_to have_been_made
+
+    other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
+                                                   .merge("pr_number" => 42, "state" => "waiting_for_approval"))
+    other.approve!(actor: operator, plan_hash: other.plan_hash)
+    other.apply_run.update_columns(state: "running") # its job looking at CI now, not parked
+    expect(other.reload.reject!(actor: operator)).to be(false)
+    expect(other.reload.state).to eq("applying")
   end
 
   it "applies nothing when main moved after the plan: the merged commit's plan waits for a new approval (AC)" do
@@ -222,11 +306,11 @@ RSpec.describe Runs::ApplyJob do
 
     other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label")
                                     .merge("pr_number" => 42, "state" => "waiting_for_approval"))
-    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 502, body: { message: "Bad Gateway" }.to_json)
     pull_request(merged: false, sha: nil)
     other.approve!(actor: operator, plan_hash: other.plan_hash)
     described_class.perform_now(other.apply_run_id)
-    expect(other.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "GitHub wouldn't merge pull request #42 (HTTP 405: Pull Request is not mergeable)")
+    expect(other.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "GitHub wouldn't merge pull request #42 (HTTP 502: Bad Gateway)")
     expect(other.plan_again?).to be(true) # Plan again asks GitHub once more
     pull_request(merged: true, head: "9" * 40) # merged, but not at the approved head
     expect { Integrations::Github.new(repository: "hostilecity/op-works", token:).merged_commit(42, head: "b" * 40) }.not_to raise_error

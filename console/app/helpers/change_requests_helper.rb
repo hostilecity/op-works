@@ -10,7 +10,9 @@ module ChangeRequestsHelper
   def change_state(change)
     return [ :fail, "Failed at step #{change.move_step_number}" ] if change.resume?
     return [ :warn, "Applying, step #{change.move_step_number} of 5" ] if change.kind == "move" && change.merged? && change.applying?
-    return [ :warn, "Approved: waiting for Infra CI on pull request ##{change.pr_number}" ] if change.waiting_for_ci?
+    if (wait = change.apply_wait)
+      return [ :warn, wait == "behind" ? "Approved: waiting for an earlier apply on its root" : "Approved: waiting for CI on pull request ##{change.pr_number}" ]
+    end
 
     case change.state
     when "proposing" then [ :warn, change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ]

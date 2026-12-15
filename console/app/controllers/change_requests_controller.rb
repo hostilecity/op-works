@@ -34,7 +34,11 @@ class ChangeRequestsController < ApplicationController
   end
 
   def reject
-    notice = @change.reject!(actor: Current.operator) ? "Rejected. The pull request stays open on GitHub for you to close." : "Only a change waiting for approval can be rejected."
+    notice = if @change.reject!(actor: Current.operator)
+      "Rejected. The pull request stays open on GitHub for you to close."
+    else
+      "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
+    end
     redirect_to change_request_path(@change), notice:
   end
 

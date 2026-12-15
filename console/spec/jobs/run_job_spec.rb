@@ -209,6 +209,56 @@ RSpec.describe RunJob do
     expect(run.reload.state).to eq("succeeded")
   end
 
+  # An apply waiting for CI (review of #253): parked, its job enqueued again, on no worker thread meanwhile.
+  describe "a parked run" do
+    it "parks, still running, its heartbeat when its job is due back, and goes on from execute when it's back" do
+      looks = 0
+      executes do |*|
+        looks += 1
+        raise Runs::Parked, 30.seconds if looks == 1
+      end
+      expect { Runs::PlanJob.perform_now(run.id) }.to have_enqueued_job(Runs::PlanJob).with(run.id).at(a_value_within(1.second).of(30.seconds.from_now))
+      expect(run.reload).to have_attributes(state: "running", parked?: true, heartbeat_at: run.parked_until)
+      expect(Runs.recover_interrupted!(now: run.parked_until + 30.seconds)).to eq(0) # not stale while it is due back
+      travel_to(run.parked_until) { Runs::PlanJob.perform_now(run.id) }
+      expect(run.reload).to have_attributes(state: "succeeded", parked_until: nil)
+      expect(looks).to eq(2)
+    end
+
+    it "is ended as interrupted when its job never comes back" do
+      run.update_columns(state: "running", parked_until: 1.minute.ago, heartbeat_at: 1.minute.ago - Runs::STALE_AFTER)
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
+    end
+
+    it "doesn't stop a deploy, and stays parked while one has paused runs" do
+      run.update_columns(job_type: "apply", state: "running", parked_until: 10.seconds.from_now, heartbeat_at: 10.seconds.from_now)
+      expect(DeployPause.pause!(revision: "abc1234").paused).to be(true) # it has changed nothing yet
+      executes { |*| raise "must not run" }
+      run.update_columns(job_type: "plan")
+      travel_to(run.parked_until) do
+        expect { Runs::PlanJob.perform_now(run.id) }.to have_enqueued_job(Runs::PlanJob).with(run.id)
+        expect(run.reload).to have_attributes(state: "running", parked?: true, heartbeat_at: be_within(1.second).of(RunJob::PAUSED_RETRY.from_now))
+      end
+      DeployPause.resume!
+      run.update_columns(job_type: "apply", parked_until: nil)
+      expect(DeployPause.pause!(revision: "abc1234").paused).to be(false) # back at work: a busy apply
+    end
+
+    it "does nothing when its run was ended while it was parked" do
+      run.update_columns(state: "cancelled", parked_until: nil)
+      executes { |*| raise "must not run" }
+      Runs::PlanJob.perform_now(run.id)
+      expect(run.reload.state).to eq("cancelled")
+      run.update_columns(state: "running", parked_until: 1.second.from_now)
+      Run.where(id: run.id).update_all(parked_until: nil) # unparked elsewhere since this was read
+      expect(run.unpark!(worker: "w")).to be(false)
+      expect(run.park!(1.second)).to be(true)
+      run.update_columns(state: "failed", failure_reason: "error")
+      expect(run.park!(1.second)).to be(false)
+    end
+  end
+
   it "stops the tool quietly when the run was ended elsewhere, and leaves the run as it was ended" do
     with_test_tools
     stub_const("Runs::HEARTBEAT_EVERY", 0.1.seconds)
@@ -294,7 +344,7 @@ RSpec.describe RunJob do
     executes { |command| command.run(%w[git --version], chdir: workspace) }
     expect { Runs::PlanJob.perform_now(run.id) }
       .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :log ])).exactly(3).times
-      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).twice
+      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).exactly(4).times # header and change card, twice
   end
 
   describe "a worker restart (NFR-2, acceptance)" do

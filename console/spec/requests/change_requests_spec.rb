@@ -117,7 +117,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email)
     expect(flash[:notice]).to include("Rejected")
     post reject_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a change waiting for approval can be rejected.")
+    expect(flash[:notice]).to start_with("Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected.")
     approve
     expect(change.reload.state).to eq("rejected")
     get change_request_path(change)
