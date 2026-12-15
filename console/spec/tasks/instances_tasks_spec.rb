@@ -30,7 +30,9 @@ RSpec.describe "instances tasks" do
     ])
   end
 
+  # abort prints its message to stderr: captured here, so it is checked and kept out of the CI log.
   it "refuses an instance it doesn't know" do
-    expect { run("instances:protect", "TENANT" => "legacy/platform", "NAME" => "nope") }.to raise_error(SystemExit)
+    expect { run("instances:protect", "TENANT" => "legacy/platform", "NAME" => "nope") }
+      .to raise_error(SystemExit).and output("No instance nope in legacy/platform: refresh the Instances page first\n").to_stderr
   end
 end
