@@ -388,6 +388,12 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # What an apply run says while it waits for Infra CI before the merge (Runs::ApplyJob#await_checks!), as its summary.
+  def ci_wait_note = "Waiting for Infra CI to pass on pull request ##{pr_number}, then merging and applying."
+
+  # Whether the apply is waiting for Infra CI now: approved, unmerged, its run running with that summary.
+  def waiting_for_ci? = applying? && !merged? && apply_run&.running? && apply_run.summary == ci_wait_note
+
   def reject!(actor:)
     self.class.transaction do
       lock!

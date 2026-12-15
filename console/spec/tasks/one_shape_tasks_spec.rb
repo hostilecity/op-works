@@ -12,7 +12,7 @@ RSpec.describe "vms:convert_one_shape" do
   let(:values) do
     {
       %w[fleet fleet] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
-      %w[fleet sandbox] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => false },
+      %w[fleet sandbox] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 23, "fleet_agent" => false }, # resized since (change #4)
       %w[homealert security] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
       %w[platform console] => { "network" => "protected", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "fleet_agent" => true },
       %w[platform lb] => { "network" => "protected", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "dns_name" => "lb", "fleet_agent" => false },

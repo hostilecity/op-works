@@ -27,9 +27,10 @@ module Integrations
       { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
     end
 
-    # :passed when every required workflow finished as passing on the change's own pull request at sha, :pending while
-    # one hasn't run or finished, or [:failed, names] (with :cancelled when cancellations were the only failures). Runs
-    # from forks or other branches on the same commit don't count, so nobody else can block a change (review R99-1).
+    # :passed when every required workflow finished as passing on the change's own pull request at sha, :missing while
+    # none has a run yet (a pull request just opened, before GitHub starts them), :pending while one hasn't run or
+    # finished, or [:failed, names] (with :cancelled when cancellations were the only failures). Runs from forks
+    # or other branches on the same commit don't count, so nobody else can block a change (review R99-1).
     # A re-run replaces its run's result; another run on sha that failed or was cancelled still blocks (review R99-5).
     def checks(sha, branch:)
       results = REQUIRED.map do |name, file|
@@ -39,14 +40,16 @@ module Integrations
         raise Runs::Failure.new("error", "GitHub has more runs of #{name} on #{sha[0, 7]} than one page: nothing was merged") if response.json["total_count"].to_i > all.size # R99-4
 
         runs = all.select { ours?(_1, sha, branch) }
-        next :pending if runs.empty? || runs.any? { _1["status"] != "completed" }
+        next :missing if runs.empty?
+        next :pending if runs.any? { _1["status"] != "completed" }
 
         failing = runs.reject { WORKFLOW_PASSING.include?(_1["conclusion"]) }
         next :passed if failing.empty?
 
         failing.all? { _1["conclusion"] == "cancelled" } ? [ name, :cancelled ] : [ name, :failed ]
       end
-      return :pending if results.include?(:pending)
+      return :missing if results.all?(:missing)
+      return :pending if results.include?(:pending) || results.include?(:missing)
 
       failed = results - [ :passed ]
       return :passed if failed.empty?

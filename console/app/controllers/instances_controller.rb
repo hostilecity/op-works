@@ -216,7 +216,10 @@ class InstancesController < ApplicationController
 
   def load_instance
     @instance = Instance.current.find(params[:id])
-    @planning = planning([ @instance.tenant ]).any?
+    # A plan of its tenant on its way, such as the one an apply starts to read the VMs again (Runs::ApplyJob#refresh): the
+    # page says it's updating, linking to it, until it ends (owner, 2026-12-14).
+    @planning_run = Run.where(job_type: "plan", state: %w[queued running], root: @instance.tenant).order(:id).last
+    @planning = @planning_run.present?
     @retire = RetireRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize

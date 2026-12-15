@@ -2,8 +2,8 @@ require "rails_helper"
 
 # Approving a change, and every other way on from its page that starts a run, lands on that run's page (owner,
 # 2026-12-14): its log follows the run live, and when the run fails it is read in place, beside why, with a link back to
-# the change named for what it waits for next. An apply refused because Infra CI hadn't passed says so, there and on the
-# change's page, which waits for approval again.
+# the change named for what it waits for next. An apply refused because Infra CI failed says so, there and on the
+# change's page, which waits for approval again; one approved while CI runs says it's waiting for it.
 RSpec.describe "The run after approving a change", :signed_in, type: :request do
   include_context "terraform stand-ins" # the integrations an apply opens, set up
   let(:operator) { Operator.find_by!(email: "operator@example.com") } # the one signed in, not the stand-ins' own
@@ -39,7 +39,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
       .to_return(status: 200, body: { total_count: runs.size, workflow_runs: runs }.to_json)
   end
 
-  it "lands on the apply run, which stays put when Infra CI hasn't passed: its log and why, and the way back to approve again" do
+  it "lands on the apply run, which stays put when Infra CI failed: its log and why, and the way back to approve again" do
     post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
     apply = change.reload.apply_run
     expect(response).to redirect_to(run_path(apply))
@@ -51,13 +51,13 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # the header with its change, and the log, live
     expect(page.at_css("[aria-live=polite] #run_change")).to be_present
 
-    check_runs([ { status: "in_progress" } ])
+    check_runs([ { status: "completed", conclusion: "failure" } ])
     Runs::ApplyJob.perform_now(apply.id)
     get run_path(apply)
     dump("run-failed-apply")
     expect(page.at_css("#run_#{apply.id}_header [aria-label=State]").text.squish).to include("Failed: refused", "The change was refused before anything changed.")
-    why = "Infra CI hasn't passed on pull request #7 yet (it's still running, or hasn't started): nothing was merged. " \
-          "The change waits for your approval again: approve it once Infra CI has passed"
+    why = "Infra CI failed on pull request #7 (Infra CI): nothing was merged. Its log on GitHub says why. " \
+          "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change"
     expect(page.css("#run_#{apply.id}_log li").map(&:text).last).to eq("Failed: #{why}")
     expect(card.text.squish).to include("Waiting for your approval", why)
     expect(card.at_css("a[href='#{change_request_path(change)}']").text).to eq("Review and approve change ##{change.id} →")
@@ -93,6 +93,21 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
 
     post plan_again_change_request_path(change) # nothing started: the change's page says so
     expect(response).to redirect_to(change_request_path(change))
+  end
+
+  it "says on the change's page and the run's that the apply waits for Infra CI, until it merges" do
+    apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
+                        started_at: 1.minute.ago, summary: change.ci_wait_note, **Run.starter_columns(operator))
+    change.update!(state: "applying", apply_run: apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: operator.email)
+    get change_request_path(change)
+    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for Infra CI on pull request #7")
+    expect(page.at_css("section[aria-labelledby=apply_heading]").text.squish).to include("Waiting for Infra CI to pass on pull request #7, then merging and applying.")
+    expect(page.css("turbo-cable-stream-source").size).to eq(1) # live: it moves on by itself
+    get run_path(apply)
+    expect(card.text.squish).to include("Approved: waiting for Infra CI on pull request #7")
+    apply.update!(summary: "1 to add.") # merged: planning and applying
+    get change_request_path(change)
+    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: merging and applying")
   end
 
   it "shows a run with no change, or one whose change is gone, without the change's card" do

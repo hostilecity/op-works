@@ -1,9 +1,10 @@
 module Runs
   # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if Infra CI passed and its
-  # head is the approved commit, then plans the merged commit on main and applies only when main didn't move under it
-  # and the plan's fingerprint is the approved one. Otherwise the new plan waits for a new approval and nothing is
-  # applied. One apply at a time per Terraform root: Solid Queue's concurrency limit queues the others, the
-  # apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
+  # head is the approved commit (waiting first, holding nothing, while Infra CI still runs: await_checks!), then plans
+  # the merged commit on main and applies only when main didn't move under it and the plan's fingerprint is the approved
+  # one. Otherwise the new plan waits for a new approval and nothing is applied. One apply at a time per Terraform root:
+  # Solid Queue's concurrency limit queues the others (an apply waiting for CI too, so applies on a root merge in the
+  # order approved), the apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
   #
   # A tenant's first change spans two roots (ADR 0021 section 5): both are planned, their combined fingerprint must be
   # the approved one, and the host root is applied before the network project, holding both roots' locks. Its run is
@@ -34,6 +35,12 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
     HISTORY = 50 # commits cloned: enough to read the merge commit's parent
+    # Waiting for Infra CI before the merge (owner, 2026-12-14): a change approved moments after its pull request opened
+    # finds CI still running, which takes some minutes. Asked again every CI_POLL; given up after CI_WAIT, or after
+    # CI_START_WAIT when no run of it has appeared at all.
+    CI_POLL = 30.seconds
+    CI_WAIT = 30.minutes
+    CI_START_WAIT = 10.minutes
 
     def execute(run, log)
       change = change_request(run)
@@ -43,6 +50,8 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        refuse_held!(change) # at once, and again once CI has passed: a move may have taken the root meanwhile
+        await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
         merged_now = merge!(change, log) unless change.merged?
@@ -101,6 +110,8 @@ module Runs
 
         raise Runs::Failure.new("refused", "it's merged already: Plan again it from its page") if change.merged?
 
+        refuse_held!(change)
+        await_checks!(change, run, log) # before the root's lock, which the merge is made under
         refuse_held!(change)
         in_workspace(run) do |workspace|
           merge_root_deletion!(change, run, log, workspace)
@@ -249,11 +260,71 @@ module Runs
       change.kind == "request" && template.file? && template.read.include?("grow-root.timer")
     end
 
-    # Merges the approved head, once Infra CI passed on it. Returns the merge commit.
+    # Waits, before anything is locked, held or merged, for Infra CI to finish on the approved head, so an approval given
+    # while it runs merges once it passes instead of failing (owner, 2026-12-14). No lock is held meanwhile: not the
+    # roots' Terraform locks (taken only for the plan and apply after the merge, or a deletion's merge), nor a move's
+    # holds (taken by merge_move!, after this). The approval and its plan are checked as before once it passes. The run
+    # beats while it waits; the change's page says it is waiting (ChangeRequest#waiting_for_ci?). Fails, unmerged, when
+    # CI fails or is cancelled, or doesn't start or finish in time: the change then waits for approval again.
+    def await_checks!(change, run, log)
+      return if change.merged?
+
+      started = Time.current
+      seen = nil
+      loop do
+        checks = github.checks(change.approved_head_sha, branch: change.branch)
+        break unless %i[pending missing].include?(checks)
+
+        waited = Time.current - started
+        ci_not_finished!(change, checks, waited) if waited >= (checks == :missing ? CI_START_WAIT : CI_WAIT)
+        seen = ci_waiting(change, run, log, checks, seen)
+        pause(CI_POLL)
+      end
+    ensure
+      ci_waited(change, run) if seen
+    end
+
+    # Says, once per state, what it is waiting for: in the log, and in the run's summary, which the change's page shows.
+    def ci_waiting(change, run, log, checks, seen)
+      return seen if checks == seen
+
+      log.console("Waiting for Infra CI on pull request ##{change.pr_number}: #{checks == :missing ? 'not started yet' : 'running'}…")
+      unless seen
+        run.update_columns(summary: change.ci_wait_note)
+        Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
+      end
+      checks
+    end
+
+    def ci_waited(change, run)
+      run.update_columns(summary: nil) if run.reload.summary == change.ci_wait_note
+      Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
+    end
+
+    def ci_not_finished!(change, checks, waited)
+      minutes = (waited / 60).floor
+      if checks == :missing
+        refuse_unmerged!(change, "Infra CI hasn't started on pull request ##{change.pr_number} after #{minutes} minutes: nothing was merged. " \
+                                 "The change waits for your approval again: check in GitHub that Infra CI runs on it, then approve and apply again once it has passed")
+      end
+      refuse_unmerged!(change, "Infra CI hasn't finished on pull request ##{change.pr_number} after #{minutes} minutes: nothing was merged. " \
+                               "The change waits for your approval again: approve and apply again once it has passed")
+    end
+
+    # Sleeps between two looks at CI, beating meanwhile; a run ended elsewhere stops here.
+    def pause(seconds)
+      (seconds / Runs::HEARTBEAT_EVERY).ceil.times do
+        raise Runs::Ended unless @run.beat!
+
+        sleep(Runs::HEARTBEAT_EVERY)
+      end
+    end
+
+    # Merges the approved head, once Infra CI passed on it (await_checks! waited for that). Returns the merge commit.
     def merge!(change, log)
       case (checks = github.checks(change.approved_head_sha, branch: change.branch))
       when :passed then nil
-      when :pending
+      when :pending, :missing
         refuse_unmerged!(change, "Infra CI hasn't passed on pull request ##{change.pr_number} yet (it's still running, or hasn't started): nothing was merged. " \
                                  "The change waits for your approval again: approve it once Infra CI has passed")
       else
@@ -262,7 +333,7 @@ module Runs
           refuse_unmerged!(change, "#{names} was cancelled on pull request ##{change.pr_number}: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed")
         else
           refuse_unmerged!(change, "Infra CI failed on pull request ##{change.pr_number} (#{names}): nothing was merged. Its log on GitHub says why. " \
-                                   "The change waits for your approval again: approve it once a re-run has passed, or reject it")
+                                   "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change")
         end
       end
       @merge_asked = true # from here on, the merge may have happened (Runs::MoveWork#merge_move!)

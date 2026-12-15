@@ -37,6 +37,7 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        await_checks!(change, run, log) # before merge_move! holds the three roots
         merged_now = merge_move!(change, log) unless change.merged?
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: resume ? nil : self.class::HISTORY)

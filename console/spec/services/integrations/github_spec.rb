@@ -32,7 +32,9 @@ RSpec.describe Integrations::Github do
     stub.([ run.("completed", "success"), fork, run.("completed", "cancelled", head_branch: "other"), run.("completed", "failure", event: "push") ])
     expect(checks.()).to eq(:passed)
     stub.([ fork ])
-    expect(checks.()).to eq(:pending)
+    expect(checks.()).to eq(:missing) # none of its own yet: GitHub hasn't started them
+    stub.([])
+    expect(checks.()).to eq(:missing)
     %w[queued in_progress waiting requested].each do |status|
       stub.([ run.(status) ])
       expect(checks.()).to eq(:pending)

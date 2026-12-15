@@ -16,7 +16,7 @@ RSpec.describe "The run after approving a change", type: :system do
   before do
     sign_in_in_browser
     @secret = enrol_second_factor(signed_in).first
-    runs = [ { status: "in_progress", head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } } ]
+    runs = [ { status: "completed", conclusion: "failure", head_sha: "b" * 40, event: "pull_request", head_branch: "console/change-1", head_repository: { full_name: "hostilecity/op-works" } } ]
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=console%2Fchange-1&event=pull_request&per_page=100")
       .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
   end
@@ -28,7 +28,7 @@ RSpec.describe "The run after approving a change", type: :system do
     page.execute_script("document.body.insertAdjacentHTML('beforeend', arguments[0])", stream)
   end
 
-  it "opens the apply run, and keeps it open when the apply is refused, with why and the way back to approve again" do
+  it "opens the apply run, and keeps it open when the apply is refused (Infra CI failed), with why and the way back to approve again" do
     visit change_request_path(change)
     fill_in "Second factor code", with: totp_code(@secret)
     click_on "Approve and apply"
@@ -43,12 +43,12 @@ RSpec.describe "The run after approving a change", type: :system do
     expect(page).to have_css("#run_#{apply.id}_header", text: "The change was refused before anything changed.")
     expect(page).to have_current_path(run_path(apply)) # no jump away from the failed run
     within("#run_change") do
-      expect(page).to have_text("Waiting for your approval").and have_text("Infra CI hasn't passed on pull request #7 yet")
+      expect(page).to have_text("Waiting for your approval").and have_text("Infra CI failed on pull request #7 (Infra CI)")
       click_on "Review and approve change ##{change.id} →"
     end
 
     expect(page).to have_current_path(change_request_path(change))
-    expect(page).to have_css("section[aria-label=State]", text: "approve it once Infra CI has passed")
+    expect(page).to have_css("section[aria-label=State]", text: "approve again once it passes, or reject the change")
     expect(page).to have_field("Second factor code")
   end
 end

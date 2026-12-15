@@ -125,9 +125,16 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   end
 
   it "says when a plan is running, and Refresh keeps the tab" do
-    Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
+    get instance_path(fleet)
+    expect(page.at_css("#updating")).to be_nil
+    expect(page.css("turbo-cable-stream-source").size).to eq(1) # instances only
+    plan = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
     get instance_path(fleet, tab: "backups")
     expect(rail.first.last).to eq("Configuration | In step | Planning now")
+    # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
+    expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere… #{plan.title} → reads fleet again, and this page updates when it ends: no need to press Refresh.")
+    expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))
+    expect(page.css("turbo-cable-stream-source").size).to eq(2) # instances and runs
     expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=backups']")).to be_present
     post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "backups")
     expect(response).to redirect_to(instance_path(fleet, tab: "backups"))

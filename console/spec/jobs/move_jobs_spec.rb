@@ -366,7 +366,10 @@ RSpec.describe "Move jobs" do
     it "lets go of the holds when the merge is refused" do
       change = proposed
       on_main(change)
-      stub_request(:get, %r{actions/workflows/infra-ci.yml/runs}).to_return(status: 200, body: { total_count: 0, workflow_runs: [] }.to_json)
+      # Passed when the apply waited for it (before any hold), then running again by the merge: refused, holds taken.
+      passed = { status: "completed", conclusion: "success", head_sha: change.head_sha, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } }
+      stub_request(:get, %r{actions/workflows/infra-ci.yml/runs})
+        .to_return({ status: 200, body: { total_count: 1, workflow_runs: [ passed ] }.to_json }, { status: 200, body: { total_count: 0, workflow_runs: [] }.to_json })
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       Runs::ApplyJob.perform_now(change.reload.apply_run_id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
