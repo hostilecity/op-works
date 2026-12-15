@@ -117,7 +117,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email)
     expect(flash[:notice]).to include("Rejected")
     post reject_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a change waiting for approval can be rejected.")
+    expect(flash[:notice]).to start_with("Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected.")
     approve
     expect(change.reload.state).to eq("rejected")
     get change_request_path(change)
@@ -141,7 +141,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Opening the pull request and planning it", "The plan appears here", "Approval opens once the plan is made.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
-    expect(page.at_css("a[href='#{change_request_path(change)}']").text).to eq("Change ##{change.id}")
+    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
   end
 
   it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do

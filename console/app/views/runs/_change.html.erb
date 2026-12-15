@@ -1,0 +1,14 @@
+<%# For a change's run, the way back to it, replaced live with the state line (Run#broadcast_state): the change's state is
+    read again then, so when the run ends or waits the link names what the change waits for next. Outside the state
+    line's live region, so a long reason isn't read out with every change of state (review of #253). %>
+<div id="run_<%= run.id %>_change">
+  <% if (change = run.change_request) %>
+    <%# Its failure, or why it waits again, only from the run that left it: an older run's page doesn't speak for a newer one. %>
+    <section id="run_change" class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Change">
+      <span><%= change_status(change) %></span>
+      <span class="hint">Change #<%= change.id %>: <%= change.title %></span>
+      <% if run.finished? && change.failure && change.latest_run == run %><span><%= change.failure %></span><% end %>
+      <%= link_to change_link_text(change), change_request_path(change), class: "btn-outline sm:ml-auto" %>
+    </section>
+  <% end %>
+</div>

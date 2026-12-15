@@ -81,6 +81,8 @@ module Runs
     # Fails the change too, when the run fails while the change is still in from.
     def failing_change(change, from:)
       yield
+    rescue Runs::Parked
+      raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
       change.failed!(from:, message: e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})")
       raise

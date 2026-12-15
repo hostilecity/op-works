@@ -46,9 +46,7 @@ RSpec.describe "Tenant change jobs" do
   # Infra CI passed on the pull request, and main holds its files once it's merged.
   def check_runs(change)
     on_main(change)
-    runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
+    stub_ci(ci_passed, branch: change.branch)
   end
 
   let!(:merge) do

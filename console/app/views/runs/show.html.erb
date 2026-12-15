@@ -6,6 +6,7 @@
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
 <div aria-live="polite"><%= render "runs/header", run: @run %></div>
+<%= render "runs/change", run: @run %>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
     <% if @run.summary.present? %>

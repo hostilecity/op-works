@@ -15,11 +15,7 @@ RSpec.describe "Legacy tenant deletion jobs" do
 
   def state(*resources) = answer("state.json", { version: 4, terraform_version: "1.17.3", serial: 9, lineage: "x", resources: }.to_json)
 
-  def check_runs(change)
-    runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
-  end
+  def check_runs(change, *answers) = stub_ci(*(answers.presence || [ ci_passed ]), branch: change.branch)
 
   before do
     FileUtils.mkdir_p(fake.join("files", folder))
@@ -233,6 +229,18 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(event).to have_attributes(target_label: "Tenant homealert (Legacy)", changeset: { "root" => folder, "change_request" => change.id, "merge" => merge_sha })
       expect(Tenants::Roots.vm).not_to include("legacy/homealert")
       expect(change.reload.update!(failure: nil)).to be(true) # the change still saves with its root gone
+    end
+
+    it "waits for CI before taking the root's lock for the merge (review of #253)" do
+      change = proposed
+      check_runs(change, [ { status: "in_progress" } ], [ { status: "in_progress" } ], ci_passed)
+      answer("head", "a" * 40)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      allow(Runs::TerraformLock).to receive(:hold).and_call_original
+      expect(until_unparked(Runs::ApplyJob, change.reload.apply_run)).to eq(2)
+      expect(Runs::TerraformLock).to have_received(:hold).with("legacy/homealert").once # only once CI passed, for the merge
+      expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+      expect(lines(change.apply_run)).to include("Waiting for CI on pull request #42: Infra CI running and Console CI running.")
     end
 
     it "merges nothing, and waits again, when the state holds a resource now, the folder changed or the tenant isn't empty" do

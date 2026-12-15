@@ -31,6 +31,17 @@ module Runs
 
   class Ended < Error; end
 
+  # The job waits for something outside the console (CI, before an apply's merge) without holding a worker thread:
+  # RunJob parks the run, still running, and enqueues its job again after wait (review of #253).
+  class Parked < Error
+    attr_reader :wait
+
+    def initialize(wait)
+      @wait = wait
+      super("parked for #{wait.inspect}")
+    end
+  end
+
   HEARTBEAT_EVERY = 15.seconds
   # A running run with no heartbeat for this long has lost its worker (NFR-2).
   STALE_AFTER = 90.seconds
@@ -129,9 +140,9 @@ module Runs
     stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER).pluck(:id)
     unqueued = Run.where(state: "queued", queued_job_id: nil).where(created_at: ...(now - UNQUEUED_AFTER)).pluck(:id)
     ended = stale.count do |id|
-      end_run(id, now:, reason: "interrupted", note: lambda { |run|
-        "Interrupted: the worker stopped while this run was running (last heartbeat #{run.heartbeat_at&.utc&.iso8601 || 'never'})."
-      }) { |run| run.running? && (run.heartbeat_at.nil? || run.heartbeat_at < now - STALE_AFTER) }
+      end_run(id, now:, reason: "interrupted", note: ->(run) { interrupted_note(run) }) do |run|
+        run.running? && (run.heartbeat_at.nil? || run.heartbeat_at < now - STALE_AFTER) && !(run.parked_until && job_pending?(run.queued_job_id))
+      end
     end
     DeployPause.clear_stale!(now:)
     ended + unqueued.count do |id|
@@ -139,6 +150,24 @@ module Runs
         run.queued? && run.queued_job_id.nil?
       end
     end
+  end
+
+  def interrupted_note(run)
+    return "Interrupted: its job was lost while it waited, parked until #{run.parked_until.utc.iso8601}." if run.parked_until
+
+    "Interrupted: the worker stopped while this run was running (last heartbeat #{run.heartbeat_at&.utc&.iso8601 || 'never'})."
+  end
+
+  # Whether the queue still holds the job, not finished: how a parked run's job is known to be alive (review of #253).
+  # Solid Queue applies concurrency limits when a scheduled job turns ready, so a job due back can wait long after its
+  # time, blocked behind an apply on its root or an Ansible run on its instance, for a busy or stopped worker, and its
+  # run's heartbeat goes stale meanwhile. retry_job keeps the job's id, which is the run's queued_job_id. Solid Queue's
+  # tables are in the queue database (config/environments/production.rb, SolidQueue::Record); where there are none (a
+  # console not on Solid Queue), the heartbeat alone decides.
+  def job_pending?(job_id)
+    return false unless job_id && SolidQueue::Job.table_exists?
+
+    SolidQueue::Job.where(active_job_id: job_id, finished_at: nil).exists?
   end
 
   # Ends one run under its row lock if it is still in the state the block expects. finish! checks the state again.

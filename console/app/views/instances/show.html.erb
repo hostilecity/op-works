@@ -6,6 +6,8 @@
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
 <%= turbo_stream_from :instances if request.get? %>
+<%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. %>
+<%= turbo_stream_from :runs if request.get? && @planning_run %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -28,6 +30,9 @@
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
+<% if @planning_run %>
+  <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
+<% end %>
 <ul class="signal-rail" aria-label="Health">
   <% instance_signals(@instance, planning: @planning).each do |signal| %>
     <li>

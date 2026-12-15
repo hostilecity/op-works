@@ -37,6 +37,8 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        move_blocked!(change) unless change.merged? # at once: no use waiting for CI to be refused after it
+        await_checks!(change, run, log) # before merge_move! holds the three roots
         merged_now = merge_move!(change, log) unless change.merged?
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: resume ? nil : self.class::HISTORY)
@@ -83,13 +85,9 @@ module Runs
       reason = begin
         ChangeRequest.transaction do
           change.lock!
-          next ChangeRequest.hold_refusal(change.roots, except: change.id) if RootHold.on(change.roots)
-
-          open = ChangeRequest.open_on(change.roots, except: change.id).first
-          next "Change ##{open.id} is open on #{open.roots.find { change.roots.include?(_1) }.then { Tenants::Roots.label(_1) }}: finish it first" if open
-
-          RootHold.take!(change, change.roots)
-          nil
+          blocked = move_blocked(change)
+          RootHold.take!(change, change.roots) unless blocked
+          blocked
         end
       rescue ActiveRecord::RecordNotUnique
         "another move took one of its roots just now"
@@ -103,9 +101,25 @@ module Runs
         RootHold.release!(change)
         raise
       rescue StandardError
-        RootHold.release!(change) unless @merge_asked || change.reload.merged?
+        # Kept only when the merge may have happened: asked, and the change not refused back to waiting for approval
+        # (GitHub's definite no, ApplyJob#merge!).
+        change.reload
+        RootHold.release!(change) unless change.merged? || (@merge_asked && !change.waiting_for_approval?)
         raise
       end
+    end
+
+    # Why the move can't take its three roots now, or nil: a hold on one, or another change open on one. Read only.
+    def move_blocked(change)
+      return ChangeRequest.hold_refusal(change.roots, except: change.id) if RootHold.on(change.roots)
+
+      open = ChangeRequest.open_on(change.roots, except: change.id).first
+      "Change ##{open.id} is open on #{open.roots.find { change.roots.include?(_1) }.then { Tenants::Roots.label(_1) }}: finish it first" if open
+    end
+
+    def move_blocked!(change)
+      reason = move_blocked(change) or return
+      refuse_unmerged!(change, "#{reason.delete_suffix('.')}: nothing was merged")
     end
 
     STEPS = { 1 => :apply_target, 2 => :apply_source, 3 => :apply_network, 4 => :guest, 5 => :records }.freeze

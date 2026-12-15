@@ -46,7 +46,9 @@ RSpec.describe Generated::ServicesFile do
   # retired): each is one the console wrote, valid against today's catalog, beside its instance's Terraform file. What
   # each holds is left to the specs that make them, since it changes with every services change (AC-4.1, FR-4.3).
   it "keeps the committed files valid against the catalog, each beside its instance file" do
-    repo.glob("tf-config/{projects,tenants}/*/instance_*.services.yml").each do |file|
+    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.services.yml")
+    expect(files).not_to be_empty # a glob that finds nothing would pass anything
+    files.each do |file|
       path = file.relative_path_from(repo).to_s
       expect { described_class.read(file.read, catalog:) }.not_to raise_error, path
       expect(path).to match(described_class::PATH)

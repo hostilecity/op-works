@@ -209,6 +209,59 @@ RSpec.describe RunJob do
     expect(run.reload.state).to eq("succeeded")
   end
 
+  # An apply waiting for CI (review of #253): parked, its job enqueued again, on no worker thread meanwhile.
+  describe "a parked run" do
+    it "parks, still running, its heartbeat when its job is due back, and goes on from execute when it's back" do
+      looks = 0
+      executes do |*|
+        looks += 1
+        raise Runs::Parked, 30.seconds if looks == 1
+      end
+      expect { Runs::PlanJob.perform_now(run.id) }.to have_enqueued_job(Runs::PlanJob).with(run.id).at(a_value_within(1.second).of(30.seconds.from_now))
+      expect(run.reload).to have_attributes(state: "running", parked?: true, heartbeat_at: run.parked_until)
+      expect(Runs.recover_interrupted!(now: run.parked_until + 30.seconds)).to eq(0) # not stale while it is due back
+      travel_to(run.parked_until) { Runs::PlanJob.perform_now(run.id) }
+      expect(run.reload).to have_attributes(state: "succeeded", parked_until: nil)
+      expect(looks).to eq(2)
+    end
+
+    it "is ended as interrupted when its job never comes back and there's no queue to hold it" do
+      run.update_columns(state: "running", queued_job_id: SecureRandom.uuid, parked_until: 1.minute.ago, heartbeat_at: 1.minute.ago - Runs::STALE_AFTER)
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted", parked_until: nil)
+    end
+
+    it "is kept while the queue holds its job past its time, and ended as interrupted when the queue has none" do
+      run.update_columns(state: "running", queued_job_id: SecureRandom.uuid, parked_until: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
+      solid_queue_job(run) # due ten minutes ago, still blocked behind its concurrency key
+      expect(Runs.recover_interrupted!).to eq(0)
+      expect(Runs.recover_interrupted!(now: 2.hours.from_now)).to eq(0) # the worker down for two hours: its job waits in the queue
+      expect(run.reload).to have_attributes(state: "running", parked?: true)
+      executes { |*| nil }
+      Runs::PlanJob.perform_now(run.id) # the job, dispatched at last, goes on
+      expect(run.reload).to have_attributes(state: "succeeded", parked_until: nil)
+
+      run.update_columns(state: "running", failure_reason: nil, finished_at: nil, parked_until: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
+      SolidQueue::Job.update_all(finished_at: Time.current) # finished: nothing will bring it back
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted", parked_until: nil)
+      expect(lines.last).to start_with("Interrupted: its job was lost while it waited, parked until ")
+    end
+
+    it "does nothing when its run was ended while it was parked" do
+      run.update_columns(state: "cancelled", parked_until: nil)
+      executes { |*| raise "must not run" }
+      Runs::PlanJob.perform_now(run.id)
+      expect(run.reload.state).to eq("cancelled")
+      run.update_columns(state: "running", parked_until: 1.second.from_now)
+      Run.where(id: run.id).update_all(parked_until: nil) # unparked elsewhere since this was read
+      expect(run.unpark!(worker: "w")).to be(false)
+      expect(run.park!(1.second)).to be(true)
+      run.update_columns(state: "failed", failure_reason: "error")
+      expect(run.park!(1.second)).to be(false)
+    end
+  end
+
   it "stops the tool quietly when the run was ended elsewhere, and leaves the run as it was ended" do
     with_test_tools
     stub_const("Runs::HEARTBEAT_EVERY", 0.1.seconds)
@@ -294,7 +347,7 @@ RSpec.describe RunJob do
     executes { |command| command.run(%w[git --version], chdir: workspace) }
     expect { Runs::PlanJob.perform_now(run.id) }
       .to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :log ])).exactly(3).times
-      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).twice
+      .and have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :state ])).exactly(4).times # header and change card, twice
   end
 
   describe "a worker restart (NFR-2, acceptance)" do

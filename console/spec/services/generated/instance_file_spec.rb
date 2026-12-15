@@ -19,6 +19,15 @@ RSpec.describe Generated::InstanceFile do
     expect(sandbox(fleet_agent: false).body).to include("  fleet_agent = false\n")
   end
 
+  # Main's instance files, whatever the console has committed to them since: each is one the console wrote, its checksum
+  # intact, so the console may write it again. Their values are left to the specs that make them (#254).
+  it "keeps every committed instance file intact" do
+    repo = Rails.root.join("..")
+    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.tf")
+    expect(files).not_to be_empty
+    files.each { expect(Generated::Header.state(_1.read)).to eq(:intact), _1.relative_path_from(repo).to_s }
+  end
+
   it "refuses values that could break out of the file or aren't the module's" do
     {
       { tenant: "elsewhere" } => /unknown tenant/, { tenant: "fleet" } => /unknown tenant/, { name: "Sandbox" } => /lowercase DNS label/, { name: "a\"b" } => /lowercase DNS label/,
