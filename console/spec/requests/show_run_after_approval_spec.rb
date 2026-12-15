@@ -100,6 +100,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
                         started_at: 1.minute.ago, summary: change.ci_wait_note, **Run.starter_columns(operator))
     change.update!(state: "applying", apply_run: apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: operator.email)
     get change_request_path(change)
+    dump("change-waiting-for-ci")
     expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for Infra CI on pull request #7")
     expect(page.at_css("section[aria-labelledby=apply_heading]").text.squish).to include("Waiting for Infra CI to pass on pull request #7, then merging and applying.")
     expect(page.css("turbo-cable-stream-source").size).to eq(1) # live: it moves on by itself
