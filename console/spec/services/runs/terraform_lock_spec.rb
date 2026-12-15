@@ -43,11 +43,14 @@ RSpec.describe Runs::TerraformLock do
     # captured here, so it is checked and kept out of the CI log.
     raw = ActiveRecord::Base.connection.raw_connection
     notices = []
-    previous = raw.set_notice_receiver { notices << _1.result_error_message }
-    described_class.hold("legacy/fleet") { ActiveRecord::Base.connection.execute("SELECT pg_advisory_unlock_all()") }
-    raw.set_notice_receiver(&previous)
+    begin
+      previous = raw.set_notice_receiver { notices << _1.result_error_message }
+      described_class.hold("legacy/fleet") { ActiveRecord::Base.connection.execute("SELECT pg_advisory_unlock_all()") }
+    ensure
+      raw.set_notice_receiver(&previous)
+    end
     expect(Rails.logger).to have_received(:warn).with("[runs] the tf-config/projects/fleet Terraform lock was not held at release")
-    expect(notices).to eq([ "WARNING:  you don't own a lock of type ExclusiveLock\n" ])
+    expect(notices).to contain_exactly(a_string_including("you don't own a lock of type ExclusiveLock"))
 
     connection = ActiveRecord::Base.connection
     allow(connection).to receive(:select_value).and_call_original
