@@ -39,8 +39,15 @@ RSpec.describe Runs::TerraformLock do
 
   it "warns, never raises, when the lock was already gone or can't be released, so the apply's own ending stands (review R71-11)" do
     allow(Rails.logger).to receive(:warn)
+    # PostgreSQL answers the unlock of a lock this session no longer holds with a WARNING, which libpq prints to stderr:
+    # captured here, so it is checked and kept out of the CI log.
+    raw = ActiveRecord::Base.connection.raw_connection
+    notices = []
+    previous = raw.set_notice_receiver { notices << _1.result_error_message }
     described_class.hold("legacy/fleet") { ActiveRecord::Base.connection.execute("SELECT pg_advisory_unlock_all()") }
+    raw.set_notice_receiver(&previous)
     expect(Rails.logger).to have_received(:warn).with("[runs] the tf-config/projects/fleet Terraform lock was not held at release")
+    expect(notices).to eq([ "WARNING:  you don't own a lock of type ExclusiveLock\n" ])
 
     connection = ActiveRecord::Base.connection
     allow(connection).to receive(:select_value).and_call_original

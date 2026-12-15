@@ -141,6 +141,43 @@ RSpec.describe "GitHub workflows" do
     expect(run.index("kamal deploy")).to be < run.index("kamal accessory reboot")
   end
 
+  # Owner, 2026-12-15: a pull request whose only watched changes are instance services files (the console opens these,
+  # and their apply waits for this check) runs just the spec that checks the committed files; anything else bin/ci
+  # watches, and every push to main, runs it all. "Console CI" reports either way, for branch protection and the console.
+  it "checks a services-only pull request with the services spec alone, and anything else with bin/ci" do
+    jobs = WORKFLOWS.fetch("console-ci.yml")["jobs"]
+    filters = YAML.safe_load(jobs.dig("changes", "steps").find { _1["id"] == "filter" }.dig("with", "filters"))
+    expect(filters.keys).to eq(%w[console services])
+    expect(filters["console"]).to include("console/**", "ansible/roles/*/meta/console.yml", "ansible/requirements.yml", ".github/workflows/**")
+    expect(filters["console"].grep(/services/)).to be_empty
+    # Every committed services file, in any root (legacy tenants' projects/ and new tenants' tenants/), is watched.
+    repo = Rails.root.join("..")
+    files = repo.glob("tf-config/*/*/instance_*.services.yml").map { _1.relative_path_from(repo).to_s }
+    expect(files).to include(a_string_starting_with("tf-config/projects/"), a_string_starting_with("tf-config/tenants/"))
+    files.each { |file| expect(filters["services"].any? { File.fnmatch?(_1, file, File::FNM_PATHNAME) }).to be(true), file }
+    expect(File.fnmatch?(filters["services"].last, "tf-config/tenants/new-tenant/instance_web.services.yml", File::FNM_PATHNAME)).to be(true)
+
+    outputs = jobs.dig("changes", "outputs")
+    expect(outputs["console"]).to start_with("${{ github.event_name == 'push' && 'true' ||") # a push to main runs it all
+    expect(outputs["services_only"]).to include("github.event_name == 'pull_request'", "steps.filter.outputs.console != 'true'", "steps.filter.outputs.services == 'true'")
+    expect(jobs.slice("test", "image").values.map { _1["if"] }).to all(eq("needs.changes.outputs.console == 'true'"))
+
+    services = jobs.fetch("services")
+    expect(services["if"]).to eq("needs.changes.outputs.services_only == 'true'")
+    expect(services["container"]).to eq(jobs.dig("test", "container")) # the same Ruby
+    expect(services["services"]).to eq(jobs.dig("test", "services")) # the spec boots the app, which needs the database
+    expect(services["env"]).to eq(jobs.dig("test", "env"))
+    expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
+    spec = services["steps"].last["run"][%r{\Abundle exec rspec (spec/\S+)\z}, 1]
+    expect(spec).to eq("spec/services/generated/services_file_spec.rb")
+    expect(Rails.root.join(spec).read).to include('repo.glob("tf-config/{projects,tenants}/*/instance_*.services.yml")')
+
+    result = jobs.fetch("result")
+    expect(result.values_at("name", "if")).to eq([ "Console CI", "always()" ])
+    expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
+    expect(result["steps"].first["if"]).to include(*(jobs.keys - [ "result" ]).map { "needs.#{_1}.result != 'success'" })
+  end
+
   it "pins every action to a commit" do
     WORKFLOWS.each do |name, workflow|
       workflow["jobs"].each_value do |job|
