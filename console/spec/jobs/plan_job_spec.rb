@@ -383,6 +383,15 @@ RSpec.describe Runs::PlanJob do
     expect(lines(run)).to eq([ "Failed: a saved credential can't be opened by this worker: test the integrations in Settings" ])
   end
 
+  it "opens a state bucket integration saved before TENANT-CREATE, holding prefix and no prefixes" do
+    state = Integration.for("state_bucket")
+    state.update_columns(settings: { "bucket" => "tf-state-example", "prefix" => "projects/" })
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "succeeded")
+    expect(calls.find { _1["args"].first == "plan" }["env"]).to include("GOOGLE_CREDENTIALS" => key)
+  end
+
   it "fails when git gives no commit" do
     fake.join("git").write(fake.join("git").read.sub(%(echo "#{'a' * 40}"), "echo nope"))
     run = plan

@@ -71,12 +71,37 @@ Each new tenant has its own VLAN and /28 (ADR 0021, ADR 0023). Before the first 
 4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
 5. **The state bucket account reaches `tenants/` as well as `projects/`** (TENANT-CREATE; owner, 2026-12-13). Each new tenant's state is `tenants/<name>`, and Create tenant is refused until the state bucket integration lists both prefixes. Widen the account's IAM condition on the bucket to both, for object access and for listing:
 
+   Look at the bucket's bindings first, and note the old one's role and condition:
+
    ```
-   gcloud storage buckets add-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectUser \
-     --condition='title=op-works-state,expression=resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/projects/") || resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/tenants/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("projects/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("tenants/")'
+   gcloud storage buckets get-iam-policy gs://STATE_BUCKET --format=yaml
    ```
 
-   Remove the old binding with the `projects/`-only condition (`gcloud storage buckets remove-iam-policy-binding ... --condition=...`). Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
+   Write the condition to a file. Don't pass it inline with `--condition='title=...,expression=...'`: gcloud splits that flag on commas, and the expression has commas in it, so the command fails.
+
+   ```
+   cat > op-works-state.yaml <<'YAML'
+   title: op-works-state
+   description: op-works console state, projects/ and tenants/
+   expression: >-
+     resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/projects/") ||
+     resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/tenants/") ||
+     api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("projects/") ||
+     api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("tenants/")
+   YAML
+   gcloud storage buckets add-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectUser \
+     --condition-from-file=op-works-state.yaml
+   ```
+
+   `roles/storage.objectUser` is enough: it reads, writes, lists and deletes objects, and the console never changes object ACLs, which is all `roles/storage.objectAdmin` adds.
+
+   Then remove the old binding with the `projects/`-only condition. When its role differs from the new one, as when it was `roles/storage.objectAdmin`, remove every binding of that role for the account:
+
+   ```
+   gcloud storage buckets remove-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectAdmin --all
+   ```
+
+   When it has the same role as the new one, `--all` would remove the new binding too: write the old condition to its own file, as above, and pass it with `--condition-from-file` instead. Run `get-iam-policy` again: the account must hold one binding, `roles/storage.objectUser` with the `op-works-state` condition. Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
 6. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
 7. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
 8. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.

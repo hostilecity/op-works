@@ -92,6 +92,17 @@ RSpec.describe Integration do
     end
   end
 
+  it "is set up with a field saved under its former name: the state bucket's prefix before TENANT-CREATE (#246)" do
+    key = { type: "service_account", private_key: "k", client_email: "state@example.iam.gserviceaccount.com" }.to_json
+    described_class.for("state_bucket").change!(settings: { bucket: "tf-state-example", prefixes: "projects/" }, secret: key, actor: operator)
+    integration = described_class.for("state_bucket")
+    integration.update_columns(settings: { "bucket" => "tf-state-example", "prefix" => "projects/" })
+    expect(integration.reload.status).to eq(:untested)
+    expect(Integrations::Checks::StateBucket.prefixes(integration.settings)).to eq([ "projects/" ])
+    integration.update_columns(settings: { "bucket" => "tf-state-example" })
+    expect(integration.reload.status).to eq(:not_set_up)
+  end
+
   it "is unique per provider, and the database refuses an unknown provider or a credential without its time" do
     save_github
     expect(described_class.new(provider: "github")).not_to be_valid
