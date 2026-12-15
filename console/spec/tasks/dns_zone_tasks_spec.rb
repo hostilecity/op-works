@@ -6,25 +6,14 @@ require "rake"
 RSpec.describe "tenants:convert_dns_zone" do
   before(:all) { Rails.application.load_tasks if Rake::Task.tasks.none? { _1.name == "tenants:convert_dns_zone" } }
 
-  let(:repo) { Rails.root.join("..") }
   let(:root) { Pathname(Dir.mktmpdir) }
   let(:zone_id) { "ed3652d139200623d4f5f5aaad0d46bf" }
-  let(:files) { Tenants::Roots.vm.flat_map { repo.join(Tenants::Roots.path(_1)).glob("instance_*.tf") }.map { _1.relative_path_from(repo).to_s }.sort }
-  let(:values) do
-    {
-      %w[fleet fleet] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
-      %w[fleet sandbox] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 23, "fleet_agent" => false }, # resized since (change #4)
-      %w[homealert security] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
-      %w[platform console] => { "network" => "protected", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "fleet_agent" => true },
-      %w[platform lb] => { "network" => "protected", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "dns_name" => "lb", "fleet_agent" => false },
-      %w[shadetree shadetree] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 4096, "disk_gb" => 40, "fleet_agent" => false },
-      %w[shadetree stg-shadetree] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "fleet_agent" => false }
-    }
-  end
+  let(:files) { SevenVms.paths }
+  let(:values) { SevenVms::VALUES }
 
-  # A file as main had it before: the zone a variable, with the checksum of that body.
+  # A file as main had it before the conversion, from its values (SevenVms): the zone a variable, with the checksum of that body.
   def before_conversion(path)
-    body = repo.join(path).read.lines.drop(4).join # the header's three lines and a blank one
+    body = SevenVms.content(path).lines.drop(4).join # the header's three lines and a blank one
     Generated::Header.wrap(body.sub(%(  dns_zone    = "hostilecity.net"\n), "  zone_id     = var.cloudflare_zone_id\n"))
   end
 
@@ -53,12 +42,12 @@ RSpec.describe "tenants:convert_dns_zone" do
     ENV["ROOT"] = saved
   end
 
-  it "writes the seven files as main has them now, each differing from before only in its zone line" do
+  it "writes the seven files as the console renders them from their values, each differing from before only in its zone line" do
     expect(files.size).to eq(7)
     expect(run.lines.map(&:chomp)).to match_array(files.map { "Wrote #{_1}." } + [ "Gave 0 recorded changes and 7 instances' recorded values the zone hostilecity.net." ])
     expect(Instance.pluck(:file_values).map { _1["dns_zone"] }.uniq).to eq([ "hostilecity.net" ])
     files.each do |path|
-      expect(root.join(path).read).to eq(repo.join(path).read), path
+      expect(root.join(path).read).to eq(SevenVms.content(path)), path
       changed = before_conversion(path).lines.zip(root.join(path).read.lines).reject { _1 == _2 }
       expect(changed.map { |old, new| [ old[/\A# checksum|\A  zone_id/], new[/\A# checksum|\A  dns_zone/] ] }).to eq([ [ "# checksum", "# checksum" ], [ "  zone_id", "  dns_zone" ] ])
     end

@@ -6,9 +6,14 @@ module Integrations
     # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
     # into the sealed box and a change needs the credential typed again (review R73-1). bound_when_blank: false leaves a
     # blank value out of the box's context, for a destination field added after credentials were saved, so those still
-    # open while it is blank; set, it is bound like any other (review R100-1).
-    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination, :bound_when_blank) do
-      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false, bound_when_blank: true) = super
+    # open while it is blank; set, it is bound like any other (review R100-1). former: the name the field was saved under
+    # before a rename, which still counts as saved until the operator saves the integration again (and a data migration
+    # copies it across), so a rename never unsets an integration.
+    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination, :bound_when_blank, :former) do
+      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false, bound_when_blank: true, former: nil) = super
+
+      # Whether settings hold a value for it, under its name or its former one.
+      def saved?(settings) = settings.key?(name) || (!former.nil? && settings.key?(former))
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
@@ -79,7 +84,7 @@ module Integrations
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
-          Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes,
+          Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes, former: "prefix", # one prefix before TENANT-CREATE
                     hint: "Where state lives, each ending in /, separated by commas: projects/ for legacy tenants' and the system roots' state (projects/<name>), " \
                           "tenants/ for new tenants' (tenants/<name>). Create tenant needs tenants/")
         ],

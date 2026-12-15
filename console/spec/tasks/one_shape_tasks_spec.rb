@@ -6,25 +6,14 @@ require "rake"
 RSpec.describe "vms:convert_one_shape" do
   before(:all) { Rails.application.load_tasks if Rake::Task.tasks.none? { _1.name == "vms:convert_one_shape" } }
 
-  let(:repo) { Rails.root.join("..") }
   let(:root) { Pathname(Dir.mktmpdir) }
-  let(:files) { Tenants::Roots.vm.flat_map { repo.join(Tenants::Roots.path(_1)).glob("instance_*.tf") }.map { _1.relative_path_from(repo).to_s }.sort }
-  let(:values) do
-    {
-      %w[fleet fleet] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
-      %w[fleet sandbox] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 23, "fleet_agent" => false }, # resized since (change #4)
-      %w[homealert security] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "fleet_agent" => true },
-      %w[platform console] => { "network" => "protected", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "fleet_agent" => true },
-      %w[platform lb] => { "network" => "protected", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "dns_name" => "lb", "fleet_agent" => false },
-      %w[shadetree shadetree] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 4096, "disk_gb" => 40, "fleet_agent" => false },
-      %w[shadetree stg-shadetree] => { "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "fleet_agent" => false }
-    }
-  end
+  let(:files) { SevenVms.paths }
+  let(:values) { SevenVms::VALUES }
   let(:actor) { ChangeRequest.requested_by(create(:operator)) }
 
-  # A file as main had it before: modules/vm/imported, no disk_label, with the checksum of that body.
+  # A file as main had it before the conversion, from its values (SevenVms): modules/vm/imported, no disk_label, with the checksum of that body.
   def before_conversion(path)
-    body = repo.join(path).read.lines.drop(4).join # the header's three lines and a blank one
+    body = SevenVms.content(path).lines.drop(4).join # the header's three lines and a blank one
     Generated::Header.wrap(body.sub(%(source = "../../modules/vm"\n), %(source = "../../modules/vm/imported"\n)).sub(%(  disk_label  = "Hard disk 1"\n), ""))
   end
 
@@ -54,12 +43,12 @@ RSpec.describe "vms:convert_one_shape" do
 
   def refused(message) = expect { run }.to raise_error(SystemExit).and output(message).to_stderr
 
-  it "writes the seven files as main has them now, each differing from before only in its source and disk label" do
+  it "writes the seven files as the console renders them from their values, each differing from before only in its source and disk label" do
     expect(files.size).to eq(7)
     expect(run.lines.map(&:chomp)).to match_array(files.map { "Wrote #{_1}." } + [ "Gave 0 recorded changes and 7 instances' recorded values a disk label." ])
     expect(Instance.pluck(:file_values).map { _1["disk_label"] }.uniq).to eq([ "Hard disk 1" ])
     files.each do |path|
-      expect(root.join(path).read).to eq(repo.join(path).read), path
+      expect(root.join(path).read).to eq(SevenVms.content(path)), path
       old, new = before_conversion(path).lines, root.join(path).read.lines
       expect(new - old).to match([ /\A# checksum/, %(  source = "../../modules/vm"\n), %(  disk_label  = "Hard disk 1"\n) ])
       expect(old - new).to match([ /\A# checksum/, %(  source = "../../modules/vm/imported"\n) ])

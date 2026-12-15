@@ -27,8 +27,10 @@ class Integration < ApplicationRecord
 
   def credential? = credential_box.present?
 
-  # A missing optional field is blank: one added since the integration was saved doesn't unset it (review R100-1).
-  def set_up? = credential? && catalog.fields.all? { settings.key?(_1.name) || _1.optional }
+  # A missing optional field is blank: one added since the integration was saved doesn't unset it (review R100-1). A
+  # renamed field saved under its former name is saved: the state bucket's prefix before TENANT-CREATE, read through
+  # Integrations::Checks::StateBucket.prefixes.
+  def set_up? = credential? && catalog.fields.all? { _1.saved?(settings) || _1.optional }
 
   # Saves what an operator typed: settings, and a credential if one was given (blank keeps the saved one). Refuses with
   # Integrations::Invalid carrying errors by field, and saves nothing then. Audited with the secret by name only.
