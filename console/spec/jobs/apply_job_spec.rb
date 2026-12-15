@@ -57,22 +57,24 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
     expect(change.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, approved_by_label: nil, merge_sha: nil)
-    expect(lines(run).last).to eq("Failed: Infra CI is still running on the pull request: approve again once it has passed")
+    expect(lines(run).last).to eq("Failed: Infra CI hasn't passed on pull request #42 yet (it's still running, or hasn't started): nothing was merged. " \
+                                  "The change waits for your approval again: approve it once Infra CI has passed")
+    expect(change.failure).to start_with("Infra CI hasn't passed on pull request #42 yet") # its page says why it waits again
     expect(merge).not_to have_been_made
 
     check_runs([ { status: "completed", conclusion: "failure" } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
     expect(change.reload.state).to eq("waiting_for_approval")
-    expect(lines(change.apply_run).last).to include("Infra CI failed on the pull request (Infra CI): nothing was merged")
+    expect(lines(change.apply_run).last).to include("Infra CI failed on pull request #42 (Infra CI): nothing was merged. Its log on GitHub says why.")
     check_runs([ { status: "completed", conclusion: "cancelled" } ])
     approve
     described_class.perform_now(change.reload.apply_run_id)
-    expect(lines(change.apply_run).last).to eq("Failed: Infra CI was cancelled on the pull request: re-run it in GitHub, then approve again (nothing was merged)")
+    expect(lines(change.apply_run).last).to eq("Failed: Infra CI was cancelled on pull request #42: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed")
     check_runs([])
     approve
     described_class.perform_now(change.reload.apply_run_id)
-    expect(lines(change.apply_run).last).to include("still running")
+    expect(lines(change.apply_run).last).to include("still running, or hasn't started")
     expect(fake.join("calls")).not_to exist
   end
 

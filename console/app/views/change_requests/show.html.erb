@@ -6,14 +6,9 @@
   <%= turbo_stream_from :runs %>
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
-<% states = { "proposing" => [ :warn, @change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ], "waiting_for_approval" => [ :warn, "Waiting for your approval" ],
-              "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ],
-              "superseded" => [ :warn, @change.kind == "move" ? "Reverted" : "Superseded by its tenant's deletion" ] } %>
-<% states["failed"] = [ :fail, "Failed at step #{@change.move_step_number}" ] if @change.resume? %>
-<% states["applying"] = [ :warn, "Applying, step #{@change.move_step_number} of 5" ] if @change.kind == "move" && @change.merged? %>
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
-  <span><%= status(*states.fetch(@change.state)) %></span>
+  <span><%= change_status(@change) %></span>
   <% if @change.kind == "agent_version" %>
     <span class="hint">Fleet agent <span class="chip"><%= @change.agent_version %></span> for every tenant's new VMs; planned in <%= tenant_label(@change.root) %>, and nothing is applied</span>
   <% else %>

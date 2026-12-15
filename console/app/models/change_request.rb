@@ -394,7 +394,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval?
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
 
-      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil, token_expires_at: nil)
+      update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       true

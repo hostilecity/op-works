@@ -1,7 +1,19 @@
-<%# The run's state line, replaced live by the worker (Run#broadcast_state). %>
-<section id="run_<%= run.id %>_header" class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State">
-  <span><%= run_state(run) %></span>
-  <% if run.started_at %><span class="hint">Started <%= clock(run.started_at) %></span><% end %>
-  <% if run.finished_at %><span class="hint">Finished <%= clock(run.finished_at) %> · took <%= run_duration(run) %></span><% end %>
-  <% if run.failed? %><span><%= run.failure_text %><%= " (exit status #{run.exit_status})" if run.exit_status %>.</span><% end %>
-</section>
+<%# The run's state line, and for a change's run the way back to it, replaced live by the worker (Run#broadcast_state):
+    the change's state is read again with it, so when the run ends the link names what the change waits for next. %>
+<div id="run_<%= run.id %>_header" class="flex flex-col gap-4">
+  <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State">
+    <span><%= run_state(run) %></span>
+    <% if run.started_at %><span class="hint">Started <%= clock(run.started_at) %></span><% end %>
+    <% if run.finished_at %><span class="hint">Finished <%= clock(run.finished_at) %> · took <%= run_duration(run) %></span><% end %>
+    <% if run.failed? %><span><%= run.failure_text %><%= " (exit status #{run.exit_status})" if run.exit_status %>.</span><% end %>
+  </section>
+  <% if (change = run.change_request) %>
+    <%# Its failure, or why it waits again, only from the run that left it: an older run's page doesn't speak for a newer one. %>
+    <section id="run_change" class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Change">
+      <span><%= change_status(change) %></span>
+      <span class="hint">Change #<%= change.id %>: <%= change.title %></span>
+      <% if run.finished? && change.failure && change.latest_run == run %><span><%= change.failure %></span><% end %>
+      <%= link_to change_link_text(change), change_request_path(change), class: "btn-outline sm:ml-auto" %>
+    </section>
+  <% end %>
+</div>

@@ -253,13 +253,16 @@ module Runs
     def merge!(change, log)
       case (checks = github.checks(change.approved_head_sha, branch: change.branch))
       when :passed then nil
-      when :pending then refuse_unmerged!(change, "Infra CI is still running on the pull request: approve again once it has passed")
+      when :pending
+        refuse_unmerged!(change, "Infra CI hasn't passed on pull request ##{change.pr_number} yet (it's still running, or hasn't started): nothing was merged. " \
+                                 "The change waits for your approval again: approve it once Infra CI has passed")
       else
         names = checks[1].first(3).to_sentence
         if checks[2] == :cancelled
-          refuse_unmerged!(change, "#{names} was cancelled on the pull request: re-run it in GitHub, then approve again (nothing was merged)")
+          refuse_unmerged!(change, "#{names} was cancelled on pull request ##{change.pr_number}: nothing was merged. Re-run it in GitHub, then approve the change again once it has passed")
         else
-          refuse_unmerged!(change, "Infra CI failed on the pull request (#{names}): nothing was merged")
+          refuse_unmerged!(change, "Infra CI failed on pull request ##{change.pr_number} (#{names}): nothing was merged. Its log on GitHub says why. " \
+                                   "The change waits for your approval again: approve it once a re-run has passed, or reject it")
         end
       end
       @merge_asked = true # from here on, the merge may have happened (Runs::MoveWork#merge_move!)
@@ -295,9 +298,11 @@ module Runs
       Rails.error.report(e, handled: true, source: "runs")
     end
 
-    # The approval stands for nothing unmerged: the change waits again with the same plan.
+    # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on
+    # this run's), so the owner knows what to wait for before approving again.
     def refuse_unmerged!(change, message)
-      change.update!(state: "waiting_for_approval", approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
+      change.update!(state: "waiting_for_approval", approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil,
+                     failure: message.to_s.first(1000))
       raise Runs::Failure.new("refused", message)
     end
 

@@ -84,6 +84,10 @@ class Run < ApplicationRecord
 
   def starter = started_by_type == "system" ? Audit::SYSTEM : Operator.find(started_by_id)
 
+  # The change this run was started for (a propose, plan, apply, abandon or fleet-cmdb step), or nil: its page links
+  # back to it (runs/_header).
+  def change_request = parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
+
   def failure_text = FAILURE_REASONS.fetch(failure_reason, failure_reason.to_s.humanize)
 
   # The run's header on open pages (runs/_header), replaced live by the worker.

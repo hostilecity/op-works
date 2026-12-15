@@ -141,7 +141,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Opening the pull request and planning it", "The plan appears here", "Approval opens once the plan is made.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
-    expect(page.at_css("a[href='#{change_request_path(change)}']").text).to eq("Change ##{change.id}")
+    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
   end
 
   it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do
