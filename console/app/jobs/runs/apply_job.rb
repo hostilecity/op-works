@@ -263,7 +263,7 @@ module Runs
       change.kind == "request" && template.file? && template.read.include?("grow-root.timer")
     end
 
-    # Waits, before anything is locked, held or merged, for an earlier apply on the same root to end, then for CI to pass
+    # Waits, before anything is locked, held or merged, for an earlier apply on the same root or instance to end, then for CI to pass
     # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner,
     # 2026-12-14). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
     # enqueued again, so no worker thread sleeps (review of #253). What it has seen is kept in the run's ci_wait.
@@ -277,8 +277,8 @@ module Runs
     # cancelled check, or a merge GitHub still refuses, is merge!'s to refuse. GitHub not answering is tried again until
     # the deadline.
     def await_checks!(change, run, log)
-      earlier = Run.where(job_type: run.job_type, root: run.root, state: "running").where(id: ...run.id).order(:id).first
-      return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title} on the same root to end first." }) if earlier
+      earlier = earlier_apply(change, run)
+      return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title}, started earlier, to end first." }) if earlier
       return ci_waited(run) if change.merged?
 
       wait = run.ci_wait.to_h
@@ -294,6 +294,16 @@ module Runs
       waited = Time.current - since
       ci_not_finished!(change, run, states, waited, error) if waited >= (verdict == :missing ? CI_START_WAIT : CI_WAIT)
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
+    end
+
+    # The earliest apply started before this one on the same concurrency key, not ended: running (parked or not), or
+    # queued with its job (a queued run whose job was never queued is Runs.recover_interrupted!'s). The key is the root's
+    # for an apply, and the instance's for a services change (Runs::ServiceProposeJob.ansible_key).
+    def earlier_apply(change, run)
+      runs = Run.where(job_type: run.job_type, id: ...run.id).where("state = 'running' OR (state = 'queued' AND queued_job_id IS NOT NULL)").order(:id)
+      return runs.where(root: run.root).first unless run.job_type == "service_apply"
+
+      runs.find { ChangeRequest.find_by(id: _1.parameters["change_request"])&.instance_name == change.instance_name }
     end
 
     # Parks the run until the next look, saying what it waits for when that changed: in the log and the run's summary,
@@ -360,9 +370,7 @@ module Runs
       rescue Integrations::Github::HeadMoved
         raise
       rescue Integrations::Github::MergeRefused => e
-        # GitHub's definite no, as for a required check still running: unless it was merged after all, nothing was.
-        github.merged_commit(change.pr_number, head: change.approved_head_sha) ||
-          refuse_unmerged!(change, "#{e.message}: nothing was merged. The change waits for your approval again: approve again once its required checks have passed.")
+        merge_refused(change, e)
       rescue Runs::Failure
         # The answer was lost, or it was merged already: what GitHub says the pull request is decides (review R88-2).
         github.merged_commit(change.pr_number, head: change.approved_head_sha) || raise
@@ -389,6 +397,17 @@ module Runs
     rescue StandardError => e
       log.console("Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again.")
       Rails.error.report(e, handled: true, source: "runs")
+    end
+
+    # GitHub's definite no to the merge, as for a required check still running. Unmerged, the change waits for approval
+    # again. Merged at the approved head after all (an earlier answer lost), the apply goes on. Merged at another head,
+    # the change fails for Plan again to settle, never waiting as if nothing were on main (review of #253).
+    def merge_refused(change, error)
+      head = github.merged_head(change.pr_number)
+      return github.merged_commit(change.pr_number, head: change.approved_head_sha) if head == change.approved_head_sha
+      raise Runs::Failure.new("error", "pull request ##{change.pr_number} was merged at #{head.first(7)}, not the approved head: Plan again settles it") if head
+
+      refuse_unmerged!(change, "#{error.message}: nothing was merged. The change waits for your approval again: approve again once its required checks have passed.")
     end
 
     # Why the checks stop the merge: one failed or was cancelled, or (a re-run since the wait) one runs again.

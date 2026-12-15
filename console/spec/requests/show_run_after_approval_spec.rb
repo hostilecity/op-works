@@ -106,7 +106,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(card.text.squish).to include("Approved: waiting for CI on pull request #7")
     apply.update!(ci_wait: { "state" => "behind", "said" => "x" })
     get change_request_path(change)
-    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for an earlier apply on its root")
+    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for an earlier apply to end")
 
     post reject_change_request_path(change)
     expect(flash[:notice]).to eq("Rejected. The pull request stays open on GitHub for you to close.")

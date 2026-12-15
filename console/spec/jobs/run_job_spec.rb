@@ -225,24 +225,27 @@ RSpec.describe RunJob do
       expect(looks).to eq(2)
     end
 
-    it "is ended as interrupted when its job never comes back" do
-      run.update_columns(state: "running", parked_until: 1.minute.ago, heartbeat_at: 1.minute.ago - Runs::STALE_AFTER)
+    it "is ended as interrupted when its job never comes back and there's no queue to hold it" do
+      run.update_columns(state: "running", queued_job_id: SecureRandom.uuid, parked_until: 1.minute.ago, heartbeat_at: 1.minute.ago - Runs::STALE_AFTER)
       expect(Runs.recover_interrupted!).to eq(1)
-      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted")
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted", parked_until: nil)
     end
 
-    it "doesn't stop a deploy, and stays parked while one has paused runs" do
-      run.update_columns(job_type: "apply", state: "running", parked_until: 10.seconds.from_now, heartbeat_at: 10.seconds.from_now)
-      expect(DeployPause.pause!(revision: "abc1234").paused).to be(true) # it has changed nothing yet
-      executes { |*| raise "must not run" }
-      run.update_columns(job_type: "plan")
-      travel_to(run.parked_until) do
-        expect { Runs::PlanJob.perform_now(run.id) }.to have_enqueued_job(Runs::PlanJob).with(run.id)
-        expect(run.reload).to have_attributes(state: "running", parked?: true, heartbeat_at: be_within(1.second).of(RunJob::PAUSED_RETRY.from_now))
-      end
-      DeployPause.resume!
-      run.update_columns(job_type: "apply", parked_until: nil)
-      expect(DeployPause.pause!(revision: "abc1234").paused).to be(false) # back at work: a busy apply
+    it "is kept while the queue holds its job past its time, and ended as interrupted when the queue has none" do
+      run.update_columns(state: "running", queued_job_id: SecureRandom.uuid, parked_until: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
+      solid_queue_job(run) # due ten minutes ago, still blocked behind its concurrency key
+      expect(Runs.recover_interrupted!).to eq(0)
+      expect(Runs.recover_interrupted!(now: 2.hours.from_now)).to eq(0) # the worker down for two hours: its job waits in the queue
+      expect(run.reload).to have_attributes(state: "running", parked?: true)
+      executes { |*| nil }
+      Runs::PlanJob.perform_now(run.id) # the job, dispatched at last, goes on
+      expect(run.reload).to have_attributes(state: "succeeded", parked_until: nil)
+
+      run.update_columns(state: "running", failure_reason: nil, finished_at: nil, parked_until: 10.minutes.ago, heartbeat_at: 10.minutes.ago)
+      SolidQueue::Job.update_all(finished_at: Time.current) # finished: nothing will bring it back
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "interrupted", parked_until: nil)
+      expect(lines.last).to start_with("Interrupted: its job was lost while it waited, parked until ")
     end
 
     it "does nothing when its run was ended while it was parked" do

@@ -66,11 +66,15 @@ module Integrations
 
     # The merge commit of a pull request merged at head, or nil: for a merge whose answer was lost (review R88-2).
     def merged_commit(number, head:)
-      response = call(:get, "/repos/#{@repository}/pulls/#{number}")
-      refuse(response, "read pull request ##{number}") unless response.ok?
-      pull = response.json
+      pull = pull(number)
       sha = pull["merge_commit_sha"].to_s
       pull["merged"] == true && pull.dig("head", "sha") == head && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
+    end
+
+    # The head a merged pull request was merged at, whatever it is, or nil when it isn't merged.
+    def merged_head(number)
+      pull = pull(number)
+      pull["merged"] == true ? pull.dig("head", "sha").to_s : nil
     end
 
     # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's), only if it is the change's own: from
@@ -116,6 +120,12 @@ module Integrations
       return :passed if failing.empty?
 
       failing.all? { _1["conclusion"] == "cancelled" } ? :cancelled : :failed
+    end
+
+    def pull(number)
+      response = call(:get, "/repos/#{@repository}/pulls/#{number}")
+      refuse(response, "read pull request ##{number}") unless response.ok?
+      response.json
     end
 
     def ours?(run, sha, branch)

@@ -12,6 +12,7 @@ class AddRunParking < ActiveRecord::Migration[8.1]
   end
 
   def down
+    execute("UPDATE runs SET failure_reason = 'refused' WHERE failure_reason = 'rejected'") # stopped before the merge: refused
     reasons(REASONS)
     remove_column :runs, :ci_wait
     remove_column :runs, :parked_until

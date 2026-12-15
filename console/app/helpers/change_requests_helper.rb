@@ -11,7 +11,7 @@ module ChangeRequestsHelper
     return [ :fail, "Failed at step #{change.move_step_number}" ] if change.resume?
     return [ :warn, "Applying, step #{change.move_step_number} of 5" ] if change.kind == "move" && change.merged? && change.applying?
     if (wait = change.apply_wait)
-      return [ :warn, wait == "behind" ? "Approved: waiting for an earlier apply on its root" : "Approved: waiting for CI on pull request ##{change.pr_number}" ]
+      return [ :warn, wait == "behind" ? "Approved: waiting for an earlier apply to end" : "Approved: waiting for CI on pull request ##{change.pr_number}" ]
     end
 
     case change.state

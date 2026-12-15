@@ -150,12 +150,23 @@ RSpec.describe "Services change jobs" do
       expect(change.reload).to have_attributes(state: "applied", merge_sha: "c" * 40)
       expect(lines(run)).to include("Waiting for CI on pull request #42: Infra CI running and Console CI running.")
 
+      # Another instance's services change, started earlier and still running, doesn't hold this one back: their Ansible
+      # runs don't share a key. The same instance's does.
+      elsewhere = Run.create!(job_type: "service_apply", parameters: { "tenant" => "legacy/shadetree", "change_request" => change.id }, root: "legacy/shadetree", state: "running",
+                              **Run.starter_columns(operator))
+      change.update_columns(target_path: "tf-config/projects/shadetree/instance_web.services.yml")
       stub_ci([ { status: "completed", conclusion: "failure" } ])
       other = waiting_change
       other.approve!(actor: operator, plan_hash: other.plan_hash)
       described_class.perform_now(other.reload.apply_run_id)
-      expect(other.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
-      expect(other.failure).to start_with("Infra CI and Console CI failed on pull request #42: nothing was merged.")
+      expect(other.reload.failure).to start_with("Infra CI and Console CI failed")
+      change.update_columns(target_path: other.target_path)
+      other.reject!(actor: operator)
+      other = waiting_change
+      other.approve!(actor: operator, plan_hash: other.plan_hash)
+      described_class.perform_now(other.reload.apply_run_id)
+      expect(other.apply_run.reload).to be_parked # behind the same instance's earlier apply
+      expect(lines(other.apply_run)).to eq([ "Waiting for #{elsewhere.title}, started earlier, to end first." ])
     end
 
     it "applies nothing when main's file isn't the approved one, and waits for approval again" do

@@ -145,7 +145,14 @@ RSpec.describe Runs::ApplyJob do
       expect(change.failure).to eq("GitHub refused to merge pull request #42 (HTTP #{status}: Required status check \"Console CI\" is expected.): nothing was merged. " \
                                    "The change waits for your approval again: approve again once its required checks have passed.")
     end
-    pull_request(merged: true) # it was merged after all: the apply goes on
+    pull_request(merged: true, head: "9" * 40) # merged, at another head: failed, for Plan again to settle
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "pull request #42 was merged at 9999999, not the approved head: Plan again settles it")
+    expect(change.plan_again?).to be(true)
+
+    change.update_columns(state: "waiting_for_approval", failure: nil)
+    pull_request(merged: true) # merged at the approved head after all (an answer lost before): the apply goes on
     approve
     described_class.perform_now(change.reload.apply_run_id)
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
@@ -172,6 +179,34 @@ RSpec.describe Runs::ApplyJob do
     expect(merge).not_to have_been_made
   end
 
+  it "comes back late, its job blocked or no worker up, without being ended while the queue holds it" do
+    stub_ci([ { status: "in_progress" } ], [ { status: "in_progress" } ], ci_passed)
+    approve
+    expect(run.queued_job_id).to be_present
+    allow(Runs).to receive(:recover_interrupted!).and_wrap_original do |original, **options|
+      solid_queue_job(run) unless SolidQueue::Job.table_exists? && SolidQueue::Job.exists? # the job, due, held by the queue
+      original.call(**options)
+    end
+    expect(until_unparked(described_class, run, late: Runs::STALE_AFTER + 5.minutes)).to eq(2)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
+  it "doesn't stop a deploy while parked, and stays parked if it comes back during one" do
+    stub_ci([ { status: "in_progress" } ], ci_passed)
+    approve
+    described_class.perform_now(run.id)
+    expect(run.reload).to be_parked
+    expect(DeployPause.pause!(revision: "abc1234").paused).to be(true) # it has changed nothing yet
+    travel_to(run.parked_until)
+    expect { described_class.perform_now(run.id) }.to have_enqueued_job(described_class).with(run.id)
+    expect(run.reload).to have_attributes(state: "running", parked?: true, heartbeat_at: be_within(1.second).of(RunJob::PAUSED_RETRY.from_now))
+    expect(lines(run).size).to eq(1) # not looked at CI again during the deploy
+    DeployPause.resume!
+    travel_to(run.parked_until)
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
   it "waits for an earlier apply on the same root, parked or not, before its own CI, keeping the order approvals came in" do
     earlier = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => 0 }, root: "legacy/fleet", state: "running",
                           parked_until: 1.minute.from_now, heartbeat_at: 1.minute.from_now, **Run.starter_columns(operator))
@@ -179,8 +214,11 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(run.reload).to be_parked
     expect(change.reload.apply_wait).to eq("behind")
-    expect(lines(run)).to eq([ "Waiting for #{earlier.title} on the same root to end first." ])
-    earlier.update_columns(state: "succeeded", parked_until: nil)
+    expect(lines(run)).to eq([ "Waiting for #{earlier.title}, started earlier, to end first." ])
+    earlier.update_columns(state: "queued", parked_until: nil, queued_job_id: SecureRandom.uuid) # an earlier one queued, its job on the way: waited for too
+    travel_to(run.parked_until) { described_class.perform_now(run.id) }
+    expect(run.reload).to be_parked
+    earlier.update_columns(queued_job_id: nil) # never got its job: recovery's, not waited for
     travel_to(run.parked_until) { described_class.perform_now(run.id) }
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
   end

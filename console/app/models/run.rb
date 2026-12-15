@@ -96,7 +96,7 @@ class Run < ApplicationRecord
     raise ArgumentError, "#{state} is not a finished state" unless FINISHED.include?(state)
 
     finished = Run.transaction do
-      updated = Run.where(id:, state: from).update_all(state:, failure_reason: reason, exit_status:, finished_at: now, updated_at: now)
+      updated = Run.where(id:, state: from).update_all(state:, failure_reason: reason, exit_status:, finished_at: now, parked_until: nil, updated_at: now)
       next false if updated.zero?
 
       reload
