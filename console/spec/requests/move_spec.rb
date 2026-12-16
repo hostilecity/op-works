@@ -98,6 +98,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
                               "Its address changes from 10.28.0.22.", "fleet-cmdb's host record", "TRUSTED_PROXIES",
                               "Tenant ci's VMs gain sandbox's egress: fleet-db.", "every VM in tenant ci may reach github_web on 443/tcp",
                               "Sharing the legacy public /24 with it today, and reaching it directly: security. After the move that traffic crosses OPNsense and needs a grant.")
+      # Into a protected tenant from a legacy /24: no HTTP/HTTPS out any more (ADR 0024), a warning, not a refusal.
+      expect(card.at_css("#move_web_warning").text.squish).to eq("ci is protected: no HTTP/HTTPS out; add its outbound rules first.")
       form = card.css("form").last
       expect(form["action"]).to eq(move_instance_path(sandbox))
       expect(form.at_css("input[name=move_target]")["value"]).to eq("ci")
@@ -221,6 +223,13 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
                               "tf-config/projects/network/access_app.tf | Its egress becomes tenant web's: a new rule for github_web on 443/tcp.")
       expect(text).to include("The VM app is in tenant ci, on its network.", "Tenant ci loses egress to github_web on 443/tcp, which only app's access file holds.",
                               "Sharing its tenant with it today, and reaching it directly: peer.", "Grants from tenant ci on peer no longer cover app once it moves.")
+      expect(card.at_css("#move_web_warning")).to be_nil # into a public tenant: web out built in
+      Tenant.find_by!(key: "web").update!(posture: "private")
+      get instance_path(app, tab: "settings")
+      expect(card.at_css("#move_web_warning")).to be_nil # from a protected tenant: it had no web out to lose
+      ci2.update!(posture: "public")
+      get instance_path(app, tab: "settings")
+      expect(card.at_css("#move_web_warning").text.squish).to eq("web is private: no HTTP/HTTPS out; add its outbound rules first.")
       expect(ci2.key).to eq("ci")
     end
   end

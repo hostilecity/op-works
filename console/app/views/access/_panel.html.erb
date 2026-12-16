@@ -45,6 +45,7 @@
       </div>
     <% else %>
       <%= render "access/table", rules: rules.outbound, builtins: rules.outbound_builtins, page:, column: "Destination" %>
+      <% if (line = rules.posture.outbound_line) %><p class="mt-2 text-sm text-muted" id="outbound_by_rule"><%= line %>.</p><% end %>
     <% end %>
     <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
       <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %> ·</span>

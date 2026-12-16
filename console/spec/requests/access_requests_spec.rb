@@ -53,9 +53,10 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps", "lb legacy protected", "Cloudflare tunnel", "Pending ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh", "Legacy protected /24 10.27.0.0/24", "Management network: SSH for services, backups and deploys", "Built in" ] ])
-    # Protected: no web out built in (ADR 0024); the last row says outbound is by rule only.
-    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke", "Anyall ports", "Anyall ports" ])
-    expect(rows("outbound_heading").last).to eq([ "Anyall ports", "Anything else blocked", "Every other destination, the internet included: protected reaches out by rule only", "Built in" ])
+    # Protected: no web out built in (ADR 0024), and only what is allowed (owner, 2026-12-16): no block rows; one line
+    # under the list says outbound is by rule only.
+    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke" ])
+    expect(page.at_css("#outbound_by_rule").text).to eq("Protected tenants reach the internet by rule only.")
     expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("What every VM in tenant shadetree can reach · kept in stg-shadetree's access file")
     expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp lb", "Actions for 443/tcp fastly_public" ])
@@ -285,8 +286,8 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     web = Instance.create!(tenant: "legacy/platform", name: "edge-vm", address: "module.edge-vm", in_git: true, in_state: true, network: "tenant", dns_name: "edge-vm.hostilecity.net")
     access("edge-vm", { "network" => "tenant", "tenant" => "platform", "host" => "edge-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => egress })
     get instance_path(web, tab: "access")
-    expect(rows("outbound_heading").last(2)).to eq([ [ "80, 443http, https", "Internet public posture", "Web out, for every public tenant", "Built in" ],
-                                                    [ "Anyall ports", "Anything else blocked", "Every other destination", "Built in" ] ])
+    expect(rows("outbound_heading").last).to eq([ "80, 443http, https", "Internet public posture", "Web out, for every public tenant", "Built in" ])
+    expect(page.at_css("#outbound_by_rule")).to be_nil
     get instance_path(web, tab: "access", add: "inbound")
     drawer = page.at_css("dialog#add_inbound_drawer")
     expect(drawer.css(".pick-grp h3").map(&:text)).to eq([ "Tenants", "VMs on a legacy /24", "Legacy /24s", "Internet" ])

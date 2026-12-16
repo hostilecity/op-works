@@ -65,18 +65,21 @@ RSpec.describe AccessPosture do
     expect(rows.map { [ _1.ports, _1.service, _1.label, _1.detail ] }).to eq([ [ "Any", "all ports", "shadetree", "same tenant" ], [ "22/tcp", "ssh · every VM", "Ci tenant", "10.27.193.0/28" ],
                                                                            [ "22/tcp", "ssh · every VM", "Legacy protected /24", "10.27.0.0/24" ] ])
     expect(described_class.new(tenant: protected_tenant).outbound_builtins.map { [ _1.ports, _1.label, _1.note ] })
-      .to eq([ [ "53, 123, 4460", "OPNsense", "DNS to the tenant's gateway, and time" ], [ "443/tcp", "10.27.0.5", "Fleet agent" ],
-               [ "Any", "Private ranges", "Blocked unless one of your rules allows it: the rest of the homelab, other tenants and the home LAN" ],
-               [ "Any", "Anything else", "Every other destination, the internet included: protected reaches out by rule only" ] ])
+      .to eq([ [ "53, 123, 4460", "OPNsense", "DNS to the tenant's gateway, and time to anywhere" ], [ "443/tcp", "10.27.0.5", "Fleet agent" ] ]) # only what is allowed
+    expect(described_class.new(tenant: protected_tenant).outbound_line).to eq("Protected tenants reach the internet by rule only")
     public = described_class.new(tenant: new_tenant!("lb", posture: "public"))
-    expect(public.outbound_builtins.map { [ _1.ports, _1.label, _1.detail, _1.note ] }.last(2))
-      .to eq([ [ "80, 443", "Internet", "public posture", "Web out, for every public tenant" ], [ "Any", "Anything else", "blocked", "Every other destination" ] ])
+    expect(public.outbound_builtins.map { [ _1.ports, _1.label, _1.detail, _1.note ] }.last)
+      .to eq([ "80, 443", "Internet", "public posture", "Web out, for every public tenant" ])
+    expect(public.outbound_line).to be_nil
+    expect(described_class.new(tenant: nil).outbound_line).to be_nil
     expect(public.outbound_summary).to eq("Every VM in lb reaches DNS, time and the web. Anything else needs a rule.")
     expect(described_class.new(tenant: protected_tenant).outbound_summary).to eq("Every VM in shadetree reaches DNS and time only. Protected tenants reach the internet by rule only: add one per destination.")
     private = described_class.new(tenant: new_tenant!("homealert", posture: "private"))
-    expect(private.outbound_builtins.map(&:label)).to eq([ "OPNsense", "10.27.0.5", "Private ranges", "Anything else" ])
+    expect(private.outbound_builtins.map(&:label)).to eq([ "OPNsense", "10.27.0.5" ])
     expect(private.inbound_builtins.map(&:label)).to eq([ "homealert", "Ci tenant", "Legacy protected /24" ]) # management SSH whatever the posture
     NetworkSetting.sole.update!(management: {})
-    expect(described_class.new(tenant: protected_tenant).inbound_builtins.last).to have_attributes(label: "No management SSH", detail: "tenant_management is empty")
+    expect(described_class.new(tenant: protected_tenant).inbound_builtins.map(&:label)).to eq([ "shadetree" ]) # no SSH allowed: no row
+    shown = described_class.new(tenant: protected_tenant).then { _1.inbound_builtins + _1.outbound_builtins }
+    expect(shown.map(&:kind)).not_to include(:block)
   end
 end

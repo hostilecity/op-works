@@ -7,17 +7,15 @@
 #   protected  takes any tenant, the legacy /24s and VMs on them, never the internet; outbound by rule only
 #   private    takes only protected tenants; outbound by rule only
 #
-# Whatever the posture, a tenant keeps DNS and time to its gateway, the baseline (tenant_baseline), SSH from the
-# management network (tenant_management), the block of every private range and the final block.
+# Whatever the posture, a tenant keeps DNS to its gateway, time (NTP, NTS-KE) to anywhere, the baseline (tenant_baseline), SSH from the
+# management network (tenant_management) and the final block. A public tenant also blocks every private range (8900)
+# before its web rule.
 #
 # tenant: the VM's tenant (a new Tenant), or nil for a VM still on a legacy /24 (network: which one, or nil if unknown).
 class AccessPosture
   # A row of a rule list that isn't the owner's: ports and their service names, what it reaches or comes from (kind picks
   # the icon), a short line under it, and its note.
   Builtin = Data.define(:ports, :service, :kind, :label, :detail, :note)
-
-  # modules/tenant's block of every private range (sequence 8900), after the grants and before the web.
-  PRIVATE_RANGES = [ "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16" ].freeze
 
   # The kinds of source (AccessRequest's from) a tenant of each posture takes grants from.
   ACCEPTED = { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => %w[tenant] }.freeze
@@ -88,11 +86,16 @@ class AccessPosture
     return nil if legacy?
     return "Every VM in #{tenant.name} reaches DNS, time and the web. Anything else needs a rule." if web_egress?
 
-    "Every VM in #{tenant.name} reaches DNS and time only. #{posture.capitalize} tenants reach the internet by rule only: add one per destination."
+    "Every VM in #{tenant.name} reaches DNS and time only. #{outbound_line}: add one per destination."
   end
 
+  # The one line under a protected or private tenant's outbound rules (owner, 2026-12-16: the lists show only what is
+  # allowed, blocking is implied); nil where the web is built in or on a legacy /24.
+  def outbound_line = legacy? || web_egress? ? nil : "#{posture.capitalize} tenants reach the internet by rule only"
+
   # The inbound rows every VM of a tenant has (modules/tenant): its own tenant on every port, and SSH from each
-  # management network (tenant_management). None on a legacy /24.
+  # management network (tenant_management). Only what is allowed (owner, 2026-12-16): with tenant_management empty there
+  # is no SSH row (the network project's plan refuses that anyway). None on a legacy /24.
   def inbound_builtins(scope: nil)
     return [] if legacy?
 
@@ -100,9 +103,6 @@ class AccessPosture
     ssh = if setting.nil?
       [ Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: "Management network",
                     detail: "not read yet", note: "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.") ]
-    elsif management.empty?
-      [ Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :block, label: "No management SSH",
-                    detail: "tenant_management is empty", note: "Nothing outside the tenant may SSH into it") ]
     else
       management.sort.map do |name, entry|
         Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: management_label(name, entry["net"]),
@@ -113,22 +113,18 @@ class AccessPosture
   end
 
   # The outbound rows every VM of a tenant has (modules/tenant), in its rules' order: DNS to its gateway and time (NTP,
-  # NTS-KE), the baseline's destinations (tenant_baseline), the block of every private range your rules don't open (8900),
-  # the web (8910, public only), and the block of anything else (9000). None on a legacy /24, whose outbound traffic follows OPNsense's
-  # own rules.
+  # NTS-KE) to anywhere, the baseline's destinations (tenant_baseline) and the web (8910, public only). Only what is
+  # allowed (owner, 2026-12-16): the blocks (8900, 9000) are implied, not rows. None on a legacy /24, whose outbound
+  # traffic follows OPNsense's own rules.
   def outbound_builtins
     return [] if legacy?
 
     baseline = setting&.baseline.to_h.sort.map do |name, entry|
       Builtin.new(ports: "#{entry['port']}/#{entry['protocol'].to_s.downcase}", service: name.tr("_", " "), kind: :gateway, label: entry["net"], detail: "baseline", note: name.humanize)
     end
-    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time"),
+    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time to anywhere"),
       *baseline,
-      Builtin.new(ports: "Any", service: "all ports", kind: :block, label: "Private ranges", detail: PRIVATE_RANGES.join(", "),
-                  note: "Blocked unless one of your rules allows it: the rest of the homelab, other tenants and the home LAN"),
-      *web,
-      Builtin.new(ports: "Any", service: "all ports", kind: :block, label: "Anything else", detail: "blocked",
-                  note: web_egress? ? "Every other destination" : "Every other destination, the internet included: #{posture} reaches out by rule only") ]
+      *web ]
   end
 
   private

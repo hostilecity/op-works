@@ -36,12 +36,17 @@ run "public" {
     error_message = "The web rule is on the tenant's interface, from its /28's alias."
   }
   assert {
+    condition     = toset(keys(opnsense_firewall_filter.private)) == toset(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) && tostring(opnsense_firewall_filter.private["10.0.0.0/8"].sequence) == "8900" && opnsense_firewall_filter.private["10.0.0.0/8"].filter.action == "block"
+    error_message = "A public tenant blocks every private range at 8900, keyed by the range, so its web rule reaches only the internet."
+  }
+  assert {
     condition     = length(opnsense_firewall_filter.dns) == 1 && length(opnsense_firewall_filter.time) == 2 && length(opnsense_firewall_filter.last) == 1
     error_message = "DNS, time and the final block are every tenant's."
   }
 }
 
-# Protected and private: egress is the console's grants and the baseline only; no web rule (ADR 0024).
+# Protected and private: egress is the console's grants and the baseline only; no web rule and no private-range block,
+# which only kept the web rule off private networks: the final block drops the rest (ADR 0024).
 run "protected" {
   command = plan
   variables {
@@ -49,12 +54,12 @@ run "protected" {
   }
 
   assert {
-    condition     = length(opnsense_firewall_filter.web) == 0
-    error_message = "A protected tenant has no HTTP or HTTPS out built in."
+    condition     = length(opnsense_firewall_filter.web) == 0 && length(opnsense_firewall_filter.private) == 0
+    error_message = "A protected tenant has no HTTP or HTTPS out built in, and no private-range block."
   }
   assert {
-    condition     = length(opnsense_firewall_filter.dns) == 1 && length(opnsense_firewall_filter.time) == 2 && length(opnsense_firewall_filter.baseline) == 1 && length(opnsense_firewall_filter.private) == 3 && length(opnsense_firewall_filter.last) == 1
-    error_message = "A protected tenant keeps DNS, time, the baseline, the block of every private range and the final block."
+    condition     = length(opnsense_firewall_filter.dns) == 1 && length(opnsense_firewall_filter.time) == 2 && length(opnsense_firewall_filter.baseline) == 1 && length(opnsense_firewall_filter.last) == 1
+    error_message = "A protected tenant keeps DNS, time, the baseline and the final block."
   }
   assert {
     condition     = opnsense_firewall_filter.ssh_from_management["legacy_protected"].interface.interface == toset(["lan"]) && opnsense_firewall_filter.ssh_from_management["legacy_protected"].filter.destination.port == "22"
@@ -69,12 +74,12 @@ run "private" {
   }
 
   assert {
-    condition     = length(opnsense_firewall_filter.web) == 0
-    error_message = "A private tenant has no HTTP or HTTPS out built in."
+    condition     = length(opnsense_firewall_filter.web) == 0 && length(opnsense_firewall_filter.private) == 0
+    error_message = "A private tenant has no HTTP or HTTPS out built in, and no private-range block."
   }
   assert {
-    condition     = length(opnsense_firewall_filter.dns) == 1 && length(opnsense_firewall_filter.time) == 2 && length(opnsense_firewall_filter.baseline) == 1 && length(opnsense_firewall_filter.private) == 3 && length(opnsense_firewall_filter.last) == 1 && length(opnsense_firewall_filter.ssh_from_management) == 1
-    error_message = "A private tenant keeps DNS, time, the baseline, management SSH, the block of every private range and the final block."
+    condition     = length(opnsense_firewall_filter.dns) == 1 && length(opnsense_firewall_filter.time) == 2 && length(opnsense_firewall_filter.baseline) == 1 && length(opnsense_firewall_filter.last) == 1 && length(opnsense_firewall_filter.ssh_from_management) == 1
+    error_message = "A private tenant keeps DNS, time, the baseline, management SSH and the final block."
   }
 }
 
@@ -86,7 +91,7 @@ run "not_assigned" {
   }
 
   assert {
-    condition     = length(opnsense_firewall_filter.web) == 0 && length(opnsense_firewall_filter.dns) == 0 && length(opnsense_kea_subnet.this) == 0
+    condition     = length(opnsense_firewall_filter.web) == 0 && length(opnsense_firewall_filter.private) == 0 && length(opnsense_firewall_filter.dns) == 0 && length(opnsense_kea_subnet.this) == 0
     error_message = "An unassigned tenant has no rules yet."
   }
 }

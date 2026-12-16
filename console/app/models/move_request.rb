@@ -155,6 +155,15 @@ class MoveRequest
     egress.partition { |e| held.none? { _1.values_at("alias", "ports", "protocol") == e.values_at("alias", "ports", "protocol") } }
   end
 
+  # Whether it loses HTTP and HTTPS out by moving (ADR 0024): the target is protected or private, which reach out by rule
+  # only, and it isn't in such a tenant already. A warning, not a refusal: its outbound rules go first.
+  def web_egress_warning
+    return nil if target.nil? || AccessPosture.web_egress?(target.posture)
+    return nil if placed? && !AccessPosture.web_egress?(Tenant.by_key(instance.tenant)&.network_tenant&.posture)
+
+    "#{target.name} is #{target.posture}: no HTTP/HTTPS out; add its outbound rules first."
+  end
+
   # The VMs already in the target, which gain its egress.
   def target_vms = target ? Tenant.placed_among(Instance.current.where(tenant: target.placement_keys).where.not(id: instance.id).order(:name)).map(&:name) : []
 
