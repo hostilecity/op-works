@@ -21,6 +21,10 @@ The Backups card's contents move here unchanged in behaviour (P5-POLICIES, P5-RU
 - **Test restore**: today's `restore_test` run, unchanged, with its disk-room refusal shown as an error that says what to free. Its result shows only what the run reports today (`ansible/restore_test.yml` prints each database's table count and the chosen tables' row counts in the restored copy): that it started, the databases and the counted rows. Comparing with live counts or verifying the repository would be new work and is not drawn.
 - **Restore** is two steps. Step 1: database, from (a point in time for pgBackRest; the latest dump for pg_dump), and into: a new database beside it (the default, today's restore) or **Replace** it. Replace lists what it overwrites (size, tables, last write, changes after the chosen time are lost), that it stops the app's containers, takes a full backup first and the expected downtime. Step 2: type the database's name and a fresh authenticator code (FR-5.4); the button stays off until both are right. Replace is a new `restore` mode; until it is built, step 1 offers only the new database and links the runbook.
 
+## Where actions live
+
+Each action appears once, in the section it belongs to (owner, 2026-12-16), with no Actions card and no Run/Confirm tags: Back up now, Check backups now, Test restore, Restore and Edit settings in Backups; VACUUM ANALYZE, reindex and end session on their Hygiene items (VACUUM's dialog can widen the scope to the whole database); the minor upgrade on the overview's Version tile. Edit settings says what changes and opens a change; the diff is seen only in its pull request.
+
 ## Maintenance actions
 
 Each is a worker run with typed parameters, asks to confirm, is audited (`run.started`, `run.finished` with who) and shows its result:

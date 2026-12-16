@@ -10,7 +10,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 ## Actions
 
-- **Restart runner:** a worker run, confirmed and audited, that waits for the current job to end (up to a timeout, then fails with Retry) and restarts the service. It never cuts a running job.
+- **Restart runner** (on the Runner card; no Actions card, and Refresh is the tab's own): a worker run, confirmed and audited, that waits for the current job to end (up to a timeout, then fails with Retry) and restarts the service. It never cuts a running job.
 - **Refresh:** read-only.
 - Changing labels or the repository stays as the runbook has it (remove the registration in GitHub, install again with a new token); the tab says so.
 

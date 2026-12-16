@@ -1165,3 +1165,20 @@
   - "Logs are redacted on the worker (best effort) and sent on a stream that writes no RunLogLine; a spec proves run_log_lines holds no container line and no known secret reaches the browser or Activity."
   - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
   blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
+
+- key: FLEET-AGENT-SERVICE
+  title: "FR-1.3, FR-4.1: the fleet agent as a service that can be added and removed after creation"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "area:worker"
+  - "area:fleet-cmdb"
+  - "security"
+  covers: [FR-1.3, FR-1.5, FR-4.1]
+  spec: specs/fleet-agent-service.md
+  goal: "The fleet agent is a marketplace service: installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned, signature-checked release and enrolls, and removing it uninstalls the agent and retires the host."
+  done:
+  - "The fleet_agent role installs the pinned release with its signature checked and enrolls with a token from the worker that never reaches git, a log or a command line; a rerun changes nothing."
+  - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls it and retires the host; a family with no agent release isn't offered."
+  - "The ADR 0008 and ADR 0009 amendments are merged, and Request VM's agent option preselects the service."
+  blocked_by: [SERVICES-MARKETPLACE]

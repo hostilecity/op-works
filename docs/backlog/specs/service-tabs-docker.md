@@ -13,7 +13,7 @@ One read-only run, `docker_read`, over SSH with Ansible one-shot commands: `dock
 
 ## Actions
 
-Each is a worker run, audited with who started it, with typed parameters checked against the last read:
+Each action appears once, in the section it acts on (owner, 2026-12-16): Restart all and Check DNS in the Containers header, Restart and Logs on a container's row, Remove unused images under Disk. There is no Actions card and no Run/Confirm tags; confirmation is in each dialog. Each is a worker run, audited with who started it, with typed parameters checked against the last read:
 
 - **Restart all containers** is #275's `services_restart` run (its button moves from the Services tab, MOVE-RESTARTS-SERVICES item 5, to this tab; that spec is amended to say so): long-lived containers only, dependencies first, kamal-proxy last, waiting for a runner job, each container's downtime logged, DNS checked after. Confirm.
 - **Restart a container:** the same run limited to one container (and its DNS check). Confirm, saying what drops (kamal-proxy drops every open connection).

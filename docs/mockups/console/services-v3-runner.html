@@ -53,10 +53,9 @@
 <section class="sec" aria-labelledby="rn"><div class="sec-h"><h2 id="rn">Runner</h2></div>
 <dl class="kv"><dt>Name</dt><dd class="mono">runner</dd><dt>Repository</dt><dd>hostilecity/op-works</dd>
 <dt>Labels</dt><dd><span class="tag">self-hosted</span> <span class="tag">Linux</span> <span class="tag">X64</span> <span class="tag">op-works-deploy</span></dd>
-<dt>Version</dt><dd>2.338.0</dd><dt>Runs as</dt><dd><span class="mono">runner</span>, with Docker</dd></dl></section>
-<section class="sec" aria-labelledby="ac"><div class="sec-h"><h2 id="ac">Actions</h2></div><ul class="acts">
-<li><div class="al"><a class="btn2 sm" href="#">Restart runner</a><span class="ak run" title="Worker run over SSH, recorded in Activity"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17l5-5-5-5"/><path d="M12 19h7"/></svg>Run</span><span class="ak cf" title="Asks you to confirm first"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M12 8v5M12 16h.01"/></svg>Confirm</span></div><p>Waits for the current job to end, then restarts the service.</p></li>
-<li><div class="al"><a class="btn2 sm" href="#">Refresh</a><span class="ak run" title="Worker run over SSH, recorded in Activity"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17l5-5-5-5"/><path d="M12 19h7"/></svg>Run</span><span class="ak ro">Read-only</span></div><p>Reads status from the VM and jobs from GitHub.</p></li></ul></section>
+<dt>Version</dt><dd>2.338.0</dd><dt>Runs as</dt><dd><span class="mono">runner</span>, with Docker</dd></dl>
+<div class="btnrow"><a class="btn2 sm" href="#">Restart runner</a></div><p class="small muted" style="margin-top:6px">Waits for the current job to end, then restarts the service.</p></section>
+
 <section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
 <p class="small muted">Changing labels or the repository means removing the registration in GitHub and installing again with a new token.</p>
 <div class="btnrow"><a class="btn2 sm danger" href="services-v3-remove.html">Remove GitHub runner</a></div></section>
