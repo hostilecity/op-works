@@ -1052,10 +1052,10 @@
   - "area:network"
   covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
   spec: specs/access-ports.md
-  goal: "A VM only exposes named ports, saved in the console with no change unless a rule uses the name, and a tenant's Access tab holds its inbound rules: a source to VM ports or to a port name on every VM exposing it, in one tenant access file."
+  goal: "A VM only exposes named ports, always saved at once with no change, and a tenant's Access tab holds its inbound rules: a source to explicitly picked VM ports, in one tenant access file."
   done:
   - "The owner has approved the access-v4*.html mockups and decided the spec's open points; the built VM Network card and tenant Access tab match them at 1400 and 390 px, and VMs have no Access tab."
-  - "Exposing a port no rule uses opens no change; exposing or removing one a rule uses, or removing a rule's last target, opens or joins a change; request specs cover each case and the generated file expands port names."
+  - "Exposing or removing a port never opens a change; removing one a rule targets is refused, naming the rule; adding, editing or removing a rule opens or joins a change; request specs cover each case."
   - "Every grant on main is migrated into tenant rules by one change per tenant whose plan only moves and updates in place, creating or destroying no filter, NAT or alias; the ADR 0004, 0016 and 0021 amendments (and ADR 0001's, if exposures leave git) are merged."
   blocked_by: [ACCESS-V3]
 

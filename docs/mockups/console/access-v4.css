@@ -23,19 +23,12 @@
 .ip li.tg{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 5px;line-height:20px}
 .ip li.tg b{font-weight:500}
 .ip li.tg .dot-sep{color:#9aa3ad}
-.ip li.tg > svg{align-self:center;color:var(--accent);flex:none}
-.ip li.tg .ev{color:var(--accent);font-size:12.5px;font-weight:500}
-.ip li.tg .now{flex-basis:100%;padding-left:19px;font-size:12.5px;line-height:18px;color:var(--muted)}
 .ip li.tg i{font-style:normal;font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-weight:700;width:12px}
 .ip li.tg.add{color:#6b4700}
 .ip li.tg.add i{color:#b07d00}
 .ip li.tg.rm b,.ip li.tg.rm .pn,.ip li.tg.rm .pt{text-decoration:line-through;color:var(--muted)}
 .ip li.tg.rm i{color:var(--bad)}
 .ip li.tg.flat b{color:var(--muted)}
-.ip .legend{display:flex;align-items:flex-start;gap:6px;margin:10px 0 0}
-.ip .legend svg{flex:none;margin-top:2px;color:var(--accent)}
-.ip .foot4{display:flex;align-items:flex-start;gap:6px}
-.ip .foot4 svg{flex:none;margin-top:2px}
 
 /* Outbound rows: destination first, then the port. */
 .ip table.rules.r4o td.srcc{width:30%}
@@ -43,11 +36,7 @@
 
 /* The VM's Network card. */
 .ip .net4 .sec-h{align-items:center;flex-wrap:wrap}
-.ip .net4 .sec-h .aside{margin-left:0}
 .ip .net4 .sec-h .btn2{margin-left:auto}
-.ip .h3{margin:16px 0 6px;font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.02em}
-.ip .net4 .pend + .h3, .ip .net4 .sec-h + .h3{margin-top:4px}
-.ip .net4 .pend{margin-bottom:12px}
 .ip table.np{width:100%;border-collapse:collapse;font-size:13.5px}
 .ip table.np th{text-align:left;font-weight:500;color:var(--muted);font-size:12.5px;padding:6px 12px 6px 0;border-bottom:1px solid var(--rule)}
 .ip table.np td{padding:10px 12px 10px 0;border-bottom:1px solid #eceff2;vertical-align:top;line-height:20px}
@@ -56,20 +45,16 @@
 .ip table.np td.ep b{font-weight:600}
 .ip table.np td.act{width:36px;text-align:right;padding-right:0}
 .ip table.np td.act .kebab{margin-top:-5px}
-.ip table.np tr.pending td{background:#fffaf0}
-.ip table.np tr.pending td:first-child{box-shadow:inset 3px 0 0 #d29b00;padding-left:10px}
-.ip ul.who{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.ip ul.who li{display:flex;align-items:flex-start;gap:7px}
-.ip ul.who li > svg{flex:none;margin-top:3px;color:var(--muted)}
+.ip ul.who{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.ip ul.who li{display:flex;align-items:center;gap:7px}
+.ip ul.who li > svg{flex:none;color:var(--muted)}
 .ip ul.who .wn{font-weight:500;text-decoration:none}
 .ip ul.who .wn:hover{text-decoration:underline}
 .ip .nobody{display:block;color:var(--muted)}
-.ip .always,.ip .obl{display:flex;align-items:flex-start;gap:7px;margin:10px 0 0;font-size:13px;color:#3a424c}
-.ip .always svg,.ip .obl svg{flex:none;margin-top:3px;color:var(--muted)}
-.ip .obl{margin:0}
 .ip .legacy4{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border-radius:8px;background:#f1f4f7;font-size:13px;color:#3a424c}
 .ip .legacy4 svg{flex:none;margin-top:1px}
 .ip .empty b{font-size:14px}
+.drawer.modal.bare .df{border-top:0}
 .ip button.btn2[disabled]{opacity:.5;cursor:not-allowed}
 
 /* A dialog: the drawer's parts (access-v3.css), centred and narrower. */
@@ -82,7 +67,6 @@
 .drawer .df .note2:empty{display:none}
 .drawer .pr.off{cursor:not-allowed;background:#fafbfc;color:var(--muted)}
 .drawer .pr .ex{position:static;align-self:flex-start;margin-top:3px;padding:0 6px;border-radius:999px;background:#eef1f4;color:var(--muted);font-size:11px;line-height:16px}
-.drawer .fld[readonly],.drawer .fld:disabled{background:#f6f8fa;color:var(--muted)}
 .drawer .plan li.del .sg{color:var(--bad)}
 .drawer .plan li.mod .sg{color:var(--warn)}
 .drawer .opt-t{font-weight:400;color:var(--muted)}
@@ -90,18 +74,16 @@
 .drawer .opt2.t4{grid-template-columns:20px minmax(0,1fr) auto}
 .drawer .opt2.adding{background:#fffaf0;box-shadow:inset 3px 0 0 #d29b00}
 .drawer .opt2.adding small{color:#8a5a00 !important;font-weight:500}
+.drawer .fld:disabled{background:#f6f8fa;color:var(--muted)}
 .drawer .fixed{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:9px 12px;border:1px solid var(--rule);border-radius:8px;background:#fafbfc;font-size:13.5px}
 .drawer .fixed .ent{display:flex;gap:8px;align-items:flex-start}
 .drawer .fixed .ent svg{margin-top:2px;color:var(--muted)}
 .drawer .fixed b{display:block;font-weight:500}
 .drawer .fixed .sub{display:block;font-size:12.5px;color:var(--muted)}
-/* An outcome: what saving does, in one box. */
-.drawer .oc{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:8px;font-size:13px;line-height:1.45}
-.drawer .oc svg{flex:none;margin-top:1px}
-.drawer .oc p{margin:2px 0 0}
-.drawer .oc.ok{background:var(--ok-bg);color:#14532d}
-.drawer .oc.chg{background:var(--warn-bg);color:#3d2c00}
-.drawer .oc.bad{background:var(--bad-bg);color:#7f1d1d}
+/* A refusal: one short line. */
+.drawer .refuse{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border-radius:8px;background:var(--bad-bg);color:#7f1d1d;font-size:13.5px;line-height:1.45}
+.drawer .refuse svg{flex:none;margin-top:2px}
+.drawer .refuse a{color:inherit;font-weight:500}
 
 /* States pages: dialogs drawn inline, two to a row. */
 .ip .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:20px;align-items:start}
@@ -129,9 +111,6 @@
   .ip table.np td.ep{grid-area:port}
   .ip table.np td.whoc{grid-area:who}
   .ip table.np td.act{grid-area:act}
-  .ip table.np tr.pending{background:#fffaf0;box-shadow:inset 3px 0 0 #d29b00;padding-left:10px}
-  .ip table.np tr.pending td{background:none;box-shadow:none !important}
-  .ip .net4 .sec-h .btn2{margin-left:0}
   .mwrap{padding:0}
   .stage.has-drawer > .pg,.stage.has-drawer > .scrim{display:none !important}
   .drawer.modal{width:100%;border-radius:0;box-shadow:none}
