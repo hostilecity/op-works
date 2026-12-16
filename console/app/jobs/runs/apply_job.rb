@@ -139,7 +139,7 @@ module Runs
         merge!(change, log)
       end
     rescue Runs::Failure => e
-      raise if change.reload.merged? || change.waiting_for_approval?
+      raise if e.is_a?(Runs::Final) || change.reload.merged? || change.waiting_for_approval? # a conflict ends it for good (CHANGE-PR-CLEANUP)
 
       refuse_unmerged!(change, e.message)
     end
