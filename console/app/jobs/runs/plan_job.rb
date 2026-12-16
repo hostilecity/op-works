@@ -21,7 +21,7 @@ module Runs
         run.update_columns(commit_sha: commit, agent_version: version_file.file? ? Generated::AgentVersionFile.read(version_file.read) : nil)
         root = root_dir(workspace, run.root)
         refuse_bound_values!(workspace, root)
-        plan = terraform_plan(log, workspace, root)
+        plan = terraform_plan(log, workspace, root, record_settings: true) # main's head
         # The network project has OPNsense's rules and the host root tenants' port groups; neither has VMs (ADR 0016, 0021).
         unless Tenants::Roots.without_vms?(run.root)
           Runs::InstanceSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call

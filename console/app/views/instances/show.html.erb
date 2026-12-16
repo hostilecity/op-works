@@ -45,8 +45,11 @@
   <% end %>
 </ul>
 <nav class="tab-bar" aria-label="<%= @instance.name %>">
+  <% access_pending = ChangeRequest.pending_access(@instance).present? %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
-    <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
+    <%= link_to instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>
+      <%= label %><% if key == "access" && access_pending %><span class="tab-count" aria-hidden="true">1</span><span class="sr-only"> (1 pending)</span><% end %>
+    <% end %>
   <% end %>
 </nav>
 <% case tab %>

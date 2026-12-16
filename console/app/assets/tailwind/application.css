@@ -182,4 +182,123 @@
     .tenants-table .c-state { @apply order-2 justify-self-end text-right; }
     .tenants-table .c-wide { @apply col-span-3; }
   }
+
+  /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule
+     lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
+  .pend-bar { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#fff4d6] px-3.5 py-2.5 text-[13.5px] text-[#3d2c00]; }
+  .pend-bar > span { flex: 1 1 220px; }
+  .rules-panel { @apply flex flex-col rounded-lg border border-line bg-white; }
+  .rules-sec { @apply border-b border-line-soft px-5 py-4 last:border-b-0; }
+  .rules-head { @apply mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2; }
+  .rules-head h2 { @apply text-base font-medium; }
+  .rules-head .sub { @apply text-[12.5px] text-muted; }
+  .rules-head .rules-add { @apply ml-auto; }
+  .btn-sm { @apply px-3 py-1.5 text-sm; }
+  .rules { @apply w-full border-collapse text-[13.5px]; }
+  .rules th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium whitespace-nowrap text-muted; }
+  .rules td { @apply border-b border-[#eceff2] py-[11px] pr-3 align-top; }
+  .rules tr:last-child td { @apply border-b-0; }
+  .rules td:first-child, .rules th:first-child { @apply pl-3; }
+  .rules td.r-port { @apply w-[150px] whitespace-nowrap; }
+  .rules td.r-port b { @apply font-mono text-[13px] font-semibold; }
+  .rules td.r-port span { @apply block text-[12.5px] text-muted; }
+  .rules td.r-note { @apply w-[24%]; }
+  .rules td.r-status { @apply w-[150px] whitespace-nowrap; }
+  .rules td.r-act { @apply w-9 pr-0 text-right; }
+  .rules tr.built td { @apply bg-[#fafbfc] text-muted; }
+  .rules tr.built td.r-port b { @apply font-medium text-muted; }
+  .rules tr.pending td { @apply bg-[#fffaf0]; }
+  .rules tr.pending td:first-child { box-shadow: inset 3px 0 0 #d29b00; }
+  .rules tr.removing td.r-port b, .rules tr.removing .r-src { @apply text-muted line-through; }
+  .rules tr.warnrow td:first-child { box-shadow: inset 3px 0 0 var(--color-fail); }
+  .r-src { @apply inline-flex items-center gap-1.5 font-medium; }
+  .r-src svg { @apply flex-none text-muted; }
+  .r-why { @apply mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] text-fail; }
+  .r-why.w { @apply text-warn-text; }
+  .r-why button { @apply cursor-pointer font-medium text-primary underline; }
+  .r-lock { @apply inline-flex items-center gap-1.5 text-[12.5px] text-muted; }
+  .pill.ok { @apply border-line bg-white text-ink-soft; }
+  .pill.pd { @apply border-transparent bg-[#fff4d6] text-[#8a5a00]; }
+  .pill.bad { @apply border-transparent bg-[#fdecec] text-fail; }
+  .pill.wn { @apply border-transparent bg-[#fef7e0] text-warn-text; }
+  .rules-empty { @apply flex flex-col items-center gap-2 rounded-[10px] border border-dashed border-line bg-[#fafbfc] px-4 py-7 text-center; }
+  .rules-empty h3 { @apply font-medium; }
+  .rules-empty p { @apply max-w-[420px] text-[13.5px] text-muted; }
+  .rules-quick { @apply mt-1 flex flex-wrap justify-center gap-2; }
+
+  .drawer { @apply fixed inset-y-0 right-0 left-auto z-40 m-0 flex h-dvh max-h-none w-[560px] max-w-full flex-col border-0 bg-white p-0 text-ink shadow-[-8px_0_28px_rgba(27,31,36,.18)]; }
+  .drawer:not([open]) { @apply hidden; }
+  .drawer::backdrop { background: rgba(27, 31, 36, .38); }
+  .drawer-form { @apply flex min-h-0 flex-1 flex-col; }
+  .drawer-head { @apply flex items-start gap-3 border-b border-line px-5 pt-[18px] pb-3.5; }
+  .drawer-head h2 { @apply text-lg font-semibold; }
+  .drawer-head p { @apply mt-1 text-[13px] text-muted; }
+  .drawer-head .drawer-x { @apply ml-auto; }
+  .drawer-body { @apply flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1.5 pb-5; }
+  .drawer-foot { @apply flex flex-wrap items-center gap-2.5 border-t border-line bg-[#fafbfc] px-5 py-3.5; }
+  .drawer-foot .note2 { @apply flex flex-[1_1_200px] items-center gap-1.5 text-[12.5px] text-muted; }
+  .drawer fieldset { @apply m-0 min-w-0 border-0 p-0; }
+  .drawer legend, .drawer .lbl { @apply mt-3.5 mb-2 block p-0 text-[13.5px] font-semibold; }
+  .drawer .opt-t { @apply font-normal text-muted; }
+  .stepn { @apply mr-2 inline-flex size-5 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary; }
+  .presets { @apply grid grid-cols-4 gap-2; }
+  .preset { @apply relative flex cursor-pointer flex-col gap-px rounded-lg border border-line px-2.5 py-[9px] text-[13px] has-checked:border-2 has-checked:border-primary has-checked:bg-[#f4f8fe] has-checked:px-[9px] has-checked:py-2 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary; }
+  .preset input { @apply pointer-events-none absolute opacity-0; }
+  .preset b { @apply font-semibold; }
+  .preset span { @apply font-mono text-xs text-muted; }
+  .preset .ex { @apply absolute top-1.5 right-2 font-sans text-[11px] font-medium text-ok; }
+  .row2 { @apply mt-2.5 flex flex-wrap gap-2.5; }
+  .fld-label { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
+  .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink; }
+  .pick-grp { @apply mt-2.5; }
+  .pick-grp h3 { @apply mb-1 text-xs font-semibold tracking-[.02em] text-muted uppercase; }
+  .pick { @apply m-0 list-none overflow-hidden rounded-lg border border-line p-0; }
+  .pick li { @apply border-t border-[#eceff2] first:border-t-0; }
+  .pick-opt { @apply grid cursor-pointer grid-cols-[20px_22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 px-3 py-[7px] text-[13.5px] has-checked:bg-[#f4f8fe] has-checked:shadow-[inset_3px_0_0_var(--color-primary)]; }
+  .pick-opt input { @apply m-0 accent-primary; }
+  .pick-opt svg { @apply text-muted; }
+  .pick-opt .nm { @apply min-w-0 font-medium; }
+  .pick-opt .nm small { @apply block text-[12.5px] font-normal text-muted; }
+  .pick-opt .meta { @apply font-mono text-xs whitespace-nowrap text-muted; }
+  .pick-opt.off { @apply cursor-not-allowed bg-[#fafbfc]; }
+  .pick-opt.off .nm { @apply text-muted; }
+  .pick-opt.off .nm small { @apply text-[#7a5300]; }
+  .tip { @apply mt-2 flex items-start gap-2 rounded-lg bg-[#f1f4f7] px-3 py-[9px] text-[12.5px] text-[#3a424c]; }
+  .tip.w { @apply bg-[#fff4d6] text-[#3d2c00]; }
+  .plan-box { @apply overflow-hidden rounded-lg border border-line text-[13px]; }
+  .plan-box .ph { @apply flex flex-wrap items-center gap-2 border-b border-line bg-[#f6f8fa] px-3 py-2 text-[12.5px] text-muted; }
+  .plan-box .ph .font-mono { @apply text-ink; }
+  .plan-box ul { @apply m-0 list-none py-1.5; }
+  .plan-box li { @apply grid grid-cols-[18px_minmax(0,1fr)] gap-1.5 px-3 py-[5px] leading-[1.45]; }
+  .plan-box li .sg { @apply font-mono font-bold text-ok; }
+  .plan-box li.mod .sg { @apply text-warn-text; }
+  .plan-box li.del .sg { @apply text-fail; }
+  .plan-box li small { @apply block text-xs text-muted; }
+  .seg { @apply inline-flex overflow-hidden rounded-lg border border-line; }
+  .seg label { @apply cursor-pointer border-l border-line px-3.5 py-[7px] text-[13px] font-medium first:border-l-0 has-checked:bg-primary-soft has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-primary; }
+  .seg input { @apply absolute opacity-0; }
+  @media (width < 760px) {
+    .rules-head .rules-add { @apply ml-0; }
+    .rules thead { @apply hidden; }
+    .rules, .rules tbody { @apply block; }
+    .rules tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "port st act" "src src src" "note note note"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] px-3 py-2.5; }
+    .rules tr:last-child { @apply border-b-0; }
+    .rules td, .rules td:first-child { @apply block w-auto! border-0 p-0; }
+    .rules td.r-port { grid-area: port; }
+    .rules td.r-port span { @apply ml-1.5 inline; }
+    .rules td.r-src-cell { grid-area: src; }
+    .rules td.r-note { grid-area: note; @apply text-[12.5px] text-muted empty:hidden; }
+    .rules td.r-status { grid-area: st; }
+    .rules td.r-act { grid-area: act; }
+    .rules tr.built { @apply bg-[#fafbfc]; }
+    .rules tr.pending { @apply bg-[#fffaf0]; box-shadow: inset 3px 0 0 #d29b00; }
+    .rules tr.warnrow { box-shadow: inset 3px 0 0 var(--color-fail); }
+    .rules tr td:first-child { box-shadow: none !important; }
+    .rules tr.built td, .rules tr.pending td { @apply bg-transparent; }
+    .drawer { @apply w-full shadow-none; }
+    .presets { @apply grid-cols-2; }
+    .pick-opt { @apply grid-cols-[20px_20px_minmax(0,1fr)]; }
+    .pick-opt .meta { @apply col-start-3; }
+    .drawer-foot .btn, .drawer-foot .btn-outline { @apply flex-auto; }
+  }
 }

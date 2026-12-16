@@ -1,13 +1,5 @@
-/* Access v3 mockups (access-v3*.html): cloud-firewall style rule lists, an add-rule drawer, posture legend.
+/* Access v3 mockups (access-v3*.html): cloud-firewall style rule lists, an add-rule drawer.
    Builds on console.css and instance-page.css (the .ip tokens). No external requests, no script. */
-
-/* Posture strip: what the posture implies, in four short cells. */
-.ip .posture{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 16px;background:#fff;border:1px solid var(--rule);border-radius:10px;font-size:13px}
-.ip .posture .pname{display:inline-flex;align-items:center;gap:8px;font-weight:600;padding-right:6px}
-.ip .posture .imp{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#f1f4f7;color:var(--ink);white-space:nowrap}
-.ip .posture .imp svg{flex:none}
-.ip .posture .imp.no{background:#fbeff0;color:#8e1b1b}
-.ip .posture .imp.yes{background:var(--ok-bg);color:#0f5a27}
 
 /* A pending-change bar above the rules. */
 .ip .pend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);color:#3d2c00;font-size:13.5px}
@@ -136,7 +128,6 @@
 .ip .inline-drawer .drawer{position:static;width:auto;box-shadow:none;justify-self:auto}
 
 @media (max-width:760px){
-    .ip .posture .imp{white-space:normal}
     .ip .rs-h .btn2{margin-left:0}
   .ip table.rules thead{display:none}
   .ip table.rules,.ip table.rules tbody{display:block}

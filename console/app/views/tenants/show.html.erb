@@ -134,7 +134,9 @@
     <% end %>
   </ul>
 <% end %>
-<% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
+<% access_pending = ChangeRequest.pending.where(kind: "access", target_path: (page.instances + page.namesake_vms).map { Generated::AccessFile.path_for(_1.name) }).count %>
+<% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "access" => [ access_pending, "pending", "pending" ],
+              "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
 <nav class="tab-bar" aria-label="Tenant">
   <% TenantPage::TABS.each do |key, label| %>
     <%= link_to tenant_page_path(tenant, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>

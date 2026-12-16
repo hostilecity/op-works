@@ -6,6 +6,8 @@ module Runs
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
   # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
   # request's head again, as it was pushed (CHANGE-PR-CLEANUP).
+  # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!) has its
+  # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
   class ProposeJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -19,6 +21,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
+        next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
         recover_merge(change) if !change.merged? && change.pr_number
         next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
@@ -97,7 +100,9 @@ module Runs
           raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{change.replan_head_sha.first(7)} the console pushed: nothing was changed; make a new request")
         end
 
-        base = rev_parse(log, workspace, "HEAD^1")
+        # The main the change's first commit stands on: a joined branch's head (ACCESS-V3) has the change's own earlier
+        # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
+        base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
         plan = replannable(change, head) { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
@@ -106,11 +111,76 @@ module Runs
       end
     end
 
+    # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!; marked
+    # by joined_from, what it was before): the new file as a commit on its branch, its pull request's title and body
+    # brought up to date, and its head planned again. The branch still stands on the main its first commit was made from,
+    # so its base stays: the apply plans again if main moved since.
+    #
+    # If it fails before the push, nothing changed on GitHub: the change goes back to waiting for approval as it was,
+    # saying why the operation wasn't taken. After the push, the branch holds the new file: the change keeps it and fails
+    # with the pushed head kept for Plan again (replan_head).
+    def propose_joined(change, run, log)
+      pushed = nil
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        repo = workspace.join("repo")
+        checkout_branch!(change, workspace, log)
+        write_files(change, repo, log)
+        git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "commit", "-m", change.joined_from["operation_title"].to_s.presence || change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ],
+                     env: committer_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        pushed = head
+        run.update_columns(commit_sha: head)
+        pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
+        plan = plan_change(log, workspace, change)
+        run.update_columns(summary: plan.summary)
+        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: change.base_sha)
+        change.update_columns(joined_from: nil)
+        log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
+      end
+    rescue Runs::Failure, StandardError => e # a propose run never parks
+      pushed ? kept_join(change, pushed, e) : undo_join(change, e, log)
+      raise
+    end
+
+    # Nothing was pushed: the change as it was before the join, waiting for approval with its plan, saying why.
+    def undo_join(change, error, log)
+      before = change.joined_from
+      said = error.is_a?(Runs::Failure) ? error.message : "the worker hit an error (#{error.class.name.demodulize})"
+      ChangeRequest.where(id: change.id, state: "proposing").update_all(
+        files: before.fetch("files"), title: before.fetch("title"), plan_run_id: before["plan_run_id"], plan_hash: before["plan_hash"], head_sha: before["head_sha"],
+        needs_power_off: before["needs_power_off"] == true, state: "waiting_for_approval", joined_from: nil, updated_at: Time.current,
+        failure: "#{before['operation_title'].to_s.upcase_first} wasn't added: #{said}. The change waits for approval as it was.".first(1000)
+      )
+      log.console("Nothing was pushed: change ##{change.id} waits for approval as it was.")
+    end
+
+    # The branch holds the new file: kept, with its head as the one Plan again plans (replan_head_sha, ChangeRequest#replan?),
+    # unless the failure ends the change for good (Runs::Final, whose failure clears it).
+    def kept_join(change, pushed, error)
+      change.update_columns(head_sha: pushed, replan_head_sha: (pushed unless error.is_a?(Runs::Final)), joined_from: nil)
+    end
+
+    # A joined change's branch, as its last plan had it: fetched and checked out, so the new commit follows it. Anything
+    # pushed to it since that plan, by hand or otherwise, refuses the run, with nothing pushed.
+    def checkout_branch!(change, workspace, log)
+      repo = workspace.join("repo").to_s
+      git(log).run([ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo)
+      head = rev_parse(log, workspace, "FETCH_HEAD")
+      unless head == change.head_sha
+        raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit its last plan was made from (#{change.head_sha.to_s.first(7)}): nothing was pushed")
+      end
+
+      git(log).run([ "git", "checkout", "-B", change.branch, head ], env: base_env(workspace), chdir: repo)
+    end
+
     def plan_main(change, run, log)
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
-        plan = plan_change(log, workspace, change)
+        plan = on_main { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} Main, with the change merged, waits for approval.")

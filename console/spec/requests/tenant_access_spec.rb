@@ -1,64 +1,102 @@
 require "rails_helper"
 
-# The Access card of a VM in its project's tenant (ACCESS-SEGMENTS, ADR 0021 section 3; mockup instance-v2-access.html).
+# A tenant's Access tab (ACCESS-SEGMENTS; ACCESS-V3, mockup access-v3-tenant.html): the rule lists for all its VMs, each
+# inbound rule naming its VM, what it may reach in other tenants, and the drawers, Add inbound rule asking for the VM.
 RSpec.describe "Tenant access", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
-  let!(:fleet_tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9") }
-  let!(:shadetree_tenant) { new_tenant!("shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10") }
-  let!(:sandbox) { Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, dns_name: "sandbox-vm.hostilecity.net") }
-  let!(:fleet) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, dns_name: "fleet-vm.hostilecity.net") }
-  let!(:lb) { Instance.create!(tenant: "legacy/platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net") }
+  let!(:shadetree) { new_tenant!("shadetree", posture: "protected", subnet: "10.27.192.0/28", interface_identifier: "opt9") }
+  let!(:fleet_tenant) { new_tenant!("fleet", posture: "protected", subnet: "10.27.192.16/28", interface_identifier: "opt10") }
+  let!(:stg) { Instance.create!(tenant: "legacy/shadetree", name: "stg-shadetree", address: "module.stg-shadetree", in_git: true, in_state: true, network: "tenant", dns_name: "stg-shadetree-vm.hostilecity.net") }
+  let!(:prod) { Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true, network: "public", dns_name: "shadetree-vm.hostilecity.net") }
+  let!(:lb) { Instance.create!(tenant: "legacy/platform", name: "lb", address: "module.lb", in_git: true, in_state: true, network: "protected", dns_name: "lb-vm.hostilecity.net") }
 
   def page = Nokogiri::HTML(response.body)
 
-  def card = page.at_css("section[aria-labelledby=access_heading]")
+  def rows(heading) = page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td").first(4).map { _1.text.squish } }
 
-  # Moved into its tenant: main's instance file names the tenant's port group, as the last plan read it.
-  def moved(instance) = instance.update!(network: "tenant")
-
-  def access(name, state)
-    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "applied", merge_sha: "c" * 40, merged_at: Time.current,
-                          files: [ { "access" => { "name" => name, "state" => state } } ], **ChangeRequest.requested_by(operator))
+  def access(name, state, state_name: "applied", **attributes)
+    merged = state_name == "applied" ? { merge_sha: "c" * 40, merged_at: Time.current } : { pr_number: 71, head_sha: "b" * 40 }
+    ChangeRequest.create!(root: "network", title: "Allow lb on 443/tcp into #{name}", kind: "access", state: state_name, **merged,
+                          files: [ { "access" => { "name" => name, "state" => state } } ], **ChangeRequest.requested_by(operator), **attributes)
   end
 
-  it "offers tenants, legacy /24s and legacy VMs as sources, never the internet for a protected tenant, and shows the tenant's egress" do
-    moved(sandbox)
-    moved(fleet)
-    access("sandbox", { "network" => "tenant", "tenant" => "fleet", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
-                        "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "tenant", "source" => "shadetree" },
-                                      { "id" => "g000002", "exposure" => "postgres", "from" => "instance", "source" => "fleet", "source_host" => "fleet-vm.hostilecity.net", "source_network" => "protected" } ],
-                        "egress" => [] })
-    access("fleet", { "network" => "tenant", "tenant" => "fleet", "host" => "fleet-vm.hostilecity.net", "exposures" => {}, "grants" => [],
-                      "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] })
-    get instance_path(sandbox, tab: "access")
-    expect(card.text).to include("Network: tenant fleet", "Tenant shadetree", "fleet moved into a tenant: grant from its tenant, then revoke this",
-                                 "Already allowed inside this tenant", "From tenant fleet, so for all its VMs", "smtp_relay", "granted on fleet")
-    expect(card.css("select#access_request_from option").pluck("value")).to eq(%w[tenant network instance])
-    expect(card.css("select#access_request_source optgroup").to_h { [ _1["label"], _1.css("option").pluck("value") ] })
-      .to eq("Tenants (ready)" => %w[fleet shadetree], "Legacy /24s" => %w[public protected private], "VMs on a legacy /24" => [ "lb" ])
-    expect(card.at_css("#access_request_wan_port")).to be_nil
-    expect(card.at_css("#access_request_confirm_same_network")).to be_nil
-    expect(card.at_css("ul li a")).to have_attributes(text: "fleet")
-    expect(card.at_css("ul li a")["aria-label"]).to eq("Stop on fleet's Access tab")
-    expect(card.css(".font-mono.break-all").map(&:text)).to include("tf-config/projects/network/access_sandbox.tf")
+  def https = { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } }
 
-    access("sandbox", { "network" => "tenant", "tenant" => "fleet", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
-                        "grants" => [ { "id" => "g000003", "exposure" => "postgres", "from" => "tenant", "source" => "fleet" } ], "egress" => [] })
-    get instance_path(sandbox, tab: "access") # granted from fleet before sandbox moved there: needless now
-    expect(card.text).to include("Already allowed inside this tenant: revoke this")
-    fleet.update!(file_values: { "name" => "fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "Hard disk 1", "fleet_agent" => true },
-                  observed_at: Time.current)
-    get instance_path(fleet, tab: "settings") # retiring fleet takes the tenant's egress it holds
-    expect(page.at_css("section#retire").text.squish).to include("Tenant fleet loses egress to smtp_relay on 587/tcp: fleet's access file holds it for the whole tenant.")
+  let(:stg_state) do
+    { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net", "exposures" => https,
+      "grants" => [ { "id" => "g000001", "exposure" => "https", "from" => "network", "source" => "public", "reason" => "tunnel" } ],
+      "egress" => [ { "id" => "e000001", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP", "reason" => "rubygems" } ] }
+  end
 
-    post change_access_instance_path(sandbox), params: { access_request: { operation: "grant", exposure: "postgres", from: "tenant", source: "fleet" } }
+  before { OpnsenseAlias.create!(name: "fastly_public", alias_type: "urltable", seen_at: 1.minute.ago) }
+
+  it "lists every VM's rules, naming each, the tenant's outbound rules, and what it may reach in other tenants" do
+    access("stg-shadetree", stg_state)
+    access("lb", { "network" => "protected", "host" => "lb-vm.hostilecity.net", "exposures" => https, "egress" => [],
+                   "grants" => [ { "id" => "g000009", "exposure" => "https", "from" => "tenant", "source" => "shadetree", "reason" => "health" } ] })
+    change = access("stg-shadetree", stg_state.merge("grants" => []), state_name: "waiting_for_approval")
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
+    expect(page.at_css(".posture-strip")).to be_nil # removed from both Access tabs (owner, 2026-12-16)
+    expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
+                                            [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
+                                            [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])
+    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
+    expect(rows("others_heading")).to eq([ [ "443/tcphttps · on lb", "lb a VM's exposed port", "health", "Active" ] ])
+    expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp fastly_public on stg-shadetree", "Actions for 443/tcp lb on lb" ])
+
+    get tenant_path("shadetree", tab: "access", add: "note", vm: "lb", rule: "g000009")
+    expect(page.at_css("dialog#edit_note_drawer input#access_request_reason")["value"]).to eq("health")
+    get tenant_path("shadetree", tab: "access", add: "note", vm: "ghost", rule: "g000009")
+    expect(page.at_css("dialog")).to be_nil
+  end
+
+  it "asks for the VM first in Add inbound rule, and shows a refused one again on the tenant's page" do
+    get tenant_path("shadetree", tab: "access", add: "inbound")
+    drawer = page.at_css("dialog#add_inbound_drawer")
+    expect(drawer.css("select#inbound_vm option").map { [ _1["value"], _1["selected"] ] }).to eq([ [ "stg-shadetree", "selected" ] ]) # its VMs on its network, not the legacy namesake's others
+    expect(drawer.at_css("form[method=get]")["action"]).to eq(tenant_path("shadetree", tab: "access"))
+    get tenant_path("shadetree", tab: "access", add: "inbound", vm: "stg-shadetree")
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg))
+    expect(page.at_css("dialog input[name=origin]")["value"]).to eq("tenant:shadetree")
+
+    post change_access_instance_path(stg), params: { add: "inbound", origin: "tenant:shadetree", access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "internet:", wan_port: "8443" } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(card.at_css(".notice-alert").text).to include("Already allowed inside this tenant")
+    expect(page.at_css("h1").text).to include("shadetree")
+    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access")
+    expect(page.at_css("dialog .notice-alert").text).to eq("Nothing was opened. Stg-shadetree is in a protected tenant, which takes no grants from the internet")
+    expect(page.at_css("dialog select#inbound_vm option[selected]")["value"]).to eq("stg-shadetree")
+  end
 
-    fleet_tenant.update!(posture: "private")
-    get instance_path(sandbox, tab: "access")
-    expect(card.text).to include("sandbox is in a private tenant: it takes no grants")
-    expect(card.at_css("select#access_request_from")).to be_nil
+  it "keeps the tenant's outbound rules in the file that holds them already, else its first VM's, and refuses them until one is on its network" do
+    api = Instance.create!(tenant: "legacy/shadetree", name: "api", address: "module.api", in_git: true, in_state: true, network: "tenant", dns_name: "api-vm.hostilecity.net")
+    get tenant_path("shadetree", tab: "access", add: "outbound")
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(api)) # none holds any: the first by name
+    access("stg-shadetree", stg_state)
+    get tenant_path("shadetree", tab: "access", add: "outbound")
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg)) # stg-shadetree's file holds them: they stay there
+    expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("From shadetree, for all its VMs · kept in stg-shadetree's access file")
+    expect(page.at_css("dialog .plan-box").text.squish).to include("For every VM in shadetree; kept in stg-shadetree's access file")
+    get instance_path(api, tab: "access", add: "outbound") # from another VM of the tenant, too
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg))
+    api.update!(network: "protected")
+    expect(page.at_css("#add_outbound_drawer_sub").text).to eq("From tenant shadetree (protected), for all its VMs")
+    stg.update!(network: "protected")
+    get tenant_path("shadetree", tab: "access", add: "outbound")
+    expect(page.at_css("#add_outbound_refused").text).to eq("None of shadetree's VMs is on its network yet: add outbound rules once one is.")
+    expect(page.at_css("dialog")).to be_nil
+  end
+
+  it "keeps a legacy tenant's outbound rules each its VM's, and says when a tenant has no VMs" do
+    access("shadetree", { "network" => "public", "host" => "shadetree-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                          "egress" => [ { "id" => "e000002", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP" } ] })
+    get legacy_tenant_path("shadetree", tab: "access")
+    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "fastly_public OPNsense alias · URL table · from shadetree", "", "Active" ] ])
+    expect(page.at_css("#add_outbound_refused").text).to eq("Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab.")
+    expect(page.at_css(".rules-empty").text.squish).to start_with("No inbound rules Nothing reaches shadetree's VMs through OPNsense.")
+
+    get tenant_path("fleet", tab: "access")
+    expect(page.at_css("#add_inbound_refused").text).to eq("fleet has no VMs yet: a rule is about one of them.")
   end
 end

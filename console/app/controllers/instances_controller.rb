@@ -4,6 +4,7 @@
 class InstancesController < ApplicationController
   include ConfirmsName
   include RefusesUnknownTenant
+  include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
   before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
@@ -103,21 +104,33 @@ class InstancesController < ApplicationController
     send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"
   end
 
-  # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may
-  # go, as a change of its access file in the network project.
+  # Access (ACCESS-POLICIES, FR-6.2, FR-6.3, ACCESS-V3): one change to what the instance exposes, who may reach it, or
+  # where it may go, as a change of its access file in the network project, or added to the one waiting for approval.
+  # The drawers send a source as source_choice ("tenant:fleet") and an outbound destination as destination: an alias
+  # ("alias:github_meta"), for this VM's file, or another VM's exposed port ("port:web:https"), a grant in that VM's file
+  # from this VM's tenant, or from this VM on a legacy /24. A refused form is shown again on the page it came from
+  # (origin: "instance:<id>" or "tenant:<key>").
   def change_access
     form = params[:access_request].is_a?(ActionController::Parameters) ? params[:access_request] : ActionController::Parameters.new
-    values = form.permit(:operation, :name, :ports, :protocol, :exposure, :from, :source, :wan_port, :reason, :id, :alias, :network, :source_network, :confirm_same_network).to_h
-    @access_request = AccessRequest.new(instance: @instance, operation: values.delete("operation"), params: values)
-    change = @access_request.submit!(actor: Current.operator)
-    return render(:show, status: :unprocessable_content) unless change
+    values = form.permit(:operation, :name, :ports, :protocol, :exposure, :from, :source, :wan_port, :reason, :id, :alias, :network, :source_network, :confirm_same_network,
+                         :source_choice, :destination).to_h
+    operation = values.delete("operation")
+    if (choice = values.delete("source_choice")).present?
+      from, source = choice.split(":", 2)
+      values.merge!("from" => from, "source" => source.to_s)
+    end
+    target, operation, values = outbound(values) if operation == "outbound"
+    @access_attempt = AccessRequest.new(instance: target || @instance, operation:, params: values)
+    change = @access_attempt.submit!(actor: Current.operator)
+    return show_access_refusal unless change
 
-    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s access. The worker is opening the pull request and planning the network project."
+    redirect_to change_request_path(change), notice: "Changing #{@access_attempt.instance.name}'s access. The worker is opening the pull request and planning the network project."
   end
 
   # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
   def sync_aliases
-    back = Instance.current.find_by(id: params[:instance_id])&.then { instance_path(_1, tab: "access") } || instances_path
+    tenant = params[:tenant_key].present? ? Tenant.current.find_by(key: params[:tenant_key].to_s) : nil
+    back = (tenant && helpers.tenant_page_path(tenant, tab: "access")) || Instance.current.find_by(id: params[:instance_id])&.then { instance_path(_1, tab: "access") } || instances_path
     return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
 
     run = Runs.sync_aliases!(actor: Current.operator)
@@ -212,6 +225,32 @@ class InstancesController < ApplicationController
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
+  end
+
+  # Add outbound rule's destination: [the VM whose file changes (nil: this one), operation, values].
+  def outbound(values)
+    kind, rest = values.delete("destination").to_s.split(":", 2)
+    return [ nil, "egress", values.merge("alias" => rest.to_s) ] unless kind == "port"
+
+    name, exposure = rest.to_s.split(":", 2)
+    holder = AccessRequest.new(instance: @instance)
+    source = holder.in_tenant? ? { "from" => "tenant", "source" => holder.tenant&.key.to_s } : { "from" => "instance", "source" => @instance.name }
+    [ Instance.current.find_by!(name: name.to_s), "grant", values.slice("reason", "confirm_same_network").merge("exposure" => exposure.to_s, **source) ]
+  end
+
+  # The refused form's page: its tenant's Access tab, or the VM's (this one's, or the one whose drawer sent it).
+  def show_access_refusal
+    kind, key = params[:origin].to_s.split(":", 2)
+    if kind == "tenant" && (tenant = Tenant.current.find_by(key: key.to_s))
+      load_tenant_page(tenant)
+      params[:tab] = "access"
+      return render("tenants/show", status: :unprocessable_content)
+    end
+    if kind == "instance" && (page = Instance.current.find_by(id: key.to_s)) && page != @instance
+      params[:id] = page.id
+      load_instance
+    end
+    render(:show, status: :unprocessable_content)
   end
 
   def load_instance

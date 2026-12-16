@@ -1,0 +1,10 @@
+<%# A rule list (ACCESS-V3): the owner's rules, then the built-in ones. %>
+<%# locals: (rules:, builtins:, page:, column:) %>
+<div class="overflow-x-auto md:overflow-visible">
+  <table class="rules">
+    <thead><tr><th scope="col">Port</th><th scope="col"><%= column %></th><th scope="col">Note</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      <% (rules + builtins).each do |rule| %><%= render "access/rule", rule:, page: %><% end %>
+    </tbody>
+  </table>
+</div>

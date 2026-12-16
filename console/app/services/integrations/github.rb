@@ -93,6 +93,19 @@ module Integrations
       :closed
     end
 
+    # Brings the change's own open pull request's title and body up to date (ACCESS-V3: an access change that took another
+    # operation). Refused for one that isn't the change's own, or is closed or merged. Returns { number:, url: }.
+    def update_pull(number, branch:, title:, body:)
+      pull = pull(number)
+      ours = pull.dig("head", "ref") == branch && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository) && pull.dig("base", "ref") == "main"
+      raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main)") unless ours
+      raise Runs::Final.new("refused", "pull request ##{number} was closed on GitHub: make a new request if it's still needed") unless pull["state"] == "open" && pull["merged"] != true
+
+      response = call(:patch, "/repos/#{@repository}/pulls/#{number}", { title:, body: })
+      refuse(response, "update pull request ##{number}") unless response.ok?
+      { number:, url: pull["html_url"].to_s }
+    end
+
     # Where the change's own pull request stands (CHANGE-PR-CLEANUP): :merged, :closed, :conflicted (open, and GitHub
     # says it conflicts with main, so it can never merge) or :open. Another pull request is refused, as close_pull does.
     def pull_status(number, branch:)

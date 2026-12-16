@@ -197,19 +197,17 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
       get legacy_tenant_path("fleet", tab: "access")
       expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access")
-      inbound = page.css("section[aria-labelledby=access_in_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
-      expect(inbound).to eq([ [ "fleet 443/tcp", "https", "Nobody yet", "fleet's Access" ],
-                              [ "sandbox 5432/tcp", "postgres", "Legacy protected /24 Tenant shadetree lb, on the legacy protected /24 The internet, WAN port 15432", "sandbox's Access" ] ])
-      expect(page.at_css("section[aria-labelledby=access_in_heading] a[href='#{tenant_path('shadetree')}']").text).to eq("shadetree")
-      outbound = page.css("section[aria-labelledby=access_out_heading] tbody tr").map { _1.css("td").first(2).map { |td| td.text.squish } }
-      expect(outbound.first).to eq([ "web (shadetree (Legacy) Legacy), http From sandbox (legacy /24)", "80/tcp" ]) # a grant from tenant fleet names the new tenant, not this one
-      expect(outbound.size).to eq(3)
-      expect(text).to include("fleet (Legacy) Legacy is a legacy tenant: its VMs share their legacy /24s with other tenants' VMs", "fleet is on tenant fleet's network.")
+      rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td").first(4).map { _1.text.squish } } }
+      expect(rows.("inbound_heading").map(&:first)).to eq([ "443/tcphttps · on fleet", *[ "5432/tcppostgres · on sandbox" ] * 4 ])
+      expect(rows.("inbound_heading").map { _1[1].split.first(2).join(" ") }).to eq([ "Nobody yet", "Legacy protected", "shadetree public", "lb retired", "Internet port" ])
+      expect(rows.("inbound_heading").map(&:last)).to eq([ "Active", "Not enforced", "Active", "Stale", "Active" ])
+      expect(rows.("outbound_heading").map { _1[1].split(" wasn't").first }).to eq([ "github OPNsense alias · from fleet github", "smtp_relay OPNsense alias · from sandbox smtp_relay" ])
+      expect(rows.("others_heading")).to eq([ [ "80/tcphttp · on web", "web a VM's exposed port · from sandbox", "", "Active" ] ]) # a grant from tenant fleet names the new tenant, not this one
+      expect(page.at_css(".posture-strip")).to be_nil
 
       get tenant_path("fleet", tab: "access")
-      outbound = page.css("section[aria-labelledby=access_out_heading] tbody tr").map { _1.css("td").first(2).map { |td| td.text.squish } }
-      expect(outbound).to eq([ [ "web (shadetree (Legacy) Legacy), http From tenant fleet", "80/tcp" ] ])
-      expect(text).to include("fleet's VMs reach each other freely; no grant is needed.")
+      expect(rows.("inbound_heading").first).to eq([ "443/tcphttps · on fleet", "Nobody yet exposed, no one allowed", "", "Active" ])
+      expect(rows.("others_heading")).to eq([ [ "80/tcphttp · on web", "web a VM's exposed port", "", "Active" ] ])
     end
 
     it "shows the legacy tenant's Activity tab: its newest changes and runs, and how many need you" do
@@ -439,8 +437,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Legacy protected /24 Moves last, by hand, from Settings", "Legacy protected /24 Move out from Settings" ])
 
       get legacy_tenant_path("platform", tab: "access")
-      expect(text).to include("platform (Legacy) Legacy is a legacy tenant: its VMs share their legacy /24s", "None of platform's VMs exposes a port on main",
-                              "No other tenant's VM grants platform access. platform may reach no OPNsense alias outbound.")
+      expect(text).to include("No inbound rules", "No outbound rules", "Into other tenants None.")
       get legacy_tenant_path("platform", tab: "activity")
       expect(text).to include("No changes yet.")
       expect(page.css("section[aria-labelledby=runs_heading] .feed-row").size).to eq(1)

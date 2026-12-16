@@ -11,6 +11,12 @@ class OpnsenseAlias < ApplicationRecord
 
   def missing? = missing_since.present?
 
+  # Its type in words, as OPNsense's alias list names it (ACCESS-V3).
+  TYPE_LABELS = { "host" => "Host", "network" => "Network", "port" => "Port", "url" => "URL", "urltable" => "URL table", "urljson" => "URL table (JSON)",
+                  "geoip" => "GeoIP", "networkgroup" => "Network group", "mac" => "MAC", "asn" => "ASN", "dynipv6host" => "Dynamic IPv6 host", "authgroup" => "OpenVPN group" }.freeze
+
+  def type_label = TYPE_LABELS.fetch(alias_type, alias_type.humanize)
+
   def self.last_synced_at = maximum(:seen_at)
 
   # Whether OPNsense lists it as one of the owner's.

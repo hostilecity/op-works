@@ -210,7 +210,10 @@ module Runs
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
     # Returns the parsed plan.
     # target: one resource address to plan alone (-target), for a move's DNS record (Runs::ApplyJob).
-    def terraform_plan(log, workspace, root, lock: false, target: nil)
+    # record_settings: the checkout is main's head (a plan of main, or of the merged commit), whose network project's
+    # tenant settings the Access tabs show (NetworkSetting, ACCESS-V3); never a pull request's head, which may stand on an
+    # older main or hold unmerged values. Also on for every plan inside on_main.
+    def terraform_plan(log, workspace, root, lock: false, target: nil, record_settings: @record_settings)
       key = root_key(workspace, root)
       env = terraform_env(workspace, key)
       tool = terraform_tool(log)
@@ -223,9 +226,20 @@ module Runs
       tool.run(%w[terraform show -json -no-color plan.tfplan], env:, chdir: root.to_s, stdout_to: json.to_s)
       text = json.read
       json.delete # it holds every variable in clear: gone as soon as it is read
-      Runs::TerraformPlan.parse(text)
+      Runs::TerraformPlan.parse(text).tap do |plan|
+        # The network project's tenant settings, for the Access tabs' built-in rows (ACCESS-V3): the web app has no checkout.
+        NetworkSetting.record!(plan, run: @run) if record_settings && key == Tenants::Roots::NETWORK
+      end
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "terraform show gave no JSON plan")
+    end
+
+    # Plans made inside the block are of main's head: they record the network project's tenant settings.
+    def on_main
+      @record_settings = true
+      yield
+    ensure
+      @record_settings = false
     end
 
     # The addresses in a root's state, as terraform state list gives them (to a file, read and removed), managed resources

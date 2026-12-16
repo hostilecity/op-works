@@ -1,0 +1,8 @@
+<%# An Add rule button: a link opening its drawer, or off with why. %>
+<%# locals: (label:, href:, refusal:, id:, primary: false) %>
+<% if refusal %>
+  <button type="button" id="<%= id %>" class="<%= primary ? 'btn' : 'btn-outline' %> btn-sm rules-add gap-2" aria-disabled="true" aria-describedby="<%= id %>_refused" disabled><%= icon(:plus, size: 16) %><%= label %></button>
+  <p id="<%= id %>_refused" class="basis-full text-xs text-muted"><%= refusal %></p>
+<% else %>
+  <%= link_to href, id:, class: "#{primary ? "btn" : "btn-outline"} btn-sm rules-add gap-2" do %><%= icon(:plus, size: 16) %><%= label %><% end %>
+<% end %>
