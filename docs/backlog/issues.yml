@@ -1103,3 +1103,65 @@
   - "A plan refused because main's network project wasn't applied offers Plan again on the same change, which plans its pull request's head again, and Reject, which closes it."
   - "The hourly pull_reconcile run closes #264 and #267 on its first run, never a live change's pull request or one from another branch or repository, and deletes no branch; specs cover each case."
   blocked_by: []
+
+- key: SERVICES-MARKETPLACE
+  title: "FR-4.1, FR-4.2: a VM's Services tab as a marketplace, with a tab per installed service"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/services-marketplace.md
+  goal: "A VM's Services tab shows the catalog as cards (installed, available, set at request) with search, filter and categories, Install and Remove open the existing services change, and each applied service adds its own tab."
+  done:
+  - "The owner has approved the services-v3*.html mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
+  - "Install adds missing dependencies to the same change and Remove is refused while another service needs it; request specs cover both, a pending change and each catalog input type."
+  - "The Backups tab is gone and its links land on the PostgreSQL tab; the ADR 0009 amendment (category, icon, part_of) is merged and every role's meta/console.yml has them."
+  blocked_by: []
+
+- key: SERVICE-TABS-POSTGRES
+  title: "FR-4.2, FR-5.1, FR-5.4: a PostgreSQL tab with health, hygiene, maintenance and its backups"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:backups"
+  - "security"
+  covers: [FR-4.2, FR-5.1, FR-5.4, FR-5.5]
+  spec: specs/service-tabs-postgres.md
+  goal: "A VM with postgres has a PostgreSQL tab showing a cached read of the server, its databases, largest tables and hygiene, and its backups' state, settings and actions, with every action a confirmed, audited worker run."
+  done:
+  - "One read-only postgres_read run fills the tab with its time and a Refresh; specs prove it prints no password, key or query value."
+  - "VACUUM ANALYZE, reindex concurrently, end session and minor upgrade run as confirmed worker runs in Activity; replacing a database needs its typed name and a fresh second factor, and backs it up first."
+  - "Backup settings, Back up now, Test restore and Restore move from the Backups tab with the same runs; the FR-5.1 and ADR 0018 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-RUNNER
+  title: "FR-4.2: a GitHub runner tab with status, current job and last jobs"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-4.2]
+  spec: specs/service-tabs-runner.md
+  goal: "A VM with github_runner has a tab showing the runner's labels, status (online, offline or busy), current job and last jobs, and a Restart runner run that waits for the current job."
+  done:
+  - "Status and current job come from the VM, last jobs from GitHub's jobs API with the token's Actions read; no new token permission is needed."
+  - "Restart runner is a confirmed worker run in Activity that never cuts a running job; request specs cover each status."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-DOCKER
+  title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "security"
+  covers: [FR-4.2, FR-6.7]
+  spec: specs/service-tabs-docker.md
+  goal: "A VM with docker has a Docker tab listing its containers with health, uptime, restart policy, ports, DNS check and image hints, with redacted logs, restarts, and removing unused images as audited worker runs."
+  done:
+  - "One read-only docker_read run fills the tab with its time and a Refresh; Restart all is MOVE-RESTARTS-SERVICES's run, and restarting one container uses the same order rules and check."
+  - "Logs are redacted on the worker (the run's secret values and the spec's patterns), shown once and never stored; specs feed known secrets and prove none reach the browser, the log or Activity."
+  - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
+  blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]

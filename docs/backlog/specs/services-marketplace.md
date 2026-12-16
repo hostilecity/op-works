@@ -1,0 +1,38 @@
+# SERVICES-MARKETPLACE: a VM's Services tab as a marketplace, with a tab per installed service
+
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2). Decisions: [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md), [ADR 0018](../../decisions/0018-database-backups.md). Mockups: [`services-v3-marketplace.html`](../../mockups/console/services-v3-marketplace.html), [`services-v3-empty.html`](../../mockups/console/services-v3-empty.html), [`services-v3-install.html`](../../mockups/console/services-v3-install.html), [`services-v3-remove.html`](../../mockups/console/services-v3-remove.html), [`services-v3-scale.html`](../../mockups/console/services-v3-scale.html).
+
+The owner's request (2026-12-16): a VM's services shown like an app marketplace, where the owner opts the VM into Docker, Postgres, a GitHub Actions runner and, later, more; backups become part of PostgreSQL; each installed service gets its own tab. The per-service tabs are [SERVICE-TABS-DOCKER](service-tabs-docker.md), [SERVICE-TABS-POSTGRES](service-tabs-postgres.md) and [SERVICE-TABS-RUNNER](service-tabs-runner.md).
+
+## Scope
+
+- **Tabs.** Overview, Services, one tab per installed service that has one (Docker, PostgreSQL, GitHub runner), Settings. There is no Backups tab (its contents move to PostgreSQL) and no Access tab (ACCESS-PORTS, PR #284). A service tab appears when the service is on main *and* applied (the latest `service_apply` for it succeeded), so a pending install shows no empty tab. `?tab=backups` redirects to `?tab=postgres#backups`; the health rail's Backups signal links there too.
+- **Cards.** One per catalog entry: icon, title, category, the catalog's one-line description, what it needs (`depends_on`), a live line or two (from the service tab's cached read: Docker's engine and container count, PostgreSQL's version, size and backup method), and a state: Installed (with "In step" or the check's state, and Open tab), Available (Install), Installing or Removing (the change's link), Install failed (the failing task's name and the fix), or Set when a VM is requested (`installed_by: cloud-init`, the fleet agent; never installable here).
+- **Groups and finding.** Installed first, then Available, then Set at request. A search box (name, description, category), an All / Installed / Available filter and category chips with counts; categories with no services are hidden. Nothing needs it with four services; it is there so more roles add cards, not layout. Past about eight categories the chips become a select on a phone.
+- **Install** opens a dialog: the dependencies it adds (Docker is added in the same change and installed first), the catalog's inputs as today's form, and for PostgreSQL the backup method and time (below). It shows the services-file diff and opens the change through the existing `ServicesRequest` (one open change per services file, as today). Nothing runs until the change is approved; then Ansible applies it in dependency order.
+- **Remove** is on each service tab's About card, never on the card grid. It opens a change that removes the service from the services file. It is refused while another installed service depends on it, saying which. The dialog quotes the catalog's `uninstall` text: Ansible doesn't uninstall (as today). Removing PostgreSQL warns that backups stop and asks for the VM's name.
+- **Backups are part of PostgreSQL.** The `backup_agent` role stays a role (its tasks and inputs are unchanged), but its catalog entry gains `part_of: postgres`: the marketplace shows no card for it, Install PostgreSQL sets its inputs (pg_dump weekly at 03:00 by default, pgBackRest or None), and the PostgreSQL tab edits them. Removing postgres removes `backup_agent` in the same change.
+
+## Catalog changes (ADR 0009 amendment, for the owner)
+
+`meta/console.yml` gains three optional fields, checked by `ServiceCatalog` like the others:
+
+- `category`: one of a closed list (runtime, databases, ci, networking, monitoring, storage, mail, agents).
+- `icon`: one of a closed list of built-in glyphs (no vendor logos, FR-S.6).
+- `part_of`: another role this one is configured through; such a role has no card and is added or removed with its parent.
+
+## Open points for the owner
+
+1. **Remove means "stop managing"** (today's behaviour), not uninstall. Real uninstall tasks per role (`state: absent`) would be a later issue. Keep it?
+2. **`part_of` vs merging roles.** Proposed: keep `backup_agent` as its own role and hide it behind postgres. The alternative folds its inputs into the postgres role; simpler catalog, bigger role change.
+3. **Default backup on install:** pg_dump weekly at 03:00, as drawn, or None?
+
+## ADRs and requirements to amend
+
+- ADR 0009: the three catalog fields; Remove's meaning; a service tab per installed service.
+- FR-5.1 and ADR 0018: "set on its Backups tab" becomes "set on its PostgreSQL tab".
+- FR-4.2: the services page shows a marketplace and per-service tabs.
+
+## Out of scope
+
+The per-service tabs' contents (their own issues); new roles (each is a reviewed role, ADR 0009); the global Services and Backups pages in the side navigation.
