@@ -21,7 +21,7 @@ Request VM gets a **Services** step after the operating system, size and image: 
 - **Dependencies** are added and locked with the reason ("Added: PostgreSQL needs it"); unticking the service that needed one unlocks it.
 - **The same refusals and hints** as the Services tab: the fleet agent is "Not offered" on an image family with no agent release (ADR 0020), changing as the operating system changes; its egress hint names whether the tenant already allows it.
 - **One change.** The services chosen are written to `instance_<name>.services.yml` beside the instance file in the request's change, checked with the catalog like any services file, and installed on the first apply: Terraform creates the VM, then the worker runs Ansible for its services in dependency order. A failed service install leaves the VM created and shows Install failed on its card, with Retry.
-- The step replaces today's separate "Image and services", "Backups" and "Fleet agent" sections of request.html; the old fleet agent option becomes this card.
+- The step replaces today's separate "Image and services", "Backups" and "Fleet agent" sections of request.html; the old fleet agent option becomes this card. The fleet agent picked here installs by the same Ansible run as the others, on the first services apply after the VM boots; there is no first-boot enrollment any more (FLEET-AGENT-SERVICE).
 
 ## Catalog changes (ADR 0009 amendment, for the owner)
 

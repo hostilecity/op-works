@@ -20,7 +20,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">SERVICES-MARKETPLACE: Request VM gets a <b>Services</b> step, the marketplace in compact form. Any service can be picked at request; dependencies are added and locked (PostgreSQL adds Docker), with the same hints and refusals as the Services tab (the fleet agent isn't offered where the image family has no agent release). PostgreSQL's card opens its inputs and backup settings when ticked. Steps 1 and 2 are <a href="tenant-request.html">tenant-request.html</a> and <a href="request.html">request.html</a>, collapsed here.</p>
+<p class="note">SERVICES-MARKETPLACE: Request VM gets a <b>Services</b> step, the marketplace in compact form. Any service can be picked at request; dependencies are added and locked (PostgreSQL adds Docker), with the same hints and refusals as the Services tab (the fleet agent isn't offered where the image family has no agent release). PostgreSQL's card opens its inputs and backup settings when ticked. Steps 1 and 2 are <a href="tenant-request.html">tenant-request.html</a> and <a href="request.html">request.html</a>, collapsed here. The fleet agent installs by the same Ansible run as any service, at request or later.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / <a href="tenant.html">fleet</a> / Request VM</nav>
 <div class="title"><h1>Request a VM in fleet</h1><span class="tag">Protected</span></div>
 <p class="small muted" style="margin-top:-12px">Into tenant fleet. Writes the instance file and its services file, and opens one change.</p>
@@ -45,7 +45,7 @@
 <section class="sec" aria-labelledby="s4"><div class="sec-h"><h2 id="s4"><span class="rq-n">4</span>What happens</h2></div>
 <ul class="small" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
 <li>Opens one change with the VM and its services. You approve it once.</li>
-<li>On apply, Terraform creates fleet-api. Then Ansible installs Docker, PostgreSQL and its backups, and the fleet agent, which enrolls with a one-time token from fleet-cmdb.</li>
+<li>On apply, Terraform creates fleet-api. Once it has booted, Ansible installs Docker, PostgreSQL and its backups, and the fleet agent, which enrolls with a one-time token the worker gets from fleet-cmdb. There is no separate first-boot install.</li>
 <li>Each installed service gets its own tab on the VM's page.</li></ul>
 <div class="btnrow"><a class="btn2 primary" href="#">Open change</a><a class="btn2" href="tenant.html">Cancel</a></div>
 </section>
