@@ -16,6 +16,7 @@
 #   provider doesn't stop a relabel.
 # - Controllers are never managed through Terraform here: the import records their counts, all four ignored.
 # - The clone path (template_uuid) went: it needs vCenter, which this homelab doesn't have.
+# - The record's address is the VM's own, never a Docker bridge's (VM-GUEST-ADDRESS, 2026-12-16): below.
 # - The two moved blocks map modules/vm/imported's addresses (gone with VM-ONE-SHAPE) here. A moved block whose from
 #   isn't in state does nothing; they stay, so a state restored from an older backup still converts.
 
@@ -78,6 +79,27 @@ resource "vsphere_virtual_machine" "this" {
   }
 }
 
+# The VM's address (VM-GUEST-ADDRESS): the provider's default_ip_address when it can be the VM's own, else the first of
+# guest_ip_addresses that can. VMware Tools reports a guest's Docker bridges too (Kamal's kamal network, docker0), and
+# the provider picks the first address on the default gateway's subnet or, when the guest reports no gateway (as just
+# after a network card moves), the first it lists, which can be a bridge's: moving shadetree into its tenant
+# (2026-12-16) picked 172.18.0.1, and the record would have pointed there. Ignored: IPv6 (the record is an A record),
+# 172.16.0.0/12 (Docker's default address pools: no homelab network uses it, and its kamal networks are 172.30.x),
+# link-local and loopback. The provider's ignored_guest_ips doesn't help: hashicorp/vsphere 2.12.0 applies it only to
+# its create and power-on waiters, never to choosing default_ip_address. Null when the guest reports no such address.
+locals {
+  docker_or_local = "^(?:172[.](?:1[6-9]|2[0-9]|3[01])|169[.]254|127)[.]"
+
+  guest_addresses = vsphere_virtual_machine.this.guest_ip_addresses == null ? [] : vsphere_virtual_machine.this.guest_ip_addresses
+
+  guest_ipv4 = [
+    for ip in concat([vsphere_virtual_machine.this.default_ip_address], local.guest_addresses) : ip
+    if can(regex("^[0-9]{1,3}(?:[.][0-9]{1,3}){3}$", ip)) && !can(regex(local.docker_or_local, ip))
+  ]
+
+  ipv4 = length(local.guest_ipv4) > 0 ? local.guest_ipv4[0] : null
+}
+
 # The record's zone, looked up by the name the instance file gives (VM-DNS-ZONE, ADR 0023 point 6): the token needs Zone
 # Read for it, which the console's Cloudflare check proves. None without the record.
 data "cloudflare_zone" "this" {
@@ -91,9 +113,18 @@ resource "cloudflare_record" "this" {
 
   zone_id = data.cloudflare_zone.this[0].id
   name    = coalesce(var.dns_name, "${var.name}-vm")
-  content = vsphere_virtual_machine.this.default_ip_address
+  content = local.ipv4
   type    = "A"
   ttl     = 3600
+
+  lifecycle {
+    # Never a record without the VM's own address (VM-GUEST-ADDRESS): a guest reporting only Docker bridges, or none,
+    # stops the plan here. Unknown until a new VM is created, which defers the check to apply.
+    precondition {
+      condition     = local.ipv4 != null
+      error_message = "${var.name}'s guest tools report no address that can be its own (only Docker bridges, link-local or none): start the VM or wait for its network, then plan again."
+    }
+  }
 }
 
 # modules/vm/imported's VM address.

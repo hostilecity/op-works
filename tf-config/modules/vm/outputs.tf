@@ -1,5 +1,6 @@
 output "ipv4" {
-  value = vsphere_virtual_machine.this.default_ip_address
+  # The VM's own address, never a Docker bridge's (VM-GUEST-ADDRESS, main.tf).
+  value = local.ipv4
 }
 
 output "dns_name" {

@@ -150,6 +150,13 @@ RSpec.describe Runs::TerraformPlan do
     expect(described_class.new("output_changes" => { "ip" => { "actions" => [ "no-op" ] } }).summary).to eq("No changes.")
   end
 
+  it "never takes a Docker bridge's address for the instance's, as modules/vm's record doesn't (VM-GUEST-ADDRESS)" do
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    json["prior_state"]["values"]["root_module"]["child_modules"].first["resources"].first["values"]
+      .merge!("default_ip_address" => "172.18.0.1", "guest_ip_addresses" => [ "172.18.0.1", "fe80::1", "192.0.2.21" ])
+    expect(described_class.new(json).instances.index_by(&:name)["fleet"].ipv4).to eq("192.0.2.21")
+  end
+
   it "keeps an instance that state holds but git no longer declares, and copes with an empty IP" do
     json = JSON.parse(file_fixture("plan_fleet.json").read)
     json["configuration"]["root_module"]["module_calls"].delete("sandbox")
