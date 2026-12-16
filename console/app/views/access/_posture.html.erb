@@ -1,8 +1,0 @@
-<%# The posture strip (ACCESS-V3): the VM's or tenant's posture and what it implies, as AccessPosture says today. %>
-<%# locals: (posture:, label:) %>
-<div class="posture-strip" role="group" aria-label="Posture">
-  <span class="posture-name"><%= icon(:shield, size: 18) %><%= posture.legacy? ? "Legacy /24" : posture.posture.capitalize %> <span class="text-xs font-normal text-muted">· <%= label %></span></span>
-  <% posture.chips.each do |chip| %>
-    <span class="posture-chip <%= chip.tone %>"><%= icon({ ban: :ban, check: :check, in: :inbound, out: :outbound }.fetch(chip.icon), size: 14) %><%= chip.text %></span>
-  <% end %>
-</div>

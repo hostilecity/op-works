@@ -24,13 +24,6 @@ RSpec.describe AccessPosture do
     expect(private.rules_refusal).to eq("Private takes no rules from other tenants, legacy /24s or the internet today: only the management network's SSH.")
   end
 
-  it "says what each posture implies on its strip" do
-    expect(described_class.new(tenant: nil).chips.map(&:text)).to eq([ "Same /24: not filtered", "Inbound: by rule", "Outbound: OPNsense defaults" ])
-    expect(of("public").chips.map(&:text)).to eq([ "Inside tenant: open", "Inbound: by rule, internet too", "Outbound: web and rules" ])
-    expect(of("protected").chips.map(&:text)).to eq([ "Inside tenant: open", "Inbound: by rule", "Internet inbound: never", "Outbound: web and rules" ])
-    expect(of("private").chips.map { [ _1.text, _1.tone ] }).to include([ "Inbound: management SSH only", :no ])
-  end
-
   it "reads the built-in rows from the network project's settings, as its last plan recorded them" do
     posture = described_class.new(tenant: protected_tenant)
     expect(described_class.new(tenant: nil)).to have_attributes(inbound_builtins: [], outbound_builtins: [])

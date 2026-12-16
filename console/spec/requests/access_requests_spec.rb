@@ -48,7 +48,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     change = open_change("stg-shadetree", stg_state(egress:, exposures: https, grants: [ from_lb ]))
     get instance_path(stg, tab: "access")
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
-    expect(page.at_css(".posture-strip").text.squish).to eq("Protected · tenant shadetree Inside tenant: open Inbound: by rule Internet inbound: never Outbound: web and rules")
+    expect(page.at_css(".posture-strip")).to be_nil # removed from both Access tabs (owner, 2026-12-16)
     expect(page.at_css(".pend-bar").text.squish).to eq("Change ##{change.id} is waiting for your approval: allow lb on 443/tcp into stg-shadetree. Review")
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps", "lb legacy protected", "Cloudflare tunnel", "Pending ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
@@ -188,7 +188,6 @@ RSpec.describe "Instance access", :signed_in, type: :request do
                                  { "id" => "g000012", "exposure" => "pg", "from" => "network", "source" => "protected", "reason" => "Health check" } ],
                    "egress" => [ { "id" => "e000011", "alias" => "gone_meta", "ports" => "443", "protocol" => "TCP" } ] })
     get instance_path(lb, tab: "access")
-    expect(page.at_css(".posture-strip").text.squish).to eq("Legacy /24 · protected 10.27.0.0/24 Same /24: not filtered Inbound: by rule Outbound: OPNsense defaults")
     expect(rows("inbound_heading")).to eq([ [ "9100/tcpmetrics", "old-runner retired old-runner was retired. Remove this rule", "", "Stale" ],
                                             [ "5432/tcppg", "Legacy protected /24 10.27.0.0/24 Legacy protected /24 is on lb's own /24, so OPNsense never sees this traffic. It works until one of them moves.", "Health check", "Not enforced" ] ])
     expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "gone_meta OPNsense alias gone_meta wasn't in OPNsense at the last sync, so the next plan fails. Recreate it in OPNsense, or remove this rule", "", "Alias missing" ] ])
@@ -247,11 +246,10 @@ RSpec.describe "Instance access", :signed_in, type: :request do
   end
 
   it "keeps a private tenant's VM from every source, saying why" do
-    homealert = new_tenant!("homealert", posture: "private", interface_identifier: "opt11")
+    new_tenant!("homealert", posture: "private", interface_identifier: "opt11")
     sec = Instance.create!(tenant: "legacy/homealert", name: "security-vm", address: "module.security-vm", in_git: true, in_state: true, network: "tenant", dns_name: "security-vm.hostilecity.net")
     get instance_path(sec, tab: "access")
     expect(page.at_css("#add_inbound_refused").text).to eq("Private takes no rules from other tenants, legacy /24s or the internet today: only the management network's SSH.")
-    expect(page.at_css(".posture-strip").text.squish).to include("Private · tenant #{homealert.name}", "Inbound: management SSH only")
     get instance_path(sec, tab: "access", add: "inbound")
     expect(page.css("dialog .pick-opt:not(.off)")).to be_empty
     expect(page.at_css("dialog .drawer-foot button[type=submit]")["disabled"]).to be_present

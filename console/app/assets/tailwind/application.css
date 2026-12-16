@@ -183,13 +183,8 @@
     .tenants-table .c-wide { @apply col-span-3; }
   }
 
-  /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): the posture strip, a pending-change bar, rule
+  /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule
      lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
-  .posture-strip { @apply flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[10px] border border-line bg-white px-4 py-3 text-[13px]; }
-  .posture-name { @apply inline-flex items-center gap-2 pr-1.5 font-semibold; }
-  .posture-chip { @apply inline-flex items-center gap-1.5 rounded-full bg-[#f1f4f7] px-2.5 py-[3px] whitespace-nowrap text-ink; }
-  .posture-chip.yes { @apply bg-[#e9f6ec] text-[#0f5a27]; }
-  .posture-chip.no { @apply bg-[#fbeff0] text-[#8e1b1b]; }
   .pend-bar { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#fff4d6] px-3.5 py-2.5 text-[13.5px] text-[#3d2c00]; }
   .pend-bar > span { flex: 1 1 220px; }
   .rules-panel { @apply flex flex-col rounded-lg border border-line bg-white; }
@@ -283,7 +278,6 @@
   .seg label { @apply cursor-pointer border-l border-line px-3.5 py-[7px] text-[13px] font-medium first:border-l-0 has-checked:bg-primary-soft has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-primary; }
   .seg input { @apply absolute opacity-0; }
   @media (width < 760px) {
-    .posture-chip { @apply whitespace-normal; }
     .rules-head .rules-add { @apply ml-0; }
     .rules thead { @apply hidden; }
     .rules, .rules tbody { @apply block; }

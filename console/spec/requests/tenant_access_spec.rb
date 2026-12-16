@@ -38,7 +38,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     change = access("stg-shadetree", stg_state.merge("grants" => []), state_name: "waiting_for_approval")
     get tenant_path("shadetree", tab: "access")
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
-    expect(page.at_css(".posture-strip")).to be_nil # the header says the posture (owner, 2026-12-16)
+    expect(page.at_css(".posture-strip")).to be_nil # removed from both Access tabs (owner, 2026-12-16)
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])

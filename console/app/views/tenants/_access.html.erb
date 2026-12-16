@@ -10,7 +10,6 @@
 <% outbound_refusal = if tenant.legacy? then "Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab."
                       elsif holder.nil? then "None of #{name}'s VMs is on its network yet: add outbound rules once one is."
                       else AccessRequest.new(instance: holder).refusal end %>
-<%# No posture strip here (owner, 2026-12-16): the header says the posture already. A VM's Access tab keeps its own. %>
 <%= render "access/pending", changes: rules.changes %>
 <% drawer = capture do %>
 <% if access_drawer == "inbound" %>

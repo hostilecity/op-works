@@ -1,6 +1,6 @@
 # What a VM's place on the network means for its access (ACCESS-V3; mockups access-v3*.html): which sources its inbound
-# rules may come from, the rows OPNsense has for it whatever its access file says (built in), and the posture strip's
-# chips. The one place both say it: today's behaviour, as AccessRequest::ACCEPTED (ADR 0021 section 2), modules/access
+# rules may come from, and the rows OPNsense has for it whatever its access file says (built in). The one place both
+# say it: today's behaviour, as AccessRequest::ACCEPTED (ADR 0021 section 2), modules/access
 # and modules/tenant enforce it. The proposed posture rules (spec access-v3.md: private takes protected tenants, protected
 # and private have no web egress) change this class, with the ADR amending ADR 0021, and nothing else in the views.
 #
@@ -9,8 +9,6 @@ class AccessPosture
   # A row of a rule list that isn't the owner's: ports and their service names, what it reaches or comes from (kind picks
   # the icon), a short line under it, and its note.
   Builtin = Data.define(:ports, :service, :kind, :label, :detail, :note)
-  # A posture strip chip: tone :yes, :no or nil, and its icon.
-  Chip = Data.define(:text, :tone, :icon)
 
   # modules/tenant's block of every private range (sequence 8900), after the grants and before the web.
   PRIVATE_RANGES = [ "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16" ].freeze
@@ -46,19 +44,6 @@ class AccessPosture
     return nil if legacy? || AccessRequest.accepted_by(posture).any?
 
     "#{posture.capitalize} takes no rules from other tenants, legacy /24s or the internet today: only the management network's SSH."
-  end
-
-  def chips
-    return [ Chip.new("Same /24: not filtered", :no, :ban), Chip.new("Inbound: by rule", nil, :in), Chip.new("Outbound: OPNsense defaults", nil, :out) ] if legacy?
-
-    inbound = case posture
-    when "public" then Chip.new("Inbound: by rule, internet too", nil, :in)
-    when "protected" then Chip.new("Inbound: by rule", nil, :in)
-    else Chip.new("Inbound: management SSH only", :no, :ban)
-    end
-    [ Chip.new("Inside tenant: open", :yes, :check), inbound,
-      *(Chip.new("Internet inbound: never", :no, :ban) unless posture == "public"),
-      Chip.new("Outbound: web and rules", nil, :out) ]
   end
 
   # The inbound rows every VM of a tenant has (modules/tenant): its own tenant on every port, and SSH from each
