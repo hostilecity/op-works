@@ -15,16 +15,23 @@ One read-only run, `docker_read`, over SSH with Ansible one-shot commands: `dock
 
 Each is a worker run, audited with who started it, with typed parameters checked against the last read:
 
-- **Restart all containers** is #275's `services_restart` run: long-lived containers only, dependencies first, kamal-proxy last, waiting for a runner job, each container's downtime logged, DNS checked after. Confirm.
+- **Restart all containers** is #275's `services_restart` run (its button moves from the Services tab, MOVE-RESTARTS-SERVICES item 5, to this tab; that spec is amended to say so): long-lived containers only, dependencies first, kamal-proxy last, waiting for a runner job, each container's downtime logged, DNS checked after. Confirm.
 - **Restart a container:** the same run limited to one container (and its DNS check). Confirm, saying what drops (kamal-proxy drops every open connection).
 - **Logs:** `docker logs --tail N --timestamps` (200 or 1,000 lines). Read-only, no confirmation.
 - **Check DNS:** the check alone. Read-only.
 - **Remove unused images:** `docker image prune -a` with no filter that would remove an image a container uses; stopped containers (Kamal's rollback) keep theirs. Build cache is left. Confirm, listing the images and the size freed.
 
-## Logs and secrets (decision for the owner)
+## Logs, secrets and personal data (decision for the owner)
 
-Logs can hold secrets. Proposed: **redact on the worker, show once, never store.** The worker replaces the run's own secret values (those it injected for the VM's services) and patterns (`password=`, `token`, `secret`, `Authorization:`/`Bearer`, `postgres://user:pass@`, private key blocks, long base64 or hex runs after a key name) with `[redacted]`, then sends the lines straight to the browser over the run's stream. They are not written to the run log or Activity; Activity records "Read 200 lines of shadetree-web-4f1c2a9" and who. The tab says redaction is best effort. Alternative: no log viewer, only a copyable `ssh … docker logs` command.
+Logs can hold secrets and personal data (customers' emails, IP addresses). Proposed: **redact on the worker, show once, never store.**
+
+- **Redaction, best effort:** `RunLog::Masker` with the run's own secret values (those it injected for the VM's services), plus patterns (`password=`, `token`, `secret`, `Authorization:`/`Bearer`, `postgres://user:pass@`, private key blocks, long base64 or hex runs after a key name) replaced with `[redacted]`. Emails and IP addresses are not redacted (the app's own logs need them to be useful); the tab says logs may carry them and that redaction is best effort.
+- **Not the run log.** A run's output today goes through `RunLog`, which stores every line as a `RunLogLine` row and broadcasts it. `container_logs` must not: the job writes only its own notes (what it read, how many lines, how it ended) through `RunLog`, and sends the container's lines over a separate Turbo Stream for that one run and user, with no row written and nothing cached. A page opened later shows "Read 200 lines at 14:02; read again to see them".
+- **Tests:** a job spec feeds lines holding a known secret and an email and proves `run_log_lines` holds only the job's notes (no container line), the stream carries `[redacted]` for the secret, and Activity has "Read 200 lines of shadetree-web-4f1c2a9" and who.
+
+Alternative: no log viewer, only a copyable `ssh … docker logs` command.
 
 ## ADRs to amend (for the owner)
 
-ADR 0003: new job types `docker_read`, `container_logs`, `docker_prune`, and `services_restart` taking one container.
+- ADR 0003: new job types `docker_read`, `container_logs` (with its unstored stream), `docker_prune`, and `services_restart` taking one container.
+- [MOVE-RESTARTS-SERVICES](move-restarts-services.md) item 5: Restart services is on the Docker tab, not the Services tab.

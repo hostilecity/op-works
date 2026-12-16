@@ -1133,7 +1133,7 @@
   done:
   - "One read-only postgres_read run fills the tab with its time and a Refresh; specs prove it prints no password, key or query value."
   - "VACUUM ANALYZE, reindex concurrently, end session and minor upgrade run as confirmed worker runs in Activity; replacing a database needs its typed name and a fresh second factor, and backs it up first."
-  - "Backup settings, Back up now, Test restore and Restore move from the Backups tab with the same runs; the FR-5.1 and ADR 0018 amendments are merged."
+  - "Backup settings, Check backups now, Test restore, Restore and the size chart move from the Backups tab; Back up now starts only its method's unit; the FR-5.1, FR-5.5, AC-5.4 and ADR 0018 amendments are merged."
   blocked_by: [SERVICES-MARKETPLACE]
 
 - key: SERVICE-TABS-RUNNER
@@ -1162,6 +1162,6 @@
   goal: "A VM with docker has a Docker tab listing its containers with health, uptime, restart policy, ports, DNS check and image hints, with redacted logs, restarts, and removing unused images as audited worker runs."
   done:
   - "One read-only docker_read run fills the tab with its time and a Refresh; Restart all is MOVE-RESTARTS-SERVICES's run, and restarting one container uses the same order rules and check."
-  - "Logs are redacted on the worker (the run's secret values and the spec's patterns), shown once and never stored; specs feed known secrets and prove none reach the browser, the log or Activity."
+  - "Logs are redacted on the worker (best effort) and sent on a stream that writes no RunLogLine; a spec proves run_log_lines holds no container line and no known secret reaches the browser or Activity."
   - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
   blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]

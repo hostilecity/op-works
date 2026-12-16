@@ -1,6 +1,6 @@
 # SERVICE-TABS-RUNNER: a GitHub runner tab with status, current job and last jobs
 
-Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.2). Runbook: [`runner-vms.md`](../../runbooks/runner-vms.md). Mockup: [`services-v3-runner.html`](../../mockups/console/services-v3-runner.html).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.2). Runbook: [`runner-vms.md`](../../runbooks/runner-vms.md). Mockup: [`services-v3-runner.html`](../../mockups/console/services-v3-runner.html), drawn for the runner VM in its own public tenant `runner` (owner's decision).
 
 ## What it shows, and where it comes from
 

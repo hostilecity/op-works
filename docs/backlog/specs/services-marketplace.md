@@ -30,7 +30,8 @@ The owner's request (2026-12-16): a VM's services shown like an app marketplace,
 ## ADRs and requirements to amend
 
 - ADR 0009: the three catalog fields; Remove's meaning; a service tab per installed service.
-- FR-5.1 and ADR 0018: "set on its Backups tab" becomes "set on its PostgreSQL tab".
+- FR-5.1 and ADR 0018: "set on its Backups tab" becomes "set on its PostgreSQL tab"; FR-5.5 and AC-5.4: the size chart and "full by" estimate are on the PostgreSQL tab.
+- [MOVE-RESTARTS-SERVICES](move-restarts-services.md) item 5: Restart services is on the Docker tab, not the Services tab.
 - FR-4.2: the services page shows a marketplace and per-service tabs.
 
 ## Out of scope
