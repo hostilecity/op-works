@@ -1044,6 +1044,51 @@
   - "An ADR amending ADR 0021 section 2 is merged; requirements are updated; protected and private tenants have no 8910 web rule in the plan."
   blocked_by: [ACCESS-SEGMENTS]
 
+- key: MOVE-RESTARTS-SERVICES
+  title: "FR-6.7, FR-4.2: restart a VM's managed services after a move"
+  milestone: 8
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "area:network"
+  covers: [FR-6.7, FR-4.2]
+  spec: specs/move-restarts-services.md
+  goal: "When a move of a VM with the docker service is done, the worker restarts its long-lived containers in a follow-up run so they take the VM's new DNS settings, and the same run can be started by hand from the Services tab."
+  done:
+  - "A done move of a VM with docker starts a run that restarts its long-lived containers (kamal-proxy last, runner jobs skipped) and checks each one's resolvers from the host; a failure has its own Retry and leaves the move done."
+  - "The Services tab of a VM with docker offers Restart services, audited as run.started and run.finished; a VM without docker shows no such action and its move proposes no restart run."
+  - "The docker role and the image set auto for the VM's NIC and enable ifupdown-wait-online.service; a reboot whose lease comes within the wait-online timeout starts containers that resolve names."
+  blocked_by: [TENANT-MOVE]
+
+- key: FIREWALL-CLEANUP-SPIKE
+  title: "FR-6.7: inventory OPNsense's rules and aliases and list what can go"
+  milestone: 8
+  labels:
+  - "area:network"
+  - "security"
+  covers: [FR-6.7]
+  spec: specs/firewall-cleanup-spike.md
+  goal: "A read-only inventory of every OPNsense firewall rule, NAT rule and alias says which the console manages, which hand-made ones tenants and part 2's postures replace, and which are stale, as a cleanup list the owner approves."
+  done:
+  - "The issue has the inventory, each hand-made rule marked keep, replace or remove with its reason and what depends on it, made by a script the owner runs that changes nothing and prints no secrets."
+  - "The owner has approved the cleanup list and the spec's window plan (backup, order, the named checks after each group, rollback); the removals themselves are FIREWALL-CLEANUP."
+  blocked_by: [ACCESS-V3]
+
+- key: FIREWALL-CLEANUP
+  title: "FR-6.7: remove the hand-made OPNsense rules and aliases the cleanup list marks"
+  milestone: 8
+  labels:
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7]
+  spec: specs/firewall-cleanup.md
+  goal: "In one window the owner removes the hand-made rules and aliases FIREWALL-CLEANUP-SPIKE's approved list marks replace or remove, with a backup first and the spec's checks after each group."
+  done:
+  - "A config backup is taken before the window and its restore is the rollback; the removals follow the list's order."
+  - "After each group the spec's named checks pass: the apps through the tunnel, SSH from the worker, a Kamal deploy dry run, a backup, DNS from a tenant VM; the issue records the result."
+  blocked_by: [FIREWALL-CLEANUP-SPIKE]
+
 - key: CHANGE-PR-CLEANUP
   title: "FR-S.2: never leave a change's pull request open once the change can't go on"
   milestone: 7
