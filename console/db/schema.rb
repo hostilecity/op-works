@@ -107,6 +107,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_020000) do
     t.datetime "move_checked_at"
     t.jsonb "move_restore"
     t.bigint "move_change_request_id"
+    t.jsonb "joined_from"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"

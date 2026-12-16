@@ -41,7 +41,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css(".posture-strip").text.squish).to start_with("Protected · tenant shadetree Inside tenant: open")
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
-                                            [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The network project's next plan records where it comes from.", "Built in" ] ])
+                                            [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])
     expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
     expect(rows("others_heading")).to eq([ [ "443/tcphttps · on lb", "lb a VM's exposed port", "health", "Active" ] ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp fastly_public on stg-shadetree", "Actions for 443/tcp lb on lb" ])
@@ -69,9 +69,18 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css("dialog select#inbound_vm option[selected]")["value"]).to eq("stg-shadetree")
   end
 
-  it "adds the tenant's outbound rules in its first VM's file, and refuses them until one is on its network" do
+  it "keeps the tenant's outbound rules in the file that holds them already, else its first VM's, and refuses them until one is on its network" do
+    api = Instance.create!(tenant: "legacy/shadetree", name: "api", address: "module.api", in_git: true, in_state: true, network: "tenant", dns_name: "api-vm.hostilecity.net")
     get tenant_path("shadetree", tab: "access", add: "outbound")
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(api)) # none holds any: the first by name
+    access("stg-shadetree", stg_state)
+    get tenant_path("shadetree", tab: "access", add: "outbound")
+    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg)) # stg-shadetree's file holds them: they stay there
+    expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("From shadetree, for all its VMs · kept in stg-shadetree's access file")
+    expect(page.at_css("dialog .plan-box").text.squish).to include("For every VM in shadetree; kept in stg-shadetree's access file")
+    get instance_path(api, tab: "access", add: "outbound") # from another VM of the tenant, too
     expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg))
+    api.update!(network: "protected")
     expect(page.at_css("#add_outbound_drawer_sub").text).to eq("From tenant shadetree (protected), for all its VMs")
     stg.update!(network: "protected")
     get tenant_path("shadetree", tab: "access", add: "outbound")

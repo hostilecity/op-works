@@ -67,9 +67,12 @@ class AccessPosture
     return [] if legacy?
 
     management = setting&.management.to_h
-    ssh = if management.empty?
+    ssh = if setting.nil?
       [ Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: "Management network",
-                    detail: "not read yet", note: "SSH for services, backups and deploys. The network project's next plan records where it comes from.") ]
+                    detail: "not read yet", note: "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.") ]
+    elsif management.empty?
+      [ Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :block, label: "No management SSH",
+                    detail: "tenant_management is empty", note: "Nothing outside the tenant may SSH into it") ]
     else
       management.sort.map do |name, entry|
         Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: management_label(name, entry["net"]),
@@ -79,20 +82,22 @@ class AccessPosture
     [ Builtin.new(ports: "Any", service: "all ports", kind: :tenant, label: tenant.name, detail: "same tenant", note: "VMs in one tenant reach each other"), *ssh ]
   end
 
-  # The outbound rows every VM of a tenant has (modules/tenant): DNS to its gateway and time, the baseline's destinations
-  # (tenant_baseline), the web, and the block of every private range a rule doesn't open. None on a legacy /24, whose
-  # outbound traffic follows OPNsense's own rules.
+  # The outbound rows every VM of a tenant has (modules/tenant), in its rules' order: DNS to its gateway and time (NTP,
+  # NTS-KE), the baseline's destinations (tenant_baseline), the block of every private range your rules don't open (8900),
+  # the web (8910), and the block of anything else (9000). None on a legacy /24, whose outbound traffic follows OPNsense's
+  # own rules.
   def outbound_builtins
     return [] if legacy?
 
     baseline = setting&.baseline.to_h.sort.map do |name, entry|
       Builtin.new(ports: "#{entry['port']}/#{entry['protocol'].to_s.downcase}", service: name.tr("_", " "), kind: :gateway, label: entry["net"], detail: "baseline", note: name.humanize)
     end
-    [ Builtin.new(ports: "53, 123", service: "dns, ntp", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time"),
+    [ Builtin.new(ports: "53, 123, 4460", service: "dns, ntp, nts-ke", kind: :gateway, label: "OPNsense", detail: "baseline", note: "DNS to the tenant's gateway, and time"),
       *baseline,
-      Builtin.new(ports: "80, 443", service: "http, https", kind: :internet, label: "Internet", detail: "every tenant today", note: "Web out: package mirrors and image pulls"),
       Builtin.new(ports: "Any", service: "all ports", kind: :block, label: "Private ranges", detail: PRIVATE_RANGES.join(", "),
-                  note: "Blocked unless a rule above allows it: the rest of the homelab, other tenants and the home LAN") ]
+                  note: "Blocked unless one of your rules allows it: the rest of the homelab, other tenants and the home LAN"),
+      Builtin.new(ports: "80, 443", service: "http, https", kind: :internet, label: "Internet", detail: "every tenant today", note: "Web out: package mirrors and image pulls"),
+      Builtin.new(ports: "Any", service: "all ports", kind: :block, label: "Anything else", detail: "blocked", note: "Every other destination") ]
   end
 
   private

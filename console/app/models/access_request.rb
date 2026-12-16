@@ -189,7 +189,11 @@ class AccessRequest
     end
 
     joined = "#{change.title}; #{title.downcase_first}"
-    change.update!(files:, title: joined.length <= 120 ? joined : "Change #{instance.name}'s access", state: "proposing", failure: nil)
+    # What it was, so a join that pushes nothing puts it back as it was (Runs::ProposeJob#undo_join); also what marks the
+    # propose run as a join.
+    before = { "files" => change.files, "title" => change.title, "plan_run_id" => change.plan_run_id, "plan_hash" => change.plan_hash, "head_sha" => change.head_sha,
+               "needs_power_off" => change.needs_power_off, "operation_title" => title.first(120) }
+    change.update!(files:, title: joined.length <= 120 ? joined : "Change #{instance.name}'s access", state: "proposing", failure: nil, joined_from: before)
     Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:)
     Audit.record(actor:, action: Audit::Actions::CHANGE_JOINED, target: change, changes: { "files" => change.paths, "operation" => operation })
     change

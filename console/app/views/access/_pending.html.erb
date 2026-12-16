@@ -3,7 +3,7 @@
 <% changes.each do |change| %>
   <div class="pend-bar" role="status">
     <%= icon(:clock, size: 18) %>
-    <span><b>Change #<%= change.id %></b> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being planned" : "is being applied") %>: <%= change.title.downcase_first %>.</span>
+    <span><b>Change #<%= change.id %></b> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being planned" : "is being applied") %>: <%= change.title.downcase_first %>.<% if change.waiting_for_approval? && change.failure.present? %> <span class="block font-medium"><%= change.failure %></span><% end %></span>
     <%= link_to "Review", change_request_path(change), class: "btn-outline btn-sm ml-auto", "aria-label": "Review change ##{change.id}" %>
   </div>
 <% end %>

@@ -80,6 +80,8 @@ module AccessHelper
       next [] if state["exposures"].blank?
 
       target = AccessRequest.new(instance: vm)
+      # From a VM on a legacy /24 to another on the same one: OPNsense never sees it, so the drawer asks to confirm.
+      same = !source.in_tenant? && !target.in_tenant? && source.current["network"].present? && target.current["network"] == source.current["network"]
       refusal = if mine.include?(vm.name) then "Same tenant: already allowed."
       elsif target.refusal then target.refusal
       else target.posture.source_refusal(source.in_tenant? ? "tenant" : "instance", source_tenant: source.in_tenant? ? source.tenant : nil)
@@ -87,7 +89,7 @@ module AccessHelper
       state["exposures"].sort.map do |exposure, spec|
         ports = "#{Array(spec['ports']).join(', ')}/#{spec['protocol'].to_s.downcase}"
         Choice.new(value: "port:#{vm.name}:#{exposure}", label: "#{vm.name} · #{exposure}", small: safe_join([ ports, " · ", tenant_label(vm.tenant) ]), meta: nil, icon: :instances,
-                   refusal:, data: { label: "#{vm.name}'s #{exposure}", ports:, file: Generated::AccessFile.path_for(vm.name), submit_label: target.submit_label,
+                   refusal:, data: { label: "#{vm.name}'s #{exposure}", ports:, same_network: same, file: Generated::AccessFile.path_for(vm.name), submit_label: target.submit_label,
                                      change_label: target.joining? ? "joins change ##{target.pending_change.id}, waiting for approval" : "new change" })
       end
     end

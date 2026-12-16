@@ -53,7 +53,8 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps", "lb legacy protected", "Cloudflare tunnel", "Pending ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh", "Legacy protected /24 10.27.0.0/24", "Management network: SSH for services, backups and deploys", "Built in" ] ])
-    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123dns, ntp", "80, 443http, https", "Anyall ports" ])
+    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke", "Anyall ports", "80, 443http, https", "Anyall ports" ])
+    expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("What every VM in tenant shadetree can reach · kept in stg-shadetree's access file")
     expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp lb", "Actions for 443/tcp fastly_public" ])
     expect(page.css("button.row-menu-button").map { _1["id"] }.uniq.size).to eq(2)
@@ -129,6 +130,9 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(drawer.at_css(".plan-box .ph").text.squish).to eq("tf-config/projects/network/access_stg-shadetree.tf · joins change ##{change.id}, waiting for approval")
     expect(drawer.at_css(".plan-box li.mod").text.squish).to eq("= Already in ##{change.id}: allow lb on 443/tcp into stg-shadetree Unchanged")
     expect(drawer.at_css(".drawer-foot").text.squish).to eq("Adds to change ##{change.id}. Nothing changes until you approve it. Cancel Add to change ##{change.id}")
+    change.update_columns(failure: "Allow x wasn't added: the plan failed. The change waits for approval as it was.") # a join that pushed nothing
+    get instance_path(stg, tab: "access")
+    expect(page.at_css(".pend-bar").text).to include("Allow x wasn't added: the plan failed.")
 
     post change_access_instance_path(stg), params: { add: "inbound", origin: "instance:#{stg.id}", access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "instance:lb" } }
     expect(page.at_css("dialog .notice-alert").text).to include("That source may reach https already")
@@ -220,6 +224,18 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(ChangeRequest.last.files.first.dig("access", "state")).to include("network" => "protected", "exposures" => { "pg" => { "ports" => [ "5432" ], "protocol" => "TCP" } })
     get instance_path(fleet, tab: "access", add: "outbound")
     expect(page.at_css("#add_outbound_drawer_sub").text).to eq("From fleet, on the legacy protected /24")
+  end
+
+  it "asks to confirm an outbound rule to a VM on the same legacy /24, which OPNsense never sees" do
+    access("lb", { "network" => "protected", "host" => "lb-vm.hostilecity.net", "exposures" => https, "grants" => [], "egress" => [] })
+    access("fleet", { "network" => "protected", "host" => "fleet-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
+    get instance_path(fleet, tab: "access", add: "outbound")
+    expect(page.at_css("input[value='port:lb:https']")["data-same-network"]).to eq("true")
+    expect(page.at_css("dialog input#access_request_confirm_same_network")).to be_present
+    post change_access_instance_path(fleet), params: { add: "outbound", origin: "instance:#{fleet.id}", access_request: { operation: "outbound", destination: "port:lb:https" } }
+    expect(page.at_css("dialog .notice-alert").text).to include("confirm to record it anyway")
+    post change_access_instance_path(fleet), params: { add: "outbound", origin: "instance:#{fleet.id}", access_request: { operation: "outbound", destination: "port:lb:https", confirm_same_network: "1" } }
+    expect(ChangeRequest.last.files.first.dig("access", "state", "grants").sole).to include("from" => "instance", "source" => "fleet")
   end
 
   it "shows a refused form from another VM's drawer on the page it came from" do

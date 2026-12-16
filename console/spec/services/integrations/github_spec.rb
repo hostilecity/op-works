@@ -19,15 +19,15 @@ RSpec.describe Integrations::Github do
   it "renames the change's own open pull request, and refuses another's or a closed one (ACCESS-V3)" do
     ours = { head: { ref: "console/change-1", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false, html_url: "https://github.com/hostilecity/op-works/pull/7" }
     read = stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.to_json)
-    rename = stub_request(:patch, "#{api}/pulls/7").with(body: { title: "New title" }.to_json).to_return(status: 200, body: "{}")
-    expect(client.update_pull(7, branch: "console/change-1", title: "New title")).to eq(number: 7, url: "https://github.com/hostilecity/op-works/pull/7")
+    rename = stub_request(:patch, "#{api}/pulls/7").with(body: { title: "New title", body: "b" }.to_json).to_return(status: 200, body: "{}")
+    expect(client.update_pull(7, branch: "console/change-1", title: "New title", body: "b")).to eq(number: 7, url: "https://github.com/hostilecity/op-works/pull/7")
     expect([ read, rename ]).to all(have_been_requested)
-    expect { client.update_pull(7, branch: "console/change-2", title: "t") }.to raise_error(Runs::Failure, /isn't the change's own/)
+    expect { client.update_pull(7, branch: "console/change-2", title: "t", body: "b") }.to raise_error(Runs::Failure, /isn't the change's own/)
     stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.merge(state: "closed").to_json)
-    expect { client.update_pull(7, branch: "console/change-1", title: "t") }.to raise_error(Runs::Failure, "pull request #7 was closed on GitHub: reject this change and make a new one")
+    expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "pull request #7 was closed on GitHub: reject this change and make a new one")
     stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.to_json)
     stub_request(:patch, "#{api}/pulls/7").to_return(status: 422, body: { message: "Validation Failed" }.to_json)
-    expect { client.update_pull(7, branch: "console/change-1", title: "t") }.to raise_error(Runs::Failure, "GitHub wouldn't rename pull request #7 (HTTP 422: Validation Failed)")
+    expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "GitHub wouldn't update pull request #7 (HTTP 422: Validation Failed)")
   end
 
   it "reads only the required workflows, by their files, on the change's own pull request, with what a fine-grained token can have" do

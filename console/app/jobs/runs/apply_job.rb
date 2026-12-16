@@ -66,7 +66,7 @@ module Runs
           main = clone(log, workspace, depth: HISTORY)
           run.update_columns(commit_sha: main)
           moved = moved(change, merged_now, main, log, workspace)
-          plan = plan_change(log, workspace, change, lock: true)
+          plan = on_main { plan_change(log, workspace, change, lock: true) }
           run.update_columns(summary: plan.summary)
 
           if moved || plan.fingerprint != change.approved_plan_hash

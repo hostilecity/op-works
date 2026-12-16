@@ -58,7 +58,8 @@ export default class extends Controller {
     if (this.hasSourceNameTarget && source) this.sourceNameTarget.textContent = source.dataset.label
     if (this.hasInternetFieldsTarget) this.internetFieldsTarget.hidden = !(source && source.dataset.internet)
     if (this.hasNetworkFieldsTarget) this.networkFieldsTarget.hidden = !(source && source.dataset.unknownNetwork === "true")
-    if (this.hasConfirmFieldTarget) this.confirmFieldTarget.hidden = !(source && source.dataset.sameNetwork === "true")
+    const chosen = source || destination
+    if (this.hasConfirmFieldTarget) this.confirmFieldTarget.hidden = !(chosen && chosen.dataset.sameNetwork === "true")
 
     let allow = label
     if (destination && this.hasDestNameTarget) {

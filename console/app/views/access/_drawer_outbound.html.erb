@@ -6,7 +6,7 @@
 <% close_url = access_url(page) %>
 <% kind = access_value("destination").to_s.start_with?("port:") ? "port" : "alias" %>
 <% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
-<% refusal = form.joining? ? nil : form.refusal %>
+<% refusal = form.refusal %>
 <% picked = access_value("destination") %>
 <% lists = [ [ "alias", "Aliases in OPNsense", outbound_alias_choices(rules) ], [ "port", "VMs' exposed ports", outbound_port_choices(holder) ] ] %>
 <% picked_label = lists.flat_map(&:last).find { _1.value == picked && _1.refusal.nil? }&.data&.fetch(:label) %>
@@ -52,6 +52,12 @@
                 <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? "Synced #{time_ago_in_words(synced)} ago." : "Not read yet." %></span></div>
               <% else %>
                 <p class="mt-1.5 text-xs text-muted">The rule goes in that VM's access file, and shows in its inbound list.</p>
+                <% unless form.in_tenant? %>
+                  <label class="mt-2.5 flex items-start gap-2 text-sm" data-access-rule-target="confirmField" <%= "hidden" unless access_value("confirm_same_network") == "1" %>>
+                    <%= f.check_box :confirm_same_network, { checked: access_value("confirm_same_network") == "1", class: "mt-1" } %>
+                    <span>Record it anyway: that VM is on <%= holder.name %>'s own /24, so this traffic never crosses OPNsense and the rule can't be enforced.</span>
+                  </label>
+                <% end %>
               <% end %>
             </div>
           <% end %>
@@ -77,7 +83,7 @@
         <%= render "access/plan", form:, lines: [
               tag.li(tag.span("+", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(form.in_tenant? ? "tenant #{form.tenant&.name}" : holder.name), " → ", tag.b(picked_label || "the destination you choose", data: { access_rule_target: "destName" }), " on ",
                                                                          tag.span(ports_label, class: "font-mono", data: { access_rule_target: "allowPorts" }), " ",
-                                                                         tag.small(form.in_tenant? ? "For every VM in #{form.tenant&.name}; rule on its interface" : "A pass rule on #{holder.name}'s /24 interface") ]))) ] %>
+                                                                         tag.small(form.in_tenant? ? "For every VM in #{form.tenant&.name}; kept in #{holder.name}'s access file" : "A pass rule on #{holder.name}'s /24 interface") ]))) ] %>
       </div>
     </div>
     <%= render "access/foot", form:, close_url:, refusal: %>

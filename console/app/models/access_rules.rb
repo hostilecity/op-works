@@ -46,6 +46,24 @@ class AccessRules
 
   def pending_count = changes.size
 
+  # The VM whose access file keeps the tenant's outbound rules (for: the page VM in a tenant, or a new tenant's page): the
+  # one whose file holds some already, so they stay in one file as VMs come and go; else the first by name. The page VM
+  # itself on a legacy /24; nil on a legacy tenant's page, or a tenant with no VM on its network. A file of the tenant's
+  # own would be better (spec access-v3.md, part 2): this one goes with its VM when it's retired or moved.
+  def egress_holder
+    return @egress_holder if defined?(@egress_holder)
+
+    @egress_holder = if @page then (@page.legacy? ? nil : self.class.egress_holder(vms.select { Tenant.placed?(_1) }, files))
+    elsif @form.in_tenant? then self.class.egress_holder([ @form.instance, *tenant_vms ], files)
+    else @form.instance
+    end
+  end
+
+  def self.egress_holder(vms, files)
+    vms = vms.uniq(&:name).sort_by(&:name)
+    vms.find { |vm| (held = files[vm.name]) && (held.main.to_h["egress"].present? || held.after.to_h["egress"].present?) } || vms.first
+  end
+
   # Every access file as main has it and as its open change would leave it, by VM name: two queries.
   def self.files
     merged = ChangeRequest.select("DISTINCT ON (target_path) change_requests.*").where(kind: "access").where.not(merged_at: nil)

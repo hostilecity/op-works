@@ -235,7 +235,7 @@ class InstancesController < ApplicationController
     name, exposure = rest.to_s.split(":", 2)
     holder = AccessRequest.new(instance: @instance)
     source = holder.in_tenant? ? { "from" => "tenant", "source" => holder.tenant&.key.to_s } : { "from" => "instance", "source" => @instance.name }
-    [ Instance.current.find_by!(name: name.to_s), "grant", values.slice("reason").merge("exposure" => exposure.to_s, **source) ]
+    [ Instance.current.find_by!(name: name.to_s), "grant", values.slice("reason", "confirm_same_network").merge("exposure" => exposure.to_s, **source) ]
   end
 
   # The refused form's page: its tenant's Access tab, or the VM's (this one's, or the one whose drawer sent it).
