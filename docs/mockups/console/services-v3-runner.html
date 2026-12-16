@@ -20,7 +20,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">SERVICE-TABS-RUNNER: brief. Status (online, offline, busy) and the current job are read from the VM (the service and its Runner.Worker process); the last jobs come from GitHub's jobs API with the Actions read the GitHub integration already has, matched by runner name.</p>
+<p class="note">SERVICE-TABS-RUNNER: brief. Status (online, offline, busy) and the current job are read from the VM (the service and its Runner.Worker process); the last jobs come from GitHub's jobs API with the Actions read the GitHub integration already has, matched by runner name. The runner no longer needs Docker: jobs get it only when Docker is installed on the VM, as here.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / runner</nav>
 <div class="head">
  <div>
@@ -53,7 +53,7 @@
 <section class="sec" aria-labelledby="rn"><div class="sec-h"><h2 id="rn">Runner</h2></div>
 <dl class="kv"><dt>Name</dt><dd class="mono">runner</dd><dt>Repository</dt><dd>hostilecity/op-works</dd>
 <dt>Labels</dt><dd><span class="tag">self-hosted</span> <span class="tag">Linux</span> <span class="tag">X64</span> <span class="tag">op-works-deploy</span></dd>
-<dt>Version</dt><dd>2.338.0</dd><dt>Runs as</dt><dd><span class="mono">runner</span>, with Docker</dd></dl>
+<dt>Version</dt><dd>2.338.0</dd><dt>Runs as</dt><dd><span class="mono">runner</span></dd><dt>Docker</dt><dd>Available to jobs<br><span class="small muted">Docker is installed on this VM. Without it: "Not installed".</span></dd></dl>
 <div class="btnrow"><a class="btn2 sm" href="#">Restart runner</a></div><p class="small muted" style="margin-top:6px">Waits for the current job to end, then restarts the service.</p></section>
 
 <section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>

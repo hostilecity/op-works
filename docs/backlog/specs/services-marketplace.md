@@ -7,7 +7,7 @@ The owner's request (2026-12-16): a VM's services shown like an app marketplace,
 ## Scope
 
 - **Tabs.** Overview, Services, one tab per installed service that has one (Docker, PostgreSQL, GitHub runner), Settings. There is no Backups tab (its contents move to PostgreSQL) and no Access tab (ACCESS-PORTS, PR #284). A service tab appears when the service is on main *and* applied (the latest `service_apply` for it succeeded), so a pending install shows no empty tab. `?tab=backups` redirects to `?tab=postgres#backups`; the health rail's Backups signal links there too.
-- **Cards.** One per catalog entry: icon, title, category, the catalog's one-line description, what it needs (`depends_on`), a live line or two (from the service tab's cached read: Docker's engine and container count, PostgreSQL's version, size and backup method), and a state: Installed (with "In step" or the check's state, and Open tab), Available (Install), Installing or Removing (the change's link), Install failed (the failing task's name and the fix), or Not offered (with the reason, such as the fleet agent on an image family with no agent release). The fleet agent is an ordinary service here ([FLEET-AGENT-SERVICE](fleet-agent-service.md)); it has no tab, so its installed card links to fleet-cmdb and carries Remove.
+- **Cards.** One per catalog entry: icon, title, category, the catalog's one-line description, what it needs (`depends_on`), and a state, nothing else (owner, 2026-12-16: no inputs, versions or live figures on a card; those are in the install dialog and the service's tab). States: Installed (with "In step" or the check's state, and Open tab), Available (Install), Installing or Removing (the change's link), Install failed (the failing task's name and the fix), or Not offered (with the reason, such as the fleet agent on an image family with no agent release). The fleet agent is an ordinary service here ([FLEET-AGENT-SERVICE](fleet-agent-service.md)); it has no tab, so its installed card links to fleet-cmdb and carries Remove.
 - **Groups and finding.** Installed first, then Available. A search box (name, description, category), an All / Installed / Available filter and category chips with counts; categories with no services are hidden. Nothing needs it with four services; it is there so more roles add cards, not layout. Past about eight categories the chips become a select on a phone.
 - **Install** opens a dialog: the dependencies it adds (Docker is added in the same change and installed first), the catalog's inputs as today's form, and for PostgreSQL the backup method and time (below). It says in words what will happen (what is added, checked, then applied on approval) and opens the change through the existing `ServicesRequest`. No console screen shows a file diff: diffs are seen only in the change's pull request, as today. It opens the change (one open change per services file, as today). Nothing runs until the change is approved; then Ansible applies it in dependency order.
 - **No legend or action tags, and no duplicated actions** (owner, 2026-12-16): each action appears once, in the section it acts on; there is no install/remove steps banner. Confirmation lives in each action's dialog.
@@ -18,10 +18,15 @@ The owner's request (2026-12-16): a VM's services shown like an app marketplace,
 
 Request VM gets a **Services** step after the operating system, size and image: the marketplace in compact form (search, category chips, a card with a checkbox per service). Any catalog service can be picked: Docker, PostgreSQL (its inputs and backup settings open in its card when ticked), the GitHub runner, the fleet agent, and future roles with no code change.
 
+- **Cards** show the same as on the Services tab, and only PostgreSQL's opens its inputs and backup settings when ticked. The fleet agent's egress need is one line under the step.
 - **Dependencies** are added and locked with the reason ("Added: PostgreSQL needs it"); unticking the service that needed one unlocks it.
 - **The same refusals and hints** as the Services tab: the fleet agent is "Not offered" on an image family with no agent release (ADR 0020), changing as the operating system changes; its egress hint names whether the tenant already allows it.
 - **One change.** The services chosen are written to `instance_<name>.services.yml` beside the instance file in the request's change, checked with the catalog like any services file, and installed on the first apply: Terraform creates the VM, then the worker runs Ansible for its services in dependency order. A failed service install leaves the VM created and shows Install failed on its card, with Retry.
 - The step replaces today's separate "Image and services", "Backups" and "Fleet agent" sections of request.html; the old fleet agent option becomes this card. The fleet agent picked here installs by the same Ansible run as the others, on the first services apply after the VM boots; there is no first-boot enrollment any more (FLEET-AGENT-SERVICE).
+
+## The GitHub runner no longer needs Docker (owner, 2026-12-16)
+
+Only some workflows need Docker, so the runner card shows no dependency and installing it alone adds nothing else. Its tab says "Docker: available to jobs" when the docker service is on the VM, otherwise "Docker: not installed". The role change is [RUNNER-DOCKER-OPTIONAL](runner-docker-optional.md).
 
 ## Catalog changes (ADR 0009 amendment, for the owner)
 
@@ -41,7 +46,7 @@ Request VM gets a **Services** step after the operating system, size and image: 
 
 - ADR 0008 and FR-1.3: the fleet agent can be added and removed later, by Ansible, as a service (FLEET-AGENT-SERVICE).
 
-- ADR 0009: the three catalog fields; Remove's meaning; a service tab per installed service.
+- ADR 0009: the three catalog fields; Remove's meaning; a service tab per installed service; a role may adjust to whether another service is on the VM (the runner and docker, RUNNER-DOCKER-OPTIONAL) without depending on it.
 - FR-5.1 and ADR 0018: "set on its Backups tab" becomes "set on its PostgreSQL tab"; FR-5.5 and AC-5.4: the size chart and "full by" estimate are on the PostgreSQL tab.
 - [MOVE-RESTARTS-SERVICES](move-restarts-services.md) item 5: Restart services is on the Docker tab, not the Services tab.
 - FR-4.2: the services page shows a marketplace and per-service tabs.
