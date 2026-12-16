@@ -38,7 +38,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     change = access("stg-shadetree", stg_state.merge("grants" => []), state_name: "waiting_for_approval")
     get tenant_path("shadetree", tab: "access")
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
-    expect(page.at_css(".posture-strip").text.squish).to start_with("Protected · tenant shadetree Inside tenant: open")
+    expect(page.at_css(".posture-strip")).to be_nil # the header says the posture (owner, 2026-12-16)
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])
@@ -92,7 +92,6 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     access("shadetree", { "network" => "public", "host" => "shadetree-vm.hostilecity.net", "exposures" => {}, "grants" => [],
                           "egress" => [ { "id" => "e000002", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP" } ] })
     get legacy_tenant_path("shadetree", tab: "access")
-    expect(page.at_css(".posture-strip").text.squish).to start_with("Legacy /24 · legacy tenant shadetree: its VMs are on the legacy /24s Same /24: not filtered")
     expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "fastly_public OPNsense alias · URL table · from shadetree", "", "Active" ] ])
     expect(page.at_css("#add_outbound_refused").text).to eq("Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab.")
     expect(page.at_css(".rules-empty").text.squish).to start_with("No inbound rules Nothing reaches shadetree's VMs through OPNsense.")
