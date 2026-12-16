@@ -1194,5 +1194,5 @@
   goal: "The github_runner role no longer depends on docker: it joins the docker group and installs the Docker clean-up only when the VM's services include docker, so a runner without Docker is the default."
   done:
   - "github_runner's catalog entry has no depends_on; a runner installed alone has no Docker, no docker group membership and no Docker clean-up, shown by a check run."
-  - "On the op-works Deploy runner VM, which lists docker, a check run shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
-  blocked_by: []
+  - "The runner VM's services file (runner-vms.md step 3) keeps docker and its check shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
+  blocked_by: [OPS-RUNNER-VM]

@@ -11,10 +11,10 @@ The owner (2026-12-16): only some workflows need Docker, so the runner shouldn't
 ## Change
 
 - `meta/console.yml`: `depends_on: []`. The description no longer says "with Docker".
-- The role adds the runner user to the `docker` group, and installs the Docker part of the clean-up, only when the instance's services include `docker` (the inventory passes the instance's service list; the role checks it, not whether a `docker` binary happens to exist). The disk-limit clean-up of the work folder stays either way.
-- Adding docker to a runner VM later reruns the runner role too, so the group and the clean-up follow; removing docker from the services file takes the user out of the group on the next apply.
+- The role adds the runner user to the `docker` group, and installs the Docker part of the clean-up, only when the VM has the docker service: `inventory_hostname in groups['docker'] | default([])`, using the per-service groups `ansible/inventory.py` already builds (not whether a `docker` binary happens to exist). The disk-limit clean-up of the work folder stays either way.
+- Adding docker to a runner VM later reruns the runner role too, so the group and the clean-up follow. Removing docker needs an explicit task that takes the runner user out of the `docker` group (`ansible.builtin.user` with `append: true` never removes a group) and removes the Docker part of the clean-up.
 - **Safer default.** Membership of the `docker` group is root-equivalent on the VM (any job can start a privileged container that mounts `/`). A runner without Docker can't do that, so it is the default; a VM that needs it lists docker explicitly.
-- **The op-works Deploy runner keeps Docker:** its VM's services file lists `docker` (Kamal needs it), so nothing changes there; the change's check shows no diff on it.
+- **The op-works Deploy runner keeps Docker.** Its VM doesn't exist yet (OPS-RUNNER-VM; lb's runner is installed by hand): the services file in [`runner-vms.md`](../../runbooks/runner-vms.md) step 3 lists `docker`, because Kamal needs it, and keeps it. This issue waits for that VM, so its check can show no change there.
 
 ## Catalog note (ADR 0009)
 
