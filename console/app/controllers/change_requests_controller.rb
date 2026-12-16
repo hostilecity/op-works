@@ -35,7 +35,7 @@ class ChangeRequestsController < ApplicationController
 
   def reject
     notice = if @change.reject!(actor: Current.operator)
-      "Rejected. The pull request stays open on GitHub for you to close."
+      @change.pr_number ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected."
     else
       "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
     end
@@ -94,9 +94,10 @@ class ChangeRequestsController < ApplicationController
   end
 
   def plan_again
-    return redirect_to(change_request_path(@change), notice: "Only a merged change whose apply failed can be planned again.") unless @change.plan_again!(actor: Current.operator)
+    replan = @change.replan?
+    return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
 
-    show_run @change.latest_run, notice: "Planning main again. The new plan will wait for your approval."
+    show_run @change.latest_run, notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
   end
 
   private

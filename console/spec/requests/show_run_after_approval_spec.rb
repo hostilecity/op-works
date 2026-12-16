@@ -109,7 +109,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for an earlier apply to end")
 
     post reject_change_request_path(change)
-    expect(flash[:notice]).to eq("Rejected. The pull request stays open on GitHub for you to close.")
+    expect(flash[:notice]).to eq("Rejected. A worker run closes its pull request on GitHub.")
     expect(change.reload.state).to eq("rejected")
     expect(apply.reload).to have_attributes(state: "cancelled", failure_reason: "rejected")
     get run_path(apply)

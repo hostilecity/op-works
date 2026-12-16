@@ -109,7 +109,9 @@ RSpec.describe Runs::ProposeJob do
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/43").to_return(status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json)
     other.plan_again!(actor: operator)
     described_class.perform_now(Run.where(job_type: "propose").last.id)
-    expect(other.reload).to have_attributes(state: "failed", failure: "pull request #43 wasn't merged: close it on GitHub and make a new request")
+    expect(other.reload).to have_attributes(state: "failed", failure: "pull request #43 wasn't merged: the console closes it; make a new request",
+                                            approved_at: nil, approved_head_sha: nil, plan_again?: false) # for good (CHANGE-PR-CLEANUP)
+    expect(Run.where(job_type: "pull_close").last.parameters).to eq("change_request" => other.id)
   end
 
   it "gives a requested VM's token to Terraform alone, as its sensitive variable, masked in the log (P2-REQUEST)" do

@@ -16,9 +16,15 @@ module ChangeRequestsHelper
 
     case change.state
     when "proposing" then [ :warn, change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ]
-    when "superseded" then [ :warn, change.kind == "move" ? "Reverted" : "Superseded by its tenant's deletion" ]
+    when "superseded" then [ :warn, superseded_words(change) ]
     else STATES.fetch(change.state)
     end
+  end
+
+  def superseded_words(change)
+    return "Superseded by change ##{change.superseded_by_id}" if change.superseded_by_id # CHANGE-PR-CLEANUP
+
+    change.kind == "move" ? "Reverted" : "Superseded by its tenant's deletion"
   end
 
   # The way back from a run to its change (runs/_header), named for what the owner does there next.

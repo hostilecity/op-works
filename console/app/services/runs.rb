@@ -14,16 +14,26 @@ module Runs
     end
   end
 
-  # Ends a run as failed with a reason, from inside a job.
+  # Ends a run as failed with a reason, from inside a job. plan_again: a propose run's refusal whose remedy is outside the
+  # change (main's network project applied by hand), so Plan again may plan the same pull request's head once that's
+  # done (CHANGE-PR-CLEANUP).
   class Failure < Error
     attr_reader :reason, :exit_status
 
-    def initialize(reason, message = reason.to_s.humanize, exit_status: nil)
+    def initialize(reason, message = reason.to_s.humanize, exit_status: nil, plan_again: false)
       @reason = reason
       @exit_status = exit_status
+      @plan_again = plan_again
       super(message)
     end
+
+    def plan_again? = @plan_again
   end
+
+  # A change's run found the change can never go on (CHANGE-PR-CLEANUP): its pull request conflicts with main, or was
+  # never merged, so Plan again is no way on. The change fails for good, with its approval cleared, and a worker run
+  # closes its pull request.
+  class Final < Failure; end
 
   # The run was ended while its job was still working (recovered as interrupted, or cancelled): the job stops quietly.
   # A deploy has paused runs (DeployPause): the job waits and tries again.
@@ -59,7 +69,7 @@ module Runs
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
       "tenant_assign" => Runs::TenantAssignJob, "tenant_unassign" => Runs::TenantUnassignJob, "pull_close" => Runs::PullCloseJob,
-      "abandon" => Runs::AbandonJob
+      "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob
     }
   end
 
@@ -93,6 +103,15 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.refresh_plans" ]))
       busy = Run.where(job_type: "plan", state: %w[queued running], root: roots).distinct.pluck(:root)
       (roots - busy).map { start!(job_type: "plan", parameters: { root: _1 }, actor:) }
+    end
+  end
+
+  # Starts a sweep of the console's open pull requests (CHANGE-PR-CLEANUP), unless one is queued or running. Returns the
+  # run, or nil.
+  def reconcile_pulls!(actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.reconcile_pulls" ]))
+      Run.where(job_type: "pull_reconcile", state: %w[queued running]).exists? ? nil : start!(job_type: "pull_reconcile", parameters: {}, actor:)
     end
   end
 

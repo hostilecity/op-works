@@ -79,19 +79,54 @@ module Integrations
 
     # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's), only if it is the change's own: from
     # branch in this repository, into main (review of #232); any other is refused, untouched. :closed, :already_closed,
-    # or :merged, which is left alone: a merged pull request's change is on main.
-    def close_pull(number, branch:)
-      response = call(:get, "/repos/#{@repository}/pulls/#{number}")
-      refuse(response, "read pull request ##{number}") unless response.ok?
-      pull = response.json
-      ours = pull.dig("head", "ref") == branch && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository) && pull.dig("base", "ref") == "main"
-      raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main): nothing was closed") unless ours
+    # or :merged, which is left alone: a merged pull request's change is on main. comment: said on the pull request first,
+    # why the console closes it (CHANGE-PR-CLEANUP), unless the console said so already (a close that failed before, or a
+    # pull_close run and a sweep at once); a comment GitHub refuses doesn't stop the close. Its branch stays.
+    def close_pull(number, branch:, comment: nil)
+      pull = own_pull(number, branch:, what: "closed")
       return :merged if pull["merged"] == true
       return :already_closed if pull["state"] == "closed"
 
+      comment!(number, comment) if comment && !commented?(number)
       closed = call(:patch, "/repos/#{@repository}/pulls/#{number}", { state: "closed" })
       refuse(closed, "close pull request ##{number}") unless closed.ok?
       :closed
+    end
+
+    # Where the change's own pull request stands (CHANGE-PR-CLEANUP): :merged, :closed, :conflicted (open, and GitHub
+    # says it conflicts with main, so it can never merge) or :open. Another pull request is refused, as close_pull does.
+    def pull_status(number, branch:)
+      pull = own_pull(number, branch:, what: "planned")
+      return :merged if pull["merged"] == true
+      return :closed if pull["state"] == "closed"
+
+      conflicted?(pull) ? :conflicted : :open
+    end
+
+    # Whether the pull request conflicts with main: GitHub's definite answer only, never its "not computed yet" (null).
+    def conflicted?(pull) = pull["mergeable"] == false && pull["mergeable_state"] == "dirty"
+
+    def pull_conflicted?(number) = conflicted?(pull(number))
+
+    # The console's open pull requests into main (CHANGE-PR-CLEANUP): those from a console/change-<id> branch in this
+    # repository, as [{ number:, branch:, change_id: }]. Every other one is left out, never touched.
+    CHANGE_BRANCH = %r{\Aconsole/change-([1-9][0-9]{0,17})\z}
+    PULL_PAGES = 10
+    # The start of every comment the console leaves on a pull request it closes (ChangeRequest#pull_close_note).
+    CLOSE_MARK = "Closed by the Homelab Cloud console"
+
+    def open_change_pulls
+      (1..PULL_PAGES).each_with_object([]) do |page, found|
+        response = call(:get, "/repos/#{@repository}/pulls?state=open&base=main&per_page=100&page=#{page}")
+        refuse(response, "list the open pull requests") unless response.ok?
+        pulls = Array(response.json)
+        pulls.each do |pull|
+          id = pull.dig("head", "ref").to_s[CHANGE_BRANCH, 1]
+          found << { number: Integer(pull.fetch("number")), branch: pull.dig("head", "ref"), change_id: Integer(id) } if id && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository)
+        end
+        break found if pulls.size < 100
+        raise Runs::Failure.new("error", "GitHub lists more than #{PULL_PAGES * 100} open pull requests: the sweep reads at most #{PULL_PAGES} pages") if page == PULL_PAGES
+      end
     end
 
     # Merges the pull request if its head is still sha, so nothing pushed after the approval is merged. Returns the merge
@@ -126,6 +161,29 @@ module Integrations
       response = call(:get, "/repos/#{@repository}/pulls/#{number}")
       refuse(response, "read pull request ##{number}") unless response.ok?
       response.json
+    end
+
+    # The pull request, if it's the change's own: from branch in this repository, into main (review of #232).
+    def own_pull(number, branch:, what:)
+      pull = pull(number)
+      ours = pull.dig("head", "ref") == branch && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository) && pull.dig("base", "ref") == "main"
+      raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main): nothing was #{what}") unless ours
+
+      pull
+    end
+
+    # Whether the console has said why already (CLOSE_MARK), on the first page of comments. Unread, it says it again.
+    def commented?(number)
+      response = call(:get, "/repos/#{@repository}/issues/#{number}/comments?per_page=100")
+      response.ok? && Array(response.json).any? { _1.is_a?(Hash) && _1["body"].to_s.start_with?(CLOSE_MARK) }
+    rescue Runs::Failure, Http::Unreachable
+      false
+    end
+
+    def comment!(number, body)
+      call(:post, "/repos/#{@repository}/issues/#{number}/comments", { body: })
+    rescue Runs::Failure
+      nil # unreachable: the close still goes ahead, and fails on its own if GitHub can't be reached
     end
 
     def ours?(run, sha, branch)
