@@ -291,6 +291,7 @@ module Runs
       verdict = states && Integrations::Github.verdict(states)
       return ci_passed!(change, run) unless verdict.nil? || %i[pending missing].include?(verdict)
 
+      refuse_conflicted!(change) if verdict == :missing # GitHub runs no pull_request workflow on a pull request that conflicts
       waited = Time.current - since
       ci_not_finished!(change, run, states, waited, error) if waited >= (verdict == :missing ? CI_START_WAIT : CI_WAIT)
       ci_wait!(run, log, { "state" => (verdict || :error).to_s, "since" => since.iso8601, "said" => ci_words(change, states, error) })
@@ -407,7 +408,23 @@ module Runs
       return github.merged_commit(change.pr_number, head: change.approved_head_sha) if head == change.approved_head_sha
       raise Runs::Failure.new("error", "pull request ##{change.pr_number} was merged at #{head.first(7)}, not the approved head: Plan again settles it") if head
 
+      refuse_conflicted!(change)
       refuse_unmerged!(change, "#{error.message}: nothing was merged. The change waits for your approval again: approve again once its required checks have passed.")
+    end
+
+    # A pull request that conflicts with main can never merge (CHANGE-PR-CLEANUP): rather than wait for an approval that
+    # can't help, the change fails for good (Runs::Final), and a worker run closes its pull request. A new change of the
+    # file, made from main as it is now, takes its place.
+    def refuse_conflicted!(change)
+      conflicted = begin
+        github.pull_conflicted?(change.pr_number)
+      rescue Runs::Failure
+        false # unread: the wait, or the refusal, goes on as before
+      end
+      return unless conflicted
+
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} conflicts with main, which changed since it was opened, so it can never merge: " \
+                                       "nothing was merged. The console closes it; make the change again.")
     end
 
     # Why the checks stop the merge: one failed or was cancelled, or (a re-run since the wait) one runs again.

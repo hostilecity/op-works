@@ -15,6 +15,10 @@ production:
   refresh_plans:
     class: RefreshPlansJob
     schedule: every hour at minute 7
+  # Pull requests of changes that can't go on are closed within the hour (CHANGE-PR-CLEANUP), whatever closed the change.
+  reconcile_pulls:
+    class: PullReconcileScheduleJob
+    schedule: every hour at minute 27
   # The weekly image (P3-BUILD, FR-3.1, ADR 0005). A missed week raises an alert (Alerts::CheckJob).
   build_image:
     class: ScheduledImageBuildJob

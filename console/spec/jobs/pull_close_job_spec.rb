@@ -1,10 +1,12 @@
 require "rails_helper"
 
-# Closing a released tenant change's pull request (ACCESS-SEGMENTS part 5): only the worker holds GitHub's token.
+# Closing the pull request of a change closed unmerged, of any kind (ACCESS-SEGMENTS part 5, CHANGE-PR-CLEANUP): only the
+# worker holds GitHub's token, and it says why on the pull request first.
 RSpec.describe Runs::PullCloseJob do
   let(:operator) { create(:operator) }
   let(:token) { "github_pat_#{'g' * 40}" }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works/pulls/42" }
+  let(:comments) { "https://api.github.com/repos/hostilecity/op-works/issues/42/comments" }
   let(:change) do
     ChangeRequest.create!(root: "network", title: "Create tenant fleet", kind: "tenant", state: "rejected", pr_number: 42,
                           files: [ { "tenants" => { "tenant" => "fleet", "step" => "remove", "entries" => [] } } ], **ChangeRequest.requested_by(operator))
@@ -18,7 +20,10 @@ RSpec.describe Runs::PullCloseJob do
     run.reload
   end
 
-  before { change.update!(branch: "console/change-#{change.id}") }
+  before do
+    change.update!(branch: "console/change-#{change.id}")
+    stub_request(:post, comments).to_return(status: 201, body: "{}")
+  end
 
   def pull(merged: false, state: "open", head: "console/change-#{change.id}", repo: "hostilecity/op-works", base: "main")
     stub_request(:get, api).to_return(status: 200, body: { merged:, state:, head: { ref: head, repo: { full_name: repo } }, base: { ref: base } }.to_json,
@@ -31,6 +36,8 @@ RSpec.describe Runs::PullCloseJob do
     run = close
     expect(run).to have_attributes(state: "succeeded", summary: "Closed pull request #42: change ##{change.id} was rejected.")
     expect(patch).to have_been_requested
+    note = "Closed by the Homelab Cloud console: change ##{change.id} was rejected in the console. Nothing of it was merged; its branch is left as it is."
+    expect(a_request(:post, comments).with(body: { body: note }.to_json)).to have_been_made.once
     expect(run.log_lines.pluck(:text).join).not_to include(token)
 
     pull(state: "closed")
@@ -56,16 +63,40 @@ RSpec.describe Runs::PullCloseJob do
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
   end
 
-  it "closes only the change's own pull request: its branch, in this repository, into main, and only for a tenant change (review of #232)" do
+  it "closes only the change's own pull request: its branch, in this repository, into main (review of #232)" do
     patch = stub_request(:patch, api).to_return(status: 200, body: "{}")
     [ { head: "feature" }, { repo: "someone/op-works" }, { base: "release" } ].each do |other|
       pull(**other)
       expect(close.log_lines.pluck(:text).last).to eq("Failed: pull request #42 isn't the change's own (from console/change-#{change.id} in hostilecity/op-works into main): nothing was closed")
     end
     expect(patch).not_to have_been_requested
+    expect(a_request(:post, comments)).not_to have_been_made
+  end
 
-    change.update_columns(kind: "access")
-    expect(close).to have_attributes(state: "failed", failure_reason: "refused")
+  it "closes any kind's pull request, says who superseded it, and closes even when GitHub refuses the comment (CHANGE-PR-CLEANUP)" do
+    later = ChangeRequest.create!(root: "network", title: "Expose https on web", kind: "access", pr_number: 266,
+                                  files: [ { "delete" => "tf-config/projects/network/access_web.tf" } ], **ChangeRequest.requested_by(operator))
+    change.update_columns(kind: "access", state: "superseded", superseded_by_id: later.id, files: [ { "delete" => "tf-config/projects/network/access_web.tf" } ])
+    pull
+    stub_request(:post, comments).to_return(status: 403, body: { message: "Resource not accessible by personal access token" }.to_json)
+    patch = stub_request(:patch, api).to_return(status: 200, body: "{}")
+    expect(close).to have_attributes(state: "succeeded", summary: "Closed pull request #42: change ##{change.id} was superseded.")
+    expect(patch).to have_been_requested
+    note = "Closed by the Homelab Cloud console: change ##{change.id} was superseded by #266 (change ##{later.id}). Nothing of it was merged; its branch is left as it is."
+    expect(a_request(:post, comments).with(body: { body: note }.to_json)).to have_been_made
+
+    stub_request(:post, comments).to_raise(Errno::ECONNRESET)
+    later.update_columns(pr_number: nil)
+    expect(close).to have_attributes(state: "succeeded")
+    expect(change.pull_close_note).to include("was superseded by change ##{later.id}.")
+  end
+
+  it "refuses a change that can still go on: Plan again keeps its pull request open (CHANGE-PR-CLEANUP)" do
+    change.update_columns(kind: "access", state: "failed", replan_head_sha: "b" * 40, files: [ { "delete" => "tf-config/projects/network/access_web.tf" } ])
+    run = close
+    expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(run.log_lines.pluck(:text).last).to eq("Failed: change ##{change.id} can still go on: its pull request stays open")
+    expect(change.tap { _1.update_columns(replan_head_sha: nil) }.pull_close_note).to include("was failed and can't go on.")
   end
 
   it "fails when the saved token can't be opened" do

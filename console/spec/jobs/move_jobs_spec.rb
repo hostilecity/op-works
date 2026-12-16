@@ -344,7 +344,7 @@ RSpec.describe "Move jobs" do
         .to_return(status: 200, body: { merged: false, merge_commit_sha: nil, head: { sha: "b" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
       expect(change.plan_again!(actor: operator)).to be(true)
       propose(change)
-      expect(change.reload.failure).to eq("pull request #42 wasn't merged: close it on GitHub and make a new request")
+      expect(change.reload.failure).to eq("pull request #42 wasn't merged: the console closes it; make a new request")
       expect(RootHold.count).to eq(0)
     end
 

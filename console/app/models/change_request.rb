@@ -39,7 +39,9 @@ class ChangeRequest < ApplicationRecord
   class Held < StandardError; end
 
   # superseded: a tenant change merged but stuck (failed after its merge), replaced by its tenant's deletion, which
-  # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending.
+  # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending. Since
+  # CHANGE-PR-CLEANUP also a change that failed unmerged and was replaced by a later change of the same file
+  # (superseded_by): nothing of it is on main, and its pull request is closed.
   STATES = %w[proposing waiting_for_approval applying applied rejected failed superseded].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
 
@@ -47,10 +49,16 @@ class ChangeRequest < ApplicationRecord
   belongs_to :apply_run, class_name: "Run", optional: true
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
+  # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
+  belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
   KINDS = %w[request resize retire agent_version services access tenant move tidy revert tenant_root].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access tenant].freeze
+  # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
+  # file, or the version file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
+  # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
+  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -339,6 +347,7 @@ class ChangeRequest < ApplicationRecord
       change.save!
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
+      change.supersede_earlier!(actor:)
       if change.token_variable
         change.start_preregistration!(actor:)
       else
@@ -402,11 +411,12 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
-      next false unless waiting_for_approval? || stop_waiting_apply!(actor)
+      next false unless waiting_for_approval? || replan? || stop_waiting_apply!(actor)
 
-      update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil)
+      update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil, replan_head_sha: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
+      close_pull!(actor:)
       true
     end
   end
@@ -495,24 +505,86 @@ class ChangeRequest < ApplicationRecord
   end
 
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
-  # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
+  # around the merge: its propose run asks GitHub whether the merge happened (review R88-2). And one whose first plan was
+  # refused for something outside it, main's network project not applied (replan?): its pull request's head is planned
+  # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
-  def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?)) && !(kind == "move" && merged?)
+  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?))) && !(kind == "move" && merged?)
+
+  # Plan again plans its pull request's head again: nothing merged or approved, and its plan refused for something
+  # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
+  def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
+
+  # Whether the change can still go on with its pull request (CHANGE-PR-CLEANUP): open, merged and pending, or offering
+  # Plan again, Resume or a new token. Its pull request is never closed while it can.
+  def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume? || new_token?
 
   # A tidy change's plans, each root's "No changes." (owner, 2026-12-13): approved without a second factor, and never
   # with anything to apply.
   def tidy_plans_empty? = plan_run&.summary == roots.map { "#{_1}: No changes." }.join(" ")
 
-  # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged: only the worker
-  # holds GitHub's token. Nothing for a change with no pull request, merged, or still open. Returns the run, or nil.
+  # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged, of any kind: only
+  # the worker holds GitHub's token. Nothing for a change with no pull request, merged, or still able to go on
+  # (pull_live?). Returns the run, or nil.
   def close_pull!(actor:)
-    return nil unless pr_number && !merged? && !pending? && !OPEN.include?(state)
+    return nil unless pr_number && !merged? && !pull_live?
 
     Runs.start!(job_type: "pull_close", parameters: { change_request: id }, actor:)
   end
 
+  # What the console says on a pull request it closes (CHANGE-PR-CLEANUP): why the change can't go on, and for a
+  # superseded one the change that took its place, with its pull request when it has one by then.
+  def pull_close_note
+    why = if superseded? && (later = superseded_by)
+      "superseded by #{later.pr_number ? "##{later.pr_number} (change ##{later.id})" : "change ##{later.id}"}"
+    elsif rejected? then "rejected in the console"
+    else "#{state} and can't go on"
+    end
+    "Closed by the Homelab Cloud console: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
+  end
+
+  # Earlier changes of the same file that failed unmerged, of a kind a later change supersedes (SUPERSEDABLE_KINDS): this
+  # change takes their place (CHANGE-PR-CLEANUP). Each is marked superseded, audited, and its pull request closed by a
+  # worker run. A new change of the file is only made once no earlier one is pending (the database's one pending change
+  # per file), so these can't go on as they are: one whose Plan again was still offered had its pull request built on an
+  # older main. Returns them.
+  def supersede_earlier!(actor:)
+    return [] unless SUPERSEDABLE_KINDS.include?(kind)
+
+    self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).where(id: ...id).order(:id).lock.map do |earlier|
+      earlier.superseded!(by: self, actor:)
+      earlier
+    end
+  end
+
+  # Marks this failed, unmerged change superseded by a later change of its file, and closes its pull request.
+  def superseded!(by:, actor:)
+    said = failure.to_s.strip
+    said += "." unless said.empty? || said.end_with?(".")
+    update!(state: "superseded", superseded_by: by, replan_head_sha: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
+    forget_token!
+    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
+    close_pull!(actor:)
+  end
+
+  # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
+  # superseding was recorded, such as changes #13 and #15 on stg-shadetree's access file. Each is superseded by the first
+  # change after it. Returns them.
+  def self.supersede_passed!(actor:)
+    where(kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).order(:id).filter_map do |earlier|
+      later = where(target_path: earlier.target_path).where("id > ?", earlier.id).order(:id).first or next
+      transaction do
+        earlier.lock!
+        next unless earlier.failed? && !earlier.merged?
+
+        earlier.superseded!(by: later, actor:)
+        earlier
+      end
+    end
+  end
+
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (approved_at IS NOT NULL AND pr_number IS NOT NULL)") }
+  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL))") }
 
   def plan_again!(actor:)
     self.class.transaction do
@@ -528,17 +600,24 @@ class ChangeRequest < ApplicationRecord
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
   def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
     update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:, needs_power_off: plan.power_off?,
-            approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
+            approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil)
   end
 
+  APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze
+
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
-  # Its token goes too, unless Plan again could still use it (review R89-5).
-  def failed!(from:, message:)
-    failed = self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current).positive?
+  # Its token goes too, unless Plan again could still use it (review R89-5). final: it can never go on (Runs::Final), so
+  # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
+  # worker run, whatever its kind (CHANGE-PR-CLEANUP).
+  def failed!(from:, message:, final: false)
+    values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
+    values.merge!(APPROVAL_CLEARED) if final && !merged?
+    failed = self.class.where(id:, state: from).update_all(values).positive?
     if failed && !reload.plan_again?
       forget_token!
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
+      close_pull!(actor: Audit::SYSTEM)
     end
     failed
   end

@@ -78,13 +78,14 @@ module Runs
 
     def extra_terraform_env = @token_env || {}
 
-    # Fails the change too, when the run fails while the change is still in from.
+    # Fails the change too, when the run fails while the change is still in from: for good on Runs::Final, so Plan again
+    # isn't offered and its pull request is closed (CHANGE-PR-CLEANUP).
     def failing_change(change, from:)
       yield
     rescue Runs::Parked
       raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
-      change.failed!(from:, message: e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})")
+      change.failed!(from:, message: e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})", final: e.is_a?(Runs::Final))
       raise
     end
 
@@ -149,7 +150,7 @@ module Runs
       return if other.empty?
 
       raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: apply main's network project first " \
-                                         "(tf-config/bin/tf network), then Plan again; nothing was changed")
+                                         "(tf-config/bin/tf network), then Plan again; nothing was changed", plan_again: true)
     end
 
     # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the

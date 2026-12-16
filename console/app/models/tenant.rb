@@ -143,12 +143,10 @@ class Tenant < ApplicationRecord
 
   # A tenant change closed unmerged (rejected, or failed for good): a tenant it was creating holds nothing on main, so
   # its row goes and its VLAN ID and /28 are free again. A tenant whose interface was assigned stays: OPNsense has it.
-  # Either way, a tenant change closed unmerged has its pull request closed on GitHub by a worker run (part 5).
+  # Either way, its pull request is closed on GitHub by a worker run, as any change's closed unmerged is
+  # (ChangeRequest#close_pull!, from reject! and failed!; CHANGE-PR-CLEANUP).
   def self.release!(change)
-    return 0 unless change.kind == "tenant" && !change.merged?
-
-    change.close_pull!(actor: Audit::SYSTEM)
-    return 0 unless change.tenant_step == "create"
+    return 0 unless change.kind == "tenant" && !change.merged? && change.tenant_step == "create"
 
     where(change_request_id: change.id, state: "creating", interface_identifier: nil).destroy_all.size
   end

@@ -107,6 +107,7 @@ RSpec.describe Runs::ApplyJob do
     expect(change.reload.state).to eq("waiting_for_approval")
 
     stub_ci([])
+    pull_request(merged: false) # GitHub hasn't said it conflicts: the wait goes on
     approve
     expect(until_unparked(described_class, change.reload.apply_run)).to eq(20)
     expect(lines(change.apply_run).last).to eq("Failed: CI hasn't started on pull request #42 after 10 minutes: nothing was merged. " \
@@ -120,6 +121,37 @@ RSpec.describe Runs::ApplyJob do
                                                "The change waits for your approval again: approve again once GitHub answers.")
     expect(fake.join("calls")).not_to exist
     expect(merge).not_to have_been_made
+  end
+
+  # A pull request that conflicts with main never runs CI and never merges (#267, CHANGE-PR-CLEANUP): the change fails
+  # for good, its approval cleared so Plan again isn't offered, and a worker run closes the pull request.
+  it "fails the change for good when its pull request conflicts with main, waiting for CI or refused the merge, and closes the pull request" do
+    conflicted = lambda do
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+        .to_return(status: 200, body: { merged: false, state: "open", mergeable: false, mergeable_state: "dirty", head: { sha: "b" * 40 } }.to_json)
+    end
+    said = "pull request #42 conflicts with main, which changed since it was opened, so it can never merge: nothing was merged. The console closes it; make the change again."
+    stub_ci([])
+    conflicted.()
+    approve
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(change.reload).to have_attributes(state: "failed", failure: said, approved_at: nil, approved_plan_hash: nil, plan_again?: false, pull_live?: false)
+    expect(Run.where(job_type: "pull_close").sole.parameters).to eq("change_request" => change.id)
+
+    change.update_columns(state: "waiting_for_approval", failure: nil)
+    stub_ci(ci_passed)
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(change.reload).to have_attributes(state: "failed", failure: said, approved_at: nil)
+
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 502) # unread: refused as before, waiting again
+    stub_request(:get, %r{/repos/hostilecity/op-works/pulls/42\z}).to_return({ status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json }, { status: 502 })
+    change.update_columns(state: "waiting_for_approval", failure: nil)
+    approve
+    described_class.perform_now(change.reload.apply_run_id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: start_with("GitHub refused to merge pull request #42 (HTTP 405"))
   end
 
   it "tries GitHub again while it waits, and merges once it answers that CI passed" do

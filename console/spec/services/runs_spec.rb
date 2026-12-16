@@ -11,13 +11,14 @@ RSpec.describe Runs do
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
   it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply restore_test size_check backup_check restore integration_check fleet_preregister fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon])
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply restore_test size_check backup_check restore integration_check fleet_preregister fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon pull_reconcile])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
-    # Each acts on what its parameters name; a read of OPNsense's aliases (alias_sync) acts on one fixed thing.
-    expect(described_class.job_classes.except("alias_sync").values.map { |job| job.parameter_schema.names }).to all(be_present)
-    expect(Runs::AliasSyncJob.parameter_schema.names).to eq([])
+    # Each acts on what its parameters name; a read of OPNsense's aliases (alias_sync) and the sweep of the console's pull
+    # requests (pull_reconcile) each act on one fixed thing.
+    expect(described_class.job_classes.except("alias_sync", "pull_reconcile").values.map { |job| job.parameter_schema.names }).to all(be_present)
+    expect([ Runs::AliasSyncJob, Runs::PullReconcileJob ].map { _1.parameter_schema.names }).to eq([ [], [] ])
   end
 
   it "refuses a job type that isn't listed, and the database refuses one too" do
