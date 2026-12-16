@@ -1055,7 +1055,7 @@
   spec: specs/move-restarts-services.md
   goal: "When a move of a VM with the docker service is done, the worker restarts its long-lived containers in a follow-up run so they take the VM's new DNS settings, and the same run can be started by hand from the Services tab."
   done:
-  - "A VM with docker that moves into a tenant gets a services restart run as soon as the move is done, which restarts its long-lived containers (dependencies first, kamal-proxy last), skips runner job containers, checks each container's resolver from the host and logs the restart; a failure gets its own Retry and leaves the move done."
+  - "A done move of a VM with docker starts a run that restarts its long-lived containers (kamal-proxy last, runner jobs skipped) and checks each one's resolvers from the host; a failure has its own Retry and leaves the move done."
   - "The Services tab of a VM with docker offers Restart services, audited as run.started and run.finished; a VM without docker shows no such action and its move proposes no restart run."
-  - "The docker role checks that ifupdown-wait-online.service is enabled and covers the VM's NIC; with Kea stopped for the tenant, a reboot that gets its lease within the wait-online timeout starts containers that resolve names."
+  - "The docker role checks ifupdown-wait-online.service is enabled for the VM's NIC; a reboot whose lease comes within the wait-online timeout starts containers that resolve names."
   blocked_by: [TENANT-MOVE]
