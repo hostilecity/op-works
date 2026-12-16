@@ -1,144 +1,24 @@
-<%# Access (ACCESS-POLICIES, FR-6.2, FR-6.3, FR-6.5; mockup access.html, and instance-v2-access.html for tenants, ACCESS-SEGMENTS):
-    what this VM exposes, who may reach it, and the OPNsense aliases it (or its tenant) may reach outbound, as main has them. Each
-    form opens one change of its access file. %>
-<% form = @access_request || AccessRequest.new(instance:) %>
-<section class="card flex flex-col gap-3" aria-labelledby="access_heading">
-  <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <h2 id="access_heading" class="text-base font-medium">Access</h2>
-    <span class="hint">Network: <%= form.in_tenant? ? "tenant #{form.tenant&.name}" : (form.current["network"].presence || "not known") %> · rules in <span class="font-mono break-all"><%= Generated::AccessFile.path_for(instance.name) %></span></span>
-  </div>
-  <% if form.errors.any? %>
-    <div class="notice-alert" role="alert">Nothing was opened. <%= form.errors.full_messages.to_sentence %></div>
-  <% end %>
-  <% if (reason = form.refusal) %>
-    <p class="hint"><%= reason %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "text-primary" %><% end %></p>
-  <% end %>
-
-  <h3 class="text-sm font-medium">Exposes</h3>
-  <% if form.exposures.empty? %>
-    <p class="hint">Nothing. Exposing ports allows no traffic until access is granted.</p>
-  <% else %>
-    <div class="overflow-x-auto">
-      <table class="data-table">
-        <thead><tr><th scope="col">Exposure</th><th scope="col">Ports</th><th scope="col">Who may reach it</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>
-          <% form.exposures.each do |name, spec| %>
-            <tr>
-              <td><strong><%= name %></strong></td>
-              <td class="font-mono text-xs"><%= spec["ports"].join(", ") %>/<%= spec["protocol"].downcase %></td>
-              <td>
-                <% grants = form.grants.select { _1["exposure"] == name } %>
-                <% if grants.empty? %><span class="hint">Nobody yet.</span><% end %>
-                <% grants.each do |grant| %>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="chip"><%= { "instance" => "Instance: #{grant['source']}", "network" => "Legacy #{grant['source']} /24", "tenant" => "Tenant #{grant['source']}",
-                                             "internet" => "Internet, WAN port #{grant['wan_port']}" }.fetch(grant["from"]) %></span>
-                    <% if form.same_network?(grant) %><%= status(:warn, "Same network: not enforced") %><% end %>
-                    <% if form.gone_source?(grant) %><%= status(:warn, "#{grant['source']} was retired: revoke this") %><% end %>
-                    <% if form.moved_source?(grant) %><%= status(:warn, "#{grant['source']} moved into a tenant: grant from its tenant, then revoke this") %><% end %>
-                    <% if form.own_tenant_grant?(grant) %><%= status(:warn, "Already allowed inside this tenant: revoke this") %><% end %>
-                    <% if grant["reason"].present? %><span class="hint"><%= grant["reason"] %></span><% end %>
-                    <% unless form.refusal %>
-                      <%= button_to "Revoke", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "revoke", id: grant["id"] } }, class: "text-action", form: { class: "inline" } %>
-                    <% end %>
-                  </div>
-                <% end %>
-              </td>
-              <td><% unless form.refusal %><%= button_to "Stop exposing", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "unexpose", name: } }, class: "text-action" %><% end %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
-
-  <% unless form.refusal %>
-    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
-      <%= f.hidden_field :operation, value: "expose" %>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :name, "Expose: name" %><%= f.text_field :name, required: true, maxlength: 31, class: "field-input w-36", placeholder: "postgres" %></div>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, required: true, class: "field-input w-36 font-mono", placeholder: "5432 or 8000-8010" %></div>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, {}, class: "field-input" %></div>
-      <% unless form.network_known? %>
-        <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :network, "Its network" %><%= f.select :network, Generated::InstanceFile.networks.keys, {}, class: "field-input" %></div>
-      <% end %>
-      <button type="submit" class="btn btn-outline">Open pull request</button>
-    <% end %>
-
-    <% accepted = form.accepted_sources %>
-    <% if form.exposures.any? && accepted == [] %>
-      <p class="hint border-t border-line-soft pt-3"><%= instance.name %> is in a private tenant: it takes no grants from other tenants, legacy networks or the internet, only the baseline's management flows.</p>
-    <% elsif form.exposures.any? %>
-      <% froms = [ [ "A tenant: every VM in it", "tenant" ], [ "A legacy /24: every VM on it", "network" ], [ "A VM still on a legacy /24", "instance" ], [ "The internet (port forward)", "internet" ] ]
-         froms = froms.select { |_, from| accepted.include?(from) } if accepted %>
-      <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
-        <%= f.hidden_field :operation, value: "grant" %>
-        <div class="flex flex-wrap items-end gap-3">
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :exposure, "Grant access to" %><%= f.select :exposure, form.exposures.keys, {}, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :from, "From" %><%= f.select :from, froms, {}, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source, "Tenant, network or VM" %>
-            <%= f.select :source, grouped_options_for_select({ "Tenants (ready)" => form.source_tenants.map { [ "#{_1.name} (#{_1.posture})", _1.key ] },
-                                                               "Legacy /24s" => Generated::InstanceFile.networks.keys,
-                                                               "VMs on a legacy /24" => form.source_instances.map(&:name) }), { include_blank: "—" }, class: "field-input" %></div>
-          <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :source_network, "VM's network, if not known" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—" }, class: "field-input" %></div>
-          <% if !accepted || accepted.include?("internet") %>
-            <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :wan_port, "WAN port (internet)" %><%= f.number_field :wan_port, min: 1, max: 65535, class: "field-input w-28" %></div>
-          <% end %>
-        </div>
-        <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why (on the grant)" %><%= f.text_field :reason, maxlength: 200, class: "field-input max-w-[480px]" %></div>
-        <% if form.in_tenant? %>
-          <p class="hint">Already allowed inside this tenant: <%= instance.name %> and tenant <%= form.tenant&.name %>'s other VMs reach each other freely, with no rule. A grant comes from a whole tenant, never one VM in it: inside a VLAN any VM can take another's address, so OPNsense couldn't tell them apart.</p>
-        <% else %>
-          <label class="flex items-start gap-2 text-sm"><%= f.check_box :confirm_same_network, class: "mt-1" %> <span>If the source is on <%= instance.name %>'s own network, record it anyway: that traffic never crosses OPNsense, so the grant can't be enforced.</span></label>
-        <% end %>
-        <div><button type="submit" class="btn btn-outline">Open pull request</button></div>
-      <% end %>
-    <% end %>
-  <% end %>
-  <h3 class="text-sm font-medium border-t border-line-soft pt-3">Egress to OPNsense aliases</h3>
-  <% if form.in_tenant? %>
-    <p class="hint">From tenant <%= form.tenant&.name %>, so for all its VMs: OPNsense can't tell them apart.</p>
-    <% if form.tenant_egress.any? %>
-      <ul class="flex flex-col gap-1" aria-label="Tenant <%= form.tenant&.name %>'s egress held by its other VMs">
-        <% form.tenant_egress.each do |vm, egress| %>
-          <li class="text-sm"><span class="font-mono text-xs"><%= egress["alias"] %></span> <span class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></span>
-            <span class="hint">· granted on <%= link_to vm.name, instance_path(vm, tab: "access"), class: "text-primary", "aria-label": "Stop on #{vm.name}'s Access tab" %>, where it's stopped</span></li>
-        <% end %>
-      </ul>
-    <% end %>
-  <% end %>
-  <% if form.egress.empty? %>
-    <p class="hint"><%= form.in_tenant? ? "None more in #{instance.name}'s file. The tenant's other outbound traffic follows its rules: DNS, time, the baseline and the web." : "None. Other outbound traffic follows OPNsense's own rules." %></p>
-  <% else %>
-    <div class="overflow-x-auto">
-      <table class="data-table">
-        <thead><tr><th scope="col">Alias</th><th scope="col">Ports</th><th scope="col">Why</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>
-          <% form.egress.each do |egress| %>
-            <tr>
-              <td><span class="font-mono text-xs"><%= egress["alias"] %></span><% if form.missing_aliases.include?(egress["alias"]) %><br><%= status(:warn, "Not in OPNsense at the last sync: the next plan fails until it's back or this is stopped") %><% end %></td>
-              <td class="font-mono text-xs"><%= egress["ports"] %>/<%= egress["protocol"].downcase %></td>
-              <td class="hint"><%= egress["reason"] %></td>
-              <td><% unless form.refusal %><%= button_to "Stop", change_access_instance_path(instance), method: :post, params: { access_request: { operation: "unegress", id: egress["id"] } }, class: "text-action" %><% end %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
-  <div class="flex flex-wrap items-center gap-2">
-    <span class="hint"><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases read from OPNsense #{time_ago_in_words(synced)} ago." : "OPNsense's aliases haven't been read yet." %></span>
-    <%= button_to "Sync now", sync_aliases_path, method: :post, params: { instance_id: instance.id }, class: "text-action", form: { class: "inline" } %>
-  </div>
-  <% if !form.refusal && form.aliases.any? %>
-    <%= form_with url: change_access_instance_path(instance), method: :post, scope: :access_request, class: "flex flex-wrap items-end gap-3", data: { turbo: false } do |f| %>
-      <%= f.hidden_field :operation, value: "egress" %>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :alias, "Allow egress to" %><%= f.select :alias, form.aliases.map { [ "#{_1.name}: #{_1.alias_type}#{", #{_1.description}" if _1.description}", _1.name ] }, {}, class: "field-input max-w-[320px]" %></div>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: "443", required: true, class: "field-input w-28 font-mono" %></div>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, {}, class: "field-input" %></div>
-      <div class="flex flex-col gap-1 text-xs text-muted"><%= f.label :reason, "Why" %><%= f.text_field :reason, maxlength: 200, class: "field-input w-56" %></div>
-      <button type="submit" class="btn btn-outline">Open pull request</button>
-    <% end %>
-    <p class="hint">Only aliases made in OPNsense are listed (Firewall, Aliases); the console never creates, edits or deletes one.</p>
-  <% end %>
-  <p class="hint">Each change opens a pull request of the network project's access file, planned against OPNsense, and waits for your approval. The console manages only its own opw_ aliases and rules; hand-made OPNsense rules are never read or changed. An internet grant is a port forward from OPNsense's WAN address: prefer the Cloudflare tunnel for web apps.</p>
-</section>
+<%# Access (ACCESS-V3; mockups access-v3.html, access-v3-add-*.html, access-v3-states.html): the VM's posture, the open
+    change, and its inbound and outbound rules like a cloud firewall's, from its access file in the network project. Add
+    inbound rule exposes a port and allows its source in one change; a rule added while the file's change waits for
+    approval joins it. %>
+<% page = AccessHelper::AccessPage.new(instance:, tenant: nil) %>
+<% form = AccessRequest.new(instance:) %>
+<% rules = AccessRules.new(form:) %>
+<% refusal = form.joining? ? nil : form.refusal %>
+<% scope = form.in_tenant? ? "tenant #{form.tenant&.name}" : nil %>
+<%= render "access/posture", posture: rules.posture, label: form.in_tenant? ? safe_join([ "tenant ", link_to(form.tenant&.name, tenant_page_path(form.tenant), class: "text-primary") ]) : "#{form.current['network'].presence || 'network not known'}#{" #{Tenants.legacy_subnet(form.current['network'])}" if form.current['network'].present? && Tenants.legacy_subnet(form.current['network'])}" %>
+<%= render "access/pending", changes: rules.changes %>
+<% drawer = capture do %>
+<% if access_drawer == "inbound" %><%= render "access/drawer_inbound", form:, page: %>
+<% elsif access_drawer == "outbound" %><%= render "access/drawer_outbound", form:, page:, rules: %>
+<% elsif access_drawer == "note" %>
+  <% vm = Instance.current.find_by(name: params[:vm].to_s) %>
+  <% rule = vm && (rules.inbound + rules.outbound).find { _1.vm == vm && _1.edit == params[:rule].to_s } %>
+  <% if rule %><%= render "access/drawer_note", form: AccessRequest.new(instance: vm), page:, rule: %><% end %>
+<% end %>
+<% end %>
+<%= render "access/panel", rules:, page:, subject: instance.name, inbound_sub: "Who can reach #{instance.name}",
+                           outbound_sub: scope ? "What every VM in #{scope} can reach" : "What #{instance.name} can reach",
+                           add_refusal: refusal || rules.posture.rules_refusal, outbound_refusal: refusal, drawer_shown: drawer.present? %>
+<%= drawer %>

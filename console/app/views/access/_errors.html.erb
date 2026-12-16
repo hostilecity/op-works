@@ -1,0 +1,5 @@
+<%# The refused form's reasons, at the top of the drawer it came from. %>
+<%# locals: (attempt:) %>
+<% if attempt&.errors&.any? %>
+  <div class="notice-alert mt-3.5" role="alert">Nothing was opened. <%= attempt.errors.full_messages.to_sentence %></div>
+<% end %>

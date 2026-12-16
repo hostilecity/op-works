@@ -29,7 +29,102 @@ RSpec.describe AccessRequest do
                                       title: "Expose postgres on fleet")
     expect(change.files.first["access"]["state"]).to include("network" => "protected", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } })
     expect(Run.last).to have_attributes(job_type: "propose", root: "network")
+    expect(request("expose", name: "web", ports: "80", protocol: "TCP").refusal).to eq("Change ##{change.id} for fleet's access is being planned: add to it once its plan waits for approval.")
+    change.update!(state: "applying", approved_plan_hash: "p" * 64)
+    expect(request("expose", name: "web", ports: "80", protocol: "TCP").refusal).to eq("Change ##{change.id} for fleet's access is being applied: change it again once it's done.")
+    change.update!(state: "failed", merge_sha: "e" * 40, merged_at: Time.current)
     expect(request("expose", name: "web", ports: "80", protocol: "TCP").refusal).to eq("Change ##{change.id} for fleet's access is still open.")
+  end
+
+  describe "rules (ACCESS-V3)" do
+    before { merged(base) }
+
+    def files_of(change) = change.files.first.dig("access", "state")
+
+    it "exposes a port and allows its source in one change, reusing a port exposed already by its name" do
+      change = request("add_inbound", name: "https", ports: "443", protocol: "TCP", from: "network", source: "public", reason: " tunnel ").submit!(actor: operator)
+      expect(change.title).to eq("Allow network public on 443/tcp into fleet")
+      expect(files_of(change)["exposures"]).to eq("https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" })
+      expect(files_of(change)["grants"].sole).to include("exposure" => "https", "from" => "network", "source" => "public", "reason" => "tunnel")
+      change.update!(state: "rejected")
+
+      reused = request("add_inbound", name: "db", ports: "5432", protocol: "TCP", from: "network", source: "public").submit!(actor: operator)
+      expect(files_of(reused)["exposures"].keys).to eq([ "postgres" ])
+      expect(files_of(reused)["grants"].sole).to include("exposure" => "postgres")
+      reused.update!(state: "rejected")
+
+      taken = request("add_inbound", name: "postgres", ports: "6000", protocol: "TCP", from: "network", source: "public")
+      expect(taken.submit!(actor: operator)).to be_nil
+      expect(taken.errors.full_messages).to eq([ "Postgres is exposed already on other ports: give this port another name" ])
+      none = request("add_inbound", name: "x", ports: " ", protocol: "TCP", from: "network", source: "public")
+      expect(none.submit!(actor: operator)).to be_nil
+      expect(none.errors.full_messages).to eq([ "Choose the ports, such as 443 or 8000-8010" ])
+      forward = request("add_inbound", name: "https", ports: "443", protocol: "TCP", from: "internet", wan_port: "8443")
+      expect(forward.submit!(actor: operator).title).to eq("Allow the internet on 443/tcp into fleet")
+    end
+
+    it "refuses the source a second time, and a refused grant leaves no exposure" do
+      merged(base.merge("grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "network", "source" => "public" } ]))
+      again = request("add_inbound", name: "postgres", ports: "5432", protocol: "TCP", from: "network", source: "public")
+      expect(again.submit!(actor: operator)).to be_nil
+      expect(again.errors.full_messages).to eq([ "That source may reach postgres already" ])
+      ghost = request("add_inbound", name: "https", ports: "443", protocol: "TCP", from: "instance", source: "ghost")
+      expect { expect(ghost.submit!(actor: operator)).to be_nil }.not_to change(ChangeRequest, :count)
+      expect(ghost.errors.full_messages).to eq([ "Ghost isn't an instance a grant can come from" ])
+    end
+
+    it "removes a rule, and its port once nobody may reach it; stops exposing a port nobody may reach; and edits a note" do
+      merged(base.merge("exposures" => base["exposures"].merge("web" => { "ports" => [ "80" ], "protocol" => "TCP" }),
+                        "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "network", "source" => "public" },
+                                      { "id" => "g000002", "exposure" => "postgres", "from" => "network", "source" => "private", "reason" => "old" } ],
+                        "egress" => [ { "id" => "e000001", "alias" => "github", "ports" => "443", "protocol" => "TCP" } ]))
+      one = request("remove_inbound", id: "g000001").submit!(actor: operator)
+      expect(one.title).to eq("Remove a rule into fleet")
+      expect(files_of(one)).to include("exposures" => include("postgres"), "grants" => [ include("id" => "g000002") ])
+      one.update!(state: "rejected")
+      merged(files_of(one))
+      last = request("remove_inbound", id: "g000002").submit!(actor: operator)
+      expect(files_of(last)["exposures"].keys).to eq([ "web" ])
+      last.update!(state: "rejected")
+      bare = request("remove_inbound", name: "web").submit!(actor: operator)
+      expect(bare.title).to eq("Stop exposing web on fleet")
+      bare.update!(state: "rejected")
+      expect(request("remove_inbound", id: "g999999").tap(&:validate).errors.full_messages).to eq([ "That rule isn't there any more" ])
+
+      note = request("note", id: "e000001", reason: " gems ").submit!(actor: operator)
+      expect(note.title).to eq("Edit a note on fleet's access")
+      expect(files_of(note)["egress"].sole).to include("reason" => "gems")
+      note.update!(state: "rejected")
+      expect(request("note", id: "g000002", reason: "old").tap(&:validate).errors.full_messages).to eq([ "That changes nothing." ])
+      expect(request("note", id: "nope", reason: "x").tap(&:validate).errors.full_messages).to eq([ "That rule isn't there any more" ])
+    end
+
+    it "joins the file's change while it waits for approval, applied to its file, and says so when it moved on meanwhile" do
+      open = request("add_inbound", name: "https", ports: "443", protocol: "TCP", from: "network", source: "public").submit!(actor: operator)
+      open.update!(state: "waiting_for_approval", pr_number: 71, head_sha: "b" * 40)
+      form = request("note", id: files_of(open)["grants"].sole["id"], reason: "tunnel")
+      expect(form).to have_attributes(joining?: true, refusal: nil, submit_label: "Add to change ##{open.id}")
+      expect(form.base).to eq(files_of(open))
+      expect(form.submit!(actor: operator)).to eq(open)
+      expect(open.reload).to have_attributes(state: "proposing", title: "Allow network public on 443/tcp into fleet; edit a note on fleet's access")
+      expect(files_of(open)["grants"].sole["reason"]).to eq("tunnel")
+      expect(Run.where(job_type: "propose").last.parameters).to include("change_request" => open.id)
+
+      open.update!(state: "waiting_for_approval", title: "x" * 110)
+      allow_any_instance_of(ChangeRequest).to receive(:lock!) { |change| change.update_columns(state: "applying", approved_plan_hash: "p" * 64) }
+      late = request("remove_inbound", name: "https")
+      expect(late.submit!(actor: operator)).to be_nil
+      expect(late.errors.full_messages).to eq([ "Change ##{open.id} moved on just now: try again." ])
+    end
+
+    it "joins a change that deletes the file, starting from nothing" do
+      open = request("remove_inbound", name: "postgres").submit!(actor: operator)
+      expect(open.files).to eq([ { "delete" => "tf-config/projects/network/access_fleet.tf" } ])
+      open.update!(state: "waiting_for_approval", pr_number: 71, head_sha: "b" * 40, title: "x" * 100)
+      form = request("add_inbound", name: "web", ports: "80", protocol: "TCP", from: "network", source: "public")
+      expect(form.base).to include("network" => "protected", "exposures" => {}, "grants" => [])
+      expect(form.submit!(actor: operator).title).to eq("Change fleet's access") # too long to name both
+    end
   end
 
   it "asks for the network of an instance from before the console, and takes port ranges with a dash" do
@@ -193,7 +288,7 @@ RSpec.describe AccessRequest do
       expect(network.errors.full_messages.sole).to eq("Fleet is in a private tenant: it takes no grants, apart from the baseline's management flows")
     end
 
-    it "makes egress the tenant's, refusing one another VM of the tenant already holds, and flags a grant whose source VM moved" do
+    it "makes egress the tenant's, refusing one another VM of the tenant already holds" do
       generated(web, "tenant")
       web.update!(tenant: "legacy/fleet")
       ChangeRequest.where(target_path: "tf-config/projects/shadetree/instance_web.tf").update_all(root: "legacy/fleet", target_path: "tf-config/projects/fleet/instance_web.tf")
@@ -213,8 +308,6 @@ RSpec.describe AccessRequest do
 
       legacy = Instance.create!(tenant: "legacy/platform", name: "lb", address: "module.lb", in_git: true, in_state: true, dns_name: "lb-vm.hostilecity.net")
       expect(described_class.new(instance: legacy).tenant_egress).to eq([])
-      expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "web" })).to be(true)
-      expect(described_class.new(instance: legacy).moved_source?({ "from" => "instance", "source" => "ci" })).to be(false)
     end
 
     it "flags a grant from its own tenant as needless, and names a source the tenant doesn't take" do

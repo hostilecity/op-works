@@ -66,18 +66,6 @@ module TenantsHelper
       tenant_backups_signal(page) ]
   end
 
-  # Who a grant lets in, in words, linking a tenant to its page.
-  def grant_source(grant)
-    case grant["from"]
-    when "tenant"
-      source = grant["source"].to_s
-      safe_join([ "Tenant ", Tenant.current.networked.exists?(key: source) ? link_to(source, tenant_path(source), class: "text-primary") : source ])
-    when "network" then "Legacy #{grant['source']} /24"
-    when "instance" then "#{grant['source']}, on the legacy #{grant['source_network'] || 'unknown'} /24"
-    else "The internet, WAN port #{grant['wan_port']}"
-    end
-  end
-
   # A tenant deletion's hand step (ACCESS-SEGMENTS part 5): OPNsense refused the unassignment, and the owner makes it.
   def unassign_by_hand?(tenant) = tenant.state == "deleting" && tenant.deletion_step == :unassign && tenant.note.present? && !tenant.unassigning?
 

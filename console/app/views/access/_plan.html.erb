@@ -1,0 +1,15 @@
+<%# What a drawer's submit changes, in words (ACCESS-V3): the access file, whether it's a new change or joins the open
+    one, and its operations. The drawer's script keeps the lines in step with the form. %>
+<%# locals: (form:, lines:) %>
+<div class="plan-box" aria-live="polite">
+  <div class="ph"><span class="font-mono" data-access-rule-target="file"><%= Generated::AccessFile.path_for(form.instance.name) %></span> ·
+    <span data-access-rule-target="changeLabel"><%= form.joining? ? "joins change ##{form.pending_change.id}, waiting for approval" : "new change" %></span></div>
+  <ul>
+    <% lines.each do |line| %>
+      <%= line %>
+    <% end %>
+    <% if form.joining? %>
+      <li class="mod"><span class="sg">=</span> <span>Already in #<%= form.pending_change.id %>: <%= form.pending_change.title.downcase_first %> <small>Unchanged</small></span></li>
+    <% end %>
+  </ul>
+</div>

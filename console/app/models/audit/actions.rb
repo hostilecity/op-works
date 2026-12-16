@@ -25,6 +25,8 @@ module Audit
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
     CHANGE_SUPERSEDED = "change_request.superseded"
+    # An access change took another operation while it waited for approval (ACCESS-V3): a new commit on its branch.
+    CHANGE_JOINED = "change_request.joined"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
@@ -67,6 +69,7 @@ module Audit
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",
       CHANGE_SUPERSEDED => "Change superseded",
+      CHANGE_JOINED => "Change extended",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",

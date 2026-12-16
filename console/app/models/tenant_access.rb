@@ -1,6 +1,6 @@
-# A tenant's Access tab (PROJECT-PAGES, TENANT-RENAME; mockup tenant-access.html): read-only, from main's access files
-# in the network project, as AccessRequest#current reads one VM's (the last merged access change of each file). Grants change on the
-# VM they're about, from its Access tab.
+# What a tenant's rail counts on its Access signal (PROJECT-PAGES, TENANT-RENAME): read-only, from main's access files in
+# the network project (the last merged access change of each file). The Access tab itself lists rules (AccessRules,
+# ACCESS-V3).
 #
 # In: each port the tenant's VMs expose and who may reach it. Out: other tenants' VMs whose grants name this tenant (a
 # new one) or one of its VMs still on a legacy /24 as a source; and the tenant's outbound aliases (egress).

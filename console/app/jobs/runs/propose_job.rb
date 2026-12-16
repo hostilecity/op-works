@@ -4,6 +4,8 @@ module Runs
   # Read-only on infrastructure. The change then waits for approval with this run's plan: of each root it applies, for a
   # tenant's first change (the host root and the network project, ADR 0021). For a change merged but not
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
+  # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!) has its
+  # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
   class ProposeJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -16,7 +18,9 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
-        recover_merge(change) if !change.merged? && change.pr_number
+        # Approved once, its apply stopped around the merge; never approved, it was joined (approval and a join both
+        # need waiting_for_approval, and a new plan clears the approval).
+        recover_merge(change) if !change.merged? && change.pr_number && change.approved_at
         next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
         next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
@@ -30,19 +34,21 @@ module Runs
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_imported!(change, workspace, log) if change.kind == "revert"
-          git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
+          joined = change.pr_number.present?
+          joined ? checkout_branch!(change, workspace, log) : git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
           git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
-          pull = github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
+          pull = joined ? github.update_pull(change.pr_number, branch: change.branch, title: change.title) : github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
 
           plan = plan_change(log, workspace, change)
           run.update_columns(summary: plan.summary)
-          change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+          # A joined branch still stands on the main its first commit was made from: the apply plans again if main moved since.
+          change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: joined ? change.base_sha : base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
@@ -60,6 +66,19 @@ module Runs
       end
 
       change.merged!(merge)
+    end
+
+    # A joined change's branch, as its last plan had it: fetched and checked out, so the new commit follows it. Anything
+    # pushed to it since that plan, by hand or otherwise, refuses the run, with nothing pushed.
+    def checkout_branch!(change, workspace, log)
+      repo = workspace.join("repo").to_s
+      git(log).run([ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo)
+      head = rev_parse(log, workspace, "FETCH_HEAD")
+      unless head == change.head_sha
+        raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit its last plan was made from (#{change.head_sha.to_s.first(7)}): nothing was pushed")
+      end
+
+      git(log).run([ "git", "checkout", "-B", change.branch, head ], env: base_env(workspace), chdir: repo)
     end
 
     def plan_main(change, run, log)

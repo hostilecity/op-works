@@ -1,0 +1,106 @@
+<%# Add inbound rule (ACCESS-V3; mockup access-v3-add-inbound.html): a port and its source in one change. A port the VM
+    exposes already is reused by name; otherwise the change exposes it too (AccessRequest add_inbound). On a tenant's page
+    it asks for the VM first. %>
+<%# locals: (form:, page:, vms: nil) %>
+<% vm = form.instance %>
+<% close_url = access_url(page) %>
+<% exposures = form.base["exposures"].to_h %>
+<% preset = AccessHelper::INBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::INBOUND_PRESETS.first %>
+<% refusal = form.refusal || form.posture.rules_refusal %>
+<% groups = inbound_source_groups(form) %>
+<% picked = access_value("source_choice") %>
+<% picked_label = groups.flat_map(&:last).find { _1.value == picked && _1.refusal.nil? }&.data&.fetch(:label) %>
+<% ports_label = "#{access_value('ports', preset[2]).presence || 'the ports you choose'}#{"/#{access_value('protocol', preset[3] || 'TCP').downcase}" if access_value('ports', preset[2]).present?}" %>
+<%= render layout: "access/drawer", locals: { id: "add_inbound_drawer", title: "Add inbound rule", close_url:, opener: "add_inbound",
+                                              sub: "To #{vm.name}, #{form.in_tenant? ? "in tenant #{form.tenant&.name} (#{form.tenant&.posture})" : "on the legacy #{form.current['network'].presence || 'unknown'} /24"}" } do %>
+  <% if vms %>
+    <%= form_with url: access_url(page), method: :get, class: "border-b border-line px-5 py-3", data: { controller: "autosubmit" } do %>
+      <%= hidden_field_tag :tab, "access", id: nil %><%= hidden_field_tag :add, "inbound", id: nil %>
+      <label class="fld-label" for="inbound_vm"><span class="text-[13.5px] font-semibold text-ink"><span class="stepn">0</span>VM</span></label>
+      <div class="mt-1.5 flex gap-2">
+        <%= select_tag :vm, options_for_select(vms.map(&:name), vm.name), id: "inbound_vm", class: "fld min-w-0 flex-1", data: { action: "change->autosubmit#submit" } %>
+        <noscript><button type="submit" class="btn-outline">Choose</button></noscript>
+      </div>
+    <% end %>
+  <% end %>
+  <%= form_with url: change_access_instance_path(vm), method: :post, scope: :access_request, class: "drawer-form", data: { turbo: false, controller: "access-rule", access_rule_vm_value: vm.name,
+                                                                                                                             access_rule_exposures_value: exposures.to_json } do |f| %>
+    <%= hidden_field_tag :add, "inbound", id: nil %><%= hidden_field_tag :origin, page.origin, id: nil %><%= f.hidden_field :operation, value: "add_inbound" %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: @access_attempt %>
+      <% if refusal %><p class="notice-info mt-3.5" role="status"><%= refusal %></p><% end %>
+      <fieldset>
+        <legend><span class="stepn">1</span>Port</legend>
+        <div class="presets">
+          <% AccessHelper::INBOUND_PRESETS.each do |key, label, port, protocol| %>
+            <label class="preset"><%= radio_button_tag "preset", key, key == preset.first, id: "inbound_preset_#{key}", data: { action: "access-rule#preset", port:, protocol:, name: (key unless key == "custom") } %>
+              <b><%= label %></b><span><%= port ? "#{port}/#{protocol.downcase}" : "any port" %></span>
+              <% if port && (held = exposures.find { |_, spec| spec["ports"] == [ port ] && spec["protocol"] == protocol }) %><span class="ex" title="<%= vm.name %> exposes it as <%= held.first %>">exposed</span><% end %>
+            </label>
+          <% end %>
+        </div>
+        <div class="row2">
+          <div class="fld-label"><%= f.label :name, "Name" %><%= f.text_field :name, value: access_value("name", preset[2] ? (exposures.find { |_, s| s["ports"] == [ preset[2] ] && s["protocol"] == preset[3] }&.first || preset.first) : ""), required: true, maxlength: 31, pattern: "[a-z][a-z0-9-]{0,30}", class: "fld w-36", data: { access_rule_target: "name", action: "input->access-rule#update" } %></div>
+          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: access_value("ports", preset[2].to_s), required: true, class: "fld w-28 font-mono", placeholder: "5432 or 8000-8010", data: { access_rule_target: "ports", action: "input->access-rule#update" } %></div>
+          <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: access_value("protocol", preset[3] || "TCP") }, class: "fld", data: { access_rule_target: "protocol", action: "change->access-rule#update" } %></div>
+          <% unless form.network_known? %>
+            <div class="fld-label"><%= f.label :network, "#{vm.name}'s network" %><%= f.select :network, Generated::InstanceFile.networks.keys, { selected: access_value("network") }, class: "fld" %></div>
+          <% end %>
+        </div>
+        <p class="mt-1.5 text-xs text-muted">A port <%= vm.name %> exposes already is reused by its name.</p>
+      </fieldset>
+      <fieldset data-controller="pick-filter">
+        <legend><span class="stepn">2</span>Source</legend>
+        <label class="fld-label"><span class="sr-only">Search sources</span>
+          <input type="search" class="fld w-full" placeholder="Search tenants, networks and VMs" aria-controls="inbound_sources" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+        <div id="inbound_sources">
+          <% first = true %>
+          <% groups.each_with_index do |(heading, choices), g| %>
+            <div class="pick-grp" role="group" aria-labelledby="inbound_grp_<%= g %>" data-pick-filter-target="group">
+              <h3 id="inbound_grp_<%= g %>"><%= heading %></h3>
+              <ul class="pick">
+                <% choices.each_with_index do |choice, i| %>
+                  <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small, choice.meta ].compact.join(' ').downcase %>">
+                    <label class="pick-opt<%= ' off' if choice.refusal %>">
+                      <%= f.radio_button :source_choice, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, required: first && choice.refusal.nil?,
+                                         id: "inbound_source_#{g}_#{i}", "aria-describedby": "inbound_source_#{g}_#{i}_why",
+                                         data: { action: "access-rule#update", access_rule_target: "source", **choice.data } %>
+                      <% first = false if choice.refusal.nil? %>
+                      <%= icon(choice.icon, size: 16) %>
+                      <span class="nm"><%= choice.label %> <small id="inbound_source_<%= g %>_<%= i %>_why"><%= choice.refusal || choice.small %></small></span>
+                      <span class="meta"><%= choice.meta %></span>
+                    </label>
+                  </li>
+                <% end %>
+              </ul>
+              <% if heading == "Tenants" %><p class="mt-1.5 text-xs text-muted">A rule covers a whole tenant, never one VM in it.</p><% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="row2" data-access-rule-target="internetFields" <%= "hidden" unless picked == "internet:" %>>
+          <div class="fld-label"><%= f.label :wan_port, "WAN port" %><%= f.number_field :wan_port, value: access_value("wan_port"), min: 1, max: 65_535, class: "fld w-28 font-mono" %></div>
+          <p class="tip w basis-full"><%= icon(:info, size: 14) %>A port forward opens <%= vm.name %> to the whole internet. Prefer a route through the Cloudflare tunnel.</p>
+        </div>
+        <div class="row2" data-access-rule-target="networkFields" hidden>
+          <div class="fld-label"><%= f.label :source_network, "That VM's /24, which the console doesn't know" %><%= f.select :source_network, Generated::InstanceFile.networks.keys, { include_blank: "—", selected: access_value("source_network") }, class: "fld" %></div>
+        </div>
+        <% unless form.in_tenant? %>
+          <label class="mt-2.5 flex items-start gap-2 text-sm" data-access-rule-target="confirmField" <%= "hidden" unless access_value("confirm_same_network") == "1" %>>
+            <%= f.check_box :confirm_same_network, { checked: access_value("confirm_same_network") == "1", class: "mt-1" } %>
+            <span>Record it anyway: the source is on <%= vm.name %>'s own /24, so its traffic never crosses OPNsense and the rule can't be enforced.</span>
+          </label>
+        <% end %>
+      </fieldset>
+      <div class="fld-label text-ink"><label for="access_request_reason" class="lbl"><span class="stepn">3</span>Note <span class="opt-t">(optional)</span></label>
+        <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
+      <div>
+        <span class="lbl"><span class="stepn">4</span>What changes</span>
+        <%= render "access/plan", form:, lines: [
+              tag.li(tag.span("+", class: "sg") + " " + tag.span(safe_join([ "Expose ", tag.b(access_value("name", preset.first), data: { access_rule_target: "exposeName" }), " ", tag.span(ports_label, class: "font-mono", data: { access_rule_target: "exposePorts" }), " on #{vm.name} ", tag.small("Not exposed yet, so this rule exposes it") ])),
+                     data: { access_rule_target: "exposeLine" }),
+              tag.li(tag.span("+", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(picked_label || "the source you choose", data: { access_rule_target: "sourceName" }), " → #{vm.name} on ", tag.span(ports_label, class: "font-mono", data: { access_rule_target: "allowPorts" }), " ", tag.small("A pass rule on the source's OPNsense interface") ]))) ] %>
+      </div>
+    </div>
+    <%= render "access/foot", form:, close_url:, refusal: %>
+  <% end %>
+<% end %>

@@ -1,0 +1,7 @@
+<%# A drawer's foot: what submitting does, Cancel, and the submit, which names the open change it joins. %>
+<%# locals: (form:, close_url:, refusal: nil) %>
+<div class="drawer-foot">
+  <span class="note2"><%= icon(:branch, size: 14) %><%= form.joining? ? "Adds to change ##{form.pending_change.id}." : "Opens a pull request." %> Nothing changes until you approve it.</span>
+  <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
+  <button type="submit" class="btn" data-access-rule-target="submit" <%= "disabled aria-disabled=true" if refusal %>><%= form.submit_label %></button>
+</div>

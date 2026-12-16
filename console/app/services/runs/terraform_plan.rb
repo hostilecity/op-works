@@ -30,6 +30,9 @@ module Runs
       addresses.filter_map { instance(_1) }.sort_by(&:name)
     end
 
+    # A root variable's value as the plan took it (ACCESS-V3: the network project's tenant settings, NetworkSetting), or nil.
+    def variable(name) = @plan.dig("variables", name, "value")
+
     # As Terraform sums it up: "Plan: 1 to import, 2 to add, 1 to change, 0 to destroy." without "Plan:", or "No changes."
     def summary
       counts = Hash.new(0)

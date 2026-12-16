@@ -223,7 +223,10 @@ module Runs
       tool.run(%w[terraform show -json -no-color plan.tfplan], env:, chdir: root.to_s, stdout_to: json.to_s)
       text = json.read
       json.delete # it holds every variable in clear: gone as soon as it is read
-      Runs::TerraformPlan.parse(text)
+      Runs::TerraformPlan.parse(text).tap do |plan|
+        # The network project's tenant settings, for the Access tabs' built-in rows (ACCESS-V3): the web app has no checkout.
+        NetworkSetting.record!(plan, run: @run) if key == Tenants::Roots::NETWORK
+      end
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "terraform show gave no JSON plan")
     end

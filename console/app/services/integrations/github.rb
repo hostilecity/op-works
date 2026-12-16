@@ -94,6 +94,19 @@ module Integrations
       :closed
     end
 
+    # Renames the change's own open pull request (ACCESS-V3: an access change that took another operation). Refused for
+    # one that isn't the change's own, or is closed or merged. Returns { number:, url: }.
+    def update_pull(number, branch:, title:)
+      pull = pull(number)
+      ours = pull.dig("head", "ref") == branch && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository) && pull.dig("base", "ref") == "main"
+      raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main)") unless ours
+      raise Runs::Failure.new("refused", "pull request ##{number} was closed on GitHub: reject this change and make a new one") unless pull["state"] == "open" && pull["merged"] != true
+
+      response = call(:patch, "/repos/#{@repository}/pulls/#{number}", { title: })
+      refuse(response, "rename pull request ##{number}") unless response.ok?
+      { number:, url: pull["html_url"].to_s }
+    end
+
     # Merges the pull request if its head is still sha, so nothing pushed after the approval is merged. Returns the merge
     # commit's id.
     def merge(number, sha:, title:)

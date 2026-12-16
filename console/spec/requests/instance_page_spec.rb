@@ -35,7 +35,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "access" => %w[access_heading], "backups" => %w[backups_heading],
+    { "services" => %w[services_heading sizes_heading], "access" => %w[inbound_heading outbound_heading], "backups" => %w[backups_heading],
       "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)

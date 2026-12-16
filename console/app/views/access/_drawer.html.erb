@@ -1,0 +1,12 @@
+<%# The add-rule drawer (ACCESS-V3; mockups access-v3-add-*.html): a dialog over the page, the whole screen on a phone.
+    The drawer controller opens it as a modal (focus inside, Escape closes) and, closed, gives focus back to the button
+    that opened it. Without script it's drawn open, and Close and Cancel are links back to the tab. %>
+<%# locals: (id:, title:, sub:, close_url:, opener:) %>
+<dialog id="<%= id %>" class="drawer" open aria-labelledby="<%= id %>_title" aria-describedby="<%= id %>_sub"
+        data-controller="drawer" data-drawer-close-url-value="<%= close_url %>" data-drawer-opener-value="<%= opener %>" data-action="cancel->drawer#cancel">
+  <div class="drawer-head">
+    <div><h2 id="<%= id %>_title"><%= title %></h2><p id="<%= id %>_sub"><%= sub %></p></div>
+    <%= link_to close_url, class: "row-menu-button drawer-x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <%= yield %>
+</dialog>

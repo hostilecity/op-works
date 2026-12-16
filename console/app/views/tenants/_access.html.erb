@@ -1,76 +1,29 @@
-<%# A tenant's Access tab (mockup tenant-access.html): read-only, from main's access files in the network project. Grants
-    change on the VM they're about, so each row links to its Access tab. %>
+<%# A tenant's Access tab (ACCESS-V3; mockup access-v3-tenant.html): the same rule lists as a VM's, for all its VMs, each
+    inbound rule naming its VM, and what it may reach in other tenants. Add inbound rule asks for the VM first; outbound
+    rules are the tenant's, held in its first VM's access file. A legacy tenant's VMs each keep their own outbound rules. %>
 <%# locals: (page:, tenant:, name:) %>
-<% access = page.access %>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_in_heading">
-  <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <h2 id="access_in_heading" class="text-base font-medium">Into <%= name %></h2>
-    <span class="hint text-xs">Ports <%= name %>'s VMs expose, enforced by OPNsense</span>
-  </div>
-  <% if access.inbound.empty? %>
-    <p class="hint">None of <%= name %>'s VMs exposes a port on main. A VM exposes one from its Access tab.</p>
-  <% else %>
-    <div class="relative overflow-x-auto">
-      <table class="data-table min-w-[560px]">
-        <thead><tr><th scope="col">VM and port</th><th scope="col">Purpose</th><th scope="col">Who can reach it</th><th scope="col"><span class="sr-only">Where to change it</span></th></tr></thead>
-        <tbody>
-          <% access.inbound.each do |row| %>
-            <tr>
-              <td class="whitespace-nowrap"><%= link_to row.instance.name, instance_path(row.instance, tab: "access"), class: "text-primary" %> <span class="font-mono text-xs"><%= row.ports %>/<%= row.protocol %></span></td>
-              <td><%= row.exposure %></td>
-              <td>
-                <% if row.grants.empty? %><span class="hint">Nobody yet</span><% end %>
-                <ul><% row.grants.each do |grant| %>
-                  <li><%= grant_source(grant) %></li>
-                <% end %></ul>
-              </td>
-              <td class="text-right"><%= link_to "#{row.instance.name}'s Access", instance_path(row.instance, tab: "access"), class: "text-primary text-xs whitespace-nowrap" %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
-</section>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_out_heading">
-  <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <h2 id="access_out_heading" class="text-base font-medium">Out of <%= name %></h2>
-    <span class="hint text-xs">From <%= tenant ? "tenant #{name}, or from one of its VMs still on a legacy /24" : "#{name}'s VMs, on their legacy /24s" %></span>
-  </div>
-  <% rows = access.outbound_grants + access.egress %>
-  <% if rows.any? %>
-    <div class="relative overflow-x-auto">
-      <table class="data-table min-w-[560px]">
-        <thead><tr><th scope="col">To</th><th scope="col">Ports</th><th scope="col">Granted</th><th scope="col"><span class="sr-only">Where to change it</span></th></tr></thead>
-        <tbody>
-          <% rows.each do |row| %>
-            <tr>
-              <td>
-                <% if row.egress %>
-                  <span class="font-mono text-xs"><%= row.egress["alias"] %></span> <span class="hint text-xs">(OPNsense alias)</span>
-                  <span class="block hint text-xs"><%= page.placed?(row.instance) ? "From tenant #{name}" : "From #{row.name} (legacy /24)#{"; becomes tenant #{name}'s once it moves" if tenant}" %></span>
-                <% else %>
-                  <%= row.instance ? link_to(row.name, instance_path(row.instance, tab: "access"), class: "text-primary") : row.name %> <span class="hint text-xs">(<%= row.instance ? tenant_label(row.instance.tenant) : "retired" %>)</span>, <%= row.exposure %>
-                  <span class="block hint text-xs">From <%= row.grant["from"] == "tenant" ? "tenant #{name}" : "#{row.grant['source']} (legacy /24)" %></span>
-                <% end %>
-              </td>
-              <td class="font-mono text-xs whitespace-nowrap"><%= row.ports %>/<%= row.protocol %></td>
-              <td class="hint whitespace-nowrap"><%= link_to "Change ##{row.change.id}", change_request_path(row.change), class: "text-primary" %>, <%= row.change.merged_at.utc.strftime("%-d %b") %></td>
-              <td class="text-right"><% if row.instance %><%= link_to "#{row.name}'s Access", instance_path(row.instance, tab: "access"), class: "text-primary text-xs whitespace-nowrap" %><% end %></td>
-            </tr>
-          <% end %>
-        </tbody>
-      </table>
-    </div>
-  <% end %>
-  <p class="hint"><%= "No other tenant's VM grants #{name} access." if access.outbound_grants.empty? %><%= " #{name} may reach no OPNsense alias outbound." if access.egress.empty? %> A grant is asked for on the VM it reaches, from its Access tab.</p>
-</section>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_inside_heading">
-  <h2 id="access_inside_heading" class="text-base font-medium">Inside the tenant</h2>
-  <% if !tenant.legacy? %>
-    <% legacy = page.to_move %>
-    <p><%= name %>'s VMs reach each other freely; no grant is needed.<% if legacy.any? %> <%= legacy.map(&:name).to_sentence %> <%= legacy.one? ? "joins" : "join" %> them once <%= legacy.one? ? "it moves" : "they move" %> from <%= legacy.one? ? "its" : "their" %> legacy /24.<% end %></p>
-  <% else %>
-    <p><%= tenant_label(tenant) %> is a legacy tenant: its VMs share their legacy /24s with other tenants' VMs, and OPNsense can't filter traffic between VMs on one /24.<% if page.placed.any? %> <%= page.placed.to_a.sort.to_sentence %> <%= page.placed.one? ? "is" : "are" %> on tenant <%= page.network_tenant.name %>'s network.<% end %></p>
-  <% end %>
-</section>
+<% access_page = AccessHelper::AccessPage.new(instance: nil, tenant:) %>
+<% rules = AccessRules.new(tenant_page: page) %>
+<% vms = (page.instances + page.namesake_vms).uniq(&:name).sort_by(&:name) %>
+<% holder = tenant.legacy? ? nil : vms.find { Tenant.placed?(_1) } %>
+<% add_refusal = vms.empty? ? "#{name} has no VMs yet: a rule is about one of them." : rules.posture.rules_refusal %>
+<% outbound_refusal = if tenant.legacy? then "Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab."
+                      elsif holder.nil? then "None of #{name}'s VMs is on its network yet: add outbound rules once one is."
+                      else (AccessRequest.new(instance: holder).then { _1.joining? ? nil : _1.refusal }) end %>
+<%= render "access/posture", posture: rules.posture, label: tenant.legacy? ? "legacy tenant #{name}: its VMs are on the legacy /24s" : "tenant #{name}" %>
+<%= render "access/pending", changes: rules.changes %>
+<% drawer = capture do %>
+<% if access_drawer == "inbound" %>
+  <% vm = vms.find { _1.name == (params[:vm].presence || @access_attempt&.instance&.name) } || vms.first %>
+  <% if vm %><%= render "access/drawer_inbound", form: AccessRequest.new(instance: vm), page: access_page, vms: %><% end %>
+<% elsif access_drawer == "outbound" %>
+  <% if outbound_refusal.nil? %><%= render "access/drawer_outbound", form: AccessRequest.new(instance: holder), page: access_page, rules: %><% end %>
+<% elsif access_drawer == "note" %>
+  <% vm = Instance.current.find_by(name: params[:vm].to_s) %>
+  <% rule = vm && (rules.inbound + rules.outbound + rules.into_others).find { _1.vm == vm && _1.edit == params[:rule].to_s } %>
+  <% if rule %><%= render "access/drawer_note", form: AccessRequest.new(instance: vm), page: access_page, rule: %><% end %>
+<% end %>
+<% end %>
+<%= render "access/panel", rules:, page: access_page, subject: "#{name}'s VMs", inbound_sub: "Into #{name}'s VMs",
+                           outbound_sub: tenant.legacy? ? "From #{name}'s VMs, each its own" : "From #{name}, for all its VMs", add_refusal:, outbound_refusal:, drawer_shown: drawer.present? %>
+<%= drawer %>

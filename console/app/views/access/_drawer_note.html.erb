@@ -1,0 +1,16 @@
+<%# Edit note (ACCESS-V3): a rule's note, its grant's or egress grant's reason, as a change of its VM's access file. %>
+<%# locals: (form:, page:, rule:) %>
+<% close_url = access_url(page) %>
+<%= render layout: "access/drawer", locals: { id: "edit_note_drawer", title: "Edit note", sub: "#{rule.ports} #{rule.label}, in #{form.instance.name}'s access file", close_url:, opener: "menu_button_#{rule.key}" } do %>
+  <%= form_with url: change_access_instance_path(form.instance), method: :post, scope: :access_request, class: "drawer-form", data: { turbo: false } do |f| %>
+    <%= hidden_field_tag :add, "note", id: nil %><%= hidden_field_tag :origin, page.origin, id: nil %><%= hidden_field_tag :vm, form.instance.name, id: nil %><%= hidden_field_tag :rule, rule.edit, id: nil %>
+    <%= f.hidden_field :operation, value: "note" %><%= f.hidden_field :id, value: rule.edit %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: @access_attempt %>
+      <div class="fld-label text-ink"><label for="access_request_reason" class="lbl">Note</label>
+        <%= f.text_field :reason, value: access_value("reason", rule.note.to_s), maxlength: 200, class: "fld w-full", autofocus: true %></div>
+      <%= render "access/plan", form:, lines: [ tag.li(tag.span("~", class: "sg") + " " + tag.span("Change the note of #{rule.ports} #{rule.label}"), class: "mod") ] %>
+    </div>
+    <%= render "access/foot", form:, close_url:, refusal: form.refusal %>
+  <% end %>
+<% end %>

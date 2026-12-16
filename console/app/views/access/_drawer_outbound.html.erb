@@ -1,0 +1,85 @@
+<%# Add outbound rule (ACCESS-V3; mockup access-v3-add-outbound.html): an OPNsense alias the last sync found, on a port, for
+    the VM (or every VM of its tenant); or another VM's exposed port, which writes the grant into that VM's access file, as
+    its inbound list then shows. Aliases are only ever made in OPNsense (ADR 0016). %>
+<%# locals: (form:, page:, rules:) %>
+<% holder = form.instance %>
+<% close_url = access_url(page) %>
+<% kind = access_value("destination").to_s.start_with?("port:") ? "port" : "alias" %>
+<% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
+<% refusal = form.joining? ? nil : form.refusal %>
+<% picked = access_value("destination") %>
+<% lists = [ [ "alias", "Aliases in OPNsense", outbound_alias_choices(rules) ], [ "port", "VMs' exposed ports", outbound_port_choices(holder) ] ] %>
+<% picked_label = lists.flat_map(&:last).find { _1.value == picked && _1.refusal.nil? }&.data&.fetch(:label) %>
+<% ports_label = access_value("ports", preset[2]).present? ? "#{access_value('ports', preset[2])}/#{access_value('protocol', preset[3] || 'TCP').downcase}" : "the ports you choose" %>
+<% from = form.in_tenant? ? "tenant #{form.tenant&.name} (#{form.tenant&.posture}), for all its VMs" : "#{holder.name}, on the legacy #{form.current['network'].presence || 'unknown'} /24" %>
+<%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: "From #{from}", close_url:, opener: "add_outbound" } do %>
+  <%= form_with url: change_access_instance_path(holder), method: :post, scope: :access_request, class: "drawer-form",
+                data: { turbo: false, controller: "access-rule", access_rule_vm_value: holder.name, access_rule_source_value: form.in_tenant? ? "tenant #{form.tenant&.name}" : holder.name } do |f| %>
+    <%= hidden_field_tag :add, "outbound", id: nil %><%= hidden_field_tag :origin, page.origin, id: nil %><%= f.hidden_field :operation, value: "outbound" %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: @access_attempt %>
+      <% if refusal %><p class="notice-info mt-3.5" role="status"><%= refusal %></p><% end %>
+      <fieldset data-controller="pick-filter">
+        <legend><span class="stepn">1</span>Destination</legend>
+        <div class="seg" role="radiogroup" aria-label="Destination type">
+          <label><%= radio_button_tag "destination_type", "alias", kind == "alias", id: "outbound_type_alias", data: { action: "access-rule#kind" } %>OPNsense alias</label>
+          <label><%= radio_button_tag "destination_type", "port", kind == "port", id: "outbound_type_port", data: { action: "access-rule#kind" } %>A VM's exposed port</label>
+        </div>
+        <label class="fld-label mt-2.5"><span class="sr-only">Search destinations</span>
+          <input type="search" class="fld w-full" placeholder="Search aliases and VMs" aria-controls="outbound_destinations" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+        <div id="outbound_destinations">
+          <% lists.each do |group, heading, choices| %>
+            <div class="pick-grp" role="group" aria-labelledby="outbound_grp_<%= group %>" data-pick-filter-target="group" data-access-rule-target="group" data-kind="<%= group %>" <%= "hidden" unless group == kind %>>
+              <h3 id="outbound_grp_<%= group %>"><%= heading %></h3>
+              <% if choices.empty? %>
+                <p class="tip"><%= icon(:info, size: 14) %><span><%= group == "alias" ? "OPNsense listed no aliases of yours at the last sync." : "No other VM exposes a port yet." %></span></p>
+              <% else %>
+                <ul class="pick">
+                  <% choices.each_with_index do |choice, i| %>
+                    <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small ].compact.join(' ').downcase %>">
+                      <label class="pick-opt<%= ' off' if choice.refusal %>">
+                        <%= f.radio_button :destination, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, id: "outbound_dest_#{group}_#{i}",
+                                           "aria-describedby": "outbound_dest_#{group}_#{i}_why", data: { action: "access-rule#update", access_rule_target: "destination", **choice.data } %>
+                        <%= icon(choice.icon, size: 16) %>
+                        <span class="nm"><%= choice.label %> <small id="outbound_dest_<%= group %>_<%= i %>_why"><%= choice.refusal || choice.small %></small></span>
+                        <span class="meta"><%= choice.meta %></span>
+                      </label>
+                    </li>
+                  <% end %>
+                </ul>
+              <% end %>
+              <% if group == "alias" %>
+                <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? "Synced #{time_ago_in_words(synced)} ago." : "Not read yet." %></span></div>
+              <% else %>
+                <p class="mt-1.5 text-xs text-muted">The rule goes in that VM's access file, and shows in its inbound list.</p>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+      </fieldset>
+      <fieldset data-access-rule-target="portStep" <%= "hidden" if kind == "port" %>>
+        <legend><span class="stepn">2</span>Port</legend>
+        <div class="presets">
+          <% AccessHelper::OUTBOUND_PRESETS.each do |key, label, port, protocol| %>
+            <label class="preset"><%= radio_button_tag "preset", key, key == preset.first, id: "outbound_preset_#{key}", data: { action: "access-rule#preset", port:, protocol: } %>
+              <b><%= label %></b><span><%= port ? "#{port}/#{protocol.downcase}" : "any port" %></span></label>
+          <% end %>
+        </div>
+        <div class="row2">
+          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: access_value("ports", preset[2].to_s), class: "fld w-28 font-mono", placeholder: "443 or 8000-8010", data: { access_rule_target: "ports", action: "input->access-rule#update" } %></div>
+          <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: access_value("protocol", preset[3] || "TCP") }, class: "fld", data: { access_rule_target: "protocol", action: "change->access-rule#update" } %></div>
+        </div>
+      </fieldset>
+      <div class="fld-label text-ink"><label for="access_request_reason" class="lbl"><span class="stepn"><%= kind == "port" ? 2 : 3 %></span>Note <span class="opt-t">(optional)</span></label>
+        <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
+      <div>
+        <span class="lbl"><span class="stepn"><%= kind == "port" ? 3 : 4 %></span>What changes</span>
+        <%= render "access/plan", form:, lines: [
+              tag.li(tag.span("+", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(form.in_tenant? ? "tenant #{form.tenant&.name}" : holder.name), " → ", tag.b(picked_label || "the destination you choose", data: { access_rule_target: "destName" }), " on ",
+                                                                         tag.span(ports_label, class: "font-mono", data: { access_rule_target: "allowPorts" }), " ",
+                                                                         tag.small(form.in_tenant? ? "For every VM in #{form.tenant&.name}; rule on its interface" : "A pass rule on #{holder.name}'s /24 interface") ]))) ] %>
+      </div>
+    </div>
+    <%= render "access/foot", form:, close_url:, refusal: %>
+  <% end %>
+<% end %>
