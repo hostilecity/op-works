@@ -9,7 +9,10 @@ RSpec.describe Runs::PullReconcileJob do
   let(:access_file) { "tf-config/projects/network/access_stg-shadetree.tf" }
   let(:access) { { "access" => { "name" => "stg-shadetree", "state" => { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree.example.net", "exposures" => {}, "grants" => [], "egress" => [] } } } }
 
-  before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) } }
+  before do
+    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
+    stub_request(:get, %r{#{api}/issues/\d+/comments\?per_page=100}).to_return(status: 200, body: "[]")
+  end
 
   def make(state:, pr:, kind: "access", files: [ access ], root: "network", **values)
     ChangeRequest.create!(root:, title: "Change", kind:, files:, state:, pr_number: pr, **values, **ChangeRequest.requested_by(operator)).tap { _1.update!(branch: "console/change-#{_1.id}") }
@@ -42,15 +45,23 @@ RSpec.describe Runs::PullReconcileJob do
     rejected = make(state: "rejected", pr: 272, files: [ access.deep_merge("access" => { "name" => "lb" }) ])
     elsewhere = make(state: "applied", pr: 280, files: [ access.deep_merge("access" => { "name" => "mail" }) ], **merged)
     own_merged = make(state: "applied", pr: 281, files: [ access.deep_merge("access" => { "name" => "api" }) ], **merged)
+    gone = make(state: "rejected", pr: 290, files: [ access.deep_merge("access" => { "name" => "old" }) ]).tap(&:destroy!) # its row deleted since
+    # Approved, then stopped around the merge, with a later change of its file: superseded only once GitHub lists its pull
+    # request open (review of #273). Its pull request isn't listed here (merged, maybe), so it's left for Plan again.
+    unknown = make(state: "failed", pr: 285, approved_at: 1.hour.ago, approved_head_sha: "b" * 40, approved_plan_hash: "p" * 64, approved_by_label: "owner@example.com",
+                   files: [ access.deep_merge("access" => { "name" => "cache" }) ])
+    make(state: "applied", pr: 286, files: [ access.deep_merge("access" => { "name" => "cache" }) ], **merged)
+    newest = ChangeRequest.maximum(:id)
     listed([ [ 264, c13.branch ], [ 267, c15.branch ], [ 270, live.branch ], [ 271, replan.branch ], [ 272, rejected.branch ], [ 279, elsewhere.branch ],
-             [ 281, own_merged.branch ], [ 290, "console/change-999999" ], [ 291, "access-ux-mockups" ], [ 292, c13.branch, "someone/op-works" ] ])
-    closing = { 264 => c13.branch, 267 => c15.branch, 272 => rejected.branch, 279 => elsewhere.branch, 290 => "console/change-999999" }
+             [ 281, own_merged.branch ], [ 290, gone.branch ], [ 291, "access-ux-mockups" ], [ 292, c13.branch, "someone/op-works" ],
+             [ 293, "console/change-#{newest + 1}" ] ])
+    closing = { 264 => c13.branch, 267 => c15.branch, 272 => rejected.branch, 279 => elsewhere.branch, 290 => gone.branch }
     closing.each { |number, ref| open_pull(number, ref) }
     stub_request(:post, %r{#{api}/issues/\d+/comments}).to_return(status: 201, body: "{}")
     patches = closing.keys.to_h { [ _1, stub_request(:patch, "#{api}/pulls/#{_1}").with(body: { state: "closed" }.to_json).to_return(status: 200, body: "{}") ] }
 
     run = reconcile
-    expect(run).to have_attributes(state: "succeeded", summary: "8 open pull requests of console changes; closed #264, #267, #272, #279, and #290.")
+    expect(run).to have_attributes(state: "succeeded", summary: "9 open pull requests of console changes; closed #264, #267, #272, #279, and #290.")
     expect(patches.values).to all(have_been_requested.once)
     expect(c13.reload).to have_attributes(state: "superseded", superseded_by: c14, failure: end_with("outside the access files. Superseded by change ##{c14.id}."))
     expect(c15.reload).to have_attributes(state: "superseded", superseded_by: c16, pull_live?: false)
@@ -59,8 +70,12 @@ RSpec.describe Runs::PullReconcileJob do
     expect(comment(267).with(body: { body: note.(c15, c16) }.to_json)).to have_been_made
     expect(comment(272).with(body: { body: rejected.pull_close_note }.to_json)).to have_been_made
     expect(comment(279).with(body: { body: "Closed by the Homelab Cloud console: change ##{elsewhere.id} was merged through #280. Its branch is left as it is." }.to_json)).to have_been_made
-    expect(comment(290).with(body: { body: "Closed by the Homelab Cloud console: it has no change #999999. Its branch is left as it is." }.to_json)).to have_been_made
-    [ 270, 271, 281, 291, 292 ].each { expect(a_request(:any, %r{#{api}/(pulls|issues)/#{_1}})).not_to have_been_made }
+    expect(comment(290).with(body: { body: "Closed by the Homelab Cloud console: it has no change ##{gone.id}. Its branch is left as it is." }.to_json)).to have_been_made
+    [ 264, 267 ].each { expect(comment(_1)).to have_been_made.once } # the sweep's own close, no pull_close run besides
+    expect(Run.where(job_type: "pull_close")).to be_empty
+    expect(unknown.reload).to have_attributes(state: "failed", plan_again?: true)
+    expect(lines(run)).to include("Pull request #293: change ##{newest + 1} is newer than any this console has, so it stays open.")
+    [ 270, 271, 281, 285, 291, 292, 293 ].each { expect(a_request(:any, %r{#{api}/(pulls|issues)/#{_1}})).not_to have_been_made }
     expect(a_request(:delete, /.*/)).not_to have_been_made # no branch deleted
     expect(lines(run)).to include("Change ##{c13.id} is superseded by change ##{c14.id}, a later change of #{access_file}.",
                                   "Pull request #270: change ##{live.id} can still go on, so it stays open.", "Pull request #264 (change ##{c13.id}): closed.")
@@ -76,6 +91,26 @@ RSpec.describe Runs::PullReconcileJob do
     run = reconcile
     expect(run).to have_attributes(state: "succeeded", summary: "1 open pull request of console changes; closed none.")
     expect(lines(run)).to include("Pull request #300 (change ##{first.id}): already closed.")
+  end
+
+  it "goes on past a pull request GitHub fails on, then fails naming it; and stops at ten full pages" do
+    one = make(state: "rejected", pr: 301)
+    two = make(state: "rejected", pr: 302, files: [ access.deep_merge("access" => { "name" => "web" }) ])
+    merged_now = make(state: "rejected", pr: 303, files: [ access.deep_merge("access" => { "name" => "db" }) ])
+    listed([ [ 301, one.branch ], [ 302, two.branch ], [ 303, merged_now.branch ] ])
+    stub_request(:get, "#{api}/pulls/301").to_return(status: 502)
+    open_pull(302, two.branch)
+    stub_request(:get, "#{api}/pulls/303").to_return(status: 200, body: { merged: true, state: "closed", head: { ref: merged_now.branch, repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" } }.to_json)
+    stub_request(:post, "#{api}/issues/302/comments").to_return(status: 201, body: "{}")
+    stub_request(:patch, "#{api}/pulls/302").to_return(status: 200, body: "{}")
+    run = reconcile
+    expect(run).to have_attributes(state: "failed", failure_reason: "error", summary: "3 open pull requests of console changes; closed #302.")
+    expect(lines(run)).to include("Pull request #301 (change ##{one.id}): GitHub wouldn't read pull request #301 (HTTP 502)",
+                                  "Pull request #303 (change ##{merged_now.id}): it was merged on GitHub just now: settle it by hand",
+                                  "Failed: couldn't settle #301 and #303: see above")
+
+    (1..10).each { |page| listed(Array.new(100) { [ (page * 1000) + _1, "feature-#{_1}" ] }, page:) }
+    expect(lines(reconcile).last).to eq("Failed: GitHub lists more than 1000 open pull requests: the sweep reads at most 10 pages")
   end
 
   it "fails, saying why, when GitHub won't list them or isn't set up, and starts one sweep at a time, hourly" do

@@ -76,7 +76,7 @@ module Runs
       raise
     end
 
-    PULL_GONE = { merged: "was merged outside the console", closed: "was closed on GitHub", conflicted: "conflicts with main, so it can never merge" }.freeze
+    PULL_GONE = { merged: "was merged outside the console, so main now holds its file: check main, then", closed: "was closed on GitHub:", conflicted: "conflicts with main, so it can never merge:" }.freeze
 
     # Plan again for a change whose first plan was refused (ChangeRequest#replan?): its pull request must still be open
     # and mergeable, and its branch's head the one pushed, then that head is planned again in a clone of main with the
@@ -85,7 +85,7 @@ module Runs
     # the change for good, and its pull request is closed.
     def replan_head(change, run, log)
       status = github.pull_status(change.pr_number, branch: change.branch)
-      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)}: nothing was changed; make a new request") unless status == :open
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
 
       in_workspace(run) do |workspace|
         clone(log, workspace)

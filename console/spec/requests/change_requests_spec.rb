@@ -126,7 +126,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   it "plans a merged change again after its apply failed, and only then" do
     post plan_again_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a merged change whose apply failed can be planned again.")
+    expect(flash[:notice]).to eq("Only a failed change that offers Plan again can be planned again, once no later change of its file is open.")
     change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1")
     get change_request_path(change)
     expect(page.text).to include("merged but not applied", "terraform apply exited with status 1")
@@ -185,6 +185,26 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Superseded by change ##{later.id}", "Nothing was merged: change ##{later.id}, a later change of its file, took its place.")
     post reject_change_request_path(later.tap { _1.update_columns(state: "waiting_for_approval", pr_number: nil) })
     expect(flash[:notice]).to eq("Rejected.")
+  end
+
+  # Review of #273: a change approved, then stopped around the merge, may have merged; only Plan again (asking GitHub)
+  # or the sweep (finding its pull request open) settles it, never a later change of its file.
+  it "never supersedes an approved change whose merge is unknown, and Plan again waits for the later change of its file" do
+    change.update!(state: "failed", approved_at: Time.current, approved_head_sha: "b" * 40, approved_plan_hash: "f" * 64, failure: "the worker hit an error (Timeout)")
+    later = ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)
+    expect(change.reload).to have_attributes(state: "failed", superseded_by: nil, plan_again?: true)
+    expect(Run.where(job_type: "pull_close")).to be_empty
+    expect(change.plan_again!(actor: operator)).to be(false) # the later change is pending: one change of a file at a time
+    later.update_columns(state: "rejected")
+    expect(change.plan_again!(actor: operator)).to be(true)
+  end
+
+  it "supersedes a refused plan's change before a Plan again that comes after it, which then finds nothing to do" do
+    change.update!(state: "failed", replan_head_sha: "b" * 40)
+    stale = ChangeRequest.find(change.id) # as a Plan again request loaded it, before the new request
+    ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)
+    expect(stale.plan_again!(actor: operator)).to be(false) # its row lock reads superseded
+    expect(change.reload).to have_attributes(state: "superseded", replan_head_sha: nil)
   end
 
   it "refuses to approve once the fleet-cmdb token has expired, and rejecting forgets it (P2-REQUEST)" do

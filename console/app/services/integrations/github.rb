@@ -80,13 +80,14 @@ module Integrations
     # Closes an unmerged pull request (ACCESS-SEGMENTS part 5: a released change's), only if it is the change's own: from
     # branch in this repository, into main (review of #232); any other is refused, untouched. :closed, :already_closed,
     # or :merged, which is left alone: a merged pull request's change is on main. comment: said on the pull request first,
-    # why the console closes it (CHANGE-PR-CLEANUP); a comment GitHub refuses doesn't stop the close. Its branch stays.
+    # why the console closes it (CHANGE-PR-CLEANUP), unless the console said so already (a close that failed before, or a
+    # pull_close run and a sweep at once); a comment GitHub refuses doesn't stop the close. Its branch stays.
     def close_pull(number, branch:, comment: nil)
       pull = own_pull(number, branch:, what: "closed")
       return :merged if pull["merged"] == true
       return :already_closed if pull["state"] == "closed"
 
-      comment!(number, comment) if comment
+      comment!(number, comment) if comment && !commented?(number)
       closed = call(:patch, "/repos/#{@repository}/pulls/#{number}", { state: "closed" })
       refuse(closed, "close pull request ##{number}") unless closed.ok?
       :closed
@@ -111,6 +112,8 @@ module Integrations
     # repository, as [{ number:, branch:, change_id: }]. Every other one is left out, never touched.
     CHANGE_BRANCH = %r{\Aconsole/change-([1-9][0-9]{0,17})\z}
     PULL_PAGES = 10
+    # The start of every comment the console leaves on a pull request it closes (ChangeRequest#pull_close_note).
+    CLOSE_MARK = "Closed by the Homelab Cloud console"
 
     def open_change_pulls
       (1..PULL_PAGES).each_with_object([]) do |page, found|
@@ -122,6 +125,7 @@ module Integrations
           found << { number: Integer(pull.fetch("number")), branch: pull.dig("head", "ref"), change_id: Integer(id) } if id && pull.dig("head", "repo", "full_name").to_s.casecmp?(@repository)
         end
         break found if pulls.size < 100
+        raise Runs::Failure.new("error", "GitHub lists more than #{PULL_PAGES * 100} open pull requests: the sweep reads at most #{PULL_PAGES} pages") if page == PULL_PAGES
       end
     end
 
@@ -166,6 +170,14 @@ module Integrations
       raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main): nothing was #{what}") unless ours
 
       pull
+    end
+
+    # Whether the console has said why already (CLOSE_MARK), on the first page of comments. Unread, it says it again.
+    def commented?(number)
+      response = call(:get, "/repos/#{@repository}/issues/#{number}/comments?per_page=100")
+      response.ok? && Array(response.json).any? { _1.is_a?(Hash) && _1["body"].to_s.start_with?(CLOSE_MARK) }
+    rescue Runs::Failure, Http::Unreachable
+      false
     end
 
     def comment!(number, body)

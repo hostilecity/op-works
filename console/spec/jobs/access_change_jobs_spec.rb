@@ -65,12 +65,13 @@ RSpec.describe "Access change jobs" do
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       change.reload
     end
-    { { state: "closed" } => "was closed on GitHub", { merged: true, state: "closed" } => "was merged outside the console",
-      { mergeable: false, mergeable_state: "dirty" } => "conflicts with main, so it can never merge" }.each do |values, said|
+    { { state: "closed" } => "was closed on GitHub:", { merged: true, state: "closed" } => "was merged outside the console, so main now holds its file: check main, then",
+      { mergeable: false, mergeable_state: "dirty" } => "conflicts with main, so it can never merge:" }.each do |values, said|
       pull.(**values)
-      expect(replan.()).to have_attributes(state: "failed", failure: "pull request #42 #{said}: nothing was changed; make a new request", replan_head_sha: nil, plan_again?: false)
+      expect(replan.()).to have_attributes(state: "failed", failure: "pull request #42 #{said} make a new request if it's still needed; nothing was planned", replan_head_sha: nil, plan_again?: false)
     end
-    pull.()
+    pull.(mergeable: nil, mergeable_state: "unknown") # GitHub hasn't worked it out yet: not a conflict, so it's planned
+    expect(replan.()).to have_attributes(state: "waiting_for_approval", replan_head_sha: nil)
     answer("head", "e" * 40) # someone pushed to its branch
     expect(replan.().failure).to eq("#{change.branch} is at eeeeeee, not the bbbbbbb the console pushed: nothing was changed; make a new request")
     expect(Run.where(job_type: "pull_close").count).to eq(4)

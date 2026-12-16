@@ -17,7 +17,8 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
 - **A change can still go on** (`ChangeRequest#pull_live?`) while it is open, merged and pending, or offering Plan again, Resume or a new token. Its pull request is never closed, either by `pull_close` (refused) or by the sweep.
 - **Superseded, unmerged.** A change of one instance's file or the version file (`request`, `resize`, `retire`, `agent_version`, `services`, `access`) that failed unmerged is superseded by the next change of the same file:
   - `superseded_by` is set, an audit entry is written (`change_request.superseded`), its token is forgotten and its pull request is closed.
-  - At propose time, `propose!` supersedes every such earlier change of the file. A new change of the file is only made once no earlier one is pending, so a superseded change could never go on: its branch was built on an older main.
+  - At propose time, `propose!` supersedes every such earlier change of the file that was never approved. A new change of the file is only made once no earlier one is pending, so a superseded change could never go on: its branch was built on an older main.
+  - An approved change whose apply stopped around the merge may have merged. It's never superseded at propose time: Plan again asks GitHub, and waits while a later change of its file is pending. The sweep supersedes it only once GitHub lists its pull request open (review of #273).
   - The change's page says "Superseded by change #N", and "Nothing was merged: change #N, a later change of its file, took its place."
   - Tenant changes stay their tenant's to end (`Tenant.release!`, `TenantDeletion`). A move and its tidy or revert change end in their own ways (Resume, Revert, Abandon). A `tenant_root` change holds a whole folder. None of these kinds is superseded by file, but each is closed when it is rejected or fails for good.
 - **Unmergeable is final** (`Runs::Final`). Each of these fails the change for good, with its approval cleared so Plan again isn't offered, and a worker run closes its pull request:
@@ -33,16 +34,18 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
   - The change's page offers Plan again, and Reject beside it (`reject!` takes a `replan?` change). Rejecting closes the pull request.
   - If the owner makes a new request instead, the refused change is superseded by it.
   - The bell's "Apply failed: plan again" item says "plan refused" for such a change.
+- **A pull request GitHub says is merged** while the console has its change unmerged: `pull_close` closes nothing and fails, loudly, for the owner to settle by hand.
+- **Said once.** The comment is skipped when a console comment ("Closed by the Homelab Cloud console") is already on the pull request, as after a close that failed, or a `pull_close` run and a sweep at once.
 - **The sweep** (`pull_reconcile`, a new job type; `PullReconcileScheduleJob` hourly at minute 27, `config/recurring.yml`), on the worker with GitHub's token:
-  1. Supersedes failed changes that a later change of their file has passed (`ChangeRequest.supersede_passed!`), each by the first change after it. These are the changes left before this issue.
-  2. Lists the open pull requests into main (every page, up to 1,000) and keeps those from a `console/change-<id>` branch in this repository. Every other pull request is left out and never read again or touched.
+  1. Lists the open pull requests into main (every page, up to 1,000; more fails the run) and keeps those from a `console/change-<id>` branch in this repository. Every other pull request is left out and never read again or touched.
+  2. Supersedes failed changes that a later change of their file has passed (`ChangeRequest.supersede_passed!`), each by the first change after it: an approved one only if its pull request is in that list. These are the changes left before this issue. It starts no `pull_close` run for them: step 3 closes them.
   3. Closes each one whose change is:
-     - missing: "it has no change #N";
+     - missing, with an id no higher than the console's newest change: "it has no change #N" (a higher id may be another console's, or newer than a restored backup, and is left open);
      - merged through another pull request: "merged through #M";
      - not `pull_live?`: the change's own note, "Superseded by #N" when known.
   4. Leaves the rest open, logging why: a live change's, and a merged change's own pull request if GitHub still shows it open.
 
-  It deletes no branch. One sweep runs at a time. It's skipped while GitHub isn't set up.
+  A pull request GitHub fails on is logged and the sweep goes on; the run fails at the end, naming them. It deletes no branch. One sweep runs at a time. It's skipped while GitHub isn't set up.
 
 ## Changes 13 and 15 on the first sweep
 
@@ -59,9 +62,9 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
 
 ## Edge cases
 
-- **A superseded change whose merge happened unrecorded** (approved, the answer lost): its pull request is merged on GitHub, so `pull_close` leaves it as it is ("merged on GitHub: left as it is"). The later change was proposed from main, which holds it.
+- **A change whose merge happened unrecorded** (approved, the answer lost) isn't superseded unless its pull request is listed open. If GitHub says a closed change's pull request is merged anyway, `pull_close` fails, naming it, for the owner to settle.
 - **A pull request that GitHub hasn't computed mergeability for yet** (`mergeable: null`): not conflicting. The CI wait goes on and the next look asks again. If GitHub can't be read, the wait or the refusal goes on as before.
-- **A database restored from an older backup**: a pull request whose change is missing is closed by the sweep. One whose change id was reused (its `pr_number` differs) is closed only if that change can't go on.
+- **A database restored from an older backup, or a second console on the repository**: a pull request whose change id is above the newest change is left open. One whose change id was reused (its `pr_number` differs) is closed only if that change can't go on.
 - **A comment refused** (the token lacks Pull requests: write on issues' comments): the pull request is still closed. Closing needs Pull requests: write, which the integration already has.
 
 ## Decisions for the owner

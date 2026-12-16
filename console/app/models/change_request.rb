@@ -540,44 +540,51 @@ class ChangeRequest < ApplicationRecord
     elsif rejected? then "rejected in the console"
     else "#{state} and can't go on"
     end
-    "Closed by the Homelab Cloud console: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
+    "#{Integrations::Github::CLOSE_MARK}: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
   end
 
   # Earlier changes of the same file that failed unmerged, of a kind a later change supersedes (SUPERSEDABLE_KINDS): this
   # change takes their place (CHANGE-PR-CLEANUP). Each is marked superseded, audited, and its pull request closed by a
   # worker run. A new change of the file is only made once no earlier one is pending (the database's one pending change
   # per file), so these can't go on as they are: one whose Plan again was still offered had its pull request built on an
-  # older main. Returns them.
+  # older main. Not an approved one (review of #273): its apply stopped around the merge, so whether it merged is
+  # unknown until Plan again asks GitHub, or the sweep finds its pull request still open (supersede_passed!). Returns
+  # them.
   def supersede_earlier!(actor:)
     return [] unless SUPERSEDABLE_KINDS.include?(kind)
 
-    self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).where(id: ...id).order(:id).lock.map do |earlier|
+    self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil, approved_at: nil).where(id: ...id).order(:id).lock.map do |earlier|
       earlier.superseded!(by: self, actor:)
       earlier
     end
   end
 
-  # Marks this failed, unmerged change superseded by a later change of its file, and closes its pull request.
-  def superseded!(by:, actor:)
+  # Marks this failed, unmerged change superseded by a later change of its file, and closes its pull request, unless the
+  # caller closes it (close: false, the sweep).
+  def superseded!(by:, actor:, close: true)
     said = failure.to_s.strip
     said += "." unless said.empty? || said.end_with?(".")
     update!(state: "superseded", superseded_by: by, replan_head_sha: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
     forget_token!
     Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
-    close_pull!(actor:)
+    close_pull!(actor:) if close
   end
 
   # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
   # superseding was recorded, such as changes #13 and #15 on stg-shadetree's access file. Each is superseded by the first
-  # change after it. Returns them.
-  def self.supersede_passed!(actor:)
+  # change after it. An approved one, whose merge is otherwise unknown, only when GitHub has just listed its pull request
+  # open (open: the open pull requests' numbers), so not merged (review of #273). The sweep closes their pull requests
+  # itself, so no pull_close run is started. Returns them.
+  def self.supersede_passed!(actor:, open:)
     where(kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).order(:id).filter_map do |earlier|
+      next if earlier.approved_at && !open.include?(earlier.pr_number)
+
       later = where(target_path: earlier.target_path).where("id > ?", earlier.id).order(:id).first or next
       transaction do
         earlier.lock!
         next unless earlier.failed? && !earlier.merged?
 
-        earlier.superseded!(by: later, actor:)
+        earlier.superseded!(by: later, actor:, close: false)
         earlier
       end
     end
@@ -590,6 +597,9 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false unless plan_again?
+      # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
+      # superseded by it): that one goes first.
+      next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
 
       update!(state: "proposing", failure: nil)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)

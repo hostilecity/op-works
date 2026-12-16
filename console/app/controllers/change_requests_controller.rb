@@ -95,7 +95,7 @@ class ChangeRequestsController < ApplicationController
 
   def plan_again
     replan = @change.replan?
-    return redirect_to(change_request_path(@change), notice: "Only a merged change whose apply failed can be planned again.") unless @change.plan_again!(actor: Current.operator)
+    return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
 
     show_run @change.latest_run, notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
   end

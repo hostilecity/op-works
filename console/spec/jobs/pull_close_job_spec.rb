@@ -23,6 +23,7 @@ RSpec.describe Runs::PullCloseJob do
   before do
     change.update!(branch: "console/change-#{change.id}")
     stub_request(:post, comments).to_return(status: 201, body: "{}")
+    stub_request(:get, "#{comments}?per_page=100").to_return(status: 200, body: "[]")
   end
 
   def pull(merged: false, state: "open", head: "console/change-#{change.id}", repo: "hostilecity/op-works", base: "main")
@@ -42,8 +43,21 @@ RSpec.describe Runs::PullCloseJob do
 
     pull(state: "closed")
     expect(close.summary).to eq("Pull request #42 was closed already.")
+    # Merged on GitHub while the console has it unmerged (review of #273): nothing closed, and the run fails, loudly.
     pull(merged: true, state: "closed")
-    expect(close.summary).to eq("Pull request #42 is merged on GitHub: left as it is.")
+    run = close
+    expect(run).to have_attributes(state: "failed", failure_reason: "error")
+    expect(run.log_lines.last.text).to eq("Failed: pull request #42 is merged on GitHub, but change ##{change.id} is rejected and unmerged in the console: " \
+                                          "main holds its files. Check main and the instance, and settle it by hand")
+
+    # Said already (a close that failed after its comment, or a sweep at the same time): not said again.
+    pull
+    stub_request(:get, "#{comments}?per_page=100").to_return(status: 200, body: [ { body: "Closed by the Homelab Cloud console: change ##{change.id} was rejected in the console." } ].to_json)
+    expect(close).to have_attributes(state: "succeeded")
+    expect(a_request(:post, comments)).to have_been_made.once
+    stub_request(:get, "#{comments}?per_page=100").to_return(status: 200, body: "<html>") # unread: said again
+    expect(close).to have_attributes(state: "succeeded")
+    expect(a_request(:post, comments)).to have_been_made.twice
   end
 
   it "fails when GitHub refuses, and refuses a change without a pull request or merged, or GitHub not set up" do
