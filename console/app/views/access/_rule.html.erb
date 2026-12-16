@@ -5,7 +5,7 @@
   <td class="r-port"><b><%= rule.ports %></b><span><%= rule.service %></span></td>
   <td class="r-src-cell">
     <div class="r-ent"><%= rule_icon(rule.kind) %><div class="r-txt">
-      <span class="r-src"><%= rule.label %><% if rule.kind == :alias %> <span class="pill off r-tag">alias</span><% end %></span> <small class="r-sub"><%= rule.detail %></small>
+      <span class="r-src"><%= rule.label %><% if rule.kind == :alias %><span class="sr-only"> </span><span class="pill off r-tag">alias</span><% end %></span> <small class="r-sub"><%= rule.detail %></small>
       <% if (warning = rule.warning) %>
         <div class="r-why<%= ' w' if warning.level == :warn %>"><span><%= warning.text %></span>
           <% if warning.fix %><%= access_button(warning.fix, warning.fix_label, page:, form: { class: "inline" }, "aria-label": "#{warning.fix_label.upcase_first}: #{name}") %><% end %>

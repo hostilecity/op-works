@@ -216,7 +216,7 @@
   .r-ent > svg { @apply mt-0.5 flex-none text-muted; }
   .r-txt { @apply min-w-0; }
   .r-src { @apply block font-medium; }
-  .r-src .r-tag { @apply ml-0.5 align-top font-normal; }
+  .r-src .r-tag { @apply ml-1.5 align-top font-normal; }
   .r-sub { @apply block text-[12.5px] leading-[18px] text-muted; }
   .r-sub:empty { @apply hidden; }
   .r-why { @apply mt-1 text-[12.5px] leading-[18px] text-fail; }
@@ -224,7 +224,6 @@
   .r-why.w { @apply text-warn-text; }
   .r-why button { @apply cursor-pointer font-medium text-primary underline; }
   .r-st { @apply flex min-h-5 flex-wrap items-center gap-x-1.5; }
-  .r-st .pill { @apply align-top; }
   .r-lock { @apply inline-flex items-center gap-1.5 text-[12.5px] text-muted; }
   .pill.ok { @apply border-line bg-white text-ink-soft; }
   .pill.pd { @apply border-transparent bg-[#fff4d6] text-[#8a5a00]; }
