@@ -13,9 +13,9 @@ The owner's model (2026-12-16), to make network rules understandable at a glance
 
 ## Data model (proposed)
 
-**Option A (drawn): exposures live in the console's database.** `port_exposures`: `instance_id`, `name`, `ports`, `protocol`; a name is unique on its VM. Rows are written or deleted at once and audited (`exposure.added`, `exposure.removed`). This needs a new ADR 0001 exception (below).
+**Option A (chosen by the owner, 2026-12-16): exposures live in the console's database.** `port_exposures`: `instance_id`, `name`, `ports`, `protocol`; a name is unique on its VM. Rows are written or deleted at once and audited (`exposure.added`, `exposure.removed`). This needs a new ADR 0001 exception (below).
 
-**Option B: exposures stay in git.** A VM's exposures go in a per-tenant `ports_<tenant>.auto.tfvars`. For each expose or remove, the worker opens a pull request and merges it automatically when its plan is empty (no firewall change), without an approval. Git keeps the whole desired configuration; the cost is a pull request and a plan run for every expose and remove, and an auto-merge without approval, which ADR 0001 does not allow today.
+**Option B (not chosen): exposures stay in git.** A VM's exposures go in a per-tenant `ports_<tenant>.auto.tfvars`. For each expose or remove, the worker opens a pull request and merges it automatically when its plan is empty (no firewall change), without an approval. Git keeps the whole desired configuration; the cost is a pull request and a plan run for every expose and remove, and an auto-merge without approval, which ADR 0001 does not allow today.
 
 **Both options need an ADR 0001 exception** (below): A for desired state kept only in the database, B for pull requests merged without an approval. The owner chooses A or B.
 
@@ -79,13 +79,19 @@ Legacy VMs' files stay as they are.
 - **ADR 0004:** it lets the console write only `instance_*` files (and the later named exceptions). It gains `access_tenant_<name>.tf` as a generated kind (and `ports_<tenant>.auto.tfvars` under option B), and the console deleting `access_<vm>.tf` files in the migration and on later moves, replacing ADR 0016's one generated file per exposing instance.
 - `requirements.md`: FR-6.2 and FR-6.3 say exposures and grants per VM; they change to exposures per VM and rules per tenant.
 
-## Decisions for the owner
+## Decisions
 
-1. Option A (exposures in the console's database: an ADR 0001 exception for database-only state, restored from the database backup) or option B (exposures in git: an ADR 0001 exception for pull requests the worker merges without approval when the plan is empty); and the tenant access file.
-2. Removing a rule's last target removes the rule in the same change.
-3. One rule per source in a tenant.
-4. Legacy tenants and VMs read-only.
-5. An internet rule's targets each take their own WAN port.
+Owner, 2026-12-16:
+- Option A: exposures in the console's database, with an ADR 0001 exception for database-only state, restored from the database backup; and the per-tenant access file.
+- Inbound rules target explicit VM ports only (1:1); no tenant-wide port-name targets. An opt-in "also add this VM to sibling rules" shortcut may be revisited later.
+- The built-in rows (same tenant; SSH from management) stay shown on the tenant tab for now.
+
+Still for the owner:
+
+1. Removing a rule's last target removes the rule in the same change.
+2. One rule per source in a tenant.
+3. Legacy tenants and VMs read-only.
+4. An internet rule's targets each take their own WAN port.
 
 ## Out of scope
 
