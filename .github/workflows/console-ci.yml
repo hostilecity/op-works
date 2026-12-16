@@ -72,13 +72,13 @@ jobs:
     timeout-minutes: 30
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
-      image: ruby:3.4.13
+      image: mirror.gcr.io/library/ruby:3.4.13
     defaults:
       run:
         working-directory: console
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -133,13 +133,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: ruby:3.4.13
+      image: mirror.gcr.io/library/ruby:3.4.13
     defaults:
       run:
         working-directory: console
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
