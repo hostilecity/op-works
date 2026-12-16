@@ -1043,3 +1043,19 @@
   - "Allowing lb on 443/tcp, which stg-shadetree doesn't expose yet, opens one change that exposes it and allows lb, and a refused grant leaves no exposure in the change; approved and applied, lb reaches stg-shadetree on 443 on the homelab."
   - "An ADR amending ADR 0021 section 2 is merged; requirements are updated; protected and private tenants have no 8910 web rule in the plan."
   blocked_by: [ACCESS-SEGMENTS]
+
+- key: MOVE-RESTARTS-SERVICES
+  title: "FR-6.7, FR-4.2: a move restarts a VM's managed services once its new network is up"
+  milestone: 8
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "area:network"
+  covers: [FR-6.7, FR-4.2]
+  spec: specs/move-restarts-services.md
+  goal: "After a move gives a VM its new address and DNS, the worker restarts the managed services that captured the old network, starting with Docker's containers, and Docker no longer starts before the network is up at boot."
+  done:
+  - "A VM with the docker service that moves into a tenant ends the move with every container resolving names (a check in the move's last step), with no hand restart; the step's run log shows which containers were restarted."
+  - "The docker role orders docker.service after network-online.target with the distribution's wait-online service enabled, and a VM rebooted while DHCP is slow starts its containers with working DNS."
+  - "A VM without the docker service skips the step, and a failed restart fails the step with its Resume, never the move's earlier steps."
+  blocked_by: [TENANT-MOVE]
