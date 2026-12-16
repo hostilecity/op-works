@@ -6,7 +6,7 @@ The owner found the Access tab wordy and hard to use (2026-12-15): stacked forms
 
 ## Scope
 
-- **Posture strip.** One line under the tabs: the posture, its tenant, and what it implies as short chips (inside tenant, inbound, internet inbound, outbound). "Compare postures" opens the three postures side by side. A VM on a legacy /24 shows "Same /24: not filtered" instead.
+- **Posture strip.** One line under the tabs: the posture, its tenant, and what it implies as short chips (inside tenant, inbound, internet inbound, outbound). A VM on a legacy /24 shows "Same /24: not filtered" instead.
 - **Rule lists.** Inbound and Outbound, each a table of rows: port and name, source or destination, note (the grant's `reason`), status, and a row menu (Edit note, Remove). One inbound row per grant; an exposure with no grant shows one row, "Nobody yet". Built-in rows come last in their list, after the owner's rules (pending first), greyed with a lock, and have no menu:
   - inbound: the VM's own tenant (all ports), and `ssh_from_management`: 22/tcp from the whole management network, today the legacy protected /24 (`10.27.0.0/24`: console, lb, runner, image builds);
   - outbound: the baseline (DNS and time to OPNsense), and HTTP/HTTPS to the internet (`modules/tenant`'s `web` rule, sequence 8910). Today every tenant has it; under the proposed posture only public does, and until that lands a protected or private tenant's row says "Removed for protected by the proposed posture".

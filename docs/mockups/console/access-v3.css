@@ -8,14 +8,6 @@
 .ip .posture .imp svg{flex:none}
 .ip .posture .imp.no{background:#fbeff0;color:#8e1b1b}
 .ip .posture .imp.yes{background:var(--ok-bg);color:#0f5a27}
-.ip .posture .more{margin-left:auto;font-size:12.5px}
-.ip .mxw{overflow-x:auto;max-width:100%}
-.ip table.mx{border-collapse:collapse;font-size:12.5px;margin-top:10px;width:100%}
-.ip table.mx th,.ip table.mx td{padding:6px 10px;border-bottom:1px solid #eceff2;text-align:left}
-.ip table.mx th{color:var(--muted);font-weight:500}
-.ip table.mx td.y{color:var(--ok)}
-.ip table.mx td.n{color:var(--muted)}
-.ip table.mx tr.cur td,.ip table.mx tr.cur th{background:#f4f8fe;font-weight:600}
 
 /* A pending-change bar above the rules. */
 .ip .pend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);color:#3d2c00;font-size:13.5px}
@@ -144,10 +136,8 @@
 .ip .inline-drawer .drawer{position:static;width:auto;box-shadow:none;justify-self:auto}
 
 @media (max-width:760px){
-  .ip .posture .more{margin-left:0}
-  .ip .posture .imp{white-space:normal}
-  .ip table.mx{min-width:560px}
-  .ip .rs-h .btn2{margin-left:0}
+    .ip .posture .imp{white-space:normal}
+    .ip .rs-h .btn2{margin-left:0}
   .ip table.rules thead{display:none}
   .ip table.rules,.ip table.rules tbody{display:block}
   .ip table.rules tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"port st act" "src src src" "note note note";gap:4px 8px;padding:10px 12px;border-bottom:1px solid #eceff2}
