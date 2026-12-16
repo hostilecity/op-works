@@ -151,6 +151,12 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbox")
       expect(response).to have_http_status(:unprocessable_content)
       expect(ChangeRequest.where(kind: "move")).to be_empty
+      # A private tenant takes grants only from protected tenants (ADR 0024): a legacy /24's isn't one.
+      ci.update!(posture: "private")
+      access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } },
+                           "grants" => [ { "id" => "g000002", "exposure" => "web", "from" => "network", "source" => "protected" } ], "egress" => [] })
+      get instance_path(sandbox, tab: "settings", move_target: "ci")
+      expect(card.at_css("#move_refused").text).to eq("Tenant ci is private, which takes grants only from protected tenants: revoke web from network protected on the Access tab first.")
     end
 
     it "refuses the console's own VM, a VM powered off or with volumes, an open change or a hold on its roots, and grants from it" do

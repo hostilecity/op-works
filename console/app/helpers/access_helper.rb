@@ -39,13 +39,18 @@ module AccessHelper
   end
 
   # The sources an inbound rule of form's VM can come from, in the drawer's groups (mockup access-v3-add-inbound.html):
-  # [[heading, [Choice]], ...]. Each the VM's posture doesn't take stays listed, off, saying why in one line.
+  # [[heading, [Choice]], ...]. Each the VM's posture doesn't take stays listed, off, saying why in one line; a posture
+  # that takes nothing on a legacy /24 (private) shows one line for them all (mockup access-v3-states.html, frame 3).
   def inbound_source_groups(form)
     posture = form.posture
     network = form.in_tenant? ? nil : form.current["network"]
     tenants = form.source_tenants.map do |t|
       Choice.new(value: "tenant:#{t.key}", label: t.name, small: "#{t.posture.capitalize} · #{pluralize(t.vm_count, 'VM')}", meta: "#{t.subnet}/28", icon: :tenants,
                  refusal: posture.source_refusal("tenant", source_tenant: t), data: { label: t.name })
+    end
+    unless posture.takes_legacy?
+      none = Choice.new(value: "none:", label: "None offered", small: nil, meta: nil, icon: :network, refusal: posture.source_refusal("network"), data: { label: "none" })
+      return [ [ "Tenants", tenants ], [ "Legacy /24s and their VMs", [ none ] ], [ "Internet", [ internet_choice(posture) ] ] ]
     end
     vms = form.source_instances.map do |vm|
       on = MoveRequest.network_of(vm)
@@ -56,9 +61,12 @@ module AccessHelper
       Choice.new(value: "network:#{key}", label: "#{key.capitalize} /24", small: "Every VM on it", meta: Tenants.legacy_subnet(key), icon: :network,
                  refusal: posture.source_refusal("network"), data: { label: "the legacy #{key} /24", same_network: network == key })
     end
-    internet = Choice.new(value: "internet:", label: "Internet (port forward)", small: "From OPNsense's WAN address", meta: nil, icon: :internet,
-                          refusal: posture.source_refusal("internet"), data: { label: "the internet", internet: true })
-    [ [ "Tenants", tenants ], [ "VMs on a legacy /24", vms ], [ "Legacy /24s", networks ], [ "Internet", [ internet ] ] ]
+    [ [ "Tenants", tenants ], [ "VMs on a legacy /24", vms ], [ "Legacy /24s", networks ], [ "Internet", [ internet_choice(posture) ] ] ]
+  end
+
+  def internet_choice(posture)
+    Choice.new(value: "internet:", label: "Internet (port forward)", small: "From OPNsense's WAN address", meta: nil, icon: :internet,
+               refusal: posture.source_refusal("internet"), data: { label: "the internet", internet: true })
   end
 
   # The destinations an outbound rule of holder's VM (or its tenant) can go to (mockup access-v3-add-outbound.html):

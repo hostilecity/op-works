@@ -115,6 +115,18 @@ RSpec.describe Generated::AccessFile do
     expect(described_class.new(name: "fleet", state: tenant_state, posture: "public").state["grants"].size).to eq(1)
     expect(described_class.new(name: "fleet", state: tenant_state).state["grants"].size).to eq(1) # no tenant row: nothing to read
     new_tenant!("fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
-    expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "a VM in a private tenant takes no grants: g000004")
+    expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "a VM in a private tenant takes grants only from protected tenants: g000004")
+  end
+
+  it "takes grants into a private tenant from protected tenants only, refusing the rest rather than dropping them (ADR 0024)" do
+    new_tenant!("fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
+    new_tenant!("shadetree", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt10")
+    new_tenant!("lb", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt11")
+    grant = ->(id, from, **more) { { "id" => id, "exposure" => "postgres", "from" => from, **more.stringify_keys } }
+    state = ->(grants) { { "network" => "tenant", "tenant" => "fleet", "host" => "fleet-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } }, "grants" => grants, "egress" => [] } }
+    expect(described_class.new(name: "fleet", state: state.([ grant.("g000001", "tenant", source: "shadetree") ])).state["grants"].size).to eq(1)
+    refused = [ grant.("g000001", "tenant", source: "shadetree"), grant.("g000002", "tenant", source: "lb"), grant.("g000003", "network", source: "protected"),
+                grant.("g000005", "instance", source: "ci", source_host: "ci-vm.hostilecity.net", source_network: "protected") ]
+    expect { described_class.new(name: "fleet", state: state.(refused)) }.to raise_error(ArgumentError, "a VM in a private tenant takes grants only from protected tenants: g000002, g000003, g000005")
   end
 end

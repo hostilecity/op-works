@@ -30,7 +30,7 @@ The steps are the ones the console runs for any other VM, done from another mach
 
 ### 1. Let the platform tenant reach what the worker needs
 
-From a tenant, OPNsense blocks every private range except what grants and egress allow, and passes only HTTP and HTTPS to the internet (ADR 0021 section 5). The tenant's baseline already covers DNS to OPNsense on the tenant's gateway and time; it covers nothing else unless `tenant_baseline` in `networks.auto.tfvars` lists it (it's empty today). GitHub and the state bucket are HTTPS on the internet, so they need nothing. Everything below does:
+From a tenant, OPNsense blocks every private range except what grants and egress allow, and passes HTTP and HTTPS to the internet only from a public tenant (ADR 0021 section 5, amended by ADR 0024): a protected or private tenant reaches the internet by grant only. The tenant's baseline already covers DNS to OPNsense on the tenant's gateway and time; it covers nothing else unless `tenant_baseline` in `networks.auto.tfvars` lists it (it's empty today). From a public tenant, GitHub and the state bucket are HTTPS on the internet, so they need nothing; from a protected or private one they need egress grants to aliases of their own too. Everything below does:
 
 | What the worker reaches | Where | Port |
 |---|---|---|

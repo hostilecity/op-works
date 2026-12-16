@@ -44,11 +44,12 @@ variable "tenants" {
     condition     = alltrue(concat([for g in var.grants : contains(keys(var.tenants), g.source) if g.from == "tenant"], var.tenant == null ? [] : [contains(keys(var.tenants), var.tenant)]))
     error_message = "A tenant these rules use isn't ready: it has no interface in tf-config/generated/tenants.tfvars."
   }
-  # The posture's limits (ADR 0021 section 2), enforced here as well as by the console's form: a VM in a protected
-  # tenant takes no grant from the internet, and one in a private tenant takes none at all.
+  # The posture's limits (ADR 0024, amending ADR 0021 section 2), enforced here as well as by the console's form and the
+  # generated access file: a VM in a protected tenant takes no grant from the internet, and one in a private tenant takes
+  # grants only from protected tenants (never a public or private tenant, a legacy network, a VM on one or the internet).
   validation {
-    condition     = var.tenant == null ? true : (try(var.tenants[var.tenant].posture, "") == "private" ? length(var.grants) == 0 : (try(var.tenants[var.tenant].posture, "") == "protected" ? length([for g in var.grants : g.id if g.from == "internet"]) == 0 : true))
-    error_message = "This VM's tenant's posture refuses these grants: a protected tenant takes none from the internet, a private one none at all."
+    condition     = var.tenant == null ? true : (try(var.tenants[var.tenant].posture, "") == "private" ? alltrue([for g in var.grants : g.from == "tenant" && try(var.tenants[g.source].posture, "") == "protected"]) : (try(var.tenants[var.tenant].posture, "") == "protected" ? length([for g in var.grants : g.id if g.from == "internet"]) == 0 : true))
+    error_message = "This VM's tenant's posture refuses these grants: a protected tenant takes none from the internet, a private one only grants from protected tenants."
   }
 }
 

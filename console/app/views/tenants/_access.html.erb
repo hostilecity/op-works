@@ -6,7 +6,7 @@
 <% rules = AccessRules.new(tenant_page: page) %>
 <% vms = (page.instances + page.namesake_vms).uniq(&:name).sort_by(&:name) %>
 <% holder = rules.egress_holder %>
-<% add_refusal = vms.empty? ? "#{name} has no VMs yet: a rule is about one of them." : rules.posture.rules_refusal %>
+<% add_refusal = vms.empty? ? "#{name} has no VMs yet: a rule is about one of them." : nil %>
 <% outbound_refusal = if tenant.legacy? then "Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab."
                       elsif holder.nil? then "None of #{name}'s VMs is on its network yet: add outbound rules once one is."
                       else AccessRequest.new(instance: holder).refusal end %>

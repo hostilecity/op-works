@@ -1,6 +1,6 @@
 # The network project's tenant settings as its last plan read them from main (ACCESS-V3): tenant_management, where SSH
 # into every tenant comes from ({ name => { "interface", "net" } }), and tenant_baseline, what every tenant reaches
-# besides DNS, time and the web ({ name => { "net", "port", "protocol" } }), both from
+# besides DNS and time, whatever its posture ({ name => { "net", "port", "protocol" } }), both from
 # tf-config/projects/network/networks.auto.tfvars, the values modules/tenant gets. The web app has no checkout, so the
 # worker records them at each plan of main's network project (Runs::TerraformWork#terraform_plan with record_settings:
 # a plan of main, or of the merged commit; never a pull request's head, which may hold older or unmerged values); the

@@ -40,7 +40,7 @@
     <% if rules.outbound.empty? %>
       <div class="rules-empty">
         <h3>No outbound rules</h3>
-        <p><%= rules.posture.legacy? ? "#{subject} reaches what OPNsense's own rules allow." : "Every VM in #{rules.posture.tenant.name} reaches DNS, time and the web today. Anything else needs a rule." %></p>
+        <p><%= rules.posture.outbound_summary || "#{subject} reaches what OPNsense's own rules allow." %></p>
         <% unless outbound_refusal %><div class="rules-quick"><%= link_to access_url(page, add: "outbound"), id: "add_outbound", class: "btn btn-sm gap-2" do %><%= icon(:plus, size: 16) %>Add outbound rule<% end %></div><% end %>
       </div>
     <% else %>

@@ -6,7 +6,7 @@
 <% close_url = access_url(page) %>
 <% exposures = form.base["exposures"].to_h %>
 <% preset = AccessHelper::INBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::INBOUND_PRESETS.first %>
-<% refusal = form.refusal || form.posture.rules_refusal %>
+<% refusal = form.refusal %>
 <% groups = inbound_source_groups(form) %>
 <% picked = access_value("source_choice") %>
 <% picked_label = groups.flat_map(&:last).find { _1.value == picked && _1.refusal.nil? }&.data&.fetch(:label) %>

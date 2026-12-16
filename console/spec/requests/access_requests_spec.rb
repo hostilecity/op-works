@@ -53,7 +53,9 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps", "lb legacy protected", "Cloudflare tunnel", "Pending ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh", "Legacy protected /24 10.27.0.0/24", "Management network: SSH for services, backups and deploys", "Built in" ] ])
-    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke", "Anyall ports", "80, 443http, https", "Anyall ports" ])
+    # Protected: no web out built in (ADR 0024); the last row says outbound is by rule only.
+    expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke", "Anyall ports", "Anyall ports" ])
+    expect(rows("outbound_heading").last).to eq([ "Anyall ports", "Anything else blocked", "Every other destination, the internet included: protected reaches out by rule only", "Built in" ])
     expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("What every VM in tenant shadetree can reach · kept in stg-shadetree's access file")
     expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp lb", "Actions for 443/tcp fastly_public" ])
@@ -80,6 +82,8 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     get instance_path(stg, tab: "access")
     expect(page.css(".rules-empty h3").map(&:text)).to eq([ "No inbound rules", "No outbound rules" ])
     expect(page.css(".rules-empty a").map(&:text).map(&:squish)).to eq([ "Allow HTTPS 443", "Allow SSH 22", "Allow Postgres 5432", "Custom rule", "Add outbound rule" ])
+    expect(page.at_css("section[aria-labelledby=outbound_heading] .rules-empty p").text)
+      .to eq("Every VM in shadetree reaches DNS and time only. Protected tenants reach the internet by rule only: add one per destination.")
     get instance_path(stg, tab: "access", add: "inbound", preset: "postgres")
     drawer = page.at_css("dialog#add_inbound_drawer")
     expect(drawer["aria-labelledby"]).to eq("add_inbound_drawer_title")
@@ -245,14 +249,48 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     expect(page.at_css(".notice-alert").text).to eq("Nothing was opened. That rule isn't there any more")
   end
 
-  it "keeps a private tenant's VM from every source, saying why" do
-    new_tenant!("homealert", posture: "private", interface_identifier: "opt11")
+  it "offers a private tenant's VM only protected tenants, saying why for the rest, and opens a rule from one (ADR 0024)" do
+    homealert = new_tenant!("homealert", posture: "private", interface_identifier: "opt11")
+    new_tenant!("runner", posture: "public", interface_identifier: "opt12")
     sec = Instance.create!(tenant: "legacy/homealert", name: "security-vm", address: "module.security-vm", in_git: true, in_state: true, network: "tenant", dns_name: "security-vm.hostilecity.net")
     get instance_path(sec, tab: "access")
-    expect(page.at_css("#add_inbound_refused").text).to eq("Private takes no rules from other tenants, legacy /24s or the internet today: only the management network's SSH.")
+    expect(page.at_css("#add_inbound_refused")).to be_nil
+    expect(page.at_css("section[aria-labelledby=outbound_heading] .rules-empty p").text)
+      .to eq("Every VM in homealert reaches DNS and time only. Private tenants reach the internet by rule only: add one per destination.")
     get instance_path(sec, tab: "access", add: "inbound")
-    expect(page.css("dialog .pick-opt:not(.off)")).to be_empty
-    expect(page.at_css("dialog .drawer-foot button[type=submit]")["disabled"]).to be_present
+    drawer = page.at_css("dialog#add_inbound_drawer")
+    expect(drawer.css(".pick-grp").map { [ _1.at_css("h3").text, _1.css(".pick-opt").map { |o| o.at_css(".nm").text.squish } ] }).to eq([
+      [ "Tenants", [ "fleet Protected · 0 VMs", "homealert Same tenant: already allowed.", "runner Public: private never takes traffic from public tenants.", "shadetree Protected · 1 VM" ] ],
+      [ "Legacy /24s and their VMs", [ "None offered Private takes only protected tenants. Move the source into one first." ] ],
+      [ "Internet", [ "Internet (port forward) Private never takes internet traffic." ] ]
+    ])
+    expect(drawer.css("input[name='access_request[source_choice]']:not([disabled])").map { _1["value"] }).to eq([ "tenant:fleet", "tenant:shadetree" ])
+
+    post change_access_instance_path(sec), params: { add: "inbound", origin: "instance:#{sec.id}",
+                                                     access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "tenant:runner" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("dialog .notice-alert").text).to eq("Nothing was opened. Security-vm is in a private tenant, which takes grants only from protected tenants")
+    post change_access_instance_path(sec), params: { add: "inbound", origin: "instance:#{sec.id}",
+                                                     access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "instance:lb" } }
+    expect(page.at_css("dialog .notice-alert").text).to eq("Nothing was opened. Security-vm is in a private tenant, which takes grants only from protected tenants")
+    post change_access_instance_path(sec), params: { add: "inbound", origin: "instance:#{sec.id}",
+                                                     access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "tenant:shadetree" } }
+    change = ChangeRequest.last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(change.files.first.dig("access", "state")).to include("tenant" => homealert.key, "grants" => [ include("from" => "tenant", "source" => "shadetree") ])
+  end
+
+  it "shows a public tenant's VM the web out built in, and offers it every source, the internet with a nudge to the tunnel" do
+    new_tenant!("platform", posture: "public", interface_identifier: "opt12")
+    web = Instance.create!(tenant: "legacy/platform", name: "edge-vm", address: "module.edge-vm", in_git: true, in_state: true, network: "tenant", dns_name: "edge-vm.hostilecity.net")
+    access("edge-vm", { "network" => "tenant", "tenant" => "platform", "host" => "edge-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => egress })
+    get instance_path(web, tab: "access")
+    expect(rows("outbound_heading").last(2)).to eq([ [ "80, 443http, https", "Internet public posture", "Web out, for every public tenant", "Built in" ],
+                                                    [ "Anyall ports", "Anything else blocked", "Every other destination", "Built in" ] ])
+    get instance_path(web, tab: "access", add: "inbound")
+    drawer = page.at_css("dialog#add_inbound_drawer")
+    expect(drawer.css(".pick-grp h3").map(&:text)).to eq([ "Tenants", "VMs on a legacy /24", "Legacy /24s", "Internet" ])
+    expect(drawer.css("input[type=radio][disabled]").map { _1["value"] }).to eq([ "tenant:platform" ])
   end
 
   describe "Sync now (ACCESS-EGRESS)" do

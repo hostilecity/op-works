@@ -225,16 +225,14 @@ class MoveRequest
       "grant from its new tenant on each, revoke these, then move it."
   end
 
-  # Grants on it the target's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
-  # private one none at all).
+  # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
+  # a private one only grants from protected tenants).
   def posture_refusal
-    accepted = AccessRequest.accepted_by(target.posture)
-    refused = access_before&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    refused = AccessPosture.refused(target.posture, access_before&.fetch("grants", nil).to_a)
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    "Tenant #{target.name} is #{target.posture}, which takes no #{target.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
-      "revoke #{named.to_sentence} on the Access tab first."
+    "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
   end
 
   def reset_checks

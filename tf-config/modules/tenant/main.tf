@@ -10,7 +10,8 @@
 #   4120  the baseline's other destinations (var.baseline: the fleet agent's API, mirrors kept inside, ...)
 #   5000  the console's access and egress grants (modules/access), on the source's interface
 #   8900  block every private range: the rest of the homelab, other tenants and the home LAN
-#   8910  HTTP and HTTPS to the internet: package mirrors, image pulls
+#   8910  HTTP and HTTPS to the internet, public tenants only (ADR 0024): protected and private have no egress but the
+#         console's grants (5000) and the baseline
 #   9000  block anything else from the tenant
 # And on each of var.management's interfaces: SSH from its network (the worker's Ansible, the runner's Kamal) into the
 # tenant, whatever its posture. Today that's the legacy protected /24; when the console and runner move into tenants,
@@ -29,6 +30,8 @@ locals {
   assigned    = var.interface != null
   # Each private range a tenant's VMs may not reach unless a grant says so; the internet rule follows them.
   private = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+  # Only a public tenant has HTTP and HTTPS out built in (ADR 0024, amending ADR 0021 section 2).
+  web = local.assigned && var.posture == "public" ? toset(["80", "443"]) : toset([])
 }
 
 resource "opnsense_interfaces_vlan" "this" {
@@ -122,8 +125,10 @@ resource "opnsense_firewall_filter" "private" {
   }
 }
 
+# Keyed by port as before, so a public tenant's two rules keep their addresses; a protected or private tenant's are
+# destroyed (ADR 0024).
 resource "opnsense_firewall_filter" "web" {
-  for_each = local.assigned ? toset(["80", "443"]) : toset([])
+  for_each = local.web
 
   description = "${local.description} out ${each.key}"
   sequence    = 8910

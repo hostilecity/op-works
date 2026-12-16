@@ -275,17 +275,24 @@ RSpec.describe AccessRequest do
       expect(request("grant", exposure: "postgres", from: "network", source: "protected").submit!(actor: operator).title).to eq("Grant postgres on fleet to network protected")
     end
 
-    it "keeps a protected tenant from the internet, and a private one from every source" do
+    it "keeps a protected tenant from the internet, and a private one from everything but protected tenants (ADR 0024)" do
       fleet_tenant.update!(posture: "protected")
       merged(base.merge("network" => "tenant", "tenant" => "fleet"))
       internet = request("grant", exposure: "postgres", from: "internet", wan_port: "8443")
       expect(internet.submit!(actor: operator)).to be_nil
       expect(internet.errors.full_messages.sole).to eq("Fleet is in a protected tenant, which takes no grants from the internet")
+      expect(request("grant", exposure: "postgres", from: "elsewhere").tap { _1.submit!(actor: operator) }.errors.full_messages.sole).to eq("Elsewhere isn't a source fleet's protected tenant takes")
       fleet_tenant.update!(posture: "private")
       network = request("grant", exposure: "postgres", from: "network", source: "public")
-      expect(network.accepted_sources).to eq([])
+      expect(network.accepted_sources).to eq(%w[tenant])
       expect(network.submit!(actor: operator)).to be_nil
-      expect(network.errors.full_messages.sole).to eq("Fleet is in a private tenant: it takes no grants, apart from the baseline's management flows")
+      expect(network.errors.full_messages.sole).to eq("Fleet is in a private tenant, which takes grants only from protected tenants")
+      new_tenant!("lb", posture: "public", vlan_id: 2802, subnet: "10.28.192.16/28", state: "ready", interface_identifier: "opt11")
+      public_source = request("grant", exposure: "postgres", from: "tenant", source: "lb")
+      expect(public_source.submit!(actor: operator)).to be_nil
+      expect(public_source.errors.full_messages.sole).to eq("Fleet is in a private tenant, which takes grants only from protected tenants")
+      change = request("grant", exposure: "postgres", from: "tenant", source: "shadetree").submit!(actor: operator)
+      expect(change.files.first.dig("access", "state", "grants").sole).to include("from" => "tenant", "source" => "shadetree")
     end
 
     it "makes egress the tenant's, refusing one another VM of the tenant already holds" do
@@ -319,7 +326,6 @@ RSpec.describe AccessRequest do
       expect(form.errors.full_messages.sole).to eq("Bogus isn't a source fleet's public tenant takes")
       fleet_tenant.destroy!
       expect(request("expose").accepted_sources).to be_nil # no tenant row: no posture to read
-      expect(described_class.accepted_by(nil)).to eq([])
     end
   end
 
