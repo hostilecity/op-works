@@ -4,6 +4,8 @@ module Runs
   # Read-only on infrastructure. The change then waits for approval with this run's plan: of each root it applies, for a
   # tenant's first change (the host root and the network project, ADR 0021). For a change merged but not
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
+  # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
+  # request's head again, as it was pushed (CHANGE-PR-CLEANUP).
   # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!) has its
   # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
   class ProposeJob < RunJob
@@ -18,6 +20,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
         recover_merge(change) if !change.merged? && change.pr_number
@@ -44,7 +47,7 @@ module Runs
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
 
-          plan = plan_change(log, workspace, change)
+          plan = replannable(change, head) { plan_change(log, workspace, change) }
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
@@ -55,15 +58,55 @@ module Runs
     private
 
     # Plan again for a change whose apply stopped around the merge: GitHub says whether it was merged at the approved head
-    # (review R88-2). If it wasn't, there is nothing to plan again: a new request is needed.
+    # (review R88-2). If it wasn't, there is nothing to plan again: the change fails for good, its pull request is closed
+    # by a worker run, and a new request is needed (CHANGE-PR-CLEANUP).
     def recover_merge(change)
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
       unless merge
         RootHold.release!(change) # a move whose merge's answer was lost kept its holds until now (Runs::MoveWork#merge_move!)
-        raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request")
+        raise Runs::Final.new("refused", "pull request ##{change.pr_number} wasn't merged: the console closes it; make a new request")
       end
 
       change.merged!(merge)
+    end
+
+    # A plan refused for something outside the change (Runs::Failure#plan_again?, main's network project not applied):
+    # the pushed head is kept, so Plan again plans it again rather than the owner making a new request.
+    def replannable(change, head)
+      yield
+    rescue Runs::Failure => e
+      change.update_columns(replan_head_sha: head) if e.plan_again? && !e.is_a?(Runs::Final)
+      raise
+    end
+
+    PULL_GONE = { merged: "was merged outside the console, so main now holds its file: check main, then", closed: "was closed on GitHub:", conflicted: "conflicts with main, so it can never merge:" }.freeze
+
+    # Plan again for a change whose first plan was refused (ChangeRequest#replan?): its pull request must still be open
+    # and mergeable, and its branch's head the one pushed, then that head is planned again in a clone of main with the
+    # branch fetched. The plan binds to that head and its parent, the main it was made from, as the first plan did: if
+    # main moved since, the apply finds it so after the merge and asks again (Runs::ApplyJob#moved). Anything else ends
+    # the change for good, and its pull request is closed.
+    def replan_head(change, run, log)
+      status = github.pull_status(change.pr_number, branch: change.branch)
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
+
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        repo = workspace.join("repo")
+        git(log).run([ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "checkout", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        unless head == change.replan_head_sha
+          raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{change.replan_head_sha.first(7)} the console pushed: nothing was changed; make a new request")
+        end
+
+        base = rev_parse(log, workspace, "HEAD^1")
+        run.update_columns(commit_sha: head)
+        plan = replannable(change, head) { plan_change(log, workspace, change) }
+        run.update_columns(summary: plan.summary)
+        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+        log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
+      end
     end
 
     # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!; marked
@@ -73,7 +116,7 @@ module Runs
     #
     # If it fails before the push, nothing changed on GitHub: the change goes back to waiting for approval as it was,
     # saying why the operation wasn't taken. After the push, the branch holds the new file: the change keeps it and fails
-    # with its head kept (head_sha), so the pushed head is what a later plan plans.
+    # with the pushed head kept for Plan again (replan_head).
     def propose_joined(change, run, log)
       pushed = nil
       in_workspace(run) do |workspace|
@@ -96,7 +139,7 @@ module Runs
         log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
       end
     rescue Runs::Failure, StandardError => e # a propose run never parks
-      pushed ? kept_join(change, pushed) : undo_join(change, e, log)
+      pushed ? kept_join(change, pushed, e) : undo_join(change, e, log)
       raise
     end
 
@@ -112,10 +155,10 @@ module Runs
       log.console("Nothing was pushed: change ##{change.id} waits for approval as it was.")
     end
 
-    # The branch holds the new file: kept, with its head, so planning it again plans what was pushed. With CHANGE-PR-
-    # CLEANUP (#273) merged, this is where its replan_head_sha is set to pushed, so Plan again plans this head.
-    def kept_join(change, pushed)
-      change.update_columns(head_sha: pushed, joined_from: nil)
+    # The branch holds the new file: kept, with its head as the one Plan again plans (replan_head_sha, ChangeRequest#replan?),
+    # unless the failure ends the change for good (Runs::Final, whose failure clears it).
+    def kept_join(change, pushed, error)
+      change.update_columns(head_sha: pushed, replan_head_sha: (pushed unless error.is_a?(Runs::Final)), joined_from: nil)
     end
 
     # A joined change's branch, as its last plan had it: fetched and checked out, so the new commit follows it. Anything

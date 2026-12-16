@@ -24,7 +24,7 @@ RSpec.describe Integrations::Github do
     expect([ read, rename ]).to all(have_been_requested)
     expect { client.update_pull(7, branch: "console/change-2", title: "t", body: "b") }.to raise_error(Runs::Failure, /isn't the change's own/)
     stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.merge(state: "closed").to_json)
-    expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "pull request #7 was closed on GitHub: reject this change and make a new one")
+    expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Final, "pull request #7 was closed on GitHub: make a new request if it's still needed")
     stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.to_json)
     stub_request(:patch, "#{api}/pulls/7").to_return(status: 422, body: { message: "Validation Failed" }.to_json)
     expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "GitHub wouldn't update pull request #7 (HTTP 422: Validation Failed)")
