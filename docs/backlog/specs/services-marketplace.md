@@ -1,6 +1,6 @@
 # SERVICES-MARKETPLACE: a VM's Services tab as a marketplace, with a tab per installed service
 
-Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2). Decisions: [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md), [ADR 0018](../../decisions/0018-database-backups.md). Mockups: [`services-v3-marketplace.html`](../../mockups/console/services-v3-marketplace.html), [`services-v3-empty.html`](../../mockups/console/services-v3-empty.html), [`services-v3-install.html`](../../mockups/console/services-v3-install.html), [`services-v3-remove.html`](../../mockups/console/services-v3-remove.html), [`services-v3-scale.html`](../../mockups/console/services-v3-scale.html).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2). Decisions: [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md), [ADR 0018](../../decisions/0018-database-backups.md). Mockups: [`services-v3-marketplace.html`](../../mockups/console/services-v3-marketplace.html), [`services-v3-empty.html`](../../mockups/console/services-v3-empty.html), [`services-v3-install.html`](../../mockups/console/services-v3-install.html), [`services-v3-remove.html`](../../mockups/console/services-v3-remove.html), [`services-v3-scale.html`](../../mockups/console/services-v3-scale.html), [`services-v3-request.html`](../../mockups/console/services-v3-request.html).
 
 The owner's request (2026-12-16): a VM's services shown like an app marketplace, where the owner opts the VM into Docker, Postgres, a GitHub Actions runner and, later, more; backups become part of PostgreSQL; each installed service gets its own tab. The per-service tabs are [SERVICE-TABS-DOCKER](service-tabs-docker.md), [SERVICE-TABS-POSTGRES](service-tabs-postgres.md) and [SERVICE-TABS-RUNNER](service-tabs-runner.md).
 
@@ -14,6 +14,15 @@ The owner's request (2026-12-16): a VM's services shown like an app marketplace,
 - **Remove** is on each service tab's About card (the fleet agent's card, since it has no tab), never one click from Install. It opens a change that removes the service from the services file. It is refused while another installed service depends on it, saying which. The dialog quotes the catalog's `uninstall` text: Ansible doesn't uninstall (as today). Removing PostgreSQL warns that backups stop and asks for the VM's name.
 - **Backups are part of PostgreSQL.** The `backup_agent` role stays a role (its tasks and inputs are unchanged), but its catalog entry gains `part_of: postgres`: the marketplace shows no card for it, Install PostgreSQL sets its inputs (pg_dump weekly at 03:00 by default, pgBackRest or None), and the PostgreSQL tab edits them. Removing postgres removes `backup_agent` in the same change.
 
+## Request VM: a Services step (owner, 2026-12-16)
+
+Request VM gets a **Services** step after the operating system, size and image: the marketplace in compact form (search, category chips, a card with a checkbox per service). Any catalog service can be picked: Docker, PostgreSQL (its inputs and backup settings open in its card when ticked), the GitHub runner, the fleet agent, and future roles with no code change.
+
+- **Dependencies** are added and locked with the reason ("Added: PostgreSQL needs it"); unticking the service that needed one unlocks it.
+- **The same refusals and hints** as the Services tab: the fleet agent is "Not offered" on an image family with no agent release (ADR 0020), changing as the operating system changes; its egress hint names whether the tenant already allows it.
+- **One change.** The services chosen are written to `instance_<name>.services.yml` beside the instance file in the request's change, checked with the catalog like any services file, and installed on the first apply: Terraform creates the VM, then the worker runs Ansible for its services in dependency order. A failed service install leaves the VM created and shows Install failed on its card, with Retry.
+- The step replaces today's separate "Image and services", "Backups" and "Fleet agent" sections of request.html; the old fleet agent option becomes this card.
+
 ## Catalog changes (ADR 0009 amendment, for the owner)
 
 `meta/console.yml` gains three optional fields, checked by `ServiceCatalog` like the others:
@@ -24,7 +33,7 @@ The owner's request (2026-12-16): a VM's services shown like an app marketplace,
 
 ## Open points for the owner
 
-1. **Remove means "stop managing"** (today's behaviour), not uninstall. Real uninstall tasks per role (`state: absent`) would be a later issue. Keep it?
+1. **Remove means "stop managing"** (today's behaviour), not uninstall, except the fleet agent, which really uninstalls and retires its host (owner, 2026-12-16; FLEET-AGENT-SERVICE). Real uninstall tasks per role (`state: absent`) would be a later issue. Keep it?
 2. **`part_of` vs merging roles.** Proposed: keep `backup_agent` as its own role and hide it behind postgres. The alternative folds its inputs into the postgres role; simpler catalog, bigger role change.
 3. **Default backup on install:** pg_dump weekly at 03:00, as drawn, or None?
 

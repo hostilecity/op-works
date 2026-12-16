@@ -1114,8 +1114,8 @@
   spec: specs/services-marketplace.md
   goal: "A VM's Services tab shows the catalog as cards (installed, available, set at request) with search, filter and categories, Install and Remove open the existing services change, and each applied service adds its own tab."
   done:
-  - "The owner has approved the services-v3*.html mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
-  - "Install adds missing dependencies to the same change and Remove is refused while another service needs it; request specs cover both, a pending change and each catalog input type."
+  - "The owner has approved the services-v3*.html mockups and the spec's open points; the built tab, dialogs and Request VM's Services step match them at 1400 and 390 px."
+  - "Install, on the tab or at request, adds missing dependencies to the same change, and services chosen at request install on first apply; Remove is refused while another service needs it; specs cover each."
   - "The Backups tab is gone and its links land on the PostgreSQL tab; the ADR 0009 amendment (category, icon, part_of) is merged and every role's meta/console.yml has them."
   blocked_by: []
 
@@ -1179,6 +1179,6 @@
   goal: "The fleet agent is a marketplace service: installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned, signature-checked release and enrolls, and removing it uninstalls the agent and retires the host."
   done:
   - "The fleet_agent role installs the pinned release with its signature checked and enrolls with a token from the worker that never reaches git, a log or a command line; a rerun changes nothing."
-  - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls it and retires the host; a family with no agent release isn't offered."
-  - "The ADR 0008 and ADR 0009 amendments are merged, and Request VM's agent option preselects the service."
+  - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls the agent and retires its host in fleet-cmdb after a typed-name confirm; a family with no agent release isn't offered."
+  - "The owner has chosen how the agent installs at request (Ansible or cloud-init), and the ADR 0008 and ADR 0009 amendments are merged."
   blocked_by: [SERVICES-MARKETPLACE]
