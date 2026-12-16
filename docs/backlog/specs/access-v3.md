@@ -1,0 +1,34 @@
+# ACCESS-V3: Access tabs as inbound and outbound rule lists, one change per rule
+
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-6.2, FR-6.3, FR-6.5, FR-6.7). Decisions: [ADR 0016](../../decisions/0016-access-policies-in-opnsense.md), [ADR 0021](../../decisions/0021-tenants-one-vlan-each.md), [ADR 0023](../../decisions/0023-tenants-own-roots-cross-state-moves.md). Mockups: [`access-v3.html`](../../mockups/console/access-v3.html), [`access-v3-add-inbound.html`](../../mockups/console/access-v3-add-inbound.html), [`access-v3-add-outbound.html`](../../mockups/console/access-v3-add-outbound.html), [`access-v3-tenant.html`](../../mockups/console/access-v3-tenant.html), [`access-v3-states.html`](../../mockups/console/access-v3-states.html).
+
+The owner found the Access tab wordy and hard to use (2026-12-15): stacked forms, long paragraphs, and a grant that needs an approved exposure first. This replaces `instances/_access.html.erb` and `tenants/_access.html.erb` with the mockups' layout. The access file format and the network project don't change.
+
+## Scope
+
+- **Posture strip.** One line under the tabs: the posture, its tenant, and what it implies as short chips (inside tenant, inbound, internet inbound, outbound). "Compare postures" opens the three postures side by side. A VM on a legacy /24 shows "Same /24: not filtered" instead.
+- **Rule lists.** Inbound and Outbound, each a table of rows: port and name, source or destination, note (the grant's `reason`), status, and a row menu (Edit note, Remove). One inbound row per grant; an exposure with no grant shows one row, "Nobody yet". Built-in rows come first in their group, greyed with a lock, and have no menu:
+  - inbound: the VM's own tenant (all ports), and the baseline's SSH from the console's worker and the runner;
+  - outbound: the baseline (DNS and time to OPNsense), and for a public tenant HTTP/HTTPS to the internet.
+- **Status.** Active (on main and applied), Pending with the change's link (in an open change), Removing with the change's link (struck through), and the warnings below. A pending-change bar above the lists names the open change and links to Review.
+- **Add inbound rule.** A drawer (full screen on a phone):
+  1. Port: presets HTTPS 443/tcp, SSH 22/tcp, Postgres 5432/tcp, Custom; name, ports and protocol stay editable. A port the VM already exposes is reused by name.
+  2. Source: grouped radio rows (tenants, VMs on a legacy /24, legacy /24s, internet), filtered by a search box. Only sources the posture takes can be picked; the others stay listed, disabled, with one line saying why (same tenant, posture, never the internet). A tenant is always the whole tenant.
+  3. Note, optional.
+  4. What changes: the operations in words, with the access file and whether it's a new change or joins the open one.
+  The submit opens one change holding both operations: `expose` (if the port isn't exposed) and `grant`. A new `AccessRequest` operation, `add_inbound`, validates both together, so a refused grant exposes nothing.
+- **Add outbound rule.** The same drawer: destination is an OPNsense alias (synced list, with the ports each is already allowed on) or "A VM's exposed port", which writes the grant into that VM's access file, as its inbound list then shows. Port presets HTTPS 443, SMTP 587, SSH 22, Custom. It says the rule applies to every VM in the tenant.
+- **Tenant Access tab.** The same lists for all the tenant's VMs, each inbound row naming its VM, and Add inbound rule asks for the VM first. "Into other tenants" lists the grants this tenant holds to other tenants' VMs.
+- **Empty states.** "No inbound rules" with quick buttons (Allow HTTPS 443, SSH 22, Postgres 5432, Custom rule), each opening the drawer filled in; "No outbound rules" with Add outbound rule.
+- **Warnings, inline, one line each with the fix:**
+  - a source VM that moved into a tenant: "Swap for tenant fleet" opens one change revoking the grant and granting the tenant;
+  - a retired source: "Remove this rule";
+  - a source on the VM's own legacy /24: "Not enforced";
+  - an alias missing at the last sync: "Alias missing", with Remove.
+- **One open change per VM.** Today a second change is refused while one is open. Proposed: a new rule or removal joins the open change (a new commit on its branch, re-planned) until it's approved; the drawer and its button say so ("Add to change #71"). If the owner keeps the refusal, the Add buttons are disabled with "Change #71 is open: approve or close it first."
+- **Posture rules (owner, 2026-12-15, proposed, not yet in an ADR):** public takes any tenant, the legacy /24s and the internet, and has HTTP/HTTPS egress built in; protected takes any tenant and the legacy /24s, never the internet; private takes only protected tenants, never public ones, the internet or (as drawn) the legacy /24s; protected and private have no egress but rules. `AccessRequest::ACCEPTED`, the generated access file and `modules/access` change together, in a pull request that records the ADR.
+
+## Out of scope
+
+- Creating or editing OPNsense aliases (never, ADR 0016).
+- Changing the access file's format or the network project's rules.

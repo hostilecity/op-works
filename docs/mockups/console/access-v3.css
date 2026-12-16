@@ -1,0 +1,173 @@
+/* Access v3 mockups (access-v3*.html): cloud-firewall style rule lists, an add-rule drawer, posture legend.
+   Builds on console.css and instance-page.css (the .ip tokens). No external requests, no script. */
+
+/* Posture strip: what the posture implies, in four short cells. */
+.ip .posture{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 16px;background:#fff;border:1px solid var(--rule);border-radius:10px;font-size:13px}
+.ip .posture .pname{display:inline-flex;align-items:center;gap:8px;font-weight:600;padding-right:6px}
+.ip .posture .imp{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#f1f4f7;color:var(--ink);white-space:nowrap}
+.ip .posture .imp svg{flex:none}
+.ip .posture .imp.no{background:#fbeff0;color:#8e1b1b}
+.ip .posture .imp.yes{background:var(--ok-bg);color:#0f5a27}
+.ip .posture .more{margin-left:auto;font-size:12.5px}
+.ip details.cmp > summary{cursor:pointer;color:var(--accent);font-size:12.5px;list-style:none}
+.ip details.cmp > summary::-webkit-details-marker{display:none}
+.ip .mxw{overflow-x:auto;max-width:100%}
+.ip table.mx{border-collapse:collapse;font-size:12.5px;margin-top:10px;width:100%}
+.ip table.mx th,.ip table.mx td{padding:6px 10px;border-bottom:1px solid #eceff2;text-align:left}
+.ip table.mx th{color:var(--muted);font-weight:500}
+.ip table.mx td.y{color:var(--ok)}
+.ip table.mx td.n{color:var(--muted)}
+.ip table.mx tr.cur td,.ip table.mx tr.cur th{background:#f4f8fe;font-weight:600}
+
+/* A pending-change bar above the rules. */
+.ip .pend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);color:#3d2c00;font-size:13.5px}
+.ip .pend svg{flex:none}
+.ip .pend > span{flex:1 1 220px}
+.ip .pend .go{margin-left:auto}
+
+/* Rule list sections. */
+.ip .rs-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:6px}
+.ip .rs-h .sub{font-size:12.5px;color:var(--muted)}
+.ip .rs-h .btn2{margin-left:auto}
+.ip table.rules{width:100%;border-collapse:collapse;font-size:13.5px}
+.ip table.rules th{text-align:left;font-weight:500;color:var(--muted);font-size:12.5px;padding:8px 12px 8px 0;border-bottom:1px solid var(--rule);white-space:nowrap}
+.ip table.rules td{padding:11px 12px 11px 0;border-bottom:1px solid #eceff2;vertical-align:top}
+.ip table.rules tr:last-child td{border-bottom:0}
+.ip table.rules td.port{white-space:nowrap;width:150px}
+.ip table.rules td.nt{width:24%}
+.ip table.rules td.port b{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:13px;font-weight:600}
+.ip table.rules td.port span{display:block;font-size:12.5px;color:var(--muted)}
+.ip table.rules td.stc{width:150px;white-space:nowrap}
+.ip table.rules td.act{width:36px;text-align:right;padding-right:0}
+.ip table.rules tr.built td{color:var(--muted);background:#fafbfc}
+.ip table.rules tr.built td.port b{color:var(--muted);font-weight:500}
+.ip table.rules tr.pending td{background:#fffaf0}
+.ip table.rules tr.pending td:first-child{box-shadow:inset 3px 0 0 #d29b00}
+.ip table.rules tr.removing td.port b,.ip table.rules tr.removing .src{text-decoration:line-through;color:var(--muted)}
+.ip table.rules tr.warnrow td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+.ip table.rules td:first-child{padding-left:12px}
+.ip .src{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.ip .src svg{flex:none;color:var(--muted)}
+.ip .src small{font-weight:400;color:var(--muted);font-size:12.5px}
+.ip .why{display:flex;align-items:flex-start;gap:6px;margin-top:6px;font-size:12.5px;color:var(--bad)}
+.ip .why.w{color:var(--warn)}
+.ip .why svg{flex:none;margin-top:1px}
+.ip .why a{font-weight:500}
+.ip .kebab{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:6px;border:0;background:none;color:var(--muted);cursor:pointer}
+.ip .kebab:hover{background:#eef1f4;color:var(--ink)}
+.ip .lock{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted)}
+.ip .pill.pd{background:var(--warn-bg);color:var(--warn)}
+.ip .pill.info{background:#e8f0fe;color:var(--accent)}
+
+/* Empty state. */
+.ip .empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:28px 16px;border:1px dashed var(--rule);border-radius:10px;background:#fafbfc}
+.ip .empty p{max-width:420px;color:var(--muted);font-size:13.5px}
+.ip .quick{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}
+
+/* Drawer, drawn open over a dimmed page. Static: positioned inside .stage, not fixed. */
+.stage{position:relative;overflow:hidden}
+.scrim{position:absolute;inset:0;background:rgba(27,31,36,.38);z-index:10}
+.drawer{position:absolute;top:0;right:0;min-height:100%;box-sizing:border-box;z-index:11;width:560px;max-width:100%;background:#fff;box-shadow:-8px 0 28px rgba(27,31,36,.18);display:flex;flex-direction:column;font-family:Inter,Roboto,system-ui,Arial,sans-serif;color:#1b1f24;--ink:#1b1f24;--muted:#5b6470;--rule:#d8dee4;--accent:#1967d2;--ok:#1a7f37;--ok-bg:#e9f6ec;--warn:#8a5a00;--warn-bg:#fff4d6;--bad:#c62828;--bad-bg:#fdecec}
+.drawer a{color:var(--accent)}
+.drawer .dh{display:flex;align-items:flex-start;gap:12px;padding:18px 20px 14px;border-bottom:1px solid var(--rule)}
+.drawer .dh h2{margin:0;font-size:18px;font-weight:600}
+.drawer .dh p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+.drawer .dh .x{margin-left:auto}
+.drawer .db{flex:1;padding:6px 20px 20px;display:flex;flex-direction:column;gap:20px}
+.drawer .df{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--rule);background:#fafbfc}
+.drawer .df .note2{flex:1 1 200px;display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.drawer fieldset{border:0;margin:0;padding:0;min-width:0}
+.drawer legend,.drawer .lbl{display:block;font-weight:600;font-size:13.5px;margin:14px 0 8px;padding:0}
+.drawer .lbl .opt-t{font-weight:400;color:var(--muted)}
+.drawer .stepn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#e8f0fe;color:var(--accent);font-size:12px;font-weight:600;margin-right:8px}
+.drawer .presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.drawer .pr{position:relative;display:flex;flex-direction:column;gap:1px;border:1px solid var(--rule);border-radius:8px;padding:9px 10px;cursor:pointer;font-size:13px}
+.drawer .pr input{position:absolute;opacity:0;pointer-events:none}
+.drawer .pr b{font-weight:600}
+.drawer .pr span{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted)}
+.drawer .pr:has(:checked){border:2px solid var(--accent);padding:8px 9px;background:#f4f8fe}
+.drawer .pr:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.drawer .pr .ex{position:absolute;top:6px;right:8px;font-family:inherit;font-size:11px;color:var(--ok);font-weight:500}
+.drawer .row2{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.drawer .f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.drawer .fld{height:36px;padding:0 10px;border:1px solid var(--rule);border-radius:6px;font:inherit;font-size:13.5px;color:var(--ink);background:#fff;box-sizing:border-box}
+.drawer .fld.mono{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:13px}
+.drawer .search{width:100%}
+/* Source / destination picker: grouped radio rows; a disabled row says why in one line. */
+.drawer .grp{margin-top:10px}
+.drawer .grp h3{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.02em}
+.drawer .pick{list-style:none;margin:0;padding:0;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.drawer .pick li{border-top:1px solid #eceff2}
+.drawer .pick li:first-child{border-top:0}
+.drawer .opt2{display:grid;grid-template-columns:20px 22px minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:7px 12px;cursor:pointer;font-size:13.5px}
+.drawer .opt2 input{margin:0;accent-color:var(--accent)}
+.drawer .opt2 svg{color:var(--muted)}
+.drawer .opt2 .nm{font-weight:500;min-width:0}
+.drawer .opt2 .nm small{display:block;font-weight:400;font-size:12.5px;color:var(--muted)}
+.drawer .opt2 .meta{font-size:12px;color:var(--muted);white-space:nowrap}
+.drawer .opt2:has(:checked){background:#f4f8fe;box-shadow:inset 3px 0 0 var(--accent)}
+.drawer .opt2.off{cursor:not-allowed;background:#fafbfc}
+.drawer .opt2.off .nm{color:var(--muted)}
+.drawer .opt2.off .nm small{color:#7a5300}
+.drawer .opt2.off .nm small.n{color:var(--muted)}
+.drawer .tip{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:8px;background:#f1f4f7;font-size:12.5px;color:#3a424c;margin-top:8px}
+.drawer .tip svg{flex:none;margin-top:1px}
+.drawer .tip.w{background:var(--warn-bg);color:#3d2c00}
+/* The drawer sits outside .ip, so it carries its own helpers. In the console the drawer body scrolls; the mockup shows it whole. */
+.drawer .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.drawer .small{font-size:12.5px}
+.drawer .muted{color:var(--muted)}
+/* What will change. */
+.drawer .plan{border:1px solid var(--rule);border-radius:8px;overflow:hidden;font-size:13px}
+.drawer .plan .ph{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f6f8fa;border-bottom:1px solid var(--rule);font-size:12.5px;color:var(--muted)}
+.drawer .plan .ph .mono{color:var(--ink)}
+.drawer .plan ul{list-style:none;margin:0;padding:6px 0}
+.drawer .plan li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:6px;padding:5px 12px;line-height:1.45}
+.drawer .plan li .sg{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-weight:700;color:var(--ok)}
+.drawer .plan li.mod .sg{color:var(--warn)}
+.drawer .plan li small{display:block;color:var(--muted);font-size:12px}
+.drawer .mono{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12.5px}
+.drawer .seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.drawer .seg label{padding:7px 14px;font-size:13px;font-weight:500;cursor:pointer;border-left:1px solid var(--rule)}
+.drawer .seg label:first-child{border-left:0}
+.drawer .seg input{position:absolute;opacity:0}
+.drawer .seg label:has(:checked){background:#e8f0fe;color:var(--accent)}
+.drawer .btn2{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:6px;border:1px solid var(--rule);background:#fff;color:var(--ink);font:inherit;font-weight:500;font-size:14px;text-decoration:none;cursor:pointer}
+.drawer .btn2.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.drawer .kebab{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;border:0;background:none;color:var(--muted);cursor:pointer}
+
+/* States page: each state in a labelled frame. */
+.ip .frame{display:flex;flex-direction:column;gap:12px}
+.ip .frame > h2.fl{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.02em;text-transform:uppercase}
+.ip .inline-drawer{position:relative;border:1px solid var(--rule);border-radius:10px;overflow:hidden;max-width:560px}
+.ip .inline-drawer .drawer{position:static;width:auto;box-shadow:none}
+
+@media (max-width:760px){
+  .ip .posture .more{margin-left:0}
+  .ip .posture .imp{white-space:normal}
+  .ip table.mx{min-width:560px}
+  .ip .rs-h .btn2{margin-left:0}
+  .ip table.rules thead{display:none}
+  .ip table.rules,.ip table.rules tbody{display:block}
+  .ip table.rules tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"port st act" "src src src" "note note note";gap:4px 8px;padding:10px 12px;border-bottom:1px solid #eceff2}
+  .ip table.rules tr:last-child{border-bottom:0}
+  .ip table.rules td{display:block;border:0;padding:0;width:auto !important}
+  .ip table.rules td:first-child{padding-left:0}
+  .ip table.rules td.port{grid-area:port}
+  .ip table.rules td.port span{display:inline;margin-left:6px}
+  .ip table.rules td.srcc{grid-area:src}
+  .ip table.rules td.nt{grid-area:note;font-size:12.5px;color:var(--muted)}
+  .ip table.rules td.nt:empty{display:none}
+  .ip table.rules td.stc{grid-area:st}
+  .ip table.rules td.act{grid-area:act}
+  .ip table.rules tr.built,.ip table.rules tr.pending{background:inherit}
+  .ip table.rules tr.built{background:#fafbfc}
+  .ip table.rules tr.pending{background:#fffaf0;box-shadow:inset 3px 0 0 #d29b00}
+  .ip table.rules tr.warnrow{box-shadow:inset 3px 0 0 var(--bad)}
+  .ip table.rules tr td:first-child{box-shadow:none !important}
+  .drawer{width:100%}
+  .drawer .presets{grid-template-columns:1fr 1fr}
+  .drawer .opt2{grid-template-columns:20px 20px minmax(0,1fr)}
+  .drawer .opt2 .meta{grid-column:3}
+  .drawer .df .btn2{flex:1 1 auto;justify-content:center}
+}

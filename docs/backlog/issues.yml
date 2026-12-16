@@ -1028,3 +1028,18 @@
   - "The runbook is dry-run on a stand-in VM in tf-config/test-moves/ and the log is attached to the issue."
   - "The console's Settings tab links to the rewritten runbook, and the owner has reviewed it."
   blocked_by: [TENANT-MOVE]
+
+- key: ACCESS-V3
+  title: "FR-6.2, FR-6.3, FR-6.5: Access tabs as inbound and outbound rule lists, one change per rule"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
+  spec: specs/access-v3.md
+  goal: "An instance's and a tenant's Access tabs list inbound and outbound rules like a cloud firewall, and one Add inbound rule exposes a port and allows its source in a single change, offering only the sources the tenant's posture takes."
+  done:
+  - "The owner has approved the access-v3*.html mockups; the built tabs, both drawers and the states match them at 1400 px and 390 px, with screenshots on the pull request."
+  - "Adding lb's access to a port stg-shadetree doesn't expose yet opens one change that exposes it and allows lb; approved and applied, lb reaches stg-shadetree on 443 on the homelab."
+  - "Request specs cover each posture's offered and refused sources, the built-in rows, and each warning's fix (swap a moved source for its tenant, remove a retired one, remove a missing alias's rule)."
+  blocked_by: [ACCESS-SEGMENTS]
