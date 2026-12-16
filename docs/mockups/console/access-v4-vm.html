@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stg-shadetree · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="topbar.css">
+<link rel="stylesheet" href="access-v3.css">
+<link rel="stylesheet" href="access-v4.css">
+</head>
+<body>
+<div class="stage">
+<div class="pg" style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">ACCESS-PORTS: a VM no longer has an Access tab. Its Overview has a <b>Network</b> card: the ports it exposes and, read-only, which of its tenant's rules let whom in, with links to <a href="access-v4-tenant.html">shadetree's Access tab</a>, where rules live. <b>Expose port</b> opens <a href="access-v4-expose.html">a dialog</a>; each row's menu has Remove. Exposing is console-only and adds no rule, unless a rule already uses the port's name (design point 1). Health rail as instance-v2, left out here. States: <a href="access-v4-vm-states.html">access-v4-vm-states.html</a>.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / stg-shadetree</nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>stg-shadetree</h1><span class="state">Running</span><span class="tag">Protected</span></div>
+  <dl class="facts">
+   <div><dt>Address</dt><dd class="mono">stg-shadetree-vm.hostilecity.net</dd></div>
+   <div><dt>Network</dt><dd>Tenant <a href="access-v4-tenant.html">shadetree</a>, <span class="mono">10.27.192.4</span></dd></div>
+   <div><dt>Operating system</dt><dd>Debian 13</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+</div>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="access-v4-vm.html" aria-current="page">Overview</a><a class="tab" href="instance-v2-services.html">Services</a><a class="tab" href="instance-v2-backups.html">Backups</a><a class="tab" href="instance-v2-settings.html">Settings</a></nav>
+<div class="cols">
+<div class="panel">
+<section class="sec net4" aria-labelledby="net">
+  <div class="sec-h"><h2 id="net">Network</h2><span class="aside">Tenant <a href="access-v4-tenant.html">shadetree</a> · protected</span><a class="btn2 sm" href="access-v4-expose.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Expose port</a></div>
+  
+  <h3 class="h3">Exposed ports and who reaches them</h3>
+  <table class="np"><thead><tr><th scope="col">Port</th><th scope="col">Reachable from</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody><tr><td class="ep"><b>https</b> <span class="pt">443/tcp</span></td><td class="whoc"><ul class="who"><li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span><a class="wn" href="access-v4-tenant.html#tin">lb</a> <span class="sub">legacy VM · lb's rule names this VM</span></span></li><li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg><span><a class="wn" href="access-v4-tenant.html#tin">Tenant fleet</a> <span class="sub">fleet's rule · https on every VM</span></span></li></ul></td><td class="act"><button class="kebab" aria-label="Actions for https"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></td></tr><tr><td class="ep"><b>postgres</b> <span class="pt">5432/tcp</span></td><td class="whoc"><span class="nobody">Nobody outside shadetree</span><span class="sub">No rule uses postgres yet · <a href="access-v4-add-inbound.html">Add a rule</a></span></td><td class="act"><button class="kebab" aria-label="Actions for postgres"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></td></tr></tbody></table>
+  <p class="always"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Always: VMs in shadetree on every port, and SSH <span class="pt">22/tcp</span> from the management network.</span></p>
+  <h3 class="h3">Outbound</h3>
+  <p class="obl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>From <a href="access-v4-tenant.html#tout">tenant shadetree's 6 outbound rules</a>: Sentry, Stripe, ghcr, docker_hub, debian, fleet-api.</span></p>
+  <p class="small muted" style="margin-top:12px">Rules live on <a href="access-v4-tenant.html">shadetree's Access tab</a>. Exposing a port names it for them; it opens nothing in OPNsense by itself.</p>
+</section>
+<section class="sec" aria-labelledby="act">
+  <div class="sec-h"><h2 id="act">Recent activity</h2><a class="aside" href="activity.html">All activity</a></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Exposed postgres <span class="mono">5432/tcp</span> <span class="muted small">by you · saved in the console, no change</span></div><span class="muted small">Today 10:12</span></div>
+  <div class="row"><span class="dot"></span><div style="flex:1">Applied change #70: fleet's rule <span class="muted small">by you</span></div><span class="muted small">Mon 17:40</span></div>
+</section>
+</div>
+<div class="panel">
+ <section class="sec" aria-labelledby="about">
+  <div class="sec-h"><h2 id="about">About</h2></div>
+  <dl class="kv">
+   <dt>Tenant</dt><dd><a href="access-v4-tenant.html">shadetree</a></dd>
+   <dt>Image</dt><dd><a href="images.html" class="mono">debian13-2026-w50</a></dd>
+   <dt>IP address</dt><dd class="mono">10.27.192.4</dd>
+   <dt>Defined in</dt><dd><a href="#" class="mono">tenants/shadetree/instance_stg-shadetree.tf</a></dd>
+  </dl>
+ </section>
+</div>
+</div>
+</div>
+</main>
+</div>
+</div>
+</div>
+</body>
+</html>

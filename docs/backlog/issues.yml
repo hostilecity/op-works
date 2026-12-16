@@ -1044,6 +1044,21 @@
   - "An ADR amending ADR 0021 section 2 is merged; requirements are updated; protected and private tenants have no 8910 web rule in the plan."
   blocked_by: [ACCESS-SEGMENTS]
 
+- key: ACCESS-PORTS
+  title: "FR-6.2, FR-6.3, FR-6.5, FR-6.7: VMs expose ports, tenants own the inbound rules"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
+  spec: specs/access-ports.md
+  goal: "A VM only exposes named ports, saved in the console with no change unless a rule uses the name, and a tenant's Access tab holds its inbound rules: a source to VM ports or to a port name on every VM exposing it, in one tenant access file."
+  done:
+  - "The owner has approved the access-v4*.html mockups and decided the spec's open points; the built VM Network card and tenant Access tab match them at 1400 and 390 px, and VMs have no Access tab."
+  - "Exposing a port no rule uses opens no change; exposing or removing one a rule uses, or removing a rule's last target, opens or joins a change; request specs cover each case and the generated file expands port names."
+  - "Every grant on main is migrated into tenant rules by one change whose plan shows no rule added or removed; ADR 0016 and 0021 amendments are merged."
+  blocked_by: [ACCESS-V3]
+
 - key: MOVE-RESTARTS-SERVICES
   title: "FR-6.7, FR-4.2: restart a VM's managed services after a move"
   milestone: 8
