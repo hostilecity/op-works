@@ -162,13 +162,12 @@ class AccessRules
         held = if @page then ("from #{vm.name}" if @page.legacy?)
         elsif vm != @form.instance then "in #{vm.name}'s file"
         end
-        detail = [ "OPNsense alias", (found && found.type_label), held ].compact.join(" · ")
         warning = if status != :removing && found.nil?
           missing = "#{egress['alias']} wasn't in OPNsense at the last sync, so the next plan fails. Recreate it in OPNsense"
           actionable?(vm) ? Warning.new(:bad, "Alias missing", "#{missing}, or", "remove this rule", Action.new(vm, { "operation" => "unegress", "id" => egress["id"] })) : Warning.new(:bad, "Alias missing", "#{missing}.", nil, nil)
         end
         rule(key: "#{vm.name}-#{egress['id']}", ports: "#{egress['ports']}/#{egress['protocol'].to_s.downcase}", service: service(egress["ports"]), kind: :alias,
-             label: egress["alias"], detail:, note: egress["reason"], status:, file:, vm:, warning:, remove: Action.new(vm, { "operation" => "unegress", "id" => egress["id"] }), edit: egress["id"])
+             label: egress["alias"], detail: held, note: egress["reason"], status:, file:, vm:, warning:, remove: Action.new(vm, { "operation" => "unegress", "id" => egress["id"] }), edit: egress["id"])
       end
     end
   end

@@ -196,26 +196,35 @@
   .btn-sm { @apply px-3 py-1.5 text-sm; }
   .rules { @apply w-full border-collapse text-[13.5px]; }
   .rules th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium whitespace-nowrap text-muted; }
-  .rules td { @apply border-b border-[#eceff2] py-[11px] pr-3 align-top; }
+  .rules td { @apply border-b border-[#eceff2] py-2.5 pr-3 align-top leading-5; }
   .rules tr:last-child td { @apply border-b-0; }
   .rules td:first-child, .rules th:first-child { @apply pl-3; }
   .rules td.r-port { @apply w-[150px] whitespace-nowrap; }
-  .rules td.r-port b { @apply font-mono text-[13px] font-semibold; }
-  .rules td.r-port span { @apply block text-[12.5px] text-muted; }
+  .rules td.r-port b { @apply block font-mono text-[13px] font-semibold; }
+  .rules td.r-port span { @apply block text-[12.5px] leading-[18px] text-muted; }
   .rules td.r-note { @apply w-[24%]; }
   .rules td.r-status { @apply w-[150px] whitespace-nowrap; }
   .rules td.r-act { @apply w-9 pr-0 text-right; }
+  .rules td.r-act .row-menu-button { @apply -my-1.5 align-top; }
   .rules tr.built td { @apply bg-[#fafbfc] text-muted; }
   .rules tr.built td.r-port b { @apply font-medium text-muted; }
   .rules tr.pending td { @apply bg-[#fffaf0]; }
   .rules tr.pending td:first-child { box-shadow: inset 3px 0 0 #d29b00; }
   .rules tr.removing td.r-port b, .rules tr.removing .r-src { @apply text-muted line-through; }
   .rules tr.warnrow td:first-child { box-shadow: inset 3px 0 0 var(--color-fail); }
-  .r-src { @apply inline-flex items-center gap-1.5 font-medium; }
-  .r-src svg { @apply flex-none text-muted; }
-  .r-why { @apply mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] text-fail; }
+  .r-ent { @apply flex items-start gap-1.5; }
+  .r-ent > svg { @apply mt-0.5 flex-none text-muted; }
+  .r-txt { @apply min-w-0; }
+  .r-src { @apply block font-medium; }
+  .r-src .r-tag { @apply ml-0.5 align-top font-normal; }
+  .r-sub { @apply block text-[12.5px] leading-[18px] text-muted; }
+  .r-sub:empty { @apply hidden; }
+  .r-why { @apply mt-1 text-[12.5px] leading-[18px] text-fail; }
+  .r-why > span { @apply mr-1; }
   .r-why.w { @apply text-warn-text; }
   .r-why button { @apply cursor-pointer font-medium text-primary underline; }
+  .r-st { @apply flex min-h-5 flex-wrap items-center gap-x-1.5; }
+  .r-st .pill { @apply align-top; }
   .r-lock { @apply inline-flex items-center gap-1.5 text-[12.5px] text-muted; }
   .pill.ok { @apply border-line bg-white text-ink-soft; }
   .pill.pd { @apply border-transparent bg-[#fff4d6] text-[#8a5a00]; }
@@ -285,6 +294,7 @@
     .rules tr:last-child { @apply border-b-0; }
     .rules td, .rules td:first-child { @apply block w-auto! border-0 p-0; }
     .rules td.r-port { grid-area: port; }
+    .rules td.r-port b { @apply inline; }
     .rules td.r-port span { @apply ml-1.5 inline; }
     .rules td.r-src-cell { grid-area: src; }
     .rules td.r-note { grid-area: note; @apply text-[12.5px] text-muted empty:hidden; }
