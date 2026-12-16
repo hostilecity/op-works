@@ -1180,5 +1180,5 @@
   done:
   - "The fleet_agent role installs the pinned release with its signature checked and enrolls with a token from the worker that never reaches git, a log or a command line; a rerun changes nothing."
   - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls the agent and retires its host in fleet-cmdb after a typed-name confirm; a family with no agent release isn't offered."
-  - "At request the agent installs by the same Ansible run on first apply; cloud-init enrollment, the guestinfo token and the request's sealed token are removed; the ADR 0008 and 0009 amendments are merged."
+  - "The host id is stored on the instance by the services apply and used by VM retire and Remove; cloud-init enrollment and the request's token are removed; the ADR 0008, 0009 and 0015 amendments are merged."
   blocked_by: [SERVICES-MARKETPLACE]
