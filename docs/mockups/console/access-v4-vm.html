@@ -45,7 +45,7 @@
   <p class="always"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Always: VMs in shadetree on every port, and SSH <span class="pt">22/tcp</span> from the management network.</span></p>
   <h3 class="h3">Outbound</h3>
   <p class="obl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>From <a href="access-v4-tenant.html#tout">tenant shadetree's 6 outbound rules</a>: Sentry, Stripe, ghcr, docker_hub, debian, fleet-api.</span></p>
-  <p class="small muted" style="margin-top:12px">Rules live on <a href="access-v4-tenant.html">shadetree's Access tab</a>. Exposing a port names it for them; it opens nothing in OPNsense by itself.</p>
+  <p class="small muted" style="margin-top:12px">Rules live on <a href="access-v4-tenant.html">shadetree's Access tab</a>. Exposing a port names it for them, and is saved at once unless a rule already uses its name.</p>
 </section>
 <section class="sec" aria-labelledby="act">
   <div class="sec-h"><h2 id="act">Recent activity</h2><a class="aside" href="activity.html">All activity</a></div>

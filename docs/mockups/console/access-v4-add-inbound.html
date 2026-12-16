@@ -52,7 +52,7 @@
 </div>
 </div>
 <div class="scrim"></div>
-<aside class="drawer" aria-labelledby="dadd">
+<aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="dadd">
 <div class="dh"><div><h2 id="dadd">Add inbound rule</h2><p>Into tenant shadetree (protected)</p></div><button class="kebab x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div class="db">
 <fieldset><legend><span class="stepn">1</span>Source</legend>
@@ -87,7 +87,7 @@
 </fieldset>
 <div><label class="lbl" for="note4"><span class="stepn">3</span>Note <span class="opt-t">(optional)</span></label><input id="note4" class="fld" style="width:100%" value="Smoke checks after deploys"></div>
 <div><span class="lbl"><span class="stepn">4</span>What changes</span>
-<div class="plan"><div class="ph"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5L10.5 6 13 8.5"/></svg><span>Joins change #74, waiting for approval · <span class="mono">access_tenant_shadetree.tf</span></span></div><ul><li class=""><span class="sg">+</span><span>Allow <b>runner</b> → https <span class="mono">443/tcp</span> on every VM in shadetree that exposes it <small>Now stg-shadetree and prod-shadetree: 1 pass rule on runner's interface</small></span></li></ul></div>
+<div class="plan"><div class="ph"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5L10.5 6 13 8.5"/></svg><span>Joins change #74, waiting for approval · <span class="mono">access_tenant_shadetree.tf</span></span></div><ul><li class=""><span class="sg">+</span><span>Allow <b>runner</b> → https <span class="mono">443/tcp</span> on every VM in shadetree that exposes it <small>Now stg-shadetree and prod-shadetree</small></span></li></ul></div>
 </div>
 </div>
 <div class="df"><span class="note2"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>OPNsense changes only after you approve.</span><a class="btn2" href="access-v4-tenant.html">Cancel</a><a class="btn2 primary" href="run.html">Add to change #74</a></div>
