@@ -9,8 +9,6 @@
 .ip .posture .imp.no{background:#fbeff0;color:#8e1b1b}
 .ip .posture .imp.yes{background:var(--ok-bg);color:#0f5a27}
 .ip .posture .more{margin-left:auto;font-size:12.5px}
-.ip details.cmp > summary{cursor:pointer;color:var(--accent);font-size:12.5px;list-style:none}
-.ip details.cmp > summary::-webkit-details-marker{display:none}
 .ip .mxw{overflow-x:auto;max-width:100%}
 .ip table.mx{border-collapse:collapse;font-size:12.5px;margin-top:10px;width:100%}
 .ip table.mx th,.ip table.mx td{padding:6px 10px;border-bottom:1px solid #eceff2;text-align:left}
@@ -65,9 +63,12 @@
 .ip .quick{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}
 
 /* Drawer, drawn open over a dimmed page. Static: positioned inside .stage, not fixed. */
-.stage{position:relative;overflow:hidden}
-.scrim{position:absolute;inset:0;background:rgba(27,31,36,.38);z-index:10}
-.drawer{position:absolute;top:0;right:0;min-height:100%;box-sizing:border-box;z-index:11;width:560px;max-width:100%;background:#fff;box-shadow:-8px 0 28px rgba(27,31,36,.18);display:flex;flex-direction:column;font-family:Inter,Roboto,system-ui,Arial,sans-serif;color:#1b1f24;--ink:#1b1f24;--muted:#5b6470;--rule:#d8dee4;--accent:#1967d2;--ok:#1a7f37;--ok-bg:#e9f6ec;--warn:#8a5a00;--warn-bg:#fff4d6;--bad:#c62828;--bad-bg:#fdecec}
+/* The page, the scrim and the drawer share one grid cell, so the page is as tall as the taller of the two. */
+.stage{position:relative}
+.stage.has-drawer{display:grid}
+.stage.has-drawer > *{grid-area:1/1}
+.scrim{background:rgba(27,31,36,.38);z-index:10}
+.drawer{position:relative;justify-self:end;box-sizing:border-box;z-index:11;width:560px;max-width:100%;background:#fff;box-shadow:-8px 0 28px rgba(27,31,36,.18);display:flex;flex-direction:column;font-family:Inter,Roboto,system-ui,Arial,sans-serif;color:#1b1f24;--ink:#1b1f24;--muted:#5b6470;--rule:#d8dee4;--accent:#1967d2;--ok:#1a7f37;--ok-bg:#e9f6ec;--warn:#8a5a00;--warn-bg:#fff4d6;--bad:#c62828;--bad-bg:#fdecec}
 .drawer a{color:var(--accent)}
 .drawer .dh{display:flex;align-items:flex-start;gap:12px;padding:18px 20px 14px;border-bottom:1px solid var(--rule)}
 .drawer .dh h2{margin:0;font-size:18px;font-weight:600}
@@ -140,7 +141,7 @@
 .ip .frame{display:flex;flex-direction:column;gap:12px}
 .ip .frame > h2.fl{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.02em;text-transform:uppercase}
 .ip .inline-drawer{position:relative;border:1px solid var(--rule);border-radius:10px;overflow:hidden;max-width:560px}
-.ip .inline-drawer .drawer{position:static;width:auto;box-shadow:none}
+.ip .inline-drawer .drawer{position:static;width:auto;box-shadow:none;justify-self:auto}
 
 @media (max-width:760px){
   .ip .posture .more{margin-left:0}
@@ -166,6 +167,8 @@
   .ip table.rules tr.warnrow{box-shadow:inset 3px 0 0 var(--bad)}
   .ip table.rules tr td:first-child{box-shadow:none !important}
   .drawer{width:100%}
+  /* On a phone the drawer is the whole screen: the page under it isn't drawn. */
+  .stage.has-drawer > .pg,.stage.has-drawer > .scrim{display:none}
   .drawer .presets{grid-template-columns:1fr 1fr}
   .drawer .opt2{grid-template-columns:20px 20px minmax(0,1fr)}
   .drawer .opt2 .meta{grid-column:3}
