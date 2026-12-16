@@ -1082,7 +1082,7 @@
   - "security"
   - "risk:high"
   covers: [FR-6.7]
-  spec: specs/firewall-cleanup-spike.md
+  spec: specs/firewall-cleanup.md
   goal: "In one window the owner removes the hand-made rules and aliases FIREWALL-CLEANUP-SPIKE's approved list marks replace or remove, with a backup first and the spec's checks after each group."
   done:
   - "A config backup is taken before the window and its restore is the rollback; the removals follow the list's order."
