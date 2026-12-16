@@ -173,7 +173,7 @@ RSpec.describe "Access change jobs" do
       plan_json(opnsense_plan) # applied by hand since: Plan again plans the pushed head, pushing nothing
       expect(change.plan_again!(actor: operator)).to be(true)
       propose
-      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, replan_head_sha: nil)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha, replan_head_sha: nil)
       expect(tool_calls("git", "push").size).to eq(1)
 
       other = joined_again(change)
@@ -183,6 +183,29 @@ RSpec.describe "Access change jobs" do
       propose
       expect(other.reload).to have_attributes(state: "failed", head_sha: "f" * 40, replan_head_sha: nil, plan_again?: false,
                                               failure: "pull request #42 was closed on GitHub: make a new request if it's still needed")
+    end
+
+    it "applies a joined change planned again without asking again, when main didn't move" do
+      change = joined
+      answer("fetch_head", "b" * 40)
+      answer("next_head", "e" * 40)
+      stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+      change_of = { "address" => "module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"]", "module_address" => "module.tenant", "mode" => "managed", "type" => "opnsense_firewall_filter",
+                    "change" => { "actions" => [ "update" ] } }
+      plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of ]))
+      propose
+      plan_json(opnsense_plan)
+      change.plan_again!(actor: operator)
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha)
+
+      stub_ci(ci_passed, branch: change.branch, head: "e" * 40)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+      answer("head", "c" * 40) # main after the merge, whose first parent is main_sha: main didn't move
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      Runs::ApplyJob.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(state: "applied", merge_sha: "c" * 40)
+      expect(tool_calls("terraform", "apply")).to be_one
     end
 
     def joined_again(change)

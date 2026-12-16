@@ -100,7 +100,9 @@ module Runs
           raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{change.replan_head_sha.first(7)} the console pushed: nothing was changed; make a new request")
         end
 
-        base = rev_parse(log, workspace, "HEAD^1")
+        # The main the change's first commit stands on: a joined branch's head (ACCESS-V3) has the change's own earlier
+        # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
+        base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
         plan = replannable(change, head) { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
