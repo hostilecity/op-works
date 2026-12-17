@@ -168,7 +168,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       get instances_path
       expect(rows.map { _1[6] }).to eq([ "Offline Open in fleet-cmdb ↗ (opens in a new tab)", "Not installed", "Online Open in fleet-cmdb ↗ (opens in a new tab)",
                                          "Installed Open in fleet-cmdb ↗ (opens in a new tab)" ])
-      expect(rows[0][2]).to include("Fleet agent: Offline") # a warning, so it sorts first
+      expect(rows[0][2]).to include("Services: Agent offline") # a failure on the Services signal, so it sorts first
       link = page.at_css("tbody a[href^='https://fleet.example.net/?']")
       expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=stale", "rel" => "noopener noreferrer")
       expect(link.at_css("span[aria-hidden='true']").text).to eq("↗")

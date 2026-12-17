@@ -27,7 +27,16 @@ RSpec.describe InstancesHelper do
     expect(helper.fleet_cmdb_host_url(Instance.new(name: "a b&c"))).to eq("https://fleet.example.net/?q=a+b%26c")
   end
 
-  it "has no fleet agent liveness to read yet: FLEET-AGENT-SERVICE (#313) brings it" do
-    expect(helper.instance_fleet_liveness(Instance.new(name: "fleet", fleet_agent: true))).to be_nil
+  it "reads the fleet agent's liveness as the worker last stored it from fleet-cmdb, nil before any read (FLEET-AGENT-SERVICE)" do
+    expect(helper.instance_fleet_liveness(Instance.new(name: "fleet"))).to be_nil
+    %w[online stale offline pending].each do |liveness|
+      expect(helper.instance_fleet_liveness(Instance.new(name: "fleet", fleet_host_id: 7, fleet_liveness: liveness, fleet_read_at: Time.current))).to eq(liveness)
+    end
+  end
+
+  it "says the agent is installed when the services row lists it" do
+    expect(helper.fleet_agent_listed?(nil)).to be(false)
+    expect(helper.fleet_agent_listed?(InstanceService.new(services: { "docker" => {} }))).to be(false)
+    expect(helper.fleet_agent_listed?(InstanceService.new(services: { "fleet_agent" => {} }))).to be(true)
   end
 end
