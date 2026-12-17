@@ -24,14 +24,20 @@ RSpec.describe Generated::TenantRoot do
     expect(files.map(&:body).join).not_to match(/^\s*(vsphere_server|vsphere_user|vsphere_password|cloudflare_api_token)\s*=\s*"/) # no value for a credential
   end
 
-  # Review of #246: the root's providers are pinned and locked, as the legacy roots lock them.
-  it "locks the providers at the versions and hashes the legacy roots commit, with the pins as constraints" do
+  # Review of #246: the root's providers are pinned and locked, as the other roots on main lock them. Whichever roots
+  # those are: no named one, since the owner deletes tenants' roots through the console (LEGACY-TENANT-DELETE).
+  it "locks the providers at the versions and hashes the roots on main commit, with the pins as constraints" do
     lock = ->(text) { text.scan(%r{provider "registry\.terraform\.io/([^"]+)" \{\n\s+version\s+= "([^"]+)"(?:\n\s+constraints = "([^"]+)")?\n\s+hashes = \[\n(.*?)\n\s+\]}m) }
-    legacy = lock.(Rails.root.join("../tf-config/projects/fleet/.terraform.lock.hcl").read).to_h { |source, version, _, hashes| [ source, [ version, hashes.scan(/"([^"]+)"/).flatten ] ] }
-    expect(described_class::PROVIDERS).to eq(legacy)
+    locked = ->(text) { lock.(text).to_h { |source, version, _, hashes| [ source, [ version, hashes.scan(/"([^"]+)"/).flatten ] ] } }
     ours = lock.(by_name[".terraform.lock.hcl"].body)
     expect(ours.map { _1.first(3) }).to eq([ %w[cloudflare/cloudflare 4.52.8 4.52.8], %w[hashicorp/vsphere 2.12.0 2.12.0] ])
-    expect(ours.to_h { [ _1[0], [ _1[1], _1[3].scan(/"([^"]+)"/).flatten ] ] }).to eq(legacy)
+    expect(locked.(by_name[".terraform.lock.hcl"].body)).to eq(described_class::PROVIDERS)
+    # host's root, a system root that stays, locks vSphere; every other root on main that locks one of ours locks it alike.
+    repo = Rails.root.join("..")
+    expect(locked.(repo.join("tf-config/projects/host/.terraform.lock.hcl").read)).to include("hashicorp/vsphere" => described_class::PROVIDERS.fetch("hashicorp/vsphere"))
+    repo.glob("tf-config/{projects,tenants}/*/.terraform.lock.hcl").each do |file|
+      expect(locked.(file.read).slice(*described_class::PROVIDERS.keys)).to eq(described_class::PROVIDERS.slice(*locked.(file.read).keys)), file.to_s
+    end
     expect(Rails.root.join("../.gitignore").read).to include("!tf-config/tenants/*/.terraform.lock.hcl", "!tf-config/test-tenant-root/*/.terraform.lock.hcl")
   end
 
@@ -42,12 +48,15 @@ RSpec.describe Generated::TenantRoot do
     expect(files(bucket: "other-bucket").drop(1).map(&:content)).to eq(files.drop(1).map(&:content))
   end
 
-  # Legacy roots' files are hand-written: the generated ones say what each declares the same way, as a legacy root's
-  # after VM-DNS-ZONE and TENANT-CREATE's hand edit, and the tenants variable a new root reads.
+  # Legacy roots' files are hand-written: the generated ones declare what each declares, as a legacy root's after
+  # VM-DNS-ZONE and TENANT-CREATE's hand edit, and the tenants variable a new root reads. The list is written here, and
+  # each legacy root still on main, whichever those are, is held to it.
   it "declares the variables a legacy root does, and the tenants variable" do
     declared = ->(text) { text.scan(/^variable "([a-z_]+)"/).flatten.sort }
-    legacy = declared.(Rails.root.join("../tf-config/projects/fleet/variables.tf").read)
-    expect(declared.(by_name["variables.tf"].body)).to eq((legacy + [ "tenants" ]).sort)
+    vm_root = %w[admin_ssh_public_keys admin_user cloudflare_api_token fleet_agent_version fleet_server_url vsphere_allow_unverified_ssl vsphere_password vsphere_server vsphere_user]
+    expect(declared.(by_name["variables.tf"].body)).to eq((vm_root + [ "tenants" ]).sort)
+    legacy = Rails.root.join("../tf-config/projects").glob("*/variables.tf").reject { %w[network host].include?(_1.dirname.basename.to_s) }
+    legacy.each { expect(declared.(_1.read) - [ "tenants" ]).to eq(vm_root), _1.to_s }
     expect(by_name["variables.tf"].body[/variable "tenants" \{.*?\n\}/m]).to include("name      = string", "interface = optional(string)")
     expect(Rails.root.join("../tf-config/projects/network/variables.tf").read).to include(%(variable "tenants" {))
   end
