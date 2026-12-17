@@ -61,8 +61,8 @@ class Instance < ApplicationRecord
   # The records keyed by tenant that follow a VM moved into another tenant (ADR 0023 point 5, step 5): besides its row.
   MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample", "PostgresRead" ].freeze
 
-  # Moves a VM's row, its services and backup policy, and its backup, service and size history from one tenant to
-  # another, inside the caller's transaction: a move's step 5 (Runs::MoveWork) and the console's own move by hand
+  # Moves a VM's row, its services and backup policy, its backup, service and size history, and its PostgreSQL reads
+  # from one tenant to another, inside the caller's transaction: a move's step 5 (Runs::MoveWork) and the console's own move by hand
   # (ConsoleMove). Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the VM's name.
   def self.move_records!(name:, from:, to:)
     InstanceService.where(tenant: to, name:).delete_all # a mirror of main's file, made again by the next plan

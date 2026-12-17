@@ -80,6 +80,14 @@ WEB='$(docker ps -qf label=role=web | head -1)'   # the console's web container,
 WRK='$(docker ps -qf label=role=worker | head -1)'
 ```
 
+And these helpers, which steps 3, 7 and 9 use to read a saved plan. `touched` lists every resource a plan touches; `changed` the top-level attributes each in-place update changes, leaving out what's only known after the apply (as the console's move check reads them: `MoveCheck#beyond_network` and `record_beyond`); `disks` counts the VMs whose `disk` changes:
+
+```sh
+touched() { terraform -chdir="$1" show -json "$2" | jq -r '.resource_changes[] | select(.change.actions != ["no-op"] or .change.importing) | "\(.change.actions | join("+"))\(if .change.importing then " (import \(.change.importing.id))" else "" end) \(.address)"'; }
+changed() { terraform -chdir="$1" show -json "$2" | jq -c '.resource_changes[] | select(.change.actions == ["update"]) | .change as $c | {a: .address, k: [([$c.before, $c.after] | map(keys) | add | unique[]) as $k | select($c.before[$k] != $c.after[$k] and ($c.after_unknown[$k] // false) != true) | $k]}'; }
+disks() { terraform -chdir="$1" show -json "$2" | jq '[.resource_changes[] | select(.type == "vsphere_virtual_machine" and .change.before != null and .change.before.disk != .change.after.disk)] | length'; }
+```
+
 ### The tenant's posture: protected
 
 Pick **Protected** in Create tenant. The console needs inbound from lb's tunnel and the deploy runner: on the legacy protected /24 today, and in a public tenant of lb's own once that's done (ADR 0024 section 5). A protected tenant takes grants from any tenant and from the legacy /24s, never from the internet. A private tenant takes grants only from protected tenants, so it would refuse anything on a legacy /24 and lb in a public tenant. A public tenant would add HTTP and HTTPS to anywhere on the internet, and could take port forwards, for the instance that holds the ESXi, OPNsense and Cloudflare credentials. Protected's cost is step 1's explicit outbound list.
@@ -170,7 +178,7 @@ tenant_management = {
 }
 ```
 
-Open a pull request and merge it once Infra CI passes. Then, from your laptop on main, with the `touched` and `changed` helpers from step 7.3 defined in your shell:
+Open a pull request and merge it once Infra CI passes. Then, from your laptop on main, with the helpers from "Before you start" defined in your shell:
 
 ```sh
 tf-config/bin/tf network init -input=false
@@ -277,7 +285,7 @@ docker stop $(docker ps -qf label=role=worker)
 
 **Check:** `docker ps --filter label=role=worker` lists nothing. A container you stopped stays stopped through the guest's restart and a Docker restart (step 9; Kamal's `unless-stopped` policy) until you start it in step 10.
 
-Make no change from the console's pages from here to step 13, an agent-version change included: they would queue behind the pause and run against roots the console's records don't match yet.
+Make no change from the console's pages from here to step 13, an agent-version change included: they would queue behind the pause and run against roots the console's records don't match yet. The one exception is a missing outbound rule found in step 11.1, added on `platform`'s **Access** tab once the worker is back.
 
 The web role keeps answering until the target's apply.
 
@@ -294,11 +302,8 @@ The web role keeps answering until the target's apply.
    ```
 
    Stopping point **B**.
-3. **Read each plan.** `terraform -chdir=<root> show <plan>` gives it in words. These helpers list every resource it touches (`touched`), the top-level attributes each in-place update changes, leaving out what's only known after the apply (`changed`, as the console's move check reads them: `MoveCheck#beyond_network` and `record_beyond`), and count the VMs whose `disk` changes (`disks`):
+3. **Read each plan.** `terraform -chdir=<root> show <plan>` gives it in words. With the helpers from "Before you start":
    ```sh
-   touched() { terraform -chdir="$1" show -json "$2" | jq -r '.resource_changes[] | select(.change.actions != ["no-op"] or .change.importing) | "\(.change.actions | join("+"))\(if .change.importing then " (import \(.change.importing.id))" else "" end) \(.address)"'; }
-   changed() { terraform -chdir="$1" show -json "$2" | jq -c '.resource_changes[] | select(.change.actions == ["update"]) | .change as $c | {a: .address, k: [([$c.before, $c.after] | map(keys) | add | unique[]) as $k | select($c.before[$k] != $c.after[$k] and ($c.after_unknown[$k] // false) != true) | $k]}'; }
-   disks() { terraform -chdir="$1" show -json "$2" | jq '[.resource_changes[] | select(.type == "vsphere_virtual_machine" and .change.before != null and .change.before.disk != .change.after.disk)] | length'; }
    touched tf-config/tenants/platform "$M/target.tfplan";  changed tf-config/tenants/platform "$M/target.tfplan";  disks tf-config/tenants/platform "$M/target.tfplan"
    touched tf-config/projects/platform "$M/source.tfplan"; disks tf-config/projects/platform "$M/source.tfplan"
    touched tf-config/projects/network "$M/network.tfplan"
@@ -319,9 +324,10 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
 
 **If an apply is cut off** (the laptop slept, the VPN or the terminal dropped), before anything else:
 
-1. Look for `errored.tfstate` in the directory you ran `terraform` from. Terraform writes it when it can't save state to the bucket. If it's there, push it, then move it out of the way:
+1. Look for `errored.tfstate` in the root's directory (`tf-config/tenants/platform/` or `tf-config/projects/platform/`): with `-chdir`, Terraform writes it there, not where you ran it. It does when it can't save state to the bucket. If it's there, push it, then move it out of the way:
    ```sh
-   terraform -chdir=<root> state push "$PWD/errored.tfstate" && mv errored.tfstate "$M/"
+   R=tf-config/tenants/platform   # or tf-config/projects/platform
+   ls -l "$R/errored.tfstate" && terraform -chdir="$R" state push errored.tfstate && mv "$R/errored.tfstate" "$M/"
    ```
 2. If a later command says the state is locked, check the lock is stale: no `terraform` of yours still running (`pgrep -fl terraform`), and the lock's "Created" time is the cut-off apply's. Only then:
    ```sh
@@ -366,7 +372,7 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    systemctl is-active docker && docker info --format '{{.ServerVersion}}'   # "active", then a version
    docker ps --format '{{.Names}}\t{{.Status}}'
    ```
-   `postgres`, the web container, `kamal-proxy` and the preseed accessory (if `IMAGE_BUILD_HTTP` is set) must be `Up`; the worker stays stopped. Start any other that isn't, in this order: `docker start postgres`, then the web container, then `docker start kamal-proxy`. Run the resolver loop again. Then check the web role answers locally:
+   `postgres`, the web container and `kamal-proxy` must be `Up`; the worker stays stopped. The preseed accessory (if `IMAGE_BUILD_HTTP` is set) may be stopped or restarting: it binds the old `IMAGE_BUILD_HTTP` address, which the VM no longer has, until step 12's Deploy starts it on the new one. Leave it. Start any other that isn't, in this order: `docker start postgres`, then the web container, then `docker start kamal-proxy`. Run the resolver loop again. Then check the web role answers locally:
    ```sh
    curl -sk -o /dev/null -w '%{http_code}\n' --resolve <APP_HOST>:443:127.0.0.1 https://<APP_HOST>/up   # 200
    ```
@@ -401,7 +407,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
    ```
    It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection and exposed ports with it), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `platform`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `platform` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
    ```
-   console's instance, services, backup policy and history, service checks and sizes are tenant platform's.
+   console's instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant platform's.
    Change #N deletes import_console.tf and removed_console.tf: its plans run once the worker is back.
    ```
 2. Start the worker, then lift the pause. The second prints `true`:
@@ -455,7 +461,7 @@ Once that Deploy has finished:
 - **An image build.** Press **Build now** on **Images**. Its run downloads the ISO (`cdimage.debian.org`), reaches the build VM over SSH on the protected /24, serves the preseed, and its test boot must pass.
 - **fleet-cmdb:** **Test the saved settings** on its integration again, and the console's host there shows the new address after the agent's next report.
 
-Delete the step 4 snapshot once everything has run normally for a day.
+Delete the step 4 snapshot once everything has run normally for a day, and then `$M` on your laptop (`rm -rf "$M"`): it holds the states, saved plans and the database dump, all with secrets in them.
 
 ### 13. The tidy change
 
@@ -520,29 +526,42 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 1. Put the card back. In the host client, `console` → **Edit settings** → **Network adapter 1** → **Protected Network** → **Save**. Then **Actions → Guest OS → Restart**, and check it has its old address again (Kea's reservation), and `dig +short console-vm.hostilecity.net` gives it: the record hasn't changed yet. Check its containers' resolvers as in step 9.3, and restart Docker if they need it.
 2. Then C, steps 1 to 3.
 
-**E. The source forgot it** (step 8.2 ran). The VM is in `platform`'s state alone, so neither a revert nor `state rm` takes it back. Going on is the way, and step 11's failures should be fixed toward it. To go back anyway, reverse the move by hand with a second pull request:
+**E. The source forgot it** (step 8.2 ran). The VM is in `platform`'s state alone, so neither a revert nor `state rm` takes it back. Going on is the way, and step 11's failures should be fixed toward it. To go back anyway, reverse the move by hand with a second pull request. Do the records first, while the VM still answers at its new address, then the card:
 
-1. Put the card back and restart, as in D.1. If step 9 ran, the record still gives the new address: the plans below fix it.
-2. If step 10 ran: pause runs and stop the worker, as in steps 5 and 6. Reject the tidy change on its page, then move the records back, on the console VM:
+1. **If step 10 ran,** on the console VM at its **new** address, through the jump host (not `ssh "$C"`: once step 9 ran, `console-vm.hostilecity.net` resolves to the new /28, and before it the VM may not answer there at all; give the address explicitly):
    ```sh
-   docker exec -e ACTOR=<your operator email> $(docker ps -qf label=role=web | head -1) bin/rails 'tenants:move_records_back[console,platform]'
+   N=<the console's new address in platform's /28>
+   ssh -J <lb or the runner> "$N" "docker exec $WEB bin/rails runner 'r = DeployPause.pause!(revision: %q(console-move-back)); puts r.paused ? %q(Paused.) : %q(Busy: runs ) + r.busy.map(&:id).join(%q(, ))'"
    ```
-   It moves the instance row, services, backup policy and history back to `legacy/platform`, and audits it as "Move by hand recorded", from `platform` to `legacy/platform`.
-3. On a new branch from main, revert the move's merge commit (`git revert -m 1 <merge sha>`), then add the reverse move's files from step 5.6:
+   Wait for **Activity → Runs** to show nothing running (pause again if it said "Busy"), then stop the worker and note its name, as in step 6:
+   ```sh
+   ssh -J <lb or the runner> "$N" "docker ps --filter label=role=worker --format '{{.Names}}'; docker stop \$(docker ps -qf label=role=worker)"
+   ```
+   Reject the tidy change on its page, then move the records back:
+   ```sh
+   ssh -J <lb or the runner> "$N" "docker exec -e ACTOR=<your operator email> $WEB bin/rails 'tenants:move_records_back[console,platform]'"
+   ```
+   It moves the instance row, services, backup policy and history, service checks, sizes and PostgreSQL reads back to `legacy/platform`, and audits it as "Move by hand recorded", from `platform` to `legacy/platform`. If step 10 didn't run, the worker is still stopped and runs still paused from steps 5 and 6.
+2. **If step 12 ran,** put back what it changed, before the card moves:
+   - open a pull request reverting the `console_vm` change (`{ tenant: legacy/platform, name: console }`), and merge it only at step 7 below: a merge to main deploys, and a Deploy now would start the worker;
+   - set the GitHub `console` environment's `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` and `IMAGE_BUILD_HTTP` (and `DB_HOST`, `ORIGIN_HOST`) back to their old values;
+   - delete the console's Kea reservation in `platform`'s /28 (**Services → Kea DHCP → Kea DHCPv4**, Reservations). Keep the one on the protected /24.
+3. **The card.** Put it back and restart, as in D.1: the guest takes its old address from its Kea reservation on the protected /24, and `ssh "$C"` works again once the record is fixed below. Check its containers' resolvers as in step 9.3. If step 9 ran, the record still gives the new address: the plans below fix it.
+4. On a new branch from main, revert the move's merge commit (`git revert -m 1 <merge sha>`), then add the reverse move's files from step 5.6:
    ```sh
    cp "$M/reverse/import_console.tf" tf-config/projects/platform/
    cp "$M/reverse/removed_console.tf" tf-config/tenants/platform/
    ```
-   Open the pull request, and merge it once Infra CI passes. If they aren't already, pause runs and stop the worker, as in steps 5 and 6.
-4. Pull main and init the three roots, as in step 7.2. Save and read the three plans as in step 7, the other way round: `legacy/platform` imports both (its card already on Protected Network, so only the record's `content` and `allow_overwrite` change), `platform` forgets both, the network project shows "No changes." No `disk` change. Apply them in that order, as in step 8.
-5. Plan `legacy/platform`'s record alone, as in step 9.4 with `platform` in place of `tenants/platform`: it must show "No changes." now. Flush Unbound and check with `dig`, as in step 9.
-6. A third pull request deletes `tf-config/projects/platform/import_console.tf` and `tf-config/tenants/platform/removed_console.tf`. Both plans must show "No changes." Then start the worker and lift the pause.
+   Open the pull request, and merge it once Infra CI passes. Runs stay paused and the worker stopped (step 1, or steps 5 and 6).
+5. Pull main and init the three roots, as in step 7.2. Save and read the three plans as in step 7, the other way round: `legacy/platform` imports both (its card already on Protected Network, so only the record's `content` and `allow_overwrite` change), `platform` forgets both, the network project shows "No changes." No `disk` change. Apply them in that order, as in step 8.
+6. Plan `legacy/platform`'s record alone, as in step 9.4 with `platform` in place of `tenants/platform`: it must show "No changes." now. Flush Unbound and check with `dig`, as in step 9.
+7. A third pull request deletes `tf-config/projects/platform/import_console.tf` and `tf-config/tenants/platform/removed_console.tf`. Both plans must show "No changes." Then start the worker and lift the pause (step 10.2, at the old address). If step 2 opened the `console_vm` revert, merge it now and let its Deploy run.
 
 **If the VM itself is broken,** revert to the step 4 snapshot in the host client. Then do whichever of B to E you reached, so Terraform's states and the DNS record match the VM again. A snapshot taken before the move also predates any database writes since; the step 4 dump is the record of those.
 
 ## Dry run
 
-Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. The owner reviews this runbook and the log before the window. stg-shadetree's and shadetree's moves into tenant `shadetree` (2026-12-15 and 16) ran the same files and applies through the console.
+Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. Take a snapshot of the stand-in VM first (as in step 4), so a failed step can be retried from a known state. The owner reviews this runbook and the log before the window. stg-shadetree's and shadetree's moves into tenant `shadetree` (2026-12-15 and 16) ran the same files and applies through the console.
 
 ## Notes: gaps this runbook works around
 

@@ -272,7 +272,7 @@ module Runs
         RootHold.release!(change)
         change.update!(state: "applied", move_step: "done")
       end
-      log.console("Step 5 done: #{name}'s instance, services, backup policy and history, service checks and sizes are tenant #{change.target_label}'s. " \
+      log.console("Step 5 done: #{name}'s instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant #{change.target_label}'s. " \
                   "The holds on #{change.roots.map { Tenants::Roots.path(_1) }.to_sentence} are lifted.")
       log.console("Update anything that still holds #{@old_address || "#{name}'s old address"}: #{MoveRequest::HOLDERS.to_sentence}. OPNsense's host alias follows " \
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")

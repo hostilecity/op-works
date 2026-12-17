@@ -123,9 +123,10 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
     before { DeployPause.pause!(revision: "console-move") }
 
     it "moves its row, services, backup policy and history to the target, audited, once, and proposes its tidy change" do
+      PostgresRead.create!(tenant: "legacy/platform", name: "console", read_at: Time.current, data: {})
       output = run("tenants:move_records")
       tidy = ChangeRequest.find_by!(kind: "tidy")
-      expect(output).to eq("console's instance, services, backup policy and history, service checks and sizes are tenant platform's.\n" \
+      expect(output).to eq("console's instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant platform's.\n" \
                            "Change ##{tidy.id} deletes import_console.tf and removed_console.tf: its plans run once the worker is back.\n")
       expect([ tidy.root, tidy.source_root, tidy.move_change_request, tidy.paths, tidy.requested_by_label ]).to eq(
         [ "platform", "legacy/platform", nil, %w[tf-config/tenants/platform/import_console.tf tf-config/projects/platform/removed_console.tf], "system" ]
@@ -136,6 +137,7 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       expect(console.reload.tenant).to eq("platform")
       expect(console.instance_file).to eq("tf-config/tenants/platform/instance_console.tf")
       expect(InstanceService.where(name: "console").pluck(:tenant)).to eq([ "platform" ])
+      expect(PostgresRead.where(name: "console").pluck(:tenant)).to eq([ "platform" ])
       expect(ChangeRequest.where(kind: "access")).to be_empty # no access file: nothing to record
       event = AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).sole
       expect([ event.actor_label, event.target_label, event.changeset ]).to eq([ "system", "console in platform", { "from" => "legacy/platform", "to" => "platform" } ])
@@ -153,7 +155,9 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       ChangeRequest.create!(root: "network", title: "console's access", kind: "access", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
                             **ChangeRequest.requested_by(operator), files: [ { "access" => { "name" => "console", "state" => access_before } } ])
       after = MoveRequest.new(instance: console, target: "platform", by_hand: true).access_after
+      PostgresRead.create!(tenant: "legacy/platform", name: "console", read_at: Time.current, data: {})
       run("tenants:move_records", "ACTOR" => operator.email.upcase, "MERGE_SHA" => "e" * 40)
+      expect(PostgresRead.where(name: "console").pluck(:tenant)).to eq([ "platform" ])
       recorded = ChangeRequest.where(kind: "access").order(:id).last
       expect(recorded).to have_attributes(state: "applied", merge_sha: "e" * 40, root: "network", requested_by_label: operator.email,
                                           title: "console's access after its move by hand (CONSOLE-MOVE-RUNBOOK)")
@@ -167,9 +171,10 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       tidy = ChangeRequest.find_by!(kind: "tidy")
       refused(/Refused: The tidy change ##{tidy.id} is still open: reject it on its page first/, "tenants:move_records_back", {})
       tidy.update!(state: "rejected")
-      expect(run("tenants:move_records_back", "ACTOR" => operator.email)).to eq("console's instance, services, backup policy and history, service checks and sizes are platform (Legacy)'s again.\n")
+      expect(run("tenants:move_records_back", "ACTOR" => operator.email)).to eq("console's instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are platform (Legacy)'s again.\n")
       expect(console.reload.tenant).to eq("legacy/platform")
       expect(InstanceService.where(name: "console").pluck(:tenant)).to eq([ "legacy/platform" ])
+      expect(PostgresRead.where(name: "console").pluck(:tenant)).to eq([ "legacy/platform" ])
       expect(ChangeRequest.access_state(console)).to eq(access_before)
       expect(ChangeRequest.where(kind: "access").order(:id).last.title).to eq("console's access back as before its move by hand (CONSOLE-MOVE-RUNBOOK)")
       expect(AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).order(:id).last.changeset).to eq("from" => "platform", "to" => "legacy/platform")

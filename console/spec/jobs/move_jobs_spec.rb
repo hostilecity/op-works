@@ -132,6 +132,7 @@ RSpec.describe "Move jobs" do
     access_change!(runner.name, access.merge("host" => "runner-vm.example.net", "network" => "tenant", "tenant" => "ci", "egress" => [ egress.last.merge("id" => "e00000a") ]))
     InstanceService.create!(tenant: "legacy/shadetree", name: "sandbox", state: "generated", services: { "postgres" => {} }, commit_sha: main_sha, synced_at: Time.current)
     SizeSample.create!(tenant: "legacy/shadetree", name: "sandbox", kind: "filesystem", subject: "/", bytes: 1, capacity: 2, taken_at: Time.current)
+    PostgresRead.create!(tenant: "legacy/shadetree", name: "sandbox", read_at: Time.current, data: {})
     plans
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
@@ -249,6 +250,7 @@ RSpec.describe "Move jobs" do
       expect(moved).to have_attributes(tenant: "ci", name: "sandbox", disk_label: "disk0", guest_grows_disk: true)
       expect(InstanceService.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
       expect(SizeSample.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
+      expect(PostgresRead.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
       # Its access as main has it is the move's (review of #249, item 8): smtp_relay, which runner holds for ci, is no
       # longer counted as sandbox's, so retiring runner warns that ci loses it.
       moved_access = change.files.find { _1.key?("access") }.dig("access", "state")

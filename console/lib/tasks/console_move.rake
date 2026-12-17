@@ -26,7 +26,7 @@ namespace :tenants do
   task :move_records, %i[name target] => :environment do |_, args|
     move = ConsoleMove.new(name: args[:name], target: args[:target])
     tidy = move.record!(actor: ConsoleMove.actor(ENV.fetch("ACTOR", nil)), merge_sha: ENV.fetch("MERGE_SHA", nil))
-    puts "#{tidy.instance_name}'s instance, services, backup policy and history, service checks and sizes are tenant #{Tenants::Roots.label(tidy.root)}'s."
+    puts "#{tidy.instance_name}'s instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant #{Tenants::Roots.label(tidy.root)}'s."
     puts "Change ##{tidy.id} deletes import_#{tidy.instance_name}.tf and removed_#{tidy.instance_name}.tf: its plans run once the worker is back."
   rescue ConsoleMove::Refused => e
     abort "Refused: #{e.message}"
@@ -36,7 +36,7 @@ namespace :tenants do
   task :move_records_back, %i[name target] => :environment do |_, args|
     move = ConsoleMove.new(name: args[:name], target: args[:target])
     vm = move.record_back!(actor: ConsoleMove.actor(ENV.fetch("ACTOR", nil)))
-    puts "#{vm.name}'s instance, services, backup policy and history, service checks and sizes are #{vm.tenant_label}'s again."
+    puts "#{vm.name}'s instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are #{vm.tenant_label}'s again."
   rescue ConsoleMove::Refused => e
     abort "Refused: #{e.message}"
   end
