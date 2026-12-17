@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services expose unexpose change_backups sizes check_backups test_restore restore]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
@@ -80,11 +80,27 @@ class InstancesController < ApplicationController
 
     marketplace = ServiceMarketplace.new(@instance)
     unless marketplace.retry_install?
-      return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: change its services with a services change instead.")
+      return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: " \
+                                      "#{marketplace.check_and_approve? ? 'Check and approve checks main as it is now and applies it once approved.' : 'change its services with a services change instead.'}")
     end
 
     run = Runs.install_services!(change: marketplace.request_change, actor: Current.operator)
     redirect_to back, notice: run ? "Installing #{@instance.name}'s services again." : "An install of #{@instance.name}'s services is already on its way."
+  end
+
+  # Check and approve (SERVICES-CHECK-APPROVE): only where the Services tab offers it (ServiceMarketplace#check_and_approve?),
+  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
+  def check_approve_services
+    unless ServiceMarketplace.new(@instance).check_and_approve?
+      return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: " \
+                                                                          "#{@instance.name} needs neither now.")
+    end
+
+    form = ServicesMainCheck.new(instance: @instance)
+    change = form.submit!(actor: Current.operator)
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. #{form.errors.full_messages.to_sentence}") unless change
+
+    redirect_to change_request_path(change), notice: "Checking main's services for #{@instance.name}. Review the check here, then approve it to apply them."
   end
 
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.

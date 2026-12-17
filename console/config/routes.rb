@@ -48,6 +48,8 @@ Rails.application.routes.draw do
     post :edit_service, on: :member
     post :remove_service, on: :member
     post :install_services, on: :member
+    # Check and approve (SERVICES-CHECK-APPROVE): a services change of main's file as it is, checked, then approved.
+    post :check_approve_services, on: :member
     post :change_backups, on: :member
     post :check_backups, on: :member
     post :test_restore, on: :member
