@@ -76,6 +76,26 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css("#rule-r000004 .r-why a")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "remove", rule: "r000004"))
   end
 
+  # Owner bug (2026-12-16): a note's edit opened or joined a change, but the note never showed. The file now holds the
+  # note, so its change has something to write; the tab shows the note as pending while that change is open.
+  it "shows an edited note as pending while its change is open, and as the note once it's applied" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ], "egress" => egress })
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "r000001", reason: "Tunnel and smoke checks" } }
+    change = ChangeRequest.order(:id).last
+    expect(change.file_operations.sole.last.content).to include(%(note = "Tunnel and smoke checks"))
+    change.update!(state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40)
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "e000001", reason: "Errors and traces" } }
+    expect(response).to redirect_to(change_request_path(change)) # joined
+    tab
+    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks Pending ##{change.id}", "Editing ##{change.id}" ])
+    expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces Pending ##{change.id}", "Editing ##{change.id}" ])
+
+    change.reload.update!(state: "applied", merge_sha: "f" * 40, merged_at: 1.minute.from_now)
+    tab
+    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks", "Active" ])
+    expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces", "Active" ])
+  end
+
   it "says why there's no rule yet: nothing exposed, or no rules" do
     PortExposure.delete_all
     tab

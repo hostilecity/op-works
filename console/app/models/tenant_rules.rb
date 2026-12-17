@@ -13,14 +13,15 @@ class TenantRules
     def key = "#{vm}/#{port}"
   end
   # An inbound row. kind: tenant, network, instance or internet (the icon). change: the open change for a row it touches.
-  Inbound = Data.define(:id, :kind, :label, :detail, :targets, :note, :status, :change, :rule) do
+  # note_change: the open change, when it edits the note (shown as pending on the note).
+  Inbound = Data.define(:id, :kind, :label, :detail, :targets, :note, :status, :change, :rule, :note_change) do
     def builtin? = status == :builtin
 
     def name = "#{label}'s rule"
   end
   # An outbound row: an alias (kind :alias), another tenant's VM port it reaches (kind :instance, with that tenant's
   # rule), or a built-in one. remove: [tenant, params] of the TenantAccessRequest that removes it.
-  Outbound = Data.define(:id, :kind, :label, :detail, :ports, :service, :note, :status, :change, :remove, :rule, :tenant, :warning) do
+  Outbound = Data.define(:id, :kind, :label, :detail, :ports, :service, :note, :status, :change, :remove, :rule, :tenant, :warning, :note_change) do
     def builtin? = status == :builtin
   end
 
@@ -71,7 +72,7 @@ class TenantRules
         status = :gone if status != :removing && rule["from"] == "instance" && !current_names.include?(rule["source"])
         kind, label, detail = source_of(rule)
         Inbound.new(id: rule["id"], kind:, label:, detail: status == :gone ? "retired" : detail, targets: targets_of(was, is, status, main, after), note: rule["reason"], status:,
-                    change: %i[pending editing removing].include?(status) ? held.change : nil, rule:)
+                    change: %i[pending editing removing].include?(status) ? held.change : nil, rule:, note_change: note_change(was, is))
       end
     end
   end
@@ -79,7 +80,7 @@ class TenantRules
   def inbound_builtins
     posture.inbound_builtins.map do |b|
       target = b.ports == "Any" ? Target.new(vm: "Every VM", port: nil, ports: "all ports", wan_port: nil, mark: nil) : Target.new(vm: "Every VM", port: b.service, ports: b.ports, wan_port: nil, mark: nil)
-      Inbound.new(id: nil, kind: b.kind, label: b.label, detail: b.detail, targets: [ target ], note: nil, status: :builtin, change: nil, rule: nil)
+      Inbound.new(id: nil, kind: b.kind, label: b.label, detail: b.detail, targets: [ target ], note: nil, status: :builtin, change: nil, rule: nil, note_change: nil)
     end
   end
 
@@ -87,7 +88,7 @@ class TenantRules
 
   def outbound_builtins
     posture.outbound_builtins.map do |b|
-      Outbound.new(id: nil, kind: b.kind, label: b.label, detail: b.detail, ports: b.ports, service: b.service, note: b.note, status: :builtin, change: nil, remove: nil, rule: nil, tenant: nil, warning: nil)
+      Outbound.new(id: nil, kind: b.kind, label: b.label, detail: b.detail, ports: b.ports, service: b.service, note: b.note, status: :builtin, change: nil, remove: nil, rule: nil, tenant: nil, warning: nil, note_change: nil)
     end
   end
 
@@ -119,6 +120,9 @@ class TenantRules
     is = Array(after).index_by { _1["id"] }
     (was.keys | is.keys).map { [ is[_1] || was[_1], was[_1], is[_1] ] }
   end
+
+  # The open change when it changes a rule's note (on main and in the change, the notes differing).
+  def note_change(was, is) = was && is && was["reason"].to_s != is["reason"].to_s ? held.change : nil
 
   def status_of(was, is)
     return :pending unless was
@@ -160,8 +164,8 @@ class TenantRules
       status = status_of(was, is)
       warning = "Not in OPNsense at the last sync: recreate it, or remove this rule." if status != :removing && !aliases.key?(e["alias"])
       Outbound.new(id: e["id"], kind: :alias, label: e["alias"], detail: nil, ports: "#{e['ports'].to_s.tr(':', '-')}/#{e['protocol'].to_s.downcase}", service: self.class.service(e["ports"]),
-                   note: e["reason"], status: status == :editing ? :active : status, change: status == :active ? nil : held.change,
-                   remove: [ tenant, { "operation" => "unegress", "id" => e["id"] } ], rule: nil, tenant: nil, warning:)
+                   note: e["reason"], status:, change: status == :active ? nil : held.change,
+                   remove: [ tenant, { "operation" => "unegress", "id" => e["id"] } ], rule: nil, tenant: nil, warning:, note_change: note_change(was, is))
     end
   end
 
@@ -178,7 +182,7 @@ class TenantRules
           left = Array(is&.dig("targets")).reject { "#{_1['vm']}/#{_1['port']}" == t.key }.map { "#{_1['vm']}/#{_1['port']}" }
           Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "VM in tenant #{other.name}", ports: t.ports, service: t.port,
                        note: rule["reason"], status:, change: status == :active ? nil : held.change,
-                       remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil)
+                       remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil, note_change: nil)
         end
       end
     end

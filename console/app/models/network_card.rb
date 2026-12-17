@@ -59,7 +59,7 @@ class NetworkCard
         spec = state.dig("vms", t["vm"], "ports", t["port"]) || {}
         TenantRules::Target.new(vm: t["vm"], port: t["port"], ports: "#{Array(spec['ports']).map { _1.tr(':', '-') }.join(', ')}/#{spec['protocol'].to_s.downcase}", wan_port: t["wan_port"], mark: nil)
       end
-      TenantRules::Inbound.new(id: rule["id"], kind: rule["from"].to_sym, label: TenantAccessRequest.source_label(rule).upcase_first, detail: nil, targets:, note: rule["reason"], status: :active, change: nil, rule:)
+      TenantRules::Inbound.new(id: rule["id"], kind: rule["from"].to_sym, label: TenantAccessRequest.source_label(rule).upcase_first, detail: nil, targets:, note: rule["reason"], status: :active, change: nil, rule:, note_change: nil)
     end
   end
 

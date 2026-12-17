@@ -4,7 +4,9 @@ module Generated
   # It replaces the access_<vm>.tf files of the tenant's VMs. A VM only exposes ports (PortExposure, in the console's
   # database: ADR 0001's exception); a rule is a source and the VM ports picked for it, its targets, and only a targeted
   # port is in the file, copied in with its VM's DNS name so the file stands alone. Written so terraform fmt leaves it as
-  # it is: every object on one line.
+  # it is: every object on one line. A rule's note (its reason) is in the file too, so editing a note changes the file
+  # like any other change, and the note is in git: before, a note-only edit wrote the same bytes and its change was
+  # refused as "nothing to change", so the note never reached main (owner bug, 2026-12-16).
   #
   # state: { "tenant" => its name,
   #          "vms" => { vm => { "host" => DNS name, "ports" => { port => { "ports" => ["5432"], "protocol" => "TCP" } } } },
@@ -68,7 +70,9 @@ module Generated
         [ quote(vm), "{ host = #{quote(spec['host'])}, host_alias = #{quote(self.class.host_alias(vm))}, ports = #{ports.empty? ? '{}' : "{ #{ports.join(', ')} }"} }" ]
       end
       rules = state["rules"].map { object(rule_values(_1)) }
-      egress = state["egress"].map { |e| object([ [ "id", quote(e["id"]) ], [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ] ]) }
+      egress = state["egress"].map do |e|
+        object([ [ "id", quote(e["id"]) ], [ "alias", quote(e["alias"]) ], [ "ports", quote(e["ports"]) ], [ "protocol", quote(e["protocol"]) ], *([ [ "note", text(e["reason"]) ] ] if e["reason"].present?) ])
+      end
       arguments = [ [ "source", quote("../../modules/tenant_access") ], [ "tenant", quote(tenant) ], [ "tenants", "local.tenant_access" ],
                     [ "interfaces", "var.network_interfaces" ], [ "wan_interface", "var.wan_interface" ] ]
       moved = state["moved"].map { "\nmoved {\n  from = #{_1['from']}\n  to   = #{_1['to']}\n}\n" }.join
@@ -92,6 +96,7 @@ module Generated
 
     def rule_values(rule)
       values = [ [ "id", quote(rule["id"]) ], [ "from", quote(rule["from"]) ] ]
+      values << [ "note", text(rule["reason"]) ] if rule["reason"].present?
       values << [ "source", quote(rule["source"]) ] unless rule["from"] == "internet"
       values += [ [ "source_host", quote(rule["source_host"]) ], [ "source_network", quote(rule["source_network"]) ] ] if rule["from"] == "instance"
       targets = rule["targets"].map do |t|
@@ -223,6 +228,9 @@ module Generated
     end
 
     def quote(value) = value.to_s.to_json
+
+    # A note, as an HCL string: quoted, its template sequences (${ and %{) escaped, so it's only ever text.
+    def text(value) = quote(value).gsub("${", "$${").gsub("%{", "%%{")
 
     def list(values) = "[#{values.map { quote(_1) }.join(', ')}]"
 

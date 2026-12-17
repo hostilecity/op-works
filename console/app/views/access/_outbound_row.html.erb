@@ -12,7 +12,7 @@
     </div></div>
   </td>
   <td class="r-port"><b><%= row.ports %></b> <span><%= row.service %></span></td>
-  <td class="r-note"><%= row.note %></td>
+  <td class="r-note"><%= row.note %><% if row.note_change %> <span class="r-note-pd"><span class="pill pd">Pending</span> <%= link_to "##{row.note_change.id}", change_request_path(row.note_change), class: "text-xs text-primary", "aria-label": "Note in change ##{row.note_change.id}" %></span><% end %></td>
   <td class="r-status"><div class="r-st">
     <% if row.status == :builtin %><span class="r-lock"><%= icon(:lock, size: 14) %>Built in</span>
     <% elsif row.status == :active %><span class="pill <%= row.warning ? 'bad' : 'ok' %>"><%= row.warning ? "Alias missing" : "Active" %></span>

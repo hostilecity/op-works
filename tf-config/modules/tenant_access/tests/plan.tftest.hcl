@@ -27,12 +27,12 @@ variables {
   }
   rules = [
     { id = "r1", from = "instance", source = "lb", source_host = "lb.hostilecity.net", source_network = "protected", targets = [{ id = "g7554d1", vm = "stg-shadetree", port = "https", source_alias = "opw_stg_shadetree_g7554d_03713f" }, { id = "t2", vm = "prod-shadetree", port = "https", source_alias = "opw_prod_shadetree_t2_aaaaaa" }] },
-    { id = "r2", from = "tenant", source = "fleet", targets = [{ id = "t3", vm = "stg-shadetree", port = "postgres" }] },
+    { id = "r2", from = "tenant", source = "fleet", note = "Health checks", targets = [{ id = "t3", vm = "stg-shadetree", port = "postgres" }] },
     { id = "r3", from = "network", source = "public", targets = [{ id = "t4", vm = "prod-shadetree", port = "https" }] },
     { id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "https", wan_port = 8443 }, { id = "t6", vm = "prod-shadetree", port = "https", wan_port = 9443 }] },
   ]
   egress = [
-    { id = "e28b23c", alias = "Sentry", ports = "443", protocol = "TCP" },
+    { id = "e28b23c", alias = "Sentry", ports = "443", protocol = "TCP", note = "Error reporting" },
     { id = "e2", alias = "ntp_pool", ports = "8000:8010", protocol = "UDP" },
   ]
 }

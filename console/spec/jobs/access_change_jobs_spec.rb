@@ -83,6 +83,22 @@ RSpec.describe "Access change jobs" do
                                        "and update module.access_other-vm.opnsense_firewall_filter.egress[\"e000009\"]: nothing was changed")
   end
 
+  # Owner bug (2026-12-16): a note-only edit wrote the same bytes, so its change was refused as "nothing to change". The
+  # tenant's file holds its notes now: the change writes the file again and waits for approval like any other.
+  it "proposes a note's edit of a tenant's file as a change of the file" do
+    new_tenant!("shadetree")
+    main = { "tenant" => "shadetree", "vms" => {}, "rules" => [], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP", "reason" => "Errors" } ] }
+    tenant_file!("shadetree", main)
+    fake.join("files/tf-config/projects/network/access_tenant_shadetree.tf").write(Generated::TenantAccessFile.new(tenant: "shadetree", state: main).content)
+    OpnsenseAlias.create!(name: "Sentry", alias_type: "host", seen_at: Time.current)
+    change = TenantAccessRequest.new(tenant: Tenant.find_by!(key: "shadetree"), operation: "note", params: { id: "e000001", reason: "Errors and traces" }).submit!(actor: operator)
+    plan_json(opnsense_plan.merge("resource_changes" => [])) # a note changes nothing in OPNsense
+    run = Run.where(job_type: "propose").order(:id).last
+    Runs::ProposeJob.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+    expect(lines(run)).to include("Updated tf-config/projects/network/access_tenant_shadetree.tf")
+  end
+
   # Change #13 (#264): its plan refused because main's network project wasn't applied, the owner saw no Plan again and
   # made a new request, leaving the pull request open. Now the refusal keeps the pushed head, and Plan again plans that
   # head again; a pull request gone, conflicting or moved ends the change for good, and a worker run closes it.
