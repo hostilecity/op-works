@@ -1,6 +1,7 @@
 module Generated
   # Writes and deletes generated files in a checkout of the repository (P2-GENERATED, FR-2.4, ADR 0004). The only paths
-  # it touches are <root>/instance_<name>.tf and its .services.yml (ServicesFile, P4-INSTALL), and a move's
+  # it touches are <root>/instance_<name>.tf, its .services.yml (ServicesFile, P4-INSTALL) and its .tunnel.tf
+  # (TunnelFile, CLOUDFLARE-TUNNEL-SERVICE), and a move's
   # import_<name>.tf and removed_<name>.tf (MoveFiles, TENANT-MOVE), in a current tenant's root
   # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
   # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016) and access_tenant_<name>.tf (TenantAccessFile,
@@ -118,11 +119,11 @@ module Generated
     # make: a write, which may make a new tenant's root folder; a delete never makes one.
     def checked(path, make: false)
       path = path.to_s # a Pathname too (review R87-6)
-      match = PATH.match(path) || ServicesFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path)
+      match = PATH.match(path) || ServicesFile::PATH.match(path) || TunnelFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path)
       root_file = TenantRoot::PATH.match(path)
       unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
-        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, and a move's import_<name>.tf and removed_<name>.tf " \
+        raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, and a move's import_<name>.tf and removed_<name>.tf " \
                                           "files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
                                           "#{AgentVersionFile::PATH}, #{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end

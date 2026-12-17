@@ -55,6 +55,26 @@ module Runs
       "#{parts.join(', ')}."
     end
 
+    # Each Cloudflare Tunnel's route records in the plan (CLOUDFLARE-TUNNEL-SERVICE): { instance => { hostname => state } },
+    # from the tunnel files' modules (module.tunnel_<instance>). in_place: in state, and neither changed outside Terraform
+    # nor to be changed; drifted: changed in Cloudflare since the last apply, which the next apply puts back; pending:
+    # its change isn't applied yet, a record not in state or one main deletes.
+    TUNNEL_RECORD = /\Amodule\.tunnel_(?<vm>[a-z][a-z0-9-]{0,61}[a-z0-9])\.cloudflare_record\.route\["(?<host>[^"]{1,253})"\]\z/
+
+    def tunnel_records
+      found = Hash.new { |hash, key| hash[key] = {} }
+      Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).flat_map { Array(_1["resources"]) }.each do |resource|
+        (match = TUNNEL_RECORD.match(resource["address"].to_s)) && found[match[:vm]][match[:host]] = "in_place"
+      end
+      Array(@plan["resource_drift"]).each { |change| (match = TUNNEL_RECORD.match(change["address"].to_s)) && found[match[:vm]][match[:host]] = "drifted" }
+      changes.each do |change|
+        match = TUNNEL_RECORD.match(change["address"].to_s) or next
+        found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) && change.dig("change", "actions") != %w[delete] ? "drifted" : "pending"
+      end
+      Array(@plan.dig("configuration", "root_module", "module_calls")&.keys).grep(/\Atunnel_/).each { found[_1.delete_prefix("tunnel_")] }
+      found.to_h
+    end
+
     # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
     # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
     # they move between two plans minutes apart without the change being any different.

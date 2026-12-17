@@ -431,6 +431,7 @@
   .svc-ico-network { @apply bg-[#7a4b00]; }
   .svc-ico-monitor { @apply bg-[#00677d]; }
   .svc-ico-storage { @apply bg-[#5d3a9b]; }
+  .svc-ico-tunnel { @apply bg-[#b4530f]; }
   .svc-pill { @apply inline-block rounded-full bg-[#e9f6ec] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ok; }
   .svc-pill.off { @apply bg-[#eef1f4] text-muted; }
   .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }
@@ -450,6 +451,17 @@
   .rn-tile .v { @apply text-[17px] font-semibold break-words; }
   .rn-tile .s { @apply text-[12.5px] text-muted; }
   .rn-label { @apply mr-1 mb-1 font-mono; }
+  /* The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel.html): a state with its dot, and the journal. */
+  .tn-stt { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .tn-stt::before { @apply size-2 rounded-full bg-ok content-['']; }
+  .tn-stt.warn::before { @apply bg-[#d29b00]; }
+  .tn-stt.bad::before { @apply bg-fail; }
+  .tn-stt.off::before { @apply bg-[#b7c0c9]; }
+  .tn-logs { @apply m-0 overflow-x-auto rounded-lg bg-[#1b1f24] px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d7dde3]; }
+  .tn-logs .t { @apply text-[#8b949e]; }
+  .tn-logs .e { @apply text-[#ff9b93]; }
+  .tn-logs .rd { @apply rounded-[3px] bg-[#3a2f12] px-[3px] text-[#f2cc60]; }
+  .tn-out td { @apply align-top; }
 
   /* Drawn open by the server, a dialog sits over a scrim on the whole page, which scrolls under it; once the drawer
      controller opens it as a modal, it is fixed on the screen and scrolls inside, its backdrop takes the scrim's place,

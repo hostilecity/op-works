@@ -84,8 +84,9 @@ class Integration < ApplicationRecord
     kept
   end
 
-  # Every check ran and passed; no checks is not a pass.
-  def self.passed?(results) = results.any? && results.all? { _1["ok"] }
+  # Every check ran and passed; no checks is not a pass. An optional check (Cloudflare Tunnel's permission on the
+  # Cloudflare token, CLOUDFLARE-TUNNEL-SERVICE) that failed doesn't fail the test: it gates only its own feature.
+  def self.passed?(results) = results.any? && results.all? { _1["ok"] || _1["optional"] == true }
 
   # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested.
   def status(now: Time.current)

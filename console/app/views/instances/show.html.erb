@@ -54,7 +54,7 @@
       <span class="tab-sep" aria-hidden="true"></span>
       <% service_tabs.each do |entry| %>
         <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
-          <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.title %>
+          <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.tab_title %>
         <% end %>
       <% end %>
     <% end %>

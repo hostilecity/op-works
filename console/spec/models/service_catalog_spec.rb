@@ -18,7 +18,7 @@ RSpec.describe ServiceCatalog do
   end
 
   it "reads the repository's entries, all from Ansible, the fleet agent too (FLEET-AGENT-SERVICE)" do
-    expect(catalog.entries.keys).to eq(%w[backup_agent docker fleet_agent github_runner postgres])
+    expect(catalog.entries.keys).to eq(%w[backup_agent cloudflare_tunnel docker fleet_agent github_runner postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
@@ -92,7 +92,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, repository, subnet24, secret, choice, time, count",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes",
       entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice") }) => "x.a: a choice lists its choices",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice", "choices" => [ "Bad Choice" ]) }) => "x.a: a choice lists its choices",
@@ -100,7 +100,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
       entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog",
       entry("x", "category" => "games") => "x: category must be one of runtime, databases, ci, networking, monitoring, storage, mail, agents",
-      entry("x", "icon" => "logo") => "x: icon must be one of container, database, runner, agent, network, monitor, storage, mail, box",
+      entry("x", "icon" => "logo") => "x: icon must be one of container, database, runner, agent, network, monitor, storage, mail, box, tunnel",
       entry("x", "part_of" => "x") => "x: part_of must name another role",
       entry("x", "part_of" => "y") => "x is part of y, not in the catalog",
       entry("x", "removes" => "delete") => "x: removes must be one of stop_managing, uninstall",
@@ -118,10 +118,10 @@ RSpec.describe ServiceCatalog do
   # SERVICES-MARKETPLACE (ADR 0009 amendment): each role's category and icon, and backups as part of PostgreSQL.
   it "gives every role a category and an icon, and makes the backup agent part of PostgreSQL, with no card of its own" do
     expect(catalog.entries.values.map { [ _1.name, _1.category, _1.icon, _1.part_of ] }).to eq([
-      %w[backup_agent databases database postgres], [ "docker", "runtime", "container", nil ], [ "fleet_agent", "agents", "agent", nil ],
+      %w[backup_agent databases database postgres], [ "cloudflare_tunnel", "networking", "tunnel", nil ], [ "docker", "runtime", "container", nil ], [ "fleet_agent", "agents", "agent", nil ],
       [ "github_runner", "ci", "runner", nil ], [ "postgres", "databases", "database", nil ]
     ])
-    expect(catalog.cards.map(&:name)).to eq(%w[docker fleet_agent github_runner postgres])
+    expect(catalog.cards.map(&:name)).to eq(%w[cloudflare_tunnel docker fleet_agent github_runner postgres])
     expect(catalog.parts_of("postgres").map(&:name)).to eq(%w[backup_agent])
     expect(catalog.fetch("github_runner").category_label).to eq("CI/CD")
   end

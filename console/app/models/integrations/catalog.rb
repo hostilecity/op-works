@@ -77,8 +77,8 @@ module Integrations
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
         fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
-        secret: Secret.new(name: "api_token", label: "API token", hint: "Zone Read and DNS Edit on these zones only (NFR-1)"),
-        checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these" ]
+        secret: Secret.new(name: "api_token", label: "API token", hint: "Zone Read and DNS Edit on these zones only, and Account, Cloudflare Tunnel, Edit on their account (NFR-1)"),
+        checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these", "Lists Cloudflare Tunnels in the zones' account" ]
       ),
       Provider.new(
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",

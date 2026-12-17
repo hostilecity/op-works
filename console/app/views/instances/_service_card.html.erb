@@ -11,7 +11,7 @@
     <div class="svc-card-t"><b id="service_<%= entry.name %>_title"><%= entry.title %></b><% if entry.category_label %><span><%= entry.category_label %></span><% end %></div>
   </div>
   <p class="svc-desc"><%= entry.description %></p>
-  <div class="svc-meta"><% if needs.any? %><span>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></span><% end %></div>
+  <div class="svc-meta"><% if entry.tunnel? %><span>Needs outbound to <%= entry.egress.first %></span><% end %><% if needs.any? %><span>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></span><% end %></div>
   <div class="svc-foot">
     <span class="svc-pill <%= css %>"><%= pill %></span>
     <% if note %><span class="note"><%= note %></span><% end %>

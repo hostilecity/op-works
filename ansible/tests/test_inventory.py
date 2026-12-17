@@ -159,6 +159,49 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("keep_full: 4", "keep_full: 'four'")), "valid count")
         self.refused(generated(good.replace("keep_full: 4", "keep_full: true")), "valid count")
 
+    def test_tunnel_inputs(self):
+        """CLOUDFLARE-TUNNEL-SERVICE: a tunnel's name, and its routes, each a hostname, an instance, a port and a scheme."""
+        good = ("cloudflare_tunnel:\n  tunnel_name: apps\n  routes:\n  - {hostname: shadetree.hostilecity.net, vm: prod-shadetree, port: 443, scheme: https}\n"
+                "  - {hostname: fleet.hostilecity.net, vm: fleet-api, port: 8080, scheme: http}\n")
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual(roles, ["cloudflare_tunnel"])
+        self.assertEqual(found["cloudflare_tunnel_tunnel_name"], "apps")
+        self.assertEqual([r["hostname"] for r in found["cloudflare_tunnel_routes"]], ["shadetree.hostilecity.net", "fleet.hostilecity.net"])
+        self.path.write_text(generated("cloudflare_tunnel:\n  tunnel_name: apps\n"))
+        self.assertEqual(inventory.host_vars(self.path, inventory.body(self.path), self.entries)[0], {"cloudflare_tunnel_tunnel_name": "apps"})
+        self.refused(generated(good.replace("apps", "Apps")), "valid label")
+        self.refused(generated(good.replace("fleet.hostilecity.net", "shadetree.hostilecity.net")), "valid routes")
+        self.refused(generated(good.replace("fleet.hostilecity.net", "'*.hostilecity.net'")), "valid routes")
+        self.refused(generated(good.replace("port: 8080", "port: 70000")), "valid routes")
+        self.refused(generated(good.replace("port: 8080", "port: true")), "valid routes")
+        self.refused(generated(good.replace("scheme: http}", "scheme: tcp}")), "valid routes")
+        self.refused(generated(good.replace("vm: fleet-api", "vm: Fleet")), "valid routes")
+        self.refused(generated(good.replace(", scheme: http}", ", scheme: http, path: /}")), "valid routes")
+        self.refused(generated("cloudflare_tunnel:\n  tunnel_name: apps\n  routes: []\n"), "valid routes")
+        self.refused(generated("cloudflare_tunnel:\n  tunnel_name: apps\n  routes: [x]\n"), "valid routes")
+
+    def test_tunnel_origins(self):
+        """Each route reaches its instance by the name the inventory gives it, or <vm>-vm.<zone> for one that isn't there."""
+        original = inventory.TF_CONFIG
+        root = self.dir / "tenants" / "apps"
+        root.mkdir(parents=True)
+        for vm, dns in (("cloudflared", None), ("lb", "lb")):
+            (root / f"instance_{vm}.tf").write_text(f'module "{vm}" {{\n  dns_name = "{dns}"\n}}\n' if dns else f'module "{vm}" {{}}\n')
+        (root / "instance_cloudflared.tunnel.tf").write_text('module "tunnel_cloudflared" {}\n')
+        (root / "instance_cloudflared.services.yml").write_text(generated(
+            "cloudflare_tunnel:\n  tunnel_name: apps\n  routes:\n  - {hostname: a.hostilecity.net, vm: lb, port: 443, scheme: https}\n"
+            "  - {hostname: b.hostilecity.net, vm: gone, port: 80, scheme: http}\n"))
+        inventory.TF_CONFIG = self.dir
+        try:
+            listing = inventory.inventory()
+            self.assertEqual(sorted(listing["_meta"]["hostvars"]), ["cloudflared-vm.hostilecity.net", "lb.hostilecity.net"])  # the tunnel file is no host
+            routes = listing["_meta"]["hostvars"]["cloudflared-vm.hostilecity.net"]["cloudflare_tunnel_routes"]
+            self.assertEqual([r["origin"] for r in routes], ["lb.hostilecity.net", "gone-vm.hostilecity.net"])
+            self.assertEqual(listing["cloudflare_tunnel"]["hosts"], ["cloudflared-vm.hostilecity.net"])
+        finally:
+            inventory.TF_CONFIG = original
+
     def test_main_refuses_cleanly(self):
         original = inventory.TF_CONFIG
         project = self.dir / "projects" / "fleet"

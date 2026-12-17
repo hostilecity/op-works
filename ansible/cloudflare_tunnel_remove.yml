@@ -1,0 +1,40 @@
+---
+# Removing Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that takes cloudflare_tunnel out of an
+# instance's services file, and deletes its instance_<name>.tunnel.tf, is applied by the worker's service_apply run,
+# which plays this, limited to that instance, before Terraform destroys the tunnel and before playbook.yml (which no
+# longer lists the tunnel for it). The inventory no longer groups the instance under cloudflare_tunnel, so this play
+# names every host and relies on --limit:
+#   ansible-playbook cloudflare_tunnel_remove.yml --limit <host> [--check]
+- name: Remove Cloudflare Tunnel
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    # Never every host at once: without --limit this play would stop every instance's tunnel.
+    - name: Refuse more than one host
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+        fail_msg: Name exactly one host with --limit.
+        quiet: true
+      run_once: true
+
+    - name: Look for cloudflared's unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/cloudflared.service
+      register: cloudflare_tunnel_unit
+
+    - name: Stop and disable cloudflared
+      ansible.builtin.systemd_service:
+        name: cloudflared
+        state: stopped
+        enabled: false
+      when: cloudflare_tunnel_unit.stat.exists
+
+    # The tunnel is destroyed next: its credential is of no use, and nothing should keep it.
+    - name: Remove the tunnel's credential
+      ansible.builtin.file:
+        path: /etc/cloudflared/credentials.json
+        state: absent

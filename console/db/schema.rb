@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_070000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -421,7 +421,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_060000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -547,6 +547,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_060000) do
     t.check_constraint "state::text = ANY (ARRAY['creating'::character varying, 'awaiting_assignment'::character varying, 'ready'::character varying, 'deleting'::character varying]::text[])", name: "tenants_state_known"
   end
 
+  create_table "tunnel_reads", force: :cascade do |t|
+    t.string "tenant", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.bigint "run_id"
+    t.string "state", limit: 16
+    t.datetime "read_at"
+    t.jsonb "vm", default: {}, null: false
+    t.jsonb "samples", default: [], null: false
+    t.jsonb "dns", default: {}, null: false
+    t.bigint "dns_run_id"
+    t.datetime "dns_read_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["dns_run_id"], name: "index_tunnel_reads_on_dns_run_id"
+    t.index ["run_id"], name: "index_tunnel_reads_on_run_id"
+    t.index ["tenant", "name"], name: "index_tunnel_reads_on_tenant_and_name", unique: true
+    t.check_constraint "jsonb_typeof(vm) = 'object'::text AND jsonb_typeof(samples) = 'array'::text AND jsonb_typeof(dns) = 'object'::text", name: "tunnel_reads_json_shapes"
+    t.check_constraint "state IS NULL OR state::text = ANY (ARRAY['online'::character varying, 'degraded'::character varying, 'offline'::character varying, 'unreachable'::character varying, 'failed'::character varying]::text[])", name: "tunnel_reads_state_known"
+  end
+
   add_foreign_key "backup_checks", "runs", on_delete: :nullify
   add_foreign_key "change_requests", "change_requests", column: "move_change_request_id", on_delete: :nullify
   add_foreign_key "change_requests", "change_requests", column: "superseded_by_id", on_delete: :nullify
@@ -571,6 +591,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_060000) do
   add_foreign_key "tenants", "change_requests", column: "root_change_request_id", on_delete: :nullify
   add_foreign_key "tenants", "change_requests", on_delete: :nullify
   add_foreign_key "tenants", "runs", column: "root_check_run_id", on_delete: :nullify
+  add_foreign_key "tunnel_reads", "runs", column: "dns_run_id", on_delete: :nullify
+  add_foreign_key "tunnel_reads", "runs", on_delete: :nullify
 
   create_function :audit_events_append_only, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.audit_events_append_only()

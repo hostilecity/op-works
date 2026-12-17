@@ -1,0 +1,141 @@
+<%# The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8; mockup services-v3-tunnel.html): the read's age and four tiles,
+    then Routes and Log beside the Tunnel card, Recent runs and About. Connections, requests and the version are read on
+    the instance (tunnel_read); each route's DNS state comes from its tenant root's last plan. %>
+<%# locals: (instance:, marketplace:, entry:, read:) %>
+<% form = TunnelRoute.new(instance:, operation: "add") %>
+<% tunnel_file = marketplace.request.tunnel_on_main %>
+<% routes = form.routes %>
+<% pending = marketplace.request.pending_change %>
+<% pending_routes = Array(pending&.files&.first&.dig("services", "services", ServiceCatalog::TUNNEL, "routes")) %>
+<% added = pending ? pending_routes.reject { |r| routes.any? { _1["hostname"] == r["hostname"] } } : [] %>
+<% removed = pending ? routes.map { _1["hostname"] } - pending_routes.map { _1["hostname"] } : [] %>
+<% reading = runner_run(instance, "tunnel_read") %>
+<% reading = nil if reading&.finished? %>
+<%= turbo_stream_from :runs if request.get? && reading %>
+<% vm = read&.vm || {} %>
+<div class="flex flex-col gap-4" id="tunnel_tab">
+  <div class="rn-asof" id="tunnel_asof">
+    <%= icon(:refresh, size: 13) %>
+    <span>
+      <% if read&.read? %>
+        As of <%= clock(read.read_at) %>: connections and version from the instance<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "text-primary" %><% end %><% if read.dns_run_id %>, DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "text-primary" %><% end %>.<% if read.stale? %> <b class="font-medium text-warn-text">Older than <%= TunnelRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+      <% else %>
+        Not read yet<% if read&.dns_run_id %>; DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "text-primary" %><% end %>.
+      <% end %>
+      <% if reading %>Reading now: <%= link_to "#{reading.job_type.humanize} ##{reading.id}", run_path(reading), class: "text-primary" %>.<% else %>Refreshed every <%= TunnelRead::EVERY.in_minutes.to_i %> min.<% end %>
+    </span>
+    <%= button_to refresh_tunnel_instance_path(instance), id: "refresh_tunnel", class: "btn-outline btn-sm2", form_class: "rn-refresh", disabled: reading.present? do %>
+      <%= icon(:refresh, size: 15) %>Refresh
+    <% end %>
+  </div>
+  <% connections, dot, detail = tunnel_connections(read) %>
+  <% in_place = routes.count { read&.dns&.dig(_1["hostname"]) == "in_place" } %>
+  <% requests, errors = tunnel_requests(read) %>
+  <div class="rn-tiles" id="tunnel_tiles">
+    <div class="rn-tile"><span class="l">Connections</span><span class="v"><span class="tn-stt <%= dot %>"><%= connections %></span></span><span class="s"><%= detail %></span></div>
+    <div class="rn-tile"><span class="l">Routes</span><span class="v"><%= routes.size + added.size %></span><span class="s"><%= [ "#{in_place} in place", ("#{routes.size - in_place} not in place" if routes.size > in_place), ("#{added.size} pending" if added.any?) ].compact.join(", ") %></span></div>
+    <div class="rn-tile"><span class="l">Requests, last hour</span><span class="v"><%= requests %></span><span class="s"><%= errors %></span></div>
+    <div class="rn-tile"><span class="l">cloudflared</span><span class="v"><%= vm["version"] || "—" %></span><span class="s"><%= [ "Version pinned on main", tunnel_uptime(vm) ].compact.join(" · ") %></span></div>
+  </div>
+  <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+    <div class="flex min-w-0 flex-col gap-4">
+      <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="tunnel_routes_heading" id="tunnel_routes">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 id="tunnel_routes_heading" class="text-base font-medium">Routes</h2>
+          <%= link_to instance_path(instance, tab: entry.name, route: "add"), id: "add_route", class: "btn-outline btn-sm2 ml-auto inline-flex items-center gap-1.5" do %><%= icon(:plus, size: 15) %>Add route<% end %>
+        </div>
+        <% if routes.empty? && added.empty? %>
+          <p class="text-[13px] text-ink-soft">No routes yet. Add one to publish a hostname on Cloudflare to a port on an instance.</p>
+        <% else %>
+          <div class="overflow-x-auto">
+            <table class="data-table text-[13px]">
+              <thead><tr><th>Hostname and target</th><th>DNS</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                <% routes.each do |route| %>
+                  <% words, css, note = tunnel_dns(read, route["hostname"], pending: ("Change ##{pending.id} removes it" if removed.include?(route["hostname"]))) %>
+                  <tr id="route_<%= route["hostname"].parameterize %>">
+                    <td><b class="block font-medium break-all text-ink"><%= route["hostname"] %></b> <span class="block text-xs text-muted">to <%= route["vm"] %> · <span class="font-mono"><%= route["port"] %></span>, <%= route["scheme"].upcase %></span></td>
+                    <td><span class="tn-stt <%= css %>"><%= words %></span> <span class="block text-xs text-muted"><%= note %></span></td>
+                    <td><div class="flex flex-col items-end gap-1 whitespace-nowrap sm:flex-row sm:gap-3">
+                      <%= link_to "Edit", instance_path(instance, tab: entry.name, route: "edit", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Edit #{route['hostname']}" %>
+                      <%= link_to "Remove", instance_path(instance, tab: entry.name, route: "remove", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Remove #{route['hostname']}" %>
+                    </div></td>
+                  </tr>
+                <% end %>
+                <% added.each do |route| %>
+                  <tr class="text-muted" id="route_<%= route["hostname"].parameterize %>">
+                    <td><b class="block font-medium break-all"><%= route["hostname"] %></b> <span class="block text-xs">to <%= route["vm"] %> · <span class="font-mono"><%= route["port"] %></span>, <%= route["scheme"].upcase %></span></td>
+                    <td><span class="tn-stt off">Pending</span> <span class="block text-xs">Change <%= link_to "##{pending.id}", change_request_path(pending), class: "text-primary" %> <%= service_change_words(pending) %></span></td>
+                    <td></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+        <p class="hint text-[12.5px]">Any other hostname on this tunnel gets a 404. Routes change no access rule: manage those on the Access tabs.</p>
+      </section>
+      <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="tunnel_log_heading" id="tunnel_log">
+        <div class="flex flex-wrap items-baseline gap-2">
+          <h2 id="tunnel_log_heading" class="text-base font-medium">Log</h2>
+          <span class="ml-auto text-[12.5px] text-muted">Last <%= Runs::TunnelReadJob::JOURNAL %> lines of the service's journal, redacted on the worker</span>
+        </div>
+        <% lines = Array(vm["journal"]) %>
+        <% if lines.any? %>
+          <pre class="tn-logs"><% lines.each do |line| %><span class="t"><%= line["time"] %></span> <span class="<%= 'e' if %w[ERR FTL].include?(line['level']) %>"><%= line["level"] %></span> <%= safe_join(line["text"].to_s.split(/(\[redacted\])/).map { _1 == "[redacted]" ? tag.span(_1, class: "rd") : _1 }) %>
+<% end %></pre>
+        <% else %>
+          <p class="text-[13px] text-ink-soft"><%= read&.read? ? "The journal had no lines." : "Not read yet." %></p>
+        <% end %>
+      </section>
+    </div>
+    <div class="flex min-w-0 flex-col gap-4">
+      <% created = tunnel_created_by(instance) %>
+      <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="tunnel_heading" id="tunnel_card">
+        <h2 id="tunnel_heading" class="text-base font-medium">Tunnel</h2>
+        <dl class="svc-dl">
+          <dt>Name</dt><dd class="font-mono text-xs"><%= tunnel_file&.fetch("tunnel_name", nil) || marketplace.current.dig(entry.name, "tunnel_name") %></dd>
+          <dt>Tunnel ID</dt><dd class="font-mono text-xs break-all"><%= vm["tunnel_id"] || "Not read yet" %></dd>
+          <dt>Created by</dt><dd><% if created %>Terraform, <%= created.merged_at.utc.strftime("%-d %b") %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "text-primary" %><% else %>Terraform<% end %></dd>
+          <dt>Defined in</dt><dd class="font-mono text-xs break-all"><%= Generated::TunnelFile.path_for(instance.tenant, instance.name).delete_prefix("tf-config/") %></dd>
+          <dt>Routes from</dt><dd>The services file on main, rendered by Ansible</dd>
+          <dt>DNS zone</dt><dd><%= tunnel_file&.fetch("dns_zone", nil) || "—" %></dd>
+          <dt>Runs as</dt><dd><span class="font-mono text-xs">cloudflared</span>, systemd unit <span class="font-mono text-xs">cloudflared.service</span></dd>
+          <dt>Credential</dt><dd><span class="inline-flex items-center gap-1.5 font-medium"><%= icon(:lock, size: 14) %>On the instance only</span> <span class="block text-[12.5px] text-muted">0600 root, given to the service by systemd; not in git, logs or Activity</span></dd>
+        </dl>
+      </section>
+      <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="tunnel_runs_heading" id="tunnel_runs">
+        <div class="flex flex-wrap items-baseline gap-2">
+          <h2 id="tunnel_runs_heading" class="text-base font-medium">Recent runs</h2>
+          <%= link_to "All", activity_path, class: "ml-auto text-[13px] text-primary" %>
+        </div>
+        <% changes = tunnel_changes(instance) %>
+        <% if changes.any? %>
+          <ul class="flex flex-col gap-2 text-[13px]">
+            <% changes.each do |change| %>
+              <li class="flex gap-2"><span class="flex-1"><%= change.state.humanize %>: <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %>, <%= change.title %> <span class="text-xs text-muted">by <%= change.requested_by_label %></span></span><span class="text-xs whitespace-nowrap text-muted"><%= clock(change.updated_at) %></span></li>
+            <% end %>
+          </ul>
+        <% else %>
+          <p class="text-[13px] text-ink-soft">No changes yet.</p>
+        <% end %>
+      </section>
+      <% check = ServiceCheck.latest_for(instance) %>
+      <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="about_heading">
+        <h2 id="about_heading" class="text-base font-medium">About</h2>
+        <dl class="svc-dl">
+          <dt>Service</dt><dd><span class="font-mono text-xs"><%= entry.name %></span>, version <%= entry.version %></dd>
+          <dt>Package</dt><dd>cloudflared<%= " #{vm['version']}" if vm["version"] %>, from Cloudflare's apt repository, key pinned</dd>
+          <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary" %></span><% end %></dd>
+        </dl>
+        <% if routes.any? %>
+          <p class="hint text-[12.5px]">Remove its routes first. Remove then stops cloudflared, and Terraform destroys the tunnel in the same change.</p>
+          <div class="flex flex-wrap gap-2"><button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-50" disabled>Remove <%= entry.title %></button></div>
+        <% else %>
+          <p class="hint text-[12.5px]">Remove stops cloudflared, and Terraform destroys the tunnel in the same change.</p>
+          <div class="flex flex-wrap gap-2"><%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %></div>
+        <% end %>
+      </section>
+    </div>
+  </div>
+</div>

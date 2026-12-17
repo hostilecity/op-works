@@ -8,18 +8,23 @@ class ServiceCatalog
   # identifier: a PostgreSQL or Docker name. identifiers: a non-empty list of them, none twice. labels: the same for
   # runner labels (lowercase, digits, hyphens). repository: a GitHub owner/name. subnet24: a private IPv4 /24. secret:
   # the name of an environment variable the run reads it from, never the value. choice: one of the input's choices. time:
-  # HH:MM, UTC. count: a whole number from 1 to 3650.
-  TYPES = %w[identifier identifiers labels repository subnet24 secret choice time count].freeze
+  # HH:MM, UTC. count: a whole number from 1 to 3650. label: one name of that form. routes: Cloudflare Tunnel's routes
+  # (CLOUDFLARE-TUNNEL-SERVICE), a non-empty list of { hostname, vm, port, scheme }, no hostname twice.
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
   REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
   ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
+  # A route's hostname: lowercase labels under a top-level domain, no wildcard (ansible/inventory.py has the same).
+  HOSTNAME = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
+  SCHEMES = %w[https http].freeze
+  ROUTE_KEYS = %w[hostname vm port scheme].freeze
   # The marketplace's closed lists (SERVICES-MARKETPLACE, ADR 0009 amendment): a card's category, which groups and filters
   # it, and its icon, one of the console's own glyphs (no vendor logos, FR-S.6).
   CATEGORIES = { "runtime" => "Runtime", "databases" => "Databases", "ci" => "CI/CD", "networking" => "Networking", "monitoring" => "Monitoring",
                  "storage" => "Storage", "mail" => "Mail", "agents" => "Agents" }.freeze
-  ICONS = %w[container database runner agent network monitor storage mail box].freeze
+  ICONS = %w[container database runner agent network monitor storage mail box tunnel].freeze
   # What Remove means (FLEET-AGENT-SERVICE, ADR 0009 amendment): stop_managing (the default) takes the service out of the
   # file and leaves it on the VM; uninstall also plays the role's uninstall tasks (fleet_agent_remove.yml).
   REMOVALS = %w[stop_managing uninstall].freeze
@@ -27,6 +32,9 @@ class ServiceCatalog
   FAMILY_GATES = %w[fleet_agent].freeze
   # The fleet agent: no tab of its own, its card links to fleet-cmdb and says whether the host is online there.
   FLEET_AGENT = "fleet_agent".freeze
+  # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): its tunnel and routes' records are Terraform beside its services file
+  # (Generated::TunnelFile), so its install, routes and Remove each change both.
+  TUNNEL = "cloudflare_tunnel".freeze
   FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress].freeze
   INPUT_FIELDS = %w[label type required together_with description choices].freeze
 
@@ -45,6 +53,11 @@ class ServiceCatalog
     def uninstalls? = removes == "uninstall"
 
     def agent? = name == FLEET_AGENT
+
+    def tunnel? = name == TUNNEL
+
+    # Its tab's label: Cloudflare Tunnel's is Tunnel (owner, 2026-12-17); the others' their title.
+    def tab_title = tunnel? ? "Tunnel" : title
 
     # A tab of its own once applied: every service Ansible installs but the fleet agent.
     def tab? = ansible? && !agent?
@@ -180,9 +193,20 @@ class ServiceCatalog
     when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
     when "identifiers" then list_of?(value, IDENTIFIER)
     when "labels" then list_of?(value, LABEL)
+    when "label" then value.is_a?(String) && LABEL.match?(value)
+    when "routes" then routes?(value)
     when "repository" then value.is_a?(String) && REPOSITORY.match?(value)
     when "subnet24" then subnet24?(value)
     when "secret" then value.is_a?(Hash) && value.keys == [ "secret" ] && value["secret"].is_a?(String) && ENV_NAME.match?(value["secret"])
+    end
+  end
+
+  def routes?(value)
+    return false unless value.is_a?(Array) && value.any? && value.all? { _1.is_a?(Hash) && _1.keys.sort == ROUTE_KEYS.sort }
+
+    value.map { _1["hostname"] }.uniq.size == value.size && value.all? do |route|
+      route.values_at("hostname", "vm").all?(String) && HOSTNAME.match?(route["hostname"]) && Generated::InstanceFile::NAME.match?(route["vm"]) && route["port"].is_a?(Integer) &&
+        (1..65_535).cover?(route["port"]) && SCHEMES.include?(route["scheme"])
     end
   end
 

@@ -69,6 +69,9 @@ Rails.application.routes.draw do
     post :restart_runner, on: :member
     # Restart services (MOVE-RESTARTS-SERVICES): Docker and its long-lived containers, on the Services tab.
     post :restart_services, on: :member
+    # The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE): Refresh reads it; a route's add, edit or remove opens a change.
+    post :refresh_tunnel, on: :member
+    post :tunnel_route, on: :member
   end
   # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
   # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy

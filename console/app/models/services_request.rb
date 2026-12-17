@@ -8,6 +8,11 @@
 # image family has an agent release and fleet-cmdb is set up, and taking it out really uninstalls it (the catalog's
 # removes: uninstall), which the change records, so its apply plays the uninstall and retires the host in fleet-cmdb.
 #
+# Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) has its tunnel and routes' DNS records in a generated Terraform file
+# beside the services file (Generated::TunnelFile): its install writes both (the tunnel, no routes), a change of its
+# routes' hostnames writes both (TunnelRoute), and its Remove, refused while it has routes, deletes the tunnel file. Its
+# settings aren't edited here: its routes are on its Tunnel tab, and its name is the tunnel's in Cloudflare.
+#
 # The marketplace (SERVICES-MARKETPLACE; mockups services-v3-*.html) changes one service at a time: install adds it with
 # the dependencies main hasn't got (and, for PostgreSQL, its backups, which are part of it), edit replaces its inputs,
 # and remove takes it out with the roles that are part of it, refused while another service needs it. Each is still one
@@ -29,6 +34,7 @@ class ServicesRequest
   validate :operation_fits, if: -> { operation }, prepend: true
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
   validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
+  validate :tunnel_possible, if: -> { errors.none? && (services.key?(ServiceCatalog::TUNNEL) || current.key?(ServiceCatalog::TUNNEL)) }
 
   # selected: { role => "1" } for the services to have. inputs: { role => { input => text } } as typed, a list's items
   # separated by commas or spaces.
@@ -180,7 +186,7 @@ class ServicesRequest
       title ||= operation_title
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
       file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence }.compact
-      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file } ], actor:,
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file }, *tunnel_files ], actor:,
                              audit: { "services" => [ current.keys, names ] })
     end
   end
@@ -205,6 +211,39 @@ class ServicesRequest
     "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
   end
 
+  # The tunnel file the change writes or deletes beside the services file (CLOUDFLARE-TUNNEL-SERVICE): the tunnel with no
+  # routes for an install, its deletion for a Remove, and the routes' hostnames when they change (main's tunnel values,
+  # from the last merged change that wrote the file); none when only a route's target or scheme changes.
+  def tunnel_files
+    before, after = [ current, services ].map { _1[ServiceCatalog::TUNNEL] }
+    return [] if before.nil? && after.nil?
+    return [ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if after.nil?
+
+    hostnames = self.class.route_hostnames(after)
+    return [] if before && hostnames == self.class.route_hostnames(before)
+
+    values = before ? tunnel_on_main : new_tunnel
+    [ { "tunnel" => values.merge("routes" => hostnames) } ]
+  end
+
+  def self.route_hostnames(inputs) = Array(inputs.to_h["routes"]).map { _1["hostname"] }.sort
+
+  # The tunnel file's values as main has them: the last merged services change of the instance that wrote or deleted it.
+  def tunnel_on_main
+    path = Generated::ServicesFile.path_for(instance.tenant, instance.name)
+    ChangeRequest.where(kind: "services", target_path: path).merged_newest_first.find(&:tunnel?)&.tunnel_values&.except("routes", "install")
+  end
+
+  # An install's tunnel: in the account and zone the Cloudflare check recorded, the zone the instance's own record is in.
+  # install: its plan may create the tunnel and its secret (Runs::TunnelWork), which no later change's may.
+  def new_tunnel
+    { "name" => instance.name, "tunnel_name" => services.dig(ServiceCatalog::TUNNEL, "tunnel_name"), "account_id" => Integrations::Cloudflare.account_id, "dns_zone" => tunnel_zone,
+      "install" => true }
+  end
+
+  # The zone of the instance's own record: what its instance file says, else its record's name past the first label.
+  def tunnel_zone = instance.file_values.to_h["dns_zone"].presence || instance.dns_name.to_s.split(".", 2).last
+
   # Forgets the open changes it read, so RequestLock.hold checks again under the lock (also for ServicesMainCheck).
   def reset_checks
     %i[@pending_change @vm_change].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
@@ -227,6 +266,8 @@ class ServicesRequest
       text = text.to_s.strip
       next if text.empty?
 
+      next if spec.dig(input.to_s, "type") == "routes" # set on the Tunnel tab (TunnelRoute), never typed here
+
       values[input.to_s] = case spec.dig(input.to_s, "type")
       when "identifiers", "labels" then text.split(/[\s,]+/).reject(&:empty?)
       when "secret" then { "secret" => text }
@@ -245,7 +286,7 @@ class ServicesRequest
 
     @services = case operation
     when "install" then install_services
-    when "edit" then current.merge(service => self.class.parse_inputs(catalog, service, @inputs))
+    when "edit" then entry.tunnel? ? current : current.merge(service => self.class.parse_inputs(catalog, service, @inputs))
     else current.except(service, *catalog.parts_of(service).map(&:name))
     end
   end
@@ -267,6 +308,7 @@ class ServicesRequest
 
     installed = current.key?(service)
     return errors.add(:base, "#{entry.title} is already on #{instance.name}.") if operation == "install" && installed
+    return errors.add(:base, "#{entry.title}'s routes are changed on its Tunnel tab; its name is the tunnel's in Cloudflare.") if operation == "edit" && entry.tunnel?
     return errors.add(:base, "#{entry.title} isn't on #{instance.name}.") if operation != "install" && !installed
     return unless operation == "remove" && dependents.any?
 
@@ -284,6 +326,23 @@ class ServicesRequest
   def agent_possible
     problem = agent_refusal
     errors.add(:base, problem) if problem
+  end
+
+  # Cloudflare Tunnel's change needs its Terraform: the account and zone for an install, main's tunnel file for a change
+  # of its routes, and no routes left for a Remove (CLOUDFLARE-TUNNEL-SERVICE).
+  def tunnel_possible
+    after = services[ServiceCatalog::TUNNEL]
+    before = current[ServiceCatalog::TUNNEL]
+    return errors.add(:base, "Remove #{instance.name}'s routes first: each one's DNS record goes with its own change.") if after.nil? && before.to_h["routes"].present?
+    return unless after
+
+    if before.nil?
+      return errors.add(:base, "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again.") unless Integrations::Cloudflare.account_id
+      zones = Integrations::Cloudflare.zones.to_a.map(&:name)
+      errors.add(:base, "#{instance.name}'s record is in #{tunnel_zone.presence || 'no zone'}, which the Cloudflare token can't edit: its routes go in that zone.") unless zones.include?(tunnel_zone)
+    elsif self.class.route_hostnames(after) != self.class.route_hostnames(before) && tunnel_on_main.nil?
+      errors.add(:base, "No merged change wrote #{instance.name}'s tunnel file, so the console can't change its records: install Cloudflare Tunnel again.")
+    end
   end
 
   def changeable

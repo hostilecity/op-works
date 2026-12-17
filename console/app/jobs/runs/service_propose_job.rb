@@ -5,8 +5,12 @@ module Runs
   # that isn't installed yet often can't be checked past its first tasks, so a check that doesn't finish is shown, not
   # refused. For a change merged but not applied, it checks main instead ("Plan again"), as it does for Check and approve,
   # whose file is main's already (SERVICES-CHECK-APPROVE).
+  #
+  # Cloudflare Tunnel's changes also write its tunnel file, and are planned with Terraform beside Ansible's check
+  # (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork).
   class ServiceProposeJob < ProposeJob
     include AnsibleWork
+    include TunnelWork
 
     job_type "service_propose"
     NEEDED = %w[github vm_access].freeze
@@ -32,9 +36,11 @@ module Runs
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
+          refuse_existing_records!(change, workspace, log) if change.tunnel?
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
-          git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+          locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
+          git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
           git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
@@ -55,31 +61,40 @@ module Runs
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
-        plan = check(change, run, log, workspace)
+        plan = on_main { check(change, run, log, workspace) }
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} #{change.checks_main? ? "Main's services file and Ansible roles, as they are now," : 'Main, with the change merged,'} waits for approval.")
       end
     end
 
-    # The fleet agent's uninstall, checked too when the change removes it (FLEET-AGENT-SERVICE).
-    def removal_summary(recap)
-      return "The fleet agent's uninstall: its check didn't finish; read the log before approving." unless recap&.finished?
+    # The fleet agent's uninstall, checked too when the change removes it (FLEET-AGENT-SERVICE); Cloudflare Tunnel's
+    # (CLOUDFLARE-TUNNEL-SERVICE).
+    def removal_summary(recap, tunnel: false)
+      what = tunnel ? "Cloudflare Tunnel's removal" : "The fleet agent's uninstall"
+      return "#{what}: its check didn't finish; read the log before approving." unless recap&.finished?
+      return "#{what} checked: on apply, Ansible stops cloudflared, then Terraform destroys the tunnel." if tunnel
 
-      "The fleet agent's uninstall checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb."
+      "#{what} checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb."
     end
 
-    # Ansible's check of the clone's services file against the instance, and the plan the approval binds to.
+    # Ansible's check of the clone's services file against the instance, and the plan the approval binds to: with the
+    # root's Terraform plan first for a tunnel's change.
     def check(change, run, log, workspace)
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
+      terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       env = secret_env(log)
       removal = change.removes_agent? ? playbook(log, workspace, host, env, check: true, file: "fleet_agent_remove.yml") : nil
+      tunnel_removal = change.removes_tunnel? ? playbook(log, workspace, host, env, check: true, file: "cloudflare_tunnel_remove.yml") : nil
       recap = playbook(log, workspace, host, env, check: true)
       summary = check_summary(recap)
       summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
-      run.update_columns(summary:)
-      ServicesPlan.for(content, ansible_tree(log, workspace), summary)
+      summary = "#{summary} #{removal_summary(tunnel_removal, tunnel: true)}" if change.removes_tunnel?
+      services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
+      plan = terraform ? TunnelPlan.for(services, terraform) : services
+      run.update_columns(summary: plan.summary)
+      plan
     end
   end
 end
