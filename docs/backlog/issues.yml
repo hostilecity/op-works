@@ -1243,3 +1243,21 @@
   - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
   - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
   blocked_by: []
+
+- key: CLOUDFLARE-TUNNEL-SERVICE
+  title: "FR-6.8, FR-4.1: Cloudflare tunnel as a marketplace service, routes in the console, lb retired"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "area:network"
+  - "security"
+  covers: [FR-4.1, FR-4.2, FR-6.3, FR-6.8]
+  spec: specs/cloudflare-tunnel-service.md
+  goal: "cloudflared runs as a marketplace service on a VM in a protected edge tenant, its hostname routes kept in git with each one opening only its target's inbound rule and DNS set by the worker, so lb can be retired."
+  done:
+  - "The owner has approved the services-v3-tunnel*, access-v4-*-tunnel*, access-v4-tenant-edge and tenant-new-edge mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
+  - "The role installs the pinned, checksum-checked release as its own user; the credential is never in git, a log, Activity or a command line; adding a route adds its target to edge's rule, and Remove deletes only records it made."
+  - "An apply never overwrites a record pointing elsewhere; Move here and Move back need a fresh second factor and refuse a changed record; specs cover each DNS state; the ADR 0003, 0009 and 0024 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE, ACCESS-PORTS, TENANT-CREATE]

@@ -414,6 +414,11 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - A VM is requested only into a ready new tenant with an address left, from that tenant's page; the form has no network to choose.
 - Tenants lists every tenant, new and legacy (a legacy one tagged Legacy, even when a new tenant has its name), with posture, VLAN, /28, VMs against 13 and state, or for a legacy tenant the legacy /24s its VMs are on; then the VMs still on the legacy /24s and the room left in each posture. Each tenant has a page with a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). A new tenant's page holds Request VM and its Delete; a legacy tenant's page holds only "Move VMs out" and, once empty, Delete. A deleted legacy tenant is hidden from Tenants, which lists it under "Show deleted", and its page says when and by which change it was deleted; its runs, changes and audit entries keep its name and Legacy tag, and its empty state object stays in the bucket for the owner to delete by hand (LEGACY-TENANT-DELETE).
 
+### FR-6.8 Cloudflare tunnel (proposed)
+
+- The Cloudflare tunnel is a marketplace service (cloudflared) on a VM in a protected tenant (`edge`, owner, 2026-12-17; [ADR 0024](decisions/0024-tenant-postures-explicit-egress.md)'s amendment). Its hostname routes, each to one exposed port on one VM, live in that VM's services file; Ansible renders cloudflared's local configuration from them, and the VM holds only the tunnel's credential.
+- Each route adds its target to the source-`edge` rule in the target's tenant (FR-6.3), so the tunnel reaches only what it serves. The worker creates and removes each hostname's DNS record with a scoped Cloudflare token ([ADR 0003](decisions/0003-web-and-worker-split.md)'s amendment), never overwrites a record that points elsewhere, and moves one from another tunnel only on Move here with a fresh second factor, reversible by Move back (CLOUDFLARE-TUNNEL-SERVICE).
+
 ### Access policy acceptance criteria
 
 - [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.

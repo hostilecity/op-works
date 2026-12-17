@@ -1,6 +1,6 @@
 # ADR 0024: Tenant postures: web egress for public only, private takes protected tenants
 
-- Status: Proposed. The owner decided the posture rules on 2026-12-15 (ACCESS-V3); this ADR records them for the owner's approval in the pull request that carries them out. It changes live firewall rules once applied (below, "Consequences").
+- Status: Proposed. The owner decided the posture rules on 2026-12-15 (ACCESS-V3); this ADR records them for the owner's approval in the pull request that carries them out. It changes live firewall rules once applied (below, "Consequences"). **Section 5 amended by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17; proposed, for the owner's approval): lb's replacement goes into a protected tenant `edge`, not a public one** (below).
 - Decision issue: ACCESS-V3 (#270)
 - Requirements: `FR-6.3`, `FR-6.6`, `FR-6.7`, `AC-6.5`
 - Amends: [ADR 0021](0021-tenants-one-vlan-each.md) section 2 ("Grant sources by posture") and the HTTP-and-HTTPS rule of its section 5 (change 2's rules)
@@ -73,3 +73,13 @@ cloudflared (lb) and the GitHub runner each go into a public tenant of their own
   - **with database backups (pgBackRest to GCS):** `storage.googleapis.com` and `oauth2.googleapis.com` 443.
 - Moving a VM from a legacy /24 into a protected or private tenant takes away its HTTP and HTTPS out; the Move card warns, and its outbound rules go first.
 - `AC-6.5` holds as before; a private tenant's VM is reachable from a protected tenant once a grant is applied, and never from a public one.
+
+## Amendment proposed: the tunnel's tenant is protected (CLOUDFLARE-TUNNEL-SERVICE, 2026-12-17; proposed, for the owner's approval)
+
+Section 5 proposed a public tenant of its own for cloudflared (lb). The owner decided on 2026-12-17 that its replacement, a VM running the Cloudflare tunnel service, goes into a new **protected** tenant, `edge`. The runner's own public tenant (section 5, SERVICE-TABS-RUNNER) is unchanged.
+
+- **cloudflared takes nothing inbound** and dials out only, so public's one extra, the internet inbound, is of no use to it, and public's built-in HTTP and HTTPS to anywhere (section 2) would be more than it needs.
+- **Protected makes its egress explicit** (section 2): Cloudflare on 7844 tcp and udp (the tunnel's connections, QUIC or HTTP/2) and on 443 (Cloudflare's API), to the owner's OPNsense alias `Cloudflare` (which holds Cloudflare's published ranges, the tunnel edges included; the owner confirms or makes a narrower one); the Debian mirrors; the release download host at install. Each is an outbound rule on edge's Access tab.
+- **Private tenants can still be targets:** a private tenant takes grants only from protected tenants (section 1), so a route to a private VM is allowed from `edge`, and would be refused from a public tenant.
+- **Its reach is the routes:** each route adds its VM port to the source-`edge` rule in the target's tenant (ADR 0009's amendment), so the tunnel reaches only what it serves, unlike lb on the protected /24, where a hand-made pass-to-any rule lets it reach every tenant.
+- The edge tenant holds only tunnel VMs: a rule's source is the whole tenant.

@@ -266,3 +266,8 @@
 .ip .pk-x .fld.mono{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12.5px}
 @media (max-width:760px){.ip .pks{grid-template-columns:minmax(0,1fr)}.ip .pk-x .g2{grid-template-columns:1fr}}
 .ip .pk-t{flex:1 1 150px}
+/* Cloudflare tunnel (services-v3-tunnel*.html, CLOUDFLARE-TUNNEL-SERVICE): its icon, and the route table's row actions. */
+.ip .ico.cf,.dlg .ico.cf{background:#b4530f}
+.ip .rowacts .lk + .lk{margin-left:6px}
+.ip table.d td .btn2.sm{display:inline-flex}
+@media (max-width:760px){.ip .rowacts{flex-direction:column;align-items:flex-end;gap:8px}.ip .rowacts .lk + .lk{margin-left:0}}
