@@ -35,6 +35,10 @@ production:
   check_sizes:
     class: SizeChecksJob
     schedule: "55 5 * * * Etc/UTC"
+  # Each GitHub runner's status, current job and last jobs (SERVICE-TABS-RUNNER): its tab says how old they are.
+  read_runners:
+    class: RunnerReadsJob
+    schedule: every 5 minutes
   # Backups are checked daily, after the night's runs (P5-RUNS, AC-5.3), and a restore test of each runs weekly.
   check_backups:
     class: BackupChecksJob

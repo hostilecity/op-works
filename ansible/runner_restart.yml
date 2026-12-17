@@ -1,0 +1,56 @@
+---
+# Restart a GitHub runner's service without cutting a job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
+# run, confirmed on the runner's tab and limited to one host. It waits for the current job's Runner.Worker process to
+# end (up to 30 minutes), then restarts the service, checking again right before it. A job still running, or one that
+# started in between, leaves the service alone. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
+- name: Restart the GitHub runner
+  hosts: github_runner
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  vars_files:
+    - roles/github_runner/vars/main.yml
+  tasks:
+    - name: Read the runner's service name
+      ansible.builtin.slurp:
+        src: "{{ github_runner_home }}/.service"
+      register: runner_service_file
+
+    - name: Wait for the current job to end
+      ansible.builtin.command:
+        argv: [pgrep, --full, '[b]in/Runner[.]Worker']
+      register: runner_worker
+      until: runner_worker.rc != 0
+      retries: 180
+      delay: 10
+      changed_when: false
+      failed_when: false
+
+    # The check and the restart are one command, so no job can start between them unseen.
+    - name: Restart the service unless a job runs
+      ansible.builtin.command:
+        argv: [sh, -c, 'if pgrep --full "[b]in/Runner[.]Worker" > /dev/null; then exit 3; fi; exec systemctl restart "$1"', sh,
+               "{{ runner_service_file.content | b64decode | trim }}"]
+      register: runner_restart
+      changed_when: runner_restart.rc == 0
+      failed_when: runner_restart.rc not in [0, 3]
+      when: runner_worker.rc != 0
+
+    - name: Read the service's state
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ runner_service_file.content | b64decode | trim }}"]
+      register: runner_active
+      until: runner_active.stdout != 'activating'
+      retries: 6
+      delay: 5
+      changed_when: false
+      failed_when: false
+
+    - name: Report the restart
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_RUNNER_RESTART {{ {
+            'restarted': (runner_restart.rc | default(1)) == 0,
+            'busy': runner_worker.rc == 0 or (runner_restart.rc | default(0)) == 3,
+            'active': runner_active.stdout | default('')
+          } | to_json }}

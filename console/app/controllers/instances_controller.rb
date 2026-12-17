@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services expose unexpose change_backups sizes check_backups test_restore restore]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
@@ -158,6 +158,14 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
   end
 
+  # The GitHub runner tab's Refresh and Restart runner (SERVICE-TABS-RUNNER, FR-4.2): a read of the runner, which changes
+  # nothing, and a restart that waits for the current job to end, confirmed in its dialog. Each is a worker run.
+  def refresh_runner = start_runner_run(:read_runner!, "Reading #{@instance.name}'s runner.", "A read of #{@instance.name}'s runner is already on its way.")
+
+  def restart_runner
+    start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runner once its current job ends.", "A restart of #{@instance.name}'s runner is already on its way.")
+  end
+
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
   # without opening anything.
   def resize
@@ -240,6 +248,15 @@ class InstancesController < ApplicationController
   end
 
   # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
+  def start_runner_run(starter, started, busy)
+    back = instance_path(@instance, tab: "github_runner")
+    return redirect_to(back, alert: "Set up VM access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "#{@instance.name} has no GitHub runner on main.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
+
+    run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to back, notice: run ? started : busy
+  end
+
   def service_form
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
     { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},

@@ -70,7 +70,8 @@ module Runs
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
       "tenant_assign" => Runs::TenantAssignJob, "tenant_unassign" => Runs::TenantUnassignJob, "pull_close" => Runs::PullCloseJob,
-      "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob
+      "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob,
+      "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob
     }
   end
 
@@ -151,6 +152,11 @@ module Runs
   def check_backups!(tenant:, name:, actor:) = start_once!("backup_check", tenant:, name:, actor:)
 
   def test_restore!(tenant:, name:, actor:) = start_once!("restore_test", tenant:, name:, actor:)
+
+  # A read of one VM's GitHub runner, or a restart of it (SERVICE-TABS-RUNNER), unless one is already queued or running.
+  def read_runner!(tenant:, name:, actor:) = start_once!("runner_read", tenant:, name:, actor:)
+
+  def restart_runner!(tenant:, name:, actor:) = start_once!("runner_restart", tenant:, name:, actor:)
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
   def start_once!(job_type, tenant:, name:, actor:)

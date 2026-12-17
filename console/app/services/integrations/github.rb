@@ -158,7 +158,51 @@ module Integrations
       merged
     end
 
+    # A self-hosted runner's jobs (SERVICE-TABS-RUNNER), with Actions read alone: GitHub lists jobs by workflow run, not
+    # by runner, so this lists the repository's runs created since since (newest first, up to RUN_PAGES pages) and reads
+    # the jobs of each run not in known ("id/attempt" of a completed run read before: its jobs can't change), at most
+    # max_reads of them, keeping the jobs runner_name ran. Returns { jobs:, seen:, read:, completed:, complete: }:
+    # seen, every run listed ("id/attempt"); read, the runs whose jobs were read; completed, those of them that had
+    # finished; complete, false when a cap stopped it (the next read goes on).
+    RUN_PAGES = 3
+
+    def runner_jobs(runner:, since:, known: [], max_reads: 40)
+      runs = []
+      complete = true
+      (1..RUN_PAGES).each do |page|
+        response = call(:get, "/repos/#{@repository}/actions/runs?created=%3E%3D#{since.utc.to_date.iso8601}&per_page=100&page=#{page}")
+        refuse(response, "list the workflow runs") unless response.ok?
+        listed = Array(response.json["workflow_runs"]).select { _1.is_a?(Hash) && _1["id"].is_a?(Integer) }
+        runs.concat(listed)
+        break if listed.size < 100
+
+        complete = false if page == RUN_PAGES
+      end
+      unread = runs.reject { _1["status"] == "completed" && known.include?(run_key(_1)) }
+      found = { jobs: [], seen: runs.map { run_key(_1) }, read: [], completed: [], complete: complete && unread.size <= max_reads }
+      unread.first(max_reads).each do |run|
+        response = call(:get, "/repos/#{@repository}/actions/runs/#{run['id']}/jobs?per_page=100")
+        refuse(response, "read the jobs of workflow run #{run['id']}") unless response.ok?
+        found[:read] << run_key(run)
+        found[:completed] << run_key(run) if run["status"] == "completed"
+        jobs = Array(response.json["jobs"]).select { _1.is_a?(Hash) && _1["runner_name"] == runner }
+        found[:jobs].concat(jobs.map { runner_job(run, _1) })
+      end
+      found
+    end
+
     private
+
+    def run_key(run) = "#{run['id']}/#{run['run_attempt'] || 1}"
+
+    # What the runner's tab shows of one job, and nothing else of GitHub's answer.
+    def runner_job(run, job)
+      { "id" => job["id"], "run" => run_key(run), "run_number" => run["run_number"], "workflow" => (job["workflow_name"] || run["name"]).to_s.first(100),
+        "name" => job["name"].to_s.first(100), "branch" => (job["head_branch"] || run["head_branch"]).to_s.first(100),
+        "sha" => (job["head_sha"] || run["head_sha"]).to_s.first(40), "event" => run["event"].to_s.first(40), "status" => job["status"].to_s.first(20),
+        "conclusion" => job["conclusion"]&.to_s&.first(20), "started_at" => job["started_at"], "completed_at" => job["completed_at"],
+        "url" => job["html_url"].to_s.start_with?("https://github.com/") ? job["html_url"].to_s.first(300) : nil }
+    end
 
     def run_state(runs)
       return :missing if runs.empty?

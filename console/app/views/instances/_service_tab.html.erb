@@ -7,10 +7,17 @@
 <% check = ServiceCheck.latest_for(instance) %>
 <% refusal = marketplace.request.refusal %>
 <% parts = marketplace.catalog.parts_of(entry.name) %>
-<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 <%= 'lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]' if parts.any? %>">
+<%# The GitHub runner's status, jobs and Runner card (SERVICE-TABS-RUNNER) around its About card. %>
+<% runner = entry.name == "github_runner" %>
+<% read = RunnerRead.for(instance) if runner %>
+<% if runner %><div class="flex flex-col gap-4"><%= render "runner_status", instance:, read: %></div><% end %>
+<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 <%= 'lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]' if parts.any? || runner %>">
   <% if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
     <div id="backups" class="flex min-w-0 flex-col gap-4"><%= render "backups", instance: %></div>
   <% end %>
+  <% if runner %><div class="flex min-w-0 flex-col gap-4"><%= render "runner_jobs", instance:, read: %></div><% end %>
+  <div class="flex min-w-0 flex-col gap-4">
+  <% if runner %><%= render "runner_card", instance:, read: %><% end %>
   <section class="card flex max-w-3xl min-w-0 flex-col gap-3" aria-labelledby="about_heading">
     <h2 id="about_heading" class="text-base font-medium">About</h2>
     <p class="text-[13px] text-ink-soft"><%= entry.description %></p>
@@ -33,10 +40,14 @@
       <% end %>
       <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
     </div>
+    <% if runner %><p class="hint text-[12.5px]">Changing labels or the repository means removing the registration in GitHub and installing again with a new token.</p><% end %>
   </section>
+  </div>
 </div>
 <% if params[:edit] == entry.name && entry.inputs.any? %>
   <%= render "service_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:remove] == entry.name %>
   <%= render "service_remove", instance:, marketplace:, entry: %>
+<% elsif runner && params[:restart] == "runner" %>
+  <%= render "runner_restart", instance:, read: %>
 <% end %>
