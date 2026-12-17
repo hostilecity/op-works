@@ -159,13 +159,21 @@ RSpec.describe Tenants do
       .to raise_error(ArgumentError, "config/console.yml imported_instances: Legacy/x isn't a tenant's key")
   end
 
-  it "checks each legacy tenant's root folder where the repository is checked out, and nothing without a database" do
-    expect(described_class.check_roots!).to be(true)
+  # Each layout is built here, never read from main's tf-config: the owner deletes legacy roots through the console, so a
+  # spec that read them would break on the next deletion (as it did on shadetree's, change #24).
+  it "checks each legacy tenant's root folder where the repository is checked out, unless it's deleted, and nothing without a database" do
+    none = { deleted_legacy_tenants: [] }
     Dir.mktmpdir do |dir|
       repo = Pathname(dir)
-      expect(described_class.check_roots!(repo:)).to be(true) # no tf-config: the web image
-      Tenant::LEGACY_NAMES.first(3).each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
-      expect { described_class.check_roots!(repo:) }.to raise_error(ArgumentError, "legacy tenant platform has no root folder (tf-config/projects/platform)")
+      expect(described_class.check_roots!(repo:, console: none)).to be(true) # no tf-config: the web image
+      Tenant::LEGACY_NAMES.each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
+      expect(described_class.check_roots!(repo:, console: none)).to be(true)
+      FileUtils.rm_rf(repo.join("tf-config/projects/platform"))
+      expect { described_class.check_roots!(repo:, console: none) }.to raise_error(ArgumentError, "legacy tenant platform has no root folder (tf-config/projects/platform)")
+      # Deleted in config/console.yml (a development database seeded before the deletion keeps the row current) or marked deleted.
+      expect(described_class.check_roots!(repo:, console: { deleted_legacy_tenants: %w[platform] })).to be(true)
+      Tenant.find_by!(key: "legacy/platform").update!(deleted_at: Time.current)
+      expect(described_class.check_roots!(repo:, console: none)).to be(true)
     end
     allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::ConnectionNotEstablished)
     Dir.mktmpdir do |dir|
@@ -177,6 +185,8 @@ RSpec.describe Tenants do
   # LEGACY-TENANT-DELETE: a new database is seeded with the legacy roots still on main, once; a deleted legacy tenant
   # keeps its row, marked deleted, and is never made again or refused at boot.
   it "seeds the legacy tenants whose roots are on main, once, never making a deleted one again" do
+    expect(Tenant::LEGACY_NAMES).to eq(%w[homealert fleet shadetree platform]) # the four former projects, deleted or not
+    allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(deleted_legacy_tenants: []))
     Dir.mktmpdir do |dir|
       repo = Pathname(dir)
       expect(Tenant.legacy_names(repo:)).to eq(Tenant::LEGACY_NAMES) # no tf-config: the image

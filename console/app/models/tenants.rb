@@ -77,13 +77,16 @@ module Tenants
   end
 
   # At boot, once the database has the tenants table's new shape: each current legacy tenant's root folder is in the
-  # checkout (a deleted one's is gone from main, LEGACY-TENANT-DELETE).
+  # checkout (a deleted one's is gone from main, LEGACY-TENANT-DELETE). Deleted means its row is marked deleted, or its
+  # name is in config/console.yml's deleted_legacy_tenants: a development database seeded before the deletion still has
+  # the row current, and its root is gone from main all the same.
   # Development and CI only: the image has no tf-config/, so the web and worker containers skip it (the worker's clone
   # is checked again when it plans). repo: the repository's top directory.
-  def check_roots!(repo: Rails.root.join(".."))
+  def check_roots!(repo: Rails.root.join(".."), console: Rails.configuration.x.console)
     return true unless repo.join("tf-config").directory? && renamed?
 
-    missing = Tenant.current.where(legacy: true).order(:key).reject { repo.join(_1.root).directory? }
+    deleted = Array(console[:deleted_legacy_tenants]).map(&:to_s)
+    missing = Tenant.current.where(legacy: true).where.not(name: deleted).order(:key).reject { repo.join(_1.root).directory? }
     raise ArgumentError, "legacy tenant #{missing.map(&:name).join(', ')} has no root folder (#{missing.map(&:root).join(', ')})" if missing.any?
 
     true

@@ -21,7 +21,7 @@ shared:
   # Legacy tenants deleted once emptied (LEGACY-TENANT-DELETE), by name: a new database is never seeded with them. Add
   # each one's name here in a pull request of its own once its deletion is applied; this file ships in the image, so a
   # console's database made from scratch later doesn't make it again.
-  deleted_legacy_tenants: []
+  deleted_legacy_tenants: [shadetree]
   # The legacy networks (#50), each key one of modules/placement's port groups and its own /24 behind OPNsense, as
   # access grants name them. No new VM is made on one: requests go into a new tenant (ADR 0021, ADR 0023).
   networks:
