@@ -377,7 +377,9 @@
             argv: "{{ restore_psql + ['--set=db=' ~ restore_database, '--set=limit=' ~ (restore_connlimit.stdout | trim | int)] }}"
             stdin: SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'db', :'limit'::int) \gexec
           changed_when: true
-          when: restore_connlimit.stdout is defined
+          # Only a limit the noting task read: one that failed or read nothing changed nothing to set back, and '' would
+          # read as 0, cutting the app off.
+          when: restore_connlimit is succeeded and (restore_connlimit.stdout | default('') | trim) is match('^-?[0-9]+\Z')
 
         - name: Report nothing was replaced
           ansible.builtin.debug:

@@ -198,8 +198,13 @@ RSpec.describe "PostgreSQL jobs" do
       play(*report(server: server.merge("sessions" => [ odd ])))
       perform("postgres_read")
       expect(described_class.refusal(PostgresRead.sole, "action" => "terminate", "database" => "postgres", "pid" => 48_400, "started" => started))
-        .to eq("Session 48400 is in \"Odd DB\", a database name the console can't check and quote, so it can't end it. " \
-               "End it by hand: docker exec -u postgres postgres psql -c 'SELECT pg_terminate_backend(48400)'.")
+        .to eq("Session 48400 is in \"Odd DB\", a database name the console can't check and quote, so it can't end it. End it by hand: docker exec -u postgres postgres " \
+               "psql -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = 48400 AND extract(epoch FROM backend_start)::bigint = #{started} " \
+               "AND state LIKE 'idle in transaction%'\".")
+      # No command from numbers that aren't whole and positive.
+      [ { "pid" => 7, "started" => nil }, { "pid" => "7; DROP", "started" => started }, { "pid" => 7, "started" => -1 } ].each do |odd_session|
+        expect(described_class.unquotable(odd_session.merge("database" => "Odd DB"))).to end_with("Refresh, and end it by hand with pg_terminate_backend if it is still idle in a transaction.")
+      end
       PostgresRead.sole.update!(read_at: now - 3.hours)
       expect(lines(perform("postgres_maintenance", action: "vacuum", database: "shadetree_production")).last).to eq("Failed: The last read is from 16 Dec 11:02 UTC, over two hours ago: press Refresh first.")
       PostgresRead.delete_all

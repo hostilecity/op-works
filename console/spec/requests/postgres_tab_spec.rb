@@ -306,7 +306,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("sessions" => [ odd ]))
       get instance_path(vm, tab: "postgres")
       expect(page.css("section#hygiene .al a").map(&:text)).not_to include("End session")
-      expect(page.at_css("section#hygiene").text).to include("Session 48400 is in \"Odd DB\", a database name the console can't check and quote", "pg_terminate_backend(48400)")
+      expect(page.at_css("section#hygiene").text).to include("Session 48400 is in \"Odd DB\", a database name the console can't check and quote", "WHERE pid = 48400 AND extract(epoch FROM backend_start)::bigint = #{odd['started']}")
       get instance_path(vm, tab: "postgres", dialog: "terminate", pid: 48_400, started: odd["started"], database: "Odd DB")
       expect(dialog.at_css(".svc-callout").text).to include("can't check and quote")
       allow(Runs::PostgresMaintenanceJob).to receive(:refusal).and_return(nil)
