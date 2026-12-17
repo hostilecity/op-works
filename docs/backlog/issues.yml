@@ -1245,7 +1245,7 @@
   blocked_by: []
 
 - key: CLOUDFLARE-TUNNEL-SERVICE
-  title: "FR-6.8, FR-4.1: Cloudflare tunnel as a marketplace app, with routes configured in the console"
+  title: "FR-6.8, FR-4.1: Cloudflare Tunnel as a marketplace app, with routes configured in the console"
   milestone: 7
   labels:
   - "area:console"
@@ -1254,7 +1254,7 @@
   - "security"
   covers: [FR-4.1, FR-4.2, FR-6.8]
   spec: specs/cloudflare-tunnel-service.md
-  goal: "A Cloudflare tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git and rendered into cloudflared's config, and each route's DNS record created by the worker."
+  goal: "Cloudflare Tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git and rendered into cloudflared's config, and each route's DNS record created by the worker."
   done:
   - "The owner has approved the services-v3-tunnel* mockups; the built tab and dialogs match them at 1400 and 390 px."
   - "The worker creates the tunnel; the role installs cloudflared from Cloudflare's apt repository with a pinned key and version; the credential is never in git, a log, Activity or a command line."
