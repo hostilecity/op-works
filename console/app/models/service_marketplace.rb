@@ -46,8 +46,9 @@ class ServiceMarketplace
 
   def card(name) = cards.find { _1.entry.name == name }
 
-  # The services with a tab of their own: on main, applied, and installed by Ansible (the fleet agent has none).
-  def tab_entries = cards.select { _1.state == :installed && _1.entry.ansible? }.map(&:entry)
+  # The services with a tab of their own: on main and installed by Ansible (the fleet agent has none), applied or whose
+  # install failed, so its settings can be edited and it can be removed there.
+  def tab_entries = cards.select { %i[installed failed].include?(_1.state) && _1.entry.ansible? }.map(&:entry)
 
   # The cards that match a search (name, description or category), a show (installed or available) and a category.
   def filtered(q: nil, show: nil, category: nil)
@@ -69,6 +70,24 @@ class ServiceMarketplace
 
     run = latest_apply
     @failure = run&.state == "failed" ? Failure.new(run:, **failed_task(run)) : nil
+  end
+
+  # The request change that created the VM, when it wrote its services file: what its first install is for.
+  def request_change
+    return @request_change if defined?(@request_change)
+
+    path = Generated::Writer.path_for(instance.tenant, instance.name)
+    found = ChangeRequest.where(kind: "request", root: instance.tenant, target_path: path, state: "applied").order(:id).last
+    @request_change = found&.services_file ? found : nil
+  end
+
+  # Whether Retry may run the first install again: it is what failed last, Ansible didn't refuse it for a changed file or
+  # roles, and no services change has been applied since (from then on, main's file is that change's, not the request's).
+  def retry_install?
+    run = failure&.run
+    return false unless run&.job_type == "service_install" && run.failure_reason != "needs_approval" && request_change&.services_plan_hash
+
+    !ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied").where("id > ?", request_change.id).exists?
   end
 
   # The first install after the VM's request, while it is queued or running.
@@ -107,7 +126,8 @@ class ServiceMarketplace
 
     tenant = instance.tenant
     changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(tenant, instance.name)).pluck(:id).map(&:to_s)
-    installs = Run.where(root: tenant, job_type: "service_install").where("parameters->>'instance' = ?", instance.name)
+    # Only the first install of this VM's own request: an earlier VM of the same name had its own.
+    installs = Run.where(root: tenant, job_type: "service_install").where("parameters->>'change_request' = ?", request_change&.id.to_s)
     applies = Run.where(root: tenant, job_type: "service_apply").where("parameters->>'change_request' IN (?)", changes.presence || [ "" ])
     @latest_apply = installs.or(applies).order(id: :desc).first
   end

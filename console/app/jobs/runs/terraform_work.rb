@@ -118,6 +118,17 @@ module Runs
     def git(log) = command(log, timeout: self.class::GIT_TIMEOUT)
 
     # Clones main (depth: how much history; nil for all of it) into workspace/repo. Returns its commit.
+    # The clone's ansible/ tree, by its git object id: what a services change's approval binds to beside its file
+    # (ServicesPlan), and a request's with a services file at its merge (SERVICES-MARKETPLACE).
+    def ansible_tree(log, workspace)
+      out = workspace.join("ansible-tree")
+      git(log).run([ "git", "rev-parse", "--verify", "HEAD:ansible" ], env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s)
+      tree = out.read.strip
+      raise Runs::Failure.new("error", "git gave no tree for ansible/") unless tree.match?(TerraformWork::SHA)
+
+      tree
+    end
+
     def clone(log, workspace, depth: 1)
       git(log).run([ "git", "clone", *([ "--depth", depth.to_s ] if depth), "--branch", "main", "--single-branch",
                      "https://github.com/#{repository}.git", "repo" ], env: git_env(workspace), chdir: workspace.to_s)

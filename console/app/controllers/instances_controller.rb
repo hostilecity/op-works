@@ -67,13 +67,19 @@ class InstancesController < ApplicationController
     submit_service(request, tab: request.service, dialog: :remove)
   end
 
-  # Retry a requested VM's first install of its services (SERVICES-MARKETPLACE): Ansible from main, as after its apply.
+  # Retry a requested VM's first install of its services (SERVICES-MARKETPLACE): only while that install is what failed
+  # last and no services change has been applied since. Otherwise Edit settings opens a services change, which Ansible
+  # checks and the owner approves like any other.
   def install_services
     back = instance_path(@instance, tab: "services")
     return redirect_to(back, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
-    return redirect_to(back, alert: "#{@instance.name} has no services on main to install.") unless InstanceService.for(@instance)&.any?
 
-    run = Runs.install_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    marketplace = ServiceMarketplace.new(@instance)
+    unless marketplace.retry_install?
+      return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: change its services with a services change instead.")
+    end
+
+    run = Runs.install_services!(change: marketplace.request_change, actor: Current.operator)
     redirect_to back, notice: run ? "Installing #{@instance.name}'s services again." : "An install of #{@instance.name}'s services is already on its way."
   end
 

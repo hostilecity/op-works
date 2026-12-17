@@ -43,7 +43,7 @@ module ServicesHelper
     when :installed then [ "", "Installed", card.entry.ansible? ? service_card_check(marketplace) : "Provisioned at first boot" ]
     when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
     when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
-    when :failed then [ "bad", "Install failed", service_failure_words(card) ]
+    when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]
     when :not_offered then [ "off", "Not offered", service_not_offered(card.entry, marketplace.instance) ]
     else [ "off", "Available", nil ]
     end
@@ -53,10 +53,17 @@ module ServicesHelper
     { "proposing" => "is being opened", "waiting_for_approval" => "waits for your approval", "applying" => "is being applied" }.fetch(change.state, "is open")
   end
 
-  def service_failure_words(card)
+  # What stopped a service's install, and how to go on: Retry while the request's own install may run again, else a services
+  # change (Edit settings, or Plan again on the change that failed).
+  def service_failure_words(card, marketplace)
     stopped = card.task ? "Ansible stopped at \"#{card.task}\"" : "Ansible didn't finish"
-    fix = card.run.job_type == "service_install" ? "fix it and Retry" : "fix it, then Plan again on its change"
-    "#{stopped}: #{card.message&.delete_suffix('.') || 'see the run'}. Read the run, #{fix}."
+    settings = card.entry.inputs.any?
+    fix = if marketplace.retry_install?
+      settings ? "If a setting is wrong (an expired token, say), Edit settings opens a services change with new ones; otherwise Retry" : "Retry runs it again"
+    elsif card.run.job_type == "service_apply" then "Plan again on its change#{', or change its settings with Edit settings' if settings}"
+    else settings ? "Edit settings opens a services change that installs it again" : "A services change installs it again"
+    end
+    "#{stopped}: #{card.message&.delete_suffix('.') || 'see the run'}. #{fix}."
   end
 
   # Why a service Ansible doesn't install isn't offered on this VM (the fleet agent, until FLEET-AGENT-SERVICE).

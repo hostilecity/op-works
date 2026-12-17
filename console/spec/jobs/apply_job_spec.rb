@@ -451,28 +451,43 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).join("\n")).not_to include(token)
   end
 
-  # SERVICES-MARKETPLACE: a request with services installs them once the VM is created, in a run of its own.
-  it "starts the install of a requested VM's services once it is applied, and keeps the apply when it can't" do
-    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
-    write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
-              "fleet_agent" => false, "image_ovf" => "/rails/storage/images/d.ova" }
-    change.update!(kind: "request", files: [ { "write" => write }, { "services" => { "name" => "stg-fleet", "services" => { "docker" => {} } } } ])
-    requested = fleet_plan_with("stg-fleet", "create")
-    plan_json(requested)
-    change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
-    approve
-    described_class.perform_now(run.id)
-    expect(change.reload.state).to eq("applied")
-    install = Run.find_by!(job_type: "service_install")
-    expect(install).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "stg-fleet" }, started_by_type: "system")
-    expect(lines(run)).to include("Installing stg-fleet's services with Ansible, in a run of its own.")
+  # SERVICES-MARKETPLACE: a request with services records what its approval covers of them (its services file and the
+  # ansible/ tree at the merge), then installs them once the VM is created, in a run of its own, in a tenant's root.
+  describe "a request with services" do
+    let(:change) do
+      write = { "name" => "stg-fleet", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+                "disk_label" => "disk0", "fleet_agent" => false, "image_ovf" => "/rails/storage/images/d.ova" }
+      ChangeRequest.create!(root: "fleet", title: "Request stg-fleet", state: "waiting_for_approval", plan_hash: requested_plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
+                            pr_number: 42, branch: "console/change-1", kind: "request", **ChangeRequest.requested_by(operator),
+                            files: [ { "write" => write }, { "services" => { "name" => "stg-fleet", "services" => { "docker" => {} } } } ])
+    end
+    let(:requested_plan) { Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "create")) }
 
-    allow(Runs).to receive(:install_services!).and_raise(ActiveRecord::ConnectionTimeoutError)
-    change.update_columns(state: "applying", merge_sha: nil)
-    run.update_columns(state: "queued")
-    described_class.perform_now(run.id)
-    expect(run.reload.state).to eq("succeeded")
-    expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
+    before do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
+      plan_json(requested_plan.instance_variable_get(:@plan))
+    end
+
+    it "records the approved services file and roles, starts their install once applied, and keeps the apply when it can't" do
+      approve
+      # main, as the merge left it: the tenant's root with the VM's services file; git answers main's head for ansible/'s tree.
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      fake.join("files/tf-config/tenants/fleet/instance_stg-fleet.services.yml").write("docker: {}\n")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(change.reload).to have_attributes(state: "applied", services_plan_hash: Runs::ServicesPlan.for("docker: {}\n", merge_sha, nil).fingerprint)
+      install = Run.find_by!(job_type: "service_install")
+      expect(install).to have_attributes(parameters: { "tenant" => "fleet", "change_request" => change.id }, started_by_type: "system")
+      expect(lines(run)).to include("Installing stg-fleet's services with Ansible, in a run of its own.")
+
+      allow(Runs).to receive(:install_services!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
+    end
   end
 
   describe "a fleet agent version change (FR-1.5, review R106-2)" do

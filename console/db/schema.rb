@@ -110,6 +110,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_100000) do
     t.bigint "superseded_by_id"
     t.string "replan_head_sha", limit: 40
     t.jsonb "joined_from"
+    t.string "services_plan_hash", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"

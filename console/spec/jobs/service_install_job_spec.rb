@@ -16,7 +16,16 @@ RSpec.describe Runs::ServiceInstallJob do
   # The recap each ansible-playbook prints, in order: first_boot.yml's, then playbook.yml's.
   def recaps(*lines) = lines.each_with_index { |line, index| fake.join("recap#{index}").write(line ? "#{host} : ok=3    changed=#{line[:changed] || 0}    unreachable=#{line[:unreachable] || 0}    failed=#{line[:failed] || 0}    skipped=0" : "") }
 
+  let(:approved) { Runs::ServicesPlan.for("", "a" * 40, nil).fingerprint } # the clone has no services file; git's tree is a's
+  let(:change) do
+    write = { "name" => "web", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+              "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    ChangeRequest.create!(root: "fleet", title: "Request web", kind: "request", state: "applied", services_plan_hash: approved, **ChangeRequest.requested_by(operator),
+                          files: [ { "write" => write }, { "services" => { "name" => "web", "services" => { "docker" => {} } } } ])
+  end
+
   before do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
     save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
     save("vm_access", { user: "engineer" }, ssh_key)
@@ -43,11 +52,12 @@ RSpec.describe Runs::ServiceInstallJob do
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
-  def install = Runs.install_services!(tenant: "fleet", name: "web", actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
+  def install = Runs.install_services!(change:, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
 
   it "waits for the VM's first boot, installs its services from main, then checks them" do
     run = install
     expect(run).to have_attributes(state: "succeeded", commit_sha: "a" * 40, summary: "Installed: 12 tasks changed.")
+    expect(run.parameters).to eq("tenant" => "fleet", "change_request" => change.id)
     first, second = calls.select { _1["tool"] == "ansible-playbook" }
     expect(first["args"].first(3)).to eq([ "first_boot.yml", "--limit", host ])
     expect(second["args"].first(3)).to eq([ "playbook.yml", "--limit", host ])
@@ -77,5 +87,33 @@ RSpec.describe Runs::ServiceInstallJob do
     run = install
     expect(run.state).to eq("succeeded")
     expect(run.log_lines.pluck(:text)).to include("Couldn't start the check that follows an install (ConnectionNotEstablished); Check now, on the Services tab, starts it.")
+  end
+
+  it "installs nothing when main's services file or Ansible roles aren't the ones the request approved" do
+    change.update!(services_plan_hash: "f" * 64)
+    run = install
+    expect(run).to have_attributes(state: "failed", failure_reason: "needs_approval")
+    expect(run.log_lines.pluck(:text)).to include("Failed: web's services file or Ansible roles on main aren't the ones its request approved: nothing was installed. " \
+                                                  "Open a services change from its Services tab")
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook", "ansible-inventory")
+  end
+
+  it "fails when playbook.yml stops before its recap, never taking first_boot.yml's for it, or exits non-zero" do
+    recaps({}, nil)
+    run = install
+    expect(run.state).to eq("failed")
+    expect(run.log_lines.pluck(:text)).to include("Failed: Ansible didn't finish installing web's services: no recap in the log")
+
+    fake.join("count").delete
+    recaps({}, {})
+    fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub(/\z/, "if [ \"$1\" = playbook.yml ]; then exit 2; fi\n"))
+    expect(install.log_lines.pluck(:text)).to include("Failed: Ansible didn't finish installing web's services: 0 unreachable, 0 failed, exit status 2")
+  end
+
+  it "refuses a change that isn't a request with services, or another tenant's" do
+    other = ChangeRequest.create!(root: "fleet", title: "x", kind: "request", state: "applied", **ChangeRequest.requested_by(operator), files: [ change.files.first ])
+    expect { Runs.start!(job_type: "service_install", parameters: { tenant: "fleet", change_request: other.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
+    new_tenant!("other", posture: "protected", vlan_id: 2702, subnet: "10.27.192.16/28", state: "ready", interface_identifier: "opt10", root_written: true)
+    expect { Runs.start!(job_type: "service_install", parameters: { tenant: "other", change_request: change.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
   end
 end

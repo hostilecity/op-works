@@ -201,10 +201,10 @@ class ChangeRequest < ApplicationRecord
   # The instance this change is for, by its file's name: also the VM's hostname.
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access|import|removed)_/, "")
 
-  # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
   def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
 
+  # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
   # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,

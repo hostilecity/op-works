@@ -134,9 +134,15 @@ module Runs
     end
   end
 
-  # A requested VM's first install of its services (SERVICES-MARKETPLACE), after the apply that created it, or again
-  # from its Services tab, unless one is already queued or running.
-  def install_services!(tenant:, name:, actor:) = start_once!("service_install", tenant:, name:, actor:)
+  # A requested VM's first install of its services (SERVICES-MARKETPLACE), for its request change, after the apply that
+  # created it, or again from its Services tab, unless one for that change is already queued or running.
+  def install_services!(change:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.service_install:#{change.id}" ]))
+      busy = Run.where(job_type: "service_install", state: %w[queued running]).where("parameters->>'change_request' = ?", change.id.to_s).exists?
+      busy ? nil : start!(job_type: "service_install", parameters: { tenant: change.root, change_request: change.id }, actor:)
+    end
+  end
 
   # A size check of one instance (P5-SIZES), unless one is already queued or running.
   def check_sizes!(tenant:, name:, actor:) = start_once!("size_check", tenant:, name:, actor:)

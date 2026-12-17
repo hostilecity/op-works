@@ -7,8 +7,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
-  let!(:fleet) { Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", family: "debian13") }
-  let!(:sandbox) { Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, power_state: "on", family: "debian13") }
+  # A tenant's own root, not a legacy one: legacy tenants are going (owner, 2026-12-16).
+  let!(:tenant) { new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true) }
+  let!(:fleet) { Instance.create!(tenant: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", family: "debian13") }
+  let!(:sandbox) { Instance.create!(tenant: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, power_state: "on", family: "debian13") }
   let(:postgres) { { "app_user" => "cmdb", "app_databases" => %w[cmdb_production cmdb_production_queue], "app_password" => { "secret" => "CMDB_DB" } } }
   let(:runner) { { "repository" => "hostilecity/op-works", "labels" => %w[op-works-deploy] } }
 
@@ -21,7 +23,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
   def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
 
-  def record(name, services) = InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
+  def record(name, services) = InstanceService.create!(tenant: "fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
 
   def cards = page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text, _1.at_css(".note")&.text.to_s ] }
 
@@ -36,14 +38,14 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   end
 
   def run!(job_type, state, parameters, summary: nil, lines: [])
-    Run.create!(job_type:, parameters:, root: "legacy/fleet", state:, summary:, failure_reason: ("exit_status" if state == "failed"), **Run.starter_columns(Audit::SYSTEM)).tap do |run|
+    Run.create!(job_type:, parameters:, root: "fleet", state:, summary:, failure_reason: ("exit_status" if state == "failed"), **Run.starter_columns(Audit::SYSTEM)).tap do |run|
       lines.each_with_index { |text, position| RunLogLine.create!(run:, position:, stream: "out", text:) }
     end
   end
 
   it "shows a card per catalog service, installed first, with search, the Installed/Available filter and category chips" do
     record("fleet", "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "interval" => "weekly", "at" => "03:00" })
-    ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run: run!("service_check", "succeeded", { "tenant" => "legacy/fleet", "instance" => "fleet" }), state: "in_sync",
+    ServiceCheck.create!(tenant: "fleet", name: "fleet", run: run!("service_check", "succeeded", { "tenant" => "fleet", "instance" => "fleet" }), state: "in_sync",
                          changed_tasks: 0, checked_at: Time.current)
     get instance_path(fleet, tab: "services")
     dump("services-marketplace")
@@ -104,8 +106,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed } } }
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet (Legacy). The worker is opening the pull request and checking it with Ansible.")
-    expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet (Legacy)", target_path: "tf-config/projects/fleet/instance_sandbox.services.yml")
+    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. The worker is opening the pull request and checking it with Ansible.")
+    expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet", target_path: "tf-config/tenants/fleet/instance_sandbox.services.yml")
     expect(change.files.sole.dig("services", "services")).to eq(
       "docker" => {}, "postgres" => postgres,
       "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "at" => "03:00", "interval" => "weekly" }
@@ -152,7 +154,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     post edit_service_instance_path(fleet), params: { services_request: { service: "postgres", inputs: { postgres: { app_user: "cmdb", app_databases: "cmdb_production", app_password: "CMDB_DB" } } } }
     change = ChangeRequest.last
-    expect(change.title).to eq("Change PostgreSQL's settings on fleet in fleet (Legacy)")
+    expect(change.title).to eq("Change PostgreSQL's settings on fleet in fleet")
     expect(change.files.sole.dig("services", "services")).to eq("docker" => {}, "postgres" => postgres.merge("app_databases" => %w[cmdb_production]))
     change.update!(state: "rejected")
 
@@ -186,7 +188,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#confirm_remove_error").text).to include("type fleet exactly")
     post remove_service_instance_path(fleet), params: { services_request: { service: "postgres" }, confirm_name: "fleet" }
     change = ChangeRequest.last
-    expect(change.title).to eq("Remove PostgreSQL from fleet in fleet (Legacy)")
+    expect(change.title).to eq("Remove PostgreSQL from fleet in fleet")
     expect(change.files.sole.dig("services", "services")).to eq("docker" => {}, "github_runner" => runner)
     get instance_path(fleet, tab: "services")
     expect(cards.map { _1.first(2) }).to include([ "PostgreSQL", "Removing" ], [ "GitHub Actions runner", "Installed" ])
@@ -200,9 +202,19 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(ChangeRequest.last.files.sole.dig("services", "services").keys).to eq(%w[docker postgres backup_agent])
   end
 
-  it "shows a first install running, a failed one at its task with Retry, and a failed services apply with its change" do
+  # The request that created fleet, with its services file, as its apply left it (services_plan_hash set).
+  def request!(services, name: "fleet")
+    write = { "name" => name, "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+              "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    ChangeRequest.create!(root: "fleet", title: "Request #{name}", kind: "request", state: "applied", services_plan_hash: "f" * 64, **ChangeRequest.requested_by(operator),
+                          files: [ { "write" => write }, { "services" => { "name" => name, "services" => services } } ])
+  end
+
+  it "shows a first install running, a failed one at its task with Edit settings and Retry, and a failed services apply with its change" do
     record("fleet", "docker" => {}, "github_runner" => runner)
-    params = { "tenant" => "legacy/fleet", "instance" => "fleet" }
+    request = request!({ "docker" => {}, "github_runner" => runner })
+    params = { "tenant" => "fleet", "change_request" => request.id }
+    run!("service_install", "failed", { "tenant" => "fleet", "change_request" => request!({ "docker" => {} }, name: "other").id }) # another VM's: not fleet's
     running = run!("service_install", "running", params)
     get instance_path(fleet, tab: "services")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1.first(2) }).to eq([ %w[Docker Installing], [ "GitHub Actions runner", "Installing" ] ])
@@ -216,42 +228,68 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     dump("services-failed")
     expect([ card("Docker"), card("GitHub Actions runner") ]).to eq([ [ "Docker", "Installed", "Not checked yet" ],
-                                   [ "GitHub Actions runner", "Install failed", "Ansible stopped at \"Register the runner\": Ansible didn't finish installing fleet's services: " \
-                                                                                 "0 unreachable, 1 failed. Read the run, fix it and Retry." ] ])
-    expect(tabs).to eq(%w[Overview Services Docker Access Settings])
+                                                                     [ "GitHub Actions runner", "Install failed", "Ansible stopped at \"Register the runner\": Ansible didn't finish installing fleet's services: " \
+                                                                                                                   "0 unreachable, 1 failed. If a setting is wrong (an expired token, say), Edit settings opens a services change " \
+                                                                                                                   "with new ones; otherwise Retry." ] ])
+    runner_card = page.at_css("article[aria-labelledby=service_github_runner_title]")
+    expect(runner_card.at_css("a")["href"]).to eq(instance_path(fleet, tab: "github_runner", edit: "github_runner"))
+    expect(runner_card.at_css("form")["action"]).to eq(install_services_instance_path(fleet))
+    # A failed service keeps its tab, with Edit settings and Remove.
+    expect(tabs).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Access", "Settings" ])
+    get instance_path(fleet, tab: "github_runner")
+    expect(page.at_css("#edit_github_runner")).to be_present
+    expect(page.at_css("#remove_github_runner")).to be_present
+
     post install_services_instance_path(fleet)
     expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
     vm_access!
     expect { post install_services_instance_path(fleet) }.to change(Run, :count).by(1)
     expect(flash[:notice]).to eq("Installing fleet's services again.")
     expect(Run.last).to have_attributes(job_type: "service_install", parameters: params)
-    post install_services_instance_path(fleet)
-    expect(flash[:notice]).to eq("An install of fleet's services is already on its way.")
+    expect { post install_services_instance_path(fleet) }.not_to change(Run, :count) # queued: nothing failed to retry
+    expect(flash[:alert]).to start_with("There is no failed first install of fleet's services to retry")
+    expect(Runs.install_services!(change: request, actor: operator)).to be_nil
+    # Nothing to retry: a VM whose services didn't come with its request.
+    record("sandbox", "docker" => {})
     post install_services_instance_path(sandbox)
-    expect(flash[:alert]).to eq("sandbox has no services on main to install.")
+    expect(flash[:alert]).to eq("There is no failed first install of sandbox's services to retry: change its services with a services change instead.")
 
     # A first install that couldn't reach the VM fails every service on it.
-    Run.where(job_type: "service_install").delete_all
+    Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
     run!("service_install", "failed", params, lines: [ "TASK [Wait for SSH] ***", "fatal: [fleet-vm.example.net]: UNREACHABLE!" ])
     get instance_path(fleet, tab: "services")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq([ "Install failed", "Install failed" ])
-    expect(cards.first[2]).to start_with("Ansible stopped at \"Wait for SSH\": see the run.")
+    expect(card("Docker")[2]).to eq("Ansible stopped at \"Wait for SSH\": see the run. Retry runs it again.")
+
+    # Refused because main's file or roles changed since the approval: no Retry, a services change instead.
+    Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
+    run!("service_install", "failed", params, lines: [ "Failed: fleet's services file or Ansible roles on main aren't the ones its request approved" ]).update!(failure_reason: "needs_approval")
+    get instance_path(fleet, tab: "services")
+    expect(card("GitHub Actions runner").last).to end_with("Edit settings opens a services change that installs it again.")
+    expect(card("Docker").last).to end_with("A services change installs it again.")
+    expect(page.css("article.svc-card form")).to be_empty
+    post install_services_instance_path(fleet)
+    expect(flash[:alert]).to start_with("There is no failed first install of fleet's services to retry")
 
     # A services change whose apply stopped at a role's task: that service, with its change; another stop says so above.
-    Run.where(job_type: "service_install").delete_all
-    change = ChangeRequest.propose!(root: "legacy/fleet", title: "Services on fleet", kind: "services", actor: operator,
+    change = ChangeRequest.propose!(root: "fleet", title: "Services on fleet", kind: "services", actor: operator,
                                     files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {}, "github_runner" => runner } } } ])
     change.update!(state: "failed")
-    run!("service_apply", "failed", { "tenant" => "legacy/fleet", "change_request" => change.id }, summary: "Ansible didn't finish",
+    run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible didn't finish",
          lines: [ "TASK [github_runner : Register the runner] ***", "failed: [fleet-vm.example.net] (item=x)" ])
     get instance_path(fleet, tab: "services")
     expect(card("GitHub Actions runner")[1]).to eq("Install failed")
-    expect(card("GitHub Actions runner").last).to end_with("fix it, then Plan again on its change.")
-    expect(page.at_css("article[aria-labelledby=service_github_runner_title] a")["href"]).to eq(change_request_path(change))
-    run!("service_apply", "failed", { "tenant" => "legacy/fleet", "change_request" => change.id }, summary: "the change has no approval")
+    expect(card("GitHub Actions runner").last).to end_with("Plan again on its change, or change its settings with Edit settings.")
+    expect(page.css("article[aria-labelledby=service_github_runner_title] a").map { _1["href"] }).to eq([ instance_path(fleet, tab: "github_runner", edit: "github_runner"), change_request_path(change) ])
+    run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "the change has no approval")
     get instance_path(fleet, tab: "services")
     expect(page.at_css("p.notice-alert").text).to include("The last apply of fleet's services didn't finish: the change has no approval.")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq(%w[Installed Installed])
+    # Once a services change has applied, the request's install is no longer retried.
+    change.update!(state: "applied")
+    Run.where(job_type: "service_apply").delete_all
+    run!("service_install", "failed", params)
+    expect(ServiceMarketplace.new(fleet).retry_install?).to be(false)
   end
 
   it "shows the fleet agent provisioned with the VM, linked to fleet-cmdb, and not offered where no release supports the family" do
