@@ -104,6 +104,11 @@ variable "rules" {
     condition     = length(flatten([for r in var.rules : [for t in r.targets : t.wan_port] if r.from == "internet"])) == length(distinct(flatten([for r in var.rules : [for t in r.targets : t.wan_port] if r.from == "internet"])))
     error_message = "Each target from the internet takes a WAN port of its own."
   }
+  # A port forward goes to one port: an internet target's port is a single port, never a range or a list.
+  validation {
+    condition     = alltrue(flatten([for r in var.rules : [for t in r.targets : can(regex("^[0-9]+$", try(var.vms[t.vm].ports[t.port].ports[0], "-"))) && length(try(var.vms[t.vm].ports[t.port].ports, [])) == 1] if r.from == "internet"]))
+    error_message = "A target from the internet is a port of one port, not a range or a list."
+  }
 }
 
 variable "egress" {
@@ -115,4 +120,12 @@ variable "egress" {
     protocol = string
   }))
   default = []
+  # An alias the owner made in OPNsense, never the console's own (opw_) or a word a rule reads as something else.
+  validation {
+    condition = alltrue([for e in var.egress : (
+      can(regex("^[A-Za-z][A-Za-z0-9_]{0,30}$", e.alias)) && !startswith(e.alias, "opw_") && !can(regex("^(?i)(any|self|(lan|wan|opt[0-9]+|lo[0-9]*)(ip)?)$", e.alias)) &&
+      can(regex("^[0-9]+(:[0-9]+)?$", e.ports)) && contains(["TCP", "UDP", "TCP/UDP"], e.protocol)
+    )])
+    error_message = "Each outbound rule is to an alias the owner made in OPNsense (not opw_), on a port or a range such as 443 or 8000:8010, over TCP, UDP or TCP/UDP."
+  }
 }

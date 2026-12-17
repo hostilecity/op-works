@@ -216,6 +216,13 @@ module Runs
       instance = Instance.find_by(tenant: change.root, name: change.instance_name) or return
       gone = instance.port_exposures.delete_all
       log.console("#{instance.name}'s #{gone == 1 ? 'exposed port is' : "#{gone} exposed ports are"} removed with it.") if gone.positive?
+      # The change opened beside the retire that takes it out of its tenant's rules (RetireRequest#leave_rules): until
+      # it's applied, the tenant's rules still name it.
+      companion = ChangeRequest.where(kind: "access").where("title LIKE ?", "Take #{ChangeRequest.sanitize_sql_like(instance.name)} out of %").where("id > ?", change.id).order(:id).first
+      return if companion.nil? || companion.applied?
+
+      log.console("Warning: change ##{companion.id}, which takes #{instance.name} out of its tenant's rules, isn't applied yet (#{companion.state.humanize(capitalize: false)}): " \
+                  "until it is, those rules still name #{instance.name}. Approve it, or Plan again it from its page.")
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021

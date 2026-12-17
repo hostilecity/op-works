@@ -30,7 +30,11 @@ class RetireRequest
     return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
     # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
-    # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with.
+    # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with;
+    # an open migration of its tenant's files also deletes its own access file, which a retire deletes too.
+    if (open = pending_rules)&.kind == "access_migrate"
+      return "Change ##{open.id} moves tenant #{rules_tenant.name}'s rules into its own file: retire #{instance.name} once it's applied."
+    end
     if (open = pending_rules) && (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == instance.name } }
       return "Tenant #{rules_tenant.name}'s rules have a change waiting (##{open.id}) that #{instance.name} is in: finish it first, so it leaves them with it."
     end
