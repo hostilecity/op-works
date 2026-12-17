@@ -12,7 +12,7 @@ The owner protects hosted applications in the Cloudflare Zero Trust dashboard: a
 
 ## Defaults (change them in review if wanted)
 
-- **Placement:** installed on the VM whose app the hostnames serve, like any other service; the VM gets a **Cloudflare Access** tab. Hostnames are typed in, so any name in the Cloudflare account can be protected.
+- **Placement:** installed on the VM whose app the hostnames serve, like any other service; the VM gets an **Access Control** tab (the marketplace card stays "Cloudflare Access", owner, 2026-12-17). Hostnames are typed in, so any name in the Cloudflare account can be protected.
 - **Allow lists are console-wide,** shared by every VM with the service, and shown on each VM's tab.
 - **One reusable policy per list** (`op-works: <list>`), attached to each application that uses it, so saving a list is one API call.
 - **Sessions:** 30 minutes, 6 hours, 24 hours (default), 7 days or 30 days.
@@ -48,7 +48,7 @@ For each protected hostname the worker keeps, in Cloudflare:
 
 Cloudflare applies the most specific application path first, so a bypass path wins over the hostname's application. Anyone not on the list is blocked, Cloudflare's default. The hostname view shows this as **Checked in this order**: bypass paths, longest first; then the allow list by One-time PIN; then anyone else, blocked. The order is shown, never edited.
 
-## The tab and its states (`access_read`)
+## The Access Control tab and its states (`access_read`)
 
 A worker run, hourly and from Refresh, read-only: it lists the account's Access applications and reusable policies and compares them with main and the console's lists. Per hostname in the services file:
 
