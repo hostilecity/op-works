@@ -50,8 +50,8 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     vm = troubled("zulu")
     instance("calm")
     get instances_path
-    # Backups have no chip of their own: they are in the Services signal (owner, 2026-12-17), and a waiting backup isn't
-    # a reason there.
+    # Backups have no chip of their own: they are in the Services signal (owner, 2026-12-17), whose failed check outranks
+    # the waiting backup.
     expect(chips("zulu").map { _1.text.squish }).to eq([ "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
     expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Failure: ", "Warning: " ])
     expect(chips("zulu").map { _1["class"] }).to eq(%w[fail warn].map { "attention-chip attention-#{_1}" })

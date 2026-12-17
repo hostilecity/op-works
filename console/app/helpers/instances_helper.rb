@@ -174,14 +174,15 @@ module InstancesHelper
   end
 
   # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
-  # Disk signal also names the filesystem it read (subject); the Services signal what its state is about (cause: :check,
-  # :backups, :agent or :backup_policy), so the bell can leave out what its Backups group lists already.
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause) do
-    def initialize(anchor: nil, subject: nil, cause: nil, **rest) = super
+  # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
+  # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
+  # Backups group lists already and still show the rest (service_summary).
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons) do
+    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], **rest) = super
   end
 
-  # The Services signal's words for a backup check and a fleet agent's liveness that need attention.
-  BACKUP_REASONS = { "problem" => "Backup problem", "failed" => "Backup check failed" }.freeze
+  # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
+  BACKUP_REASONS = { "waiting" => [ "Backup waiting", :warn ], "problem" => [ "Backup problem", :fail ], "failed" => [ "Backup check failed", :fail ] }.freeze
   AGENT_REASONS = { "offline" => [ "Agent offline", :fail ], "stale" => [ "Agent stale", :warn ] }.freeze
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
@@ -226,14 +227,14 @@ module InstancesHelper
     InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
   end
 
-  # Services (owner, 2026-12-17): one signal for what is installed on the VM; Backups and Fleet agent have no signals of
-  # their own. Precedence, the first that applies:
+  # Services: one signal for what is installed on the VM, since the Backups and Fleet agent signals were removed and
+  # consolidated into it (owner, 2026-12-17). Precedence, as built, the first that applies:
   #   1. the services file: not recorded (none), edited by hand (warn) or no services (none);
   #   2. the worst of these reasons, failure before warning, ties in this order:
   #      a. the services check: tasks would change (warn) or the check failed (fail);
-  #      b. PostgreSQL's backups: the latest backup check a problem or failed (fail), on the PostgreSQL tab's Backups card;
+  #      b. PostgreSQL's backups: the latest backup check waiting (warn), a problem or failed (fail), on the PostgreSQL
+  #         tab's Backups card;
   #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
-  #      d. PostgreSQL without a backup policy (warn), on the same card;
   #      the detail adds how many more reasons wait behind it;
   #   3. no check yet (none), else "N services, in sync" (ok).
   def services_signal(instance, row, check, backup_check)
@@ -241,13 +242,8 @@ module InstancesHelper
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
-    reasons = service_reasons(instance, row, check, backup_check)
-    worst = reasons.find { _1.level == :fail } || reasons.first
-    if worst
-      more = reasons.size - 1
-      detail = more.positive? ? "#{worst.detail}; #{more} more" : worst.detail
-      return worst.with(detail:)
-    end
+    summary = service_summary(service_reasons(instance, row, check, backup_check))
+    return summary if summary
 
     count = pluralize(row.services.size, "service")
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
@@ -255,10 +251,20 @@ module InstancesHelper
     InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services")
   end
 
+  # The worst of a Services signal's reasons, failure before warning, else the first; it keeps them all (reasons), and its
+  # detail says how many more there are. nil with none.
+  def service_summary(reasons)
+    worst = reasons.find { _1.level == :fail } || reasons.first
+    return unless worst
+
+    more = reasons.size - 1
+    worst.with(detail: more.positive? ? "#{worst.detail}; #{more} more" : worst.detail, reasons:)
+  end
+
   # The Services signal's reasons at warning or failure, in its tie order. Each is a whole signal, so a new reason is one
   # more method here.
   def service_reasons(instance, row, check, backup_check)
-    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance), backup_policy_reason(row) ].compact
+    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance) ].compact
   end
 
   def service_check_reason(check)
@@ -269,11 +275,10 @@ module InstancesHelper
   end
 
   def backup_reason(row, check)
-    value = BACKUP_REASONS[check&.state]
+    value, level = BACKUP_REASONS[check&.state]
     return unless value && row.backup_policy?
 
-    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level: BackupsHelper::KINDS.fetch(check.state), tab: "postgres", anchor: "backups",
-                       cause: :backups)
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups)
   end
 
   def agent_reason(instance)
@@ -281,14 +286,6 @@ module InstancesHelper
     return unless value && instance.fleet_agent
 
     InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent)
-  end
-
-  # Only on a VM with PostgreSQL: a VM without it has nothing to back up.
-  def backup_policy_reason(row)
-    return if row.backup_policy? || !row.services.key?("postgres")
-
-    InstanceSignal.new(label: "Services", value: "No backup policy", detail: "PostgreSQL isn't backed up", level: :warn, tab: "postgres", anchor: "backups",
-                       cause: :backup_policy)
   end
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"

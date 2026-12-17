@@ -265,11 +265,14 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Tenant web In its /28", "Tenant web In its /28" ])
     end
 
-    it "counts a VM's backup problem as needing attention, through its Services signal" do
+    it "counts a VM's waiting or failing backups as needing attention, through its Services signal" do
+      BackupCheck.create!(tenant: "web", name: "db", kind: "status", state: "waiting", summary: "No backup yet.", checked_at: 1.minute.ago)
       ServiceCheck.delete_all
+      get tenant_path("web")
+      expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: backup waiting" ])
       BackupCheck.create!(tenant: "web", name: "db", kind: "status", state: "problem", summary: "Overdue.", checked_at: Time.current)
       get tenant_path("web")
-      expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: services backup problem" ])
+      expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: backup problem" ])
       BackupCheck.delete_all
       get tenant_path("web")
       expect(rail[1]).to eq([ "Needs attention", "None", "Every instance is fine" ])

@@ -82,9 +82,9 @@ RSpec.describe "Instance page", :signed_in, type: :request do
 
     before { services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }) }
 
-    it "says in sync when nothing needs attention, whatever the backups' state that doesn't" do
+    it "says in sync when nothing needs attention" do
       service_check("in_sync", at: 1.day.ago)
-      backup_check("waiting")
+      backup_check("ok")
       disk(10.gigabytes, 40.gigabytes)
       get instance_path(fleet)
       dump("rail-ok")
@@ -92,8 +92,12 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       expect(href).to eq(instance_path(fleet, tab: "services"))
     end
 
-    it "shows a backup problem, or a failed backup check, on the PostgreSQL tab's Backups card" do
+    it "shows a backup waiting, a backup problem, or a failed backup check, on the PostgreSQL tab's Backups card" do
       service_check("in_sync")
+      backup_check("waiting", at: 3.hours.ago)
+      get instance_path(fleet)
+      expect(signal).to eq([ "warn", "Services | Backup waiting (needs attention) | Checked about 3 hours ago" ])
+      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
       backup_check("problem")
       get instance_path(fleet)
       dump("rail-backups-problem")
@@ -141,15 +145,12 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       expect(signal.first).to eq("ok")
     end
 
-    it "warns of PostgreSQL without a backup policy, and nothing of a VM without PostgreSQL" do
+    it "says nothing of a backup check without a backup policy on main" do
       service_check("in_sync")
+      backup_check("problem")
       InstanceService.for(fleet).update!(services: { "docker" => {}, "postgres" => {} })
       get instance_path(fleet)
-      expect(signal).to eq([ "warn", "Services | No backup policy (needs attention) | PostgreSQL isn't backed up" ])
-      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
-      InstanceService.for(fleet).update!(services: { "docker" => {} })
-      get instance_path(fleet)
-      expect(signal).to eq([ "ok", "Services | 1 service, in sync | Checked about 1 hour ago" ])
+      expect(signal).to eq([ "ok", "Services | 2 services, in sync | Checked about 1 hour ago" ])
     end
   end
 

@@ -89,7 +89,12 @@ module TenantsHelper
 
     first = needing.first
     chip = first.chips.first
-    detail = chip ? "#{first.instance.name}: #{chip.label.downcase} #{chip.value.downcase_first}" : "#{first.instance.name}: #{first.state.last.downcase}"
+    # A Services chip about backups or the agent says so in its value ("db: backup problem"); the rest need their label.
+    words = if chip.nil? then first.state.last.downcase
+    elsif chip.cause.in?([ nil, :check ]) then "#{chip.label.downcase} #{chip.value.downcase_first}"
+    else chip.value.downcase_first
+    end
+    detail = "#{first.instance.name}: #{words}"
     TenantSignal.new(label: "Needs attention", value: pluralize(needing.size, "instance"), detail:, level: needing.any? { _1.level == :fail } ? :fail : :warn, tab: "vms")
   end
 
