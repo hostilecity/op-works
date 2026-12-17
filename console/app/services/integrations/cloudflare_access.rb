@@ -1,0 +1,61 @@
+module Integrations
+  # Cloudflare Access's two reads (CLOUDFLARE-ACCESS-SERVICE, ADR 0025), with the Cloudflare integration's token, on the
+  # worker only: the account's identity providers, for the One-time PIN login method's ID the worker passes to
+  # Terraform (point 4), and its Access applications' hostnames, so a hostname with one made outside op-works is refused
+  # (point 5). Neither writes anything. The integration's check uses both too (Checks::Cloudflare).
+  class CloudflareAccess
+    API = "https://api.cloudflare.com/client/v4".freeze
+    ONE_TIME_PIN = "onetimepin".freeze
+    MAX_PAGES = 10
+    APPS_PERMISSION = "Access: Apps and Policies › Edit".freeze
+    IDP_PERMISSION = "Access: Identity Providers › Read".freeze
+    # If Cloudflare refuses the granular read for the identity provider list, the token uses this (ADR 0025 point 3).
+    IDP_FALLBACK = "Access: Organizations, Identity Providers, and Groups › Read".freeze
+    ACCOUNT = /\A[0-9a-f]{32}\z/
+
+    # A read Cloudflare refused: the permission the token needs for it, and Cloudflare's own words.
+    class Refused < StandardError
+      attr_reader :permission
+
+      def initialize(permission, message)
+        @permission = permission
+        super(message)
+      end
+    end
+
+    def initialize(token:, account_id:, beat: -> { })
+      raise ArgumentError, "the account ID must be 32 hexadecimal characters" unless ACCOUNT.match?(account_id.to_s)
+
+      @token = token
+      @account_id = account_id
+      @http = Http.new(beat:)
+    end
+
+    # The One-time PIN identity provider's ID, or nil when the account has none.
+    def otp_idp_id
+      list("identity_providers", IDP_PERMISSION).find { _1["type"] == ONE_TIME_PIN }&.fetch("id", nil)
+    end
+
+    # Every Access application's hostname (its domain), as Cloudflare has them, lowercase.
+    def app_domains = list("apps", APPS_PERMISSION).filter_map { _1["domain"].to_s.downcase.presence }
+
+    private
+
+    def list(what, permission)
+      (1..MAX_PAGES).each_with_object([]) do |page, found|
+        response = @http.get("#{API}/accounts/#{@account_id}/access/#{what}?per_page=50&page=#{page}", headers: { "Authorization" => "Bearer #{@token}" })
+        unless response.ok?
+          said = begin
+            response.json.dig("errors", 0, "message").to_s.first(200)
+          rescue Http::Unreachable
+            ""
+          end
+          raise Refused.new(permission, [ "HTTP #{response.status}", said.presence ].compact.join(": "))
+        end
+
+        found.concat(Array(response.json["result"]))
+        break found if page >= response.json.dig("result_info", "total_pages").to_i
+      end
+    end
+  end
+end

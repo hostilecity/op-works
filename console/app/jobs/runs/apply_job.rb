@@ -54,7 +54,7 @@ module Runs
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
-        merged_now = merge!(change, log) unless change.merged?
+        merged_now = merge!(change, log) unless change.merged? || change.of_main?
         # The version file creates or changes no VM: merging it is the whole change, so nothing is planned or applied, and
         # nothing else on main is carried along (FR-1.5, review R106-2).
         next settle_agent_version(change, log) if change.kind == "agent_version"
@@ -77,6 +77,7 @@ module Runs
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
+            list_saved(change, run, log)
           end
           guest_grows_disk_on_instance(change)
           log.console("Applied #{main[0, 7]}.")
@@ -181,6 +182,16 @@ module Runs
 
       message = "#{hold.words.upcase_first}: resume or finish it first"
       change.merged? ? raise(Runs::Failure.new("refused", message)) : refuse_unmerged!(change, "#{message}; nothing was merged")
+    end
+
+    # An allow list's save, or the last address's removal, applied in every root (ADR 0025): the list's addresses are the
+    # new ones from now on, audited with the ones before. Until now the hourly plans used the old ones.
+    def list_saved(change, run, log)
+      values = change.access_list or return
+      list = AccessAllowList.find_by(name: values["name"]) or return log.console("Allow list #{values['name']} is gone: nothing to save.")
+
+      list.save_addresses!(values["addresses"], actor: run.starter, change:)
+      log.console("Allow list #{list.name} now has #{values['addresses'].size} #{'address'.pluralize(values['addresses'].size)}.")
     end
 
     # A revert applied: its move's holds lift, and the move is superseded by it (ADR 0023 point 5, "Revert and abandon").
@@ -317,7 +328,7 @@ module Runs
     def await_checks!(change, run, log)
       earlier = earlier_apply(change, run)
       return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title}, started earlier, to end first." }) if earlier
-      return ci_waited(run) if change.merged? || change.checks_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE)
+      return ci_waited(run) if change.merged? || change.of_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE, ADR 0025)
 
       wait = run.ci_wait.to_h
       since = wait["since"]&.then { Time.zone.parse(_1) } || Time.current
@@ -415,7 +426,7 @@ module Runs
 
     # The instances as they are now. The apply already succeeded, so a failure here is only logged (review R88-8).
     def refresh(change, log)
-      Runs.refresh_plans!(roots: [ change.root, *change.source_root ], actor: Audit::SYSTEM)
+      Runs.refresh_plans!(roots: %w[access_control access_list].include?(change.kind) ? change.roots : [ change.root, *change.source_root ], actor: Audit::SYSTEM)
     rescue StandardError => e
       log.console("Couldn't start a plan to refresh the instances (#{e.class.name.demodulize}); Refresh on Instances starts one.")
       Rails.error.report(e, handled: true, source: "runs")

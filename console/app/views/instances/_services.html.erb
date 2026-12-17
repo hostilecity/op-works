@@ -99,6 +99,8 @@
 </section>
 <% if (name = params[:install].presence) && (dialog_entry = marketplace.card(name.to_s)&.entry) && dialog_entry.ansible? %>
   <%= render "service_dialog", instance:, marketplace:, entry: dialog_entry, operation: "install" %>
+<% elsif params[:install] == AccessControl::SERVICE && marketplace.card(AccessControl::SERVICE)&.state == :available %>
+  <%= render "access_control_install", instance:, form: @access_form %>
 <% end %>
 <%# The fleet agent's Remove (FLEET-AGENT-SERVICE): it has no tab, so its dialog opens here. %>
 <% if (name = params[:remove].presence) && (remove_entry = marketplace.card(name.to_s)&.entry) && !remove_entry.tab? && marketplace.current.key?(remove_entry.name) %>

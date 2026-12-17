@@ -16,9 +16,26 @@ The owner protects hosted applications in the Cloudflare Zero Trust dashboard: a
 
 **How it is built** (owner, 2026-12-17): "Terraform with the emails passed in at plan time. TF is the pattern we are building on."
 
-## For the owner to decide
+## Decided
 
-1. **Approve ADR 0025's exception to ADR 0001.** An allow list's addresses live only in the console's database. They are passed to Terraform as a sensitive variable at plan and apply, and are therefore in Terraform state.
+1. **ADR 0025's exception to ADR 0001: approved by the owner on 2026-12-17** (mockup pull request #317). An allow list's addresses live only in the console's database. They are passed to Terraform as a sensitive variable at plan and apply, and are therefore in Terraform state.
+
+## Built (2026-12-17)
+
+The build's two confirmations and its simplest readings, recorded in ADR 0025's "Built":
+
+- **Reusable policies:** the pinned provider, 4.52.8, supports them (`application_id` optional on the policy, `policies` on the application). One reusable policy per list per instance's module call.
+- **The identity-provider list's permission:** not confirmed live. Cloudflare's reference for the list names only Access: Organizations, Identity Providers, and Groups › Read; the token is given the granular Access: Identity Providers › Read, and the integration's check, which calls the list, names that fallback if it fails.
+- **Offered** on an instance in a new tenant's root only: the first install in a root writes its generated `variables.tf` with the three variables, the last removal writes it back without them.
+- **The account ID** is `cloudflare_account_id` in `tf-config/shared.tfvars`, set by the owner; plans of a root with Access are refused until it is.
+- **Install** asks for the first allow list only while the console has none; lists are shared, so later installs ask for none.
+- **A list no hostname uses** is saved at once (New list, Edit, or its last address), audited as `access_list.saved`: no plan can show it. A list in use is saved by an `access_list` change, as above.
+- **The integration's Access reads don't fail the integration:** they are optional results ("Optional: …", the mechanism Cloudflare Tunnel's check uses); a token without the Access permissions still passes for DNS (Request instance keeps its zones); only Cloudflare Access's install is refused, naming the permission.
+- **Outside applications** are refused in the dialog against the hostnames the Cloudflare integration's last check listed, and at the plan against a fresh list.
+- **New allow list…** in the policy dialogs is a link to the New list dialog.
+- **Retire and Move (owner's decision, 2026-12-17, as for Cloudflare Tunnel).** Retiring an instance with Cloudflare Access deletes its `access_control_<vm>.tf` in the same retire change, so the apply destroys its Access applications and policies with the instance (the plan guard allows those deletes for a retire); when it was the root's last access-control file, the change also writes the root's `variables.tf` without Cloudflare Access's variables. A retire is refused while a change of its Cloudflare Access is open. Move is refused while Cloudflare Access is installed: "Remove Cloudflare Access first."
+- **The plan guard.** An `access_list` change's plans may only update its lists' Allow policies in place; an `access_control` change's may only change its instances' `module.access_control_<vm>`.
+- **An unfinished save.** A list save whose apply ran but didn't finish refuses plans of the roots that use the list until Plan again on it (or a new save) finishes, so no root goes back to the old addresses unseen.
 
 ## Defaults (change them in review if wanted)
 

@@ -34,6 +34,8 @@ module Runs
     # tree. The boundary is the environment plus separate directories: every root runs as the worker's one user, so code
     # on main, reviewed before the merge, is trusted not to read across them.
     def plan_change(log, workspace, change, lock: false)
+      # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
+      @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
       @root_workspaces = root_workspaces(workspace, change.roots)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
@@ -42,7 +44,27 @@ module Runs
       refuse_protected!(plan, change.root)
       refuse_disk_changes!(plan)
       refuse_unexpected_plan!(plan, change)
+      refuse_outside_access_apps!(plans, change)
       plan
+    end
+
+    # A hostname whose Access application the plan would create, when Cloudflare already has one for it that isn't in the
+    # root's state, made outside op-works (ADR 0025 point 5): refused, with no import or takeover. Read with the
+    # Cloudflare integration's token, from the account the roots' Access values came from.
+    def refuse_outside_access_apps!(plans, change)
+      return unless change.kind == "access_control"
+
+      creating = plans.values.flat_map(&:managed_changes).filter_map do |resource|
+        next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource.dig("change", "actions") == %w[create]
+
+        resource.dig("change", "after", "domain").to_s.downcase
+      end.uniq
+      return if creating.empty?
+
+      found = creating & access_read { @cloudflare_access.app_domains }
+      return if found.empty?
+
+      raise Runs::Failure.new("refused", "Cloudflare already has an Access application for #{found.to_sentence}, made outside op-works. Remove it in Cloudflare first: nothing was changed")
     end
 
     # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
@@ -96,6 +118,7 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
+      return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
@@ -111,11 +134,32 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
     end
 
-    # A retire of an instance with Cloudflare Tunnel deletes its tunnel file (owner, 2026-12-17): the instance's tunnel
-    # module may only be deleted, and only then; a retire without that file never touches it.
+    # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an
+    # access_control change may only change what its own instances' modules hold (module.access_control_<vm>: their
+    # applications and policies, the Bypass policy among them). Anything else on main is the owner's to apply first.
+    ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["(?<list>[a-z][a-z0-9-]*)"\]\z/
+
+    def refuse_access_control_plan!(plan, change)
+      own = AccessControl.entries(change).map { "module.access_control_#{AccessControl.owner(_1.first).last}." }
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions, address = resource.dig("change", "actions"), resource["address"].to_s
+        fits = if change.kind == "access_list" then actions == [ "update" ] && ACCESS_LIST_POLICY.match(address)&.[](:list) == change.access_list["name"]
+        else own.any? { address.start_with?(_1) }
+        end
+        "#{actions.join(' and ')} #{address}" unless fits
+      end
+      return if wrong.empty?
+
+      what = change.kind == "access_list" ? "an allow list's save only updates its Allow policies" : "this change only changes its instances' Cloudflare Access"
+      raise Runs::Failure.new("refused", "#{what}, but the plan would also #{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # A retire of an instance with Cloudflare Tunnel deletes its tunnel file, and one with Cloudflare Access its
+    # access-control file (owner, 2026-12-17): each module may only be deleted, and only then; a retire without that file
+    # never touches it.
     def refuse_tunnel_retire!(plan, change)
-      prefix = "module.tunnel_#{change.instance_name}."
-      wrong = plan.resource_actions.select { |address, actions| address.start_with?(prefix) && !(actions == %w[delete] && change.deletes_tunnel?) }
+      deleted = { "module.tunnel_#{change.instance_name}." => change.deletes_tunnel?, "module.access_control_#{change.instance_name}." => change.deletes_access_control? }
+      wrong = plan.resource_actions.select { |address, actions| (prefix = deleted.keys.find { address.start_with?(_1) }) && !(actions == %w[delete] && deleted[prefix]) }
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \

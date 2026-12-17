@@ -25,7 +25,8 @@ module SecondFactors
     "resume_move" => "resuming a move",
     "abandon_move" => "abandoning a move's import",
     "upgrade_postgres" => "upgrading PostgreSQL",
-    "replace_database" => "replacing a database"
+    "replace_database" => "replacing a database",
+    "remove_access_protection" => "removing Cloudflare Access protection"
   }.freeze
 
   class NotEnrolled < StandardError; end

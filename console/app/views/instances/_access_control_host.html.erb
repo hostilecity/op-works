@@ -1,0 +1,63 @@
+<%# One hostname's Access (CLOUDFLARE-ACCESS-SERVICE; mockup services-v3-cf-access-host.html). Checked in this order is the
+    precedence Cloudflare applies: each bypass path is its own application on a more specific path, with a Bypass policy
+    for everyone, so it wins; then the allow list by One-time PIN; anyone else is blocked. Each action appears once and
+    opens a change. %>
+<%# locals: (instance:, control:, host:, row:, plan:) %>
+<% list = AccessAllowList.includes(:members).find_by(name: host.allow) %>
+<% created = control.changes.where.not(merged_at: nil).order(:merged_at, :id).find { |change| AccessControl.entries(change).any? { |path, hosts| path == control.path && Array(hosts).any? { _1["hostname"] == host.hostname } } } %>
+<nav class="text-[13px]" aria-label="Hostname"><%= link_to AccessControl::TAB_TITLE, access_tab_path(instance), class: "text-primary" %> <span class="text-muted">/</span> <span class="break-all"><%= host.hostname %></span></nav>
+<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5"><h2 class="text-lg font-medium break-all"><%= host.hostname %></h2><%= access_row_state(row) %></div>
+<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+  <div class="flex min-w-0 flex-col gap-4">
+    <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_order_heading" id="access_order">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 id="access_order_heading" class="text-base font-medium">Checked in this order</h2>
+        <%= link_to "Add bypass path", access_tab_path(instance, hostname: host.hostname, dialog: "bypass"), id: "add_bypass", class: "btn-outline btn-sm2 ml-auto" %>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="data-table">
+          <thead><tr><th scope="col" class="w-8">#</th><th scope="col">Path</th><th scope="col">Who</th><th scope="col">Result</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            <% host.ordered_bypass.each.with_index(1) do |path, i| %>
+              <tr><td class="text-muted"><%= i %></td><td class="font-mono text-xs break-all"><%= path %></td><td>Everyone</td><td class="font-semibold text-warn-text">Bypass</td>
+                <td class="text-right"><%= link_to "Remove", access_tab_path(instance, hostname: host.hostname, dialog: "unbypass", path:), class: "text-primary" %></td></tr>
+            <% end %>
+            <tr><td class="text-muted"><%= host.bypass.size + 1 %></td><td>Everything else</td><td><span class="font-mono"><%= host.allow %></span>, by One-time PIN</td><td class="font-semibold text-ok">Allow</td><td></td></tr>
+            <tr><td class="text-muted"><%= host.bypass.size + 2 %></td><td>Everything else</td><td>Anyone else</td><td class="font-semibold text-muted">Block</td><td></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint text-[12.5px]">The most specific path wins, so bypass paths come first, longest first. Bypass skips sign-in: the app must check those requests itself.</p>
+    </section>
+    <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_signin_heading" id="access_signin">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 id="access_signin_heading" class="text-base font-medium">Sign-in</h2>
+        <%= link_to "Edit policy", access_tab_path(instance, hostname: host.hostname, dialog: "policy"), id: "edit_policy", class: "btn-outline btn-sm2 ml-auto" %>
+      </div>
+      <dl class="svc-dl">
+        <dt>Allow</dt><dd><span class="font-mono"><%= host.allow %></span> · <%= pluralize(list&.members&.size.to_i, "address") %> · <%= link_to "list", access_tab_path(instance, dialog: "list", list: host.allow), class: "text-primary" %></dd>
+        <dt>Login method</dt><dd>One-time PIN to email</dd>
+        <dt>Session</dt><dd><%= host.session_words %>, then sign in again</dd>
+      </dl>
+    </section>
+  </div>
+  <div class="flex min-w-0 flex-col gap-4">
+    <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_in_cloudflare_heading">
+      <h2 id="access_in_cloudflare_heading" class="text-base font-medium">In Cloudflare</h2>
+      <dl class="svc-dl">
+        <dt>Application</dt><dd class="break-all"><%= host.hostname %><% if created %><br><span class="hint text-[12.5px]">Created by <%= link_to "change ##{created.id}", change_request_path(created), class: "text-primary" %></span><% end %></dd>
+        <dt>Bypass apps</dt><dd><%= host.bypass.any? ? "#{host.bypass.size}, one per path" : "None" %></dd>
+        <dt>Policy</dt><dd>op-works: <%= host.allow %> (reusable)</dd>
+        <dt>Terraform</dt><dd><%= row.drift.any? ? status(:warn, "Drifted") : status(:ok, "In step") %><% if plan %><br><span class="hint text-[12.5px]">Hourly plan #<%= plan.id %>, <%= clock(instance.observed_at) %></span><% end %></dd>
+      </dl>
+      <% if (account = Integrations::Cloudflare.access&.account) %>
+        <p class="text-[13px]"><%= link_to "Open in Cloudflare", "https://one.dash.cloudflare.com/#{account['id']}/access/apps", class: "text-primary", target: "_blank", rel: "noopener noreferrer" %></p>
+      <% end %>
+    </section>
+    <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_protection_heading">
+      <h2 id="access_protection_heading" class="text-base font-medium">Protection</h2>
+      <p class="hint text-[13px]">Removing it leaves the hostname open to anyone on the internet.</p>
+      <div class="flex flex-wrap gap-2"><%= link_to "Remove protection", access_tab_path(instance, hostname: host.hostname, dialog: "unprotect"), id: "remove_protection", class: "btn-outline btn-sm2 text-fail!" %></div>
+    </section>
+  </div>
+</div>

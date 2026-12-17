@@ -28,6 +28,11 @@ class RetireRequest
       return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
     end
     return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
+    # Cloudflare Access (owner, 2026-12-17): its file is deleted in the retire, which an open change of it would conflict with.
+    access = AccessControl.new(instance)
+    return "#{instance.name}'s Cloudflare Access has a change waiting (##{access.pending_change.id}): finish it first." if access.pending_change
+    return access.retire_refusal if access.retire_refusal
+    return "Set up the State bucket in Settings, Integrations first: retiring #{instance.name} rewrites its root's variables.tf for Cloudflare Access." if access.retire_files.size > 1 && AccessControl.bucket.blank?
     # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
     # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with;
@@ -69,7 +74,8 @@ class RetireRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?) ]
+      # With Cloudflare Tunnel or Cloudflare Access, their files go in the same change (owner, 2026-12-17).
+      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?), *AccessControl.new(instance).retire_files ]
       change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files:, actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
       # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).

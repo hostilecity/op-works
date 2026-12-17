@@ -166,5 +166,5 @@
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
 <% else %>
-  <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.catalog.fetch(tab) %>
+  <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>

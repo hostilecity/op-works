@@ -49,6 +49,8 @@ module Audit
     # ACCESS-PORTS (ADR 0001's exception): a VM's exposed port, saved at once in the console's database, changing no rule.
     EXPOSURE_ADDED = "exposure.added"
     EXPOSURE_REMOVED = "exposure.removed"
+    # CLOUDFLARE-ACCESS-SERVICE (ADR 0025): an allow list's addresses saved, before and after.
+    ACCESS_LIST_SAVED = "access_list.saved"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -91,7 +93,8 @@ module Audit
       MOVE_ABANDONED => "Move's import abandoned",
       MOVE_RECORDED_BY_HAND => "Move by hand recorded",
       EXPOSURE_ADDED => "Port exposed",
-      EXPOSURE_REMOVED => "Port no longer exposed"
+      EXPOSURE_REMOVED => "Port no longer exposed",
+      ACCESS_LIST_SAVED => "Allow list saved"
     }.freeze
 
     ALL = LABELS.keys.freeze

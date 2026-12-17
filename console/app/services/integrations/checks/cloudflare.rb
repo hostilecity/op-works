@@ -4,6 +4,14 @@ module Integrations
     # cloudflare_zone data source needs: VM-DNS-ZONE), reads DNS in it, and sees no other zone. Each zone it reads DNS in
     # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare). Cloudflare Tunnel
     # (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment): the zones' one account is recorded, and its tunnels listed.
+    #
+    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 3): optional, as Tunnel's, so a token without the Access
+    # permissions still passes for DNS and Request instance keeps its zones; only Cloudflare Access is refused (its
+    # install dialog names the permission). In the zones' account, it lists Access applications
+    # (Access: Apps and Policies) and identity providers (Access: Identity Providers Read), writing nothing. It records the
+    # account, the applications' hostnames (for the Protect dialog to refuse one made outside op-works) and whether there
+    # is a One-time PIN login method, for the install dialog. Listing can't tell Read from Edit without writing, so Apps
+    # and Policies Edit is proven by the first apply.
     class Cloudflare < Check
       API = "https://api.cloudflare.com/client/v4".freeze
       MAX_PAGES = 5
@@ -29,7 +37,33 @@ module Integrations
         end
         extra = zones.keys - wanted
         extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
+        access_checks
         tunnel_access(wanted.filter_map { zones[_1] })
+      end
+
+      # The two Access reads, in the account the allowed zones are in.
+      def access_checks
+        account = @accounts.values_at(*@settings["zones"]).compact.first
+        return unless account # no zone of its own, or none naming its account: nothing to read (Cloudflare Access isn't offered)
+
+        passed("The zones are in account #{account['name']}", "access_account" => account) # not "account": Tunnel's own result is that
+        access = Integrations::CloudflareAccess.new(token: @credential, account_id: account["id"], beat: @beat)
+        access_read(CloudflareAccess::APPS_PERMISSION) do
+          domains = access.app_domains
+          passed("Lists Access applications (#{CloudflareAccess::APPS_PERMISSION})", "access_apps" => { "domains" => domains.join(",") })
+        end
+        access_read(CloudflareAccess::IDP_PERMISSION, fallback: CloudflareAccess::IDP_FALLBACK) do
+          found = access.otp_idp_id.present?
+          passed("Lists identity providers (#{CloudflareAccess::IDP_PERMISSION}): #{found ? 'One-time PIN is set up' : 'no One-time PIN login method'}",
+                 "access_login" => { "onetimepin" => found ? "yes" : "no" })
+        end
+      end
+
+      def access_read(permission, fallback: nil)
+        yield
+      rescue CloudflareAccess::Refused => e
+        optional_failed("Optional: can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
+                        "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}, for Cloudflare Access")
       end
 
       # Account, Cloudflare Tunnel, Edit, which Terraform needs to create and destroy tunnels: the zones' account (one), from
@@ -50,10 +84,15 @@ module Integrations
       end
 
       def visible_zones
+        @accounts = {}
         (1..MAX_PAGES).each_with_object({}) do |page, zones|
           response = get("/zones?per_page=50&page=#{page}")
           stop("Couldn't list zones: #{said(response, 'errors', 0, 'message')}: give the token Zone Read") unless response.ok?
-          response.json["result"].each { zones[_1["name"]] = _1["id"] }
+          response.json["result"].each do |zone|
+            zones[zone["name"]] = zone["id"]
+            account = zone["account"].to_h
+            @accounts[zone["name"]] = { "id" => account["id"].to_s, "name" => account["name"].to_s } if CloudflareAccess::ACCOUNT.match?(account["id"].to_s)
+          end
           break zones if page >= response.json.dig("result_info", "total_pages").to_i
         end
       end

@@ -20,6 +20,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
@@ -183,7 +184,7 @@ module Runs
         plan = on_main { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
-        log.console("#{plan.summary} Main, with the change merged, waits for approval.")
+        log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
       end
     end
 
@@ -337,9 +338,9 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated], "agent_version" => [ :updated ],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
-                 "tenant" => [ :updated ] }.freeze
+                 "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
     # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
@@ -368,7 +369,8 @@ module Runs
         "services" => operation == :delete ? "#{path} isn't on main: nothing to delete" : "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
-        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
+        "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
+        "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change"
       }.fetch(change.kind))
     end
 

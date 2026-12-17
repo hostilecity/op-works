@@ -36,12 +36,28 @@
           <%# LEGACY-TENANT-DELETE: the folder can't be planned once it's gone, so the plan is of main before the deletion. %>
           <p class="hint" id="root_deletion_plan">terraform plan, read-only, of <span class="font-mono"><%= Tenants::Roots.path(@change.root) %></span> at commit <span class="font-mono"><%= @change.base_sha&.first(7) %></span> on main, the pull request's parent: the folder can't be planned once it's gone. Its state, read under the root's lock, holds no managed resource.</p>
         <% else %>
-          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? || @change.checks_main? ? " on main" : ", the pull request's head" %>.</p>
+          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? || @change.of_main? ? " on main" : ", the pull request's head" %>.</p>
         <% end %>
       <% else %>
         <p class="hint">The plan appears here when the worker has made it.</p>
       <% end %>
     </section>
+    <%# An allow list's addresses (CLOUDFLARE-ACCESS-SERVICE): the plan shows them only as (sensitive value), so the
+        console says which it adds and removes. %>
+    <% if (saved = @change.access_list) %>
+      <section class="card flex flex-col gap-2" aria-labelledby="list_heading" id="access_list_change">
+        <h2 id="list_heading" class="text-base font-medium">Allow list <span class="font-mono"><%= saved["name"] %></span></h2>
+        <% if @change.applied? %>
+          <p>Saved: <%= pluralize(saved["addresses"].size, "address") %>.</p>
+        <% else %>
+          <% current = AccessAllowList.find_by(name: saved["name"])&.addresses.to_a %>
+          <% [ [ "Added", saved["addresses"] - current ], [ "Removed", current - saved["addresses"] ] ].each do |label, addresses| %>
+            <p><%= label %>: <% if addresses.any? %><%= safe_join(addresses.map { tag.span(_1, class: "font-mono text-xs") }, ", ") %><% else %><span class="hint">none</span><% end %></p>
+          <% end %>
+          <p class="hint">Kept in the console, not in git. The list takes these addresses only once every apply succeeds.</p>
+        <% end %>
+      </section>
+    <% end %>
     <%# Not when the apply's own plan is the one now waiting (main moved): the Plan card shows that run. %>
     <% if (apply = @change.apply_run) && apply != @change.plan_run && !@change.waiting_for_approval? %>
       <section class="card flex flex-col gap-2" aria-labelledby="apply_heading">
@@ -55,8 +71,11 @@
     <% end %>
     <section class="card flex flex-col gap-2" aria-labelledby="files_heading">
       <h2 id="files_heading" class="text-base font-medium">Changed files</h2>
+      <% if @change.kind == "access_list" %>
+        <p class="hint" id="no_files">None: an allow list's addresses are kept in the console, never in git (ADR 0025). Its plans are of main as it is, with the new addresses passed in.</p>
+      <% end %>
       <ul class="flex flex-col gap-1">
-        <% @change.files.zip(@change.paths).each do |file, path| %>
+        <% @change.files.reject { _1.key?("access_list") }.zip(@change.paths).each do |file, path| %>
           <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %><%= "/" if @change.kind == "tenant_root" %></span>
             <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif @change.checks_main? then "not written: main's file is checked" else "generated" end %></span></li>
         <% end %>
@@ -71,7 +90,9 @@
   <section class="card flex flex-col gap-3" aria-labelledby="approve_heading">
     <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
     <% if @change.waiting_for_approval? %>
-      <% if @change.checks_main? %>
+      <% if @change.kind == "access_list" %>
+        <p class="hint" id="access_list_approve">Nothing to merge: these plans are of main as it is, with the list's new addresses. Applies them only if main and the plans are still these; if either changed, the new plans wait for you again.</p>
+      <% elsif @change.checks_main? %>
         <p class="hint" id="check_main_approve">Nothing to merge: this checks main as it is. Applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
       <% elsif @change.kind == "services" %>
         <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
@@ -94,12 +115,17 @@
         <button type="submit" class="btn self-start">Approve and apply</button>
       <% end %>
       <% unless @change.kind == "move" && @change.merged? %>
-        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+        <% if @change.unfinished_save? %>
+          <p class="hint" id="unfinished_save">Its apply ran before and didn't finish, so some root may already have these addresses: it can't be rejected. Approve it, or save the list again (its old addresses too) from the Access Control tab.</p>
+        <% else %>
+          <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+        <% end %>
       <% end %>
     <% elsif @change.plan_again? %>
       <%# A Remove of the fleet agent whose uninstall ran before the rest failed (FLEET-AGENT-SERVICE): that part is done. %>
       <% uninstalled = @change.removes_agent? && @change.fleet_state.present? %>
-      <p><%= if uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
+      <p><%= if @change.unfinished_save? then "The apply didn't finish: a root may have the new addresses while the console still has the old ones, so plans of the roots that use the list are refused until this save finishes. Plan again plans main with the new addresses, then approve the new plans."
+             elsif uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
              elsif @change.merged? then "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan."
              elsif @change.replan? then "Nothing was merged or applied. Once what refused its plan is dealt with, Plan again plans pull request ##{@change.pr_number}'s head again. Reject it instead, and the console closes the pull request."
              else "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so."

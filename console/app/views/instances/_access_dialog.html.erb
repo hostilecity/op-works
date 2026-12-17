@@ -1,0 +1,27 @@
+<%# A Cloudflare Access dialog (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access-*.html), drawn open by the
+    server, which the drawer controller makes modal; without script, Close and Cancel are links back. Its form posts its
+    fields; confirm: the name typed to turn its button on (FR-S.3), checked again by the server. %>
+<%# locals: (title:, back:, url:, button:, danger: false, disabled: false, confirm: nil, opens_change: true) %>
+<% confirming = confirm ? { controller: "confirm-name", confirm_name_expected_value: confirm } : {} %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-action="cancel->drawer#cancel">
+  <%= form_with url:, method: :post, data: { turbo: false, **confirming } do %>
+    <div class="svc-dh">
+      <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
+      <h2 id="service_dialog_title"><%= title %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if (refused = @access_form)&.errors&.any? %>
+        <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+      <% end %>
+      <%= yield %>
+    </div>
+    <div class="svc-df">
+      <% if opens_change %><span class="mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"><%= icon(:activity, size: 14) %> Opens a change for you to approve</span><% end %>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="<%= danger ? 'btn-danger' : 'btn' %>"<%= " disabled" if disabled %><%= ' data-confirm-name-target="button"'.html_safe if confirm %>><%= button %></button>
+    </div>
+  <% end %>
+</dialog>

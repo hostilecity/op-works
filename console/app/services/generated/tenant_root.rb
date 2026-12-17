@@ -48,17 +48,23 @@ module Generated
     def self.paths(tenant) = FILES.map { "#{Tenants::Roots.path(tenant)}/#{_1}" }
 
     # One of the four files. tenant: a new tenant's key (its name). bucket: the state bucket's name, for backend.tf.
+    #
+    # access: variables.tf with Cloudflare Access's three variables too (CLOUDFLARE-ACCESS-SERVICE, ADR 0025), written by
+    # the first install of Cloudflare Access in the root and written back without them by the last removal, so a root
+    # without it needs no allow lists, by hand or from the worker.
     class File
-      attr_reader :tenant, :file, :bucket
+      attr_reader :tenant, :file, :bucket, :access
 
-      def initialize(tenant:, file:, bucket:)
+      def initialize(tenant:, file:, bucket:, access: false)
         raise ArgumentError, "#{tenant.to_s.first(64).inspect} isn't a new tenant's name" unless Tenants::Roots::NAME.match?(tenant.to_s)
         raise ArgumentError, "#{file.to_s.first(32).inspect} isn't a tenant root's file" unless FILES.include?(file)
         raise ArgumentError, "the state bucket must be a bucket name" unless Integrations::Catalog::BUCKET.match?(bucket.to_s)
+        raise ArgumentError, "only variables.tf has Cloudflare Access's variables" if access && file != "variables.tf"
 
         @tenant = tenant
         @file = file
         @bucket = bucket
+        @access = access == true
       end
 
       def path = "#{Tenants::Roots.path(tenant)}/#{file}"
@@ -138,7 +144,7 @@ module Generated
         HCL
       end
 
-      def variables_body
+      def plain_variables_body
         <<~HCL
           # Plain values come from tf-config/shared.tfvars and the tenants file, credentials from the console's worker or, by
           # hand, the ignored terraform.tfvars, both through bin/tf (ADR 0012, see README).
@@ -203,6 +209,30 @@ module Generated
           }
         HCL
       end
+
+      def variables_body = access ? "#{plain_variables_body}\n#{ACCESS_VARIABLES}" : plain_variables_body
     end
+
+    # Cloudflare Access's variables (ADR 0025): the account from shared.tfvars, and from the console's worker the One-time
+    # PIN login method's ID and the allow lists, which have no default, so a hand run without them fails at plan instead
+    # of emptying a list.
+    ACCESS_VARIABLES = <<~HCL.freeze
+      # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025), while an instance here has an access_control file: the
+      # account from shared.tfvars; the One-time PIN login method's ID and the allow lists from the console's worker or,
+      # by hand, the ignored terraform.tfvars.
+      variable "cloudflare_account_id" {
+        type = string
+      }
+
+      variable "access_otp_idp_id" {
+        type = string
+      }
+
+      variable "access_allow_lists" {
+        description = "Each allow list's email addresses, by name. Never in git (ADR 0025)."
+        type        = map(list(string))
+        sensitive   = true
+      }
+    HCL
   end
 end

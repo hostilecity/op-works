@@ -22,9 +22,9 @@ class ServiceCatalog
   ROUTE_KEYS = %w[hostname vm port scheme].freeze
   # The marketplace's closed lists (SERVICES-MARKETPLACE, ADR 0009 amendment): a card's category, which groups and filters
   # it, and its icon, one of the console's own glyphs (no vendor logos, FR-S.6).
-  CATEGORIES = { "runtime" => "Runtime", "databases" => "Databases", "ci" => "CI/CD", "networking" => "Networking", "monitoring" => "Monitoring",
+  CATEGORIES = { "runtime" => "Runtime", "databases" => "Databases", "security" => "Security", "ci" => "CI/CD", "networking" => "Networking", "monitoring" => "Monitoring",
                  "storage" => "Storage", "mail" => "Mail", "agents" => "Agents" }.freeze
-  ICONS = %w[container database runner agent network monitor storage mail box tunnel].freeze
+  ICONS = %w[container database runner agent network monitor storage mail box tunnel shield].freeze
   # What Remove means (FLEET-AGENT-SERVICE, ADR 0009 amendment): stop_managing (the default) takes the service out of the
   # file and leaves it on the VM; uninstall also plays the role's uninstall tasks (fleet_agent_remove.yml).
   REMOVALS = %w[stop_managing uninstall].freeze
@@ -50,17 +50,21 @@ class ServiceCatalog
 
     def ansible? = installed_by == "ansible"
 
+    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE): a card made by the console, not a role, built as generated Terraform.
+    def terraform? = installed_by == "terraform"
+
     def uninstalls? = removes == "uninstall"
 
     def agent? = name == FLEET_AGENT
 
     def tunnel? = name == TUNNEL
 
-    # Its tab's label: Cloudflare Tunnel's is Tunnel (owner, 2026-12-17); the others' their title.
-    def tab_title = tunnel? ? "Tunnel" : title
+    # Its tab's label: Cloudflare Tunnel's is Tunnel, Cloudflare Access's Access Control (owner, 2026-12-17); the others'
+    # their title.
+    def tab_title = if tunnel? then "Tunnel" elsif terraform? then "Access Control" else title end
 
-    # A tab of its own once applied: every service Ansible installs but the fleet agent.
-    def tab? = ansible? && !agent?
+    # A tab of its own once applied: every service Ansible installs but the fleet agent, and Cloudflare Access.
+    def tab? = (ansible? && !agent?) || terraform?
 
     # Why a VM of the image family (a key, or nil when unknown) can't have it, or nil (ADR 0020): no fleet agent release
     # supports the family yet. A VM whose family isn't known is offered it: the agent's own preflight refuses an OS it

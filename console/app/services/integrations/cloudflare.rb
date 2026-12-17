@@ -4,6 +4,12 @@ module Integrations
   # row, never from Cloudflare: the web app holds no credential.
   module Cloudflare
     Zone = Data.define(:name, :id)
+    # What the last check found for Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE): when, the account, the Access
+    # permissions it lacked, whether there is a One-time PIN login method, and the hostnames of the account's Access
+    # applications. Read from the integration row, never from Cloudflare.
+    Access = Data.define(:checked_at, :account, :missing, :one_time_pin, :app_domains) do
+      def ready? = missing.empty? && one_time_pin
+    end
 
     module_function
 
@@ -14,6 +20,21 @@ module Integrations
 
       allowed = Array(integration.settings["zones"])
       integration.check_results.filter_map { _1["zone"] }.map { Zone.new(name: _1["name"], id: _1["id"]) }.select { allowed.include?(_1.name) }.sort_by(&:name)
+    end
+
+    # Cloudflare Access as the last check found it, or nil when there is no check of the saved token, or it couldn't
+    # reach the Access reads (a check from before CLOUDFLARE-ACCESS-SERVICE, or one that stopped at the zones).
+    def access(integration = Integration.for("cloudflare"))
+      return nil unless integration.set_up? && integration.last_checked_at && integration.last_checked_at >= integration.credential_set_at
+
+      results = Array(integration.check_results)
+      account = results.find { _1["access_account"] }&.fetch("access_account")
+      reads = results.select { _1["text"].to_s.match?(/\A(?:Optional: can't list|Lists) (?:Access applications|identity providers)/) }
+      return nil unless account && reads.size == 2
+
+      missing = [ Integrations::CloudflareAccess::APPS_PERMISSION, Integrations::CloudflareAccess::IDP_PERMISSION ].select { |permission| reads.any? { !_1["ok"] && _1["text"].include?(permission) } }
+      Access.new(checked_at: integration.last_checked_at, account:, missing:, one_time_pin: results.any? { _1.dig("access_login", "onetimepin") == "yes" },
+                 app_domains: results.filter_map { _1.dig("access_apps", "domains") }.flat_map { _1.split(",") })
     end
 
     # The account the zones are in, as the last passing check recorded it when the token could list its tunnels

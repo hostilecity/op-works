@@ -1,0 +1,115 @@
+<%# The Access Control tab (CLOUDFLARE-ACCESS-SERVICE, FR-6.9; mockups services-v3-cf-access.html and -host.html): one
+    row per hostname in the instance's generated access-control file, with its state from the tenant root's plans, the
+    allow lists, the Cloudflare facts and About; ?host= shows one hostname's view. Every action opens a dialog
+    (_access_control_dialogs) whose change goes through plan, approval and apply. %>
+<%# locals: (instance:, marketplace:) %>
+<% control = marketplace.access %>
+<% plan = instance.last_plan_run %>
+<% check = Integrations::Cloudflare.access %>
+<% rows = control.rows %>
+<% host = params[:hostname].presence && control.host(params[:hostname].to_s) %>
+<div class="flex flex-col gap-4" id="access_control">
+  <div class="rn-asof">
+    <%= icon(:refresh, size: 13) %>
+    <span><% if plan %>As of <%= clock(instance.observed_at) %>, from the tenant root's hourly <%= link_to "plan ##{plan.id}", run_path(plan), class: "text-primary" %>.<% else %>Not planned yet.<% end %></span>
+    <%= button_to refresh_instances_path(tenant: instance.tenant, instance_id: instance.id, tab: AccessControl::SERVICE), class: "btn-outline btn-sm2", form_class: "rn-refresh" do %>
+      <%= icon(:refresh, size: 15) %>Refresh
+    <% end %>
+  </div>
+  <% if host %>
+    <%= render "access_control_host", instance:, control:, host:, row: rows.find { _1.hostname == host.hostname }, plan: %>
+  <% else %>
+    <% lists = control.hosts.map(&:allow).uniq %>
+    <% list_rows = AccessAllowList.includes(:members).order(:name).to_a %>
+    <div class="rn-tiles" id="access_tiles">
+      <div class="rn-tile"><span class="l">Protected</span><span class="v"><%= control.hosts.size %></span><span class="s"><%= "#{rows.count { _1.state == :pending }} pending" if rows.any? { _1.state == :pending } %></span></div>
+      <div class="rn-tile"><span class="l">Configuration</span><span class="v<%= ' text-warn-text' if control.drift.any? %>"><%= control.drift.any? ? "Drifted" : "In step" %></span><span class="s"><%= "Hourly plan ##{plan.id}, #{instance.observed_at&.utc&.strftime('%H:%M')}" if plan %></span></div>
+      <div class="rn-tile"><span class="l">Allow lists</span><span class="v"><%= lists.any? ? lists.size : list_rows.size %></span>
+        <span class="s"><%= lists.any? ? list_rows.select { lists.include?(_1.name) }.map { "#{_1.name}, #{pluralize(_1.members.size, 'address')}" }.join("; ") : "None used yet" %></span></div>
+      <div class="rn-tile"><span class="l">Login method</span><span class="v">One-time PIN</span><span class="s">A code by email</span></div>
+    </div>
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+      <div class="flex min-w-0 flex-col gap-4">
+        <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_hosts_heading" id="access_hosts">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 id="access_hosts_heading" class="text-base font-medium">Hostnames</h2>
+            <%= link_to access_tab_path(instance, dialog: "protect"), id: "protect_hostname", class: "btn-outline btn-sm2 ml-auto inline-flex items-center gap-1.5" do %><%= icon(:plus, size: 15) %>Protect a hostname<% end %>
+          </div>
+          <% if rows.empty? %>
+            <p class="hint text-[13px]">No hostname is protected yet. Protect one to put a sign-in in front of it.</p>
+          <% else %>
+            <div class="overflow-x-auto">
+              <table class="data-table">
+                <thead><tr><th scope="col">Hostname</th><th scope="col">Access</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  <% rows.each do |row| %>
+                    <tr id="access_host_<%= row.hostname.parameterize %>">
+                      <td class="font-medium break-all"><%= row.hostname %></td>
+                      <td><%= access_row_state(row) %>
+                        <div class="hint text-[12.5px]">
+                          <% if row.state == :pending %><%= access_change_words(row.change) %>
+                          <% elsif row.state == :drifted %>Plan #<%= plan&.id %> found <%= pluralize(row.drift.size, "difference") %> · <%= link_to "Configuration", instance_path(instance, tab: "overview", anchor: "drift_heading"), class: "text-primary" %>
+                          <% else %><%= row.host.allow %> · <%= row.host.session_words %> · <%= pluralize(row.host.bypass.size, "bypass path") %>
+                          <% end %>
+                        </div></td>
+                      <td class="text-right"><% if row.state == :pending %><%= link_to "Change", change_request_path(row.change), class: "text-primary" %><% elsif row.host %><%= link_to "Open", access_tab_path(instance, hostname: row.hostname), class: "text-primary" %><% end %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% end %>
+        </section>
+        <section class="card flex min-w-0 flex-col gap-2" aria-labelledby="access_runs_heading" id="access_runs">
+          <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="access_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", activity_path, class: "text-primary text-[13px]" %></div>
+          <% lists_changes = ChangeRequest.where(kind: "access_list").where("files @> ?::jsonb", [ { "access_list" => { "roots" => [ instance.tenant ] } } ].to_json).order(id: :desc).limit(5).to_a %>
+          <% recent = (control.changes.order(id: :desc).limit(5).to_a + lists_changes).sort_by { -_1.id }.first(5).filter_map { |change| change.latest_run&.then { [ change, _1 ] } } %>
+          <% if plan && control.drift.any? %>
+            <p class="flex flex-wrap items-baseline gap-x-2 text-[13px]"><%= status(:warn, "") %><span class="min-w-0 flex-1"><%= link_to "Plan ##{plan.id}", run_path(plan), class: "text-primary" %>: <%= pluralize(control.drift.size, "Access difference") %> <span class="hint">hourly</span></span><span class="hint"><%= clock(plan.created_at) %></span></p>
+          <% end %>
+          <% if recent.empty? && control.drift.empty? %>
+            <p class="hint text-[13px]">None yet.</p>
+          <% end %>
+          <% recent.each do |change, run| %>
+            <p class="flex flex-wrap items-baseline gap-x-2 text-[13px]"><span class="min-w-0 flex-1"><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run), class: "text-primary" %>: <%= change.title %> <span class="hint">· <%= run.state.humanize(capitalize: false) %></span></span><span class="hint"><%= clock(run.created_at) %></span></p>
+          <% end %>
+        </section>
+      </div>
+      <div class="flex min-w-0 flex-col gap-4">
+        <section class="card flex min-w-0 flex-col gap-2" aria-labelledby="access_lists_heading" id="access_lists">
+          <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="access_lists_heading" class="text-base font-medium">Allow lists</h2><%= link_to "New list", access_tab_path(instance, dialog: "new_list"), id: "new_access_list", class: "text-primary text-[13px]" %></div>
+          <% list_rows.each do |list| %>
+            <div class="flex items-center gap-2">
+              <div class="min-w-0 flex-1"><b class="font-mono text-[13px] font-medium"><%= list.name %></b>
+                <p class="hint text-[12.5px]"><%= pluralize(list.members.size, "address") %> · used by <%= pluralize(AccessControl.uses(list.name).size, "hostname") %></p></div>
+              <%= link_to "Edit", access_tab_path(instance, dialog: "list", list: list.name), class: "btn-outline btn-sm2", id: "edit_list_#{list.name}" %>
+            </div>
+          <% end %>
+          <p class="hint text-[12.5px]">Addresses are kept in the console, not in git, and passed to Terraform as a sensitive variable at plan and apply; git names the list. Lists are shared by every instance with Cloudflare Access.</p>
+        </section>
+        <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_cloudflare_heading">
+          <h2 id="access_cloudflare_heading" class="text-base font-medium">Cloudflare</h2>
+          <dl class="svc-dl">
+            <dt>Account</dt><dd><%= check&.account&.fetch("name", nil) || "Not checked yet" %></dd>
+            <dt>Credential</dt><dd><span class="chip">Worker only</span><br><span class="hint text-[12.5px]">The Cloudflare integration's token, which also has <%= Integrations::CloudflareAccess::APPS_PERMISSION %> and <%= Integrations::CloudflareAccess::IDP_PERMISSION %></span></dd>
+            <dt>Terraform</dt><dd><span class="font-mono text-xs break-all"><%= File.basename(control.path) %></span> in tenant <%= instance.tenant_label %>'s root</dd>
+          </dl>
+        </section>
+        <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="access_about_heading" id="access_about">
+          <h2 id="access_about_heading" class="text-base font-medium">About</h2>
+          <dl class="svc-dl">
+            <dt>Service</dt><dd><span class="font-mono text-xs"><%= AccessControl::SERVICE %></span>, version <%= AccessControl::ENTRY.version %></dd>
+            <dt>Applied by</dt><dd>Terraform, in the tenant's plan and apply; nothing on the instance</dd>
+          </dl>
+          <% if control.removable? %>
+            <div class="flex flex-wrap gap-2"><%= link_to "Remove Cloudflare Access", access_tab_path(instance, dialog: "remove"), id: "remove_access_control", class: "btn-outline btn-sm2 text-fail!" %></div>
+          <% else %>
+            <p class="hint text-[12.5px]"><%= control.pending_change ? "#{access_change_words(control.pending_change)}: wait for it first." : "Remove protection from every hostname first." %></p>
+            <div class="flex flex-wrap gap-2"><button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-45" disabled>Remove Cloudflare Access</button></div>
+          <% end %>
+        </section>
+      </div>
+    </div>
+  <% end %>
+</div>
+<%= render "access_control_dialogs", instance:, control: %>
