@@ -113,6 +113,16 @@ RSpec.describe AccessMigration do
     expect(described_class.new(tenant: shadetree).conflict_message).to eq("Another change for shadetree's rules was opened just now: open it from Activity, or try again.")
   end
 
+  it "refuses grants from one legacy VM that name it differently, and a file naming the tenant whose VM isn't in it" do
+    vm_file!("prod-shadetree", prod_state.merge("grants" => [ prod_state["grants"].first.merge("source_network" => "public") ]))
+    expect(migration.refusal).to eq("The grants from lb name it differently (lb.hostilecity.net on public, lb.hostilecity.net on protected): make them the same first.")
+    vm_file!("prod-shadetree", prod_state)
+    gone = placed_vm!("shadetree", "old-shadetree")
+    vm_file!("old-shadetree", stg_state.merge("host" => "old-shadetree-vm.hostilecity.net", "grants" => [], "exposures" => {}))
+    gone.update!(removed_at: Time.current)
+    expect(migration.refusal).to eq("old-shadetree has an access file naming tenant shadetree on main, but isn't one of its VMs: remove that file first, so no rule is left behind.")
+  end
+
   it "refuses files the tenant's file can't hold, saying why" do
     shadetree.update!(posture: "private")
     form = migration

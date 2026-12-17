@@ -36,6 +36,13 @@ RSpec.describe "Tenants' access files elsewhere" do
       expect(retire.refusal).to eq("Tenant shadetree's rules have a change waiting (##{change.id}) that stg-shadetree is in: finish it first, so it leaves them with it.")
     end
 
+    it "waits for an open migration of its tenant's files, which deletes the VM's own file too" do
+      vm_file!("stg-shadetree", { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net", "exposures" => {}, "grants" => [],
+                                  "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] })
+      change = AccessMigration.new(tenant: shadetree).submit!(actor: operator)
+      expect(retire.refusal).to eq("Change ##{change.id} moves tenant shadetree's rules into its own file: retire stg-shadetree once it's applied.")
+    end
+
     it "deletes the tenant's file when its last rule goes, and opens nothing for a VM no rule targets" do
       tenant_file!("shadetree", { "vms" => vms.slice("stg-shadetree"), "rules" => [ only_stg ] })
       retire.submit!(actor: operator)
@@ -72,6 +79,16 @@ RSpec.describe "Tenants' access files elsewhere" do
     job.send(:exposures_retired, change, log) # none left: nothing said
     job.send(:exposures_retired, change.tap { _1.state = "failed" }, log)
     expect(log).to have_received(:console).twice
+
+    # The change beside the retire, taking it out of its tenant's rules, not applied yet: the run says so.
+    beside = ChangeRequest.create!(root: "network", title: "Take stg-shadetree out of shadetree's rules (retired)", kind: "access", state: "waiting_for_approval",
+                                   files: [ { "delete" => "tf-config/projects/network/access_tenant_shadetree.tf" } ], **ChangeRequest.requested_by(operator))
+    job.send(:exposures_retired, change.tap { _1.state = "applied" }, log)
+    expect(log).to have_received(:console).with("Warning: change ##{beside.id}, which takes stg-shadetree out of its tenant's rules, isn't applied yet (waiting for approval): " \
+                                                "until it is, those rules still name stg-shadetree. Approve it, or Plan again it from its page.")
+    beside.update!(state: "applied")
+    job.send(:exposures_retired, change, log)
+    expect(log).to have_received(:console).exactly(3).times
   end
 
   describe "a move" do

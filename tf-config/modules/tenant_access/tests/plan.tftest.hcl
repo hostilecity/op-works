@@ -232,3 +232,30 @@ run "bad_host_alias" {
   }
   expect_failures = [var.vms]
 }
+
+run "internet_target_on_a_range" {
+  command = plan
+  variables {
+    vms = {
+      "stg-shadetree" = { host = "stg-shadetree-vm.hostilecity.net", host_alias = "opw_stg_shadetree_2bca4a", ports = { app = { alias = "opw_stg_shadetree_app_aaaaaa", ports = ["8000:8010"], protocol = "TCP" } } }
+    }
+    rules = [{ id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "app", wan_port = 8443 }] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "egress_to_the_consoles_own_alias" {
+  command = plan
+  variables {
+    egress = [{ id = "e3", alias = "opw_t_fleet", ports = "443", protocol = "TCP" }]
+  }
+  expect_failures = [var.egress]
+}
+
+run "egress_on_a_bad_port" {
+  command = plan
+  variables {
+    egress = [{ id = "e3", alias = "Sentry", ports = "https", protocol = "ICMP" }]
+  }
+  expect_failures = [var.egress]
+}
