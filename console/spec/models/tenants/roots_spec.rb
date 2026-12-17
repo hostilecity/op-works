@@ -26,9 +26,15 @@ RSpec.describe Tenants::Roots do
     # The tenants file: the system roots and new tenants' roots read it, a legacy root no longer (TENANT-CREATE's hand edit)
     # unless it still declares the tenants variable (ADR 0023 point 1's exception).
     expect(%w[legacy/fleet host network fleet ../x].map { described_class.reads_tenants?(_1) }).to eq([ false, true, true, true, false ])
-    legacy = Rails.root.join("../tf-config/projects")
-    expect(%w[fleet homealert shadetree platform network].map { described_class.declares_tenants?(legacy.join(_1, "variables.tf")) }).to eq([ false, false, false, false, true ])
-    expect(described_class.declares_tenants?(legacy.join("nowhere/variables.tf"))).to be(false)
+    Dir.mktmpdir do |dir|
+      legacy = Pathname(dir)
+      { "fleet" => %(variable "admin_user" {\n  type = string\n}\n), "network" => %(variable "tenants" {\n  type = map(any)\n}\n) }.each do |root, text|
+        FileUtils.mkdir_p(legacy.join(root))
+        legacy.join(root, "variables.tf").write(text)
+      end
+      expect(%w[fleet network nowhere].map { described_class.declares_tenants?(legacy.join(_1, "variables.tf")) }).to eq([ false, true, false ])
+    end
+    expect(described_class.declares_tenants?(Rails.root.join("../tf-config/projects/network/variables.tf"))).to be(true) # the system root that stays
     expect([ described_class.without_vms?("network"), described_class.without_vms?("fleet") ]).to eq([ true, false ])
   end
 end

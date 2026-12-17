@@ -157,10 +157,9 @@ RSpec.describe "GitHub workflows" do
     # watched, and so is a new tenant's.
     repo = Rails.root.join("..")
     watched = ->(file) { filters["services"].any? { File.fnmatch?(_1, file, File::FNM_PATHNAME) } }
-    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.{tf,services.yml}").map { _1.relative_path_from(repo).to_s }
-    expect(files).to include(a_string_starting_with("tf-config/projects/"), a_string_starting_with("tf-config/tenants/"))
+    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.{tf,services.yml}").map { _1.relative_path_from(repo).to_s } # none, once every VM is retired
     files.each { |file| expect(watched.(file)).to be(true), file }
-    %w[instance_web.tf instance_web.services.yml].each { expect(watched.("tf-config/tenants/new-tenant/#{_1}")).to be(true), _1 }
+    %w[tenants/new-tenant projects/legacy-one].product(%w[instance_web.tf instance_web.services.yml]).each { |root, file| expect(watched.("tf-config/#{root}/#{file}")).to be(true), "#{root}/#{file}" }
     expect(watched.("tf-config/projects/fleet/main.tf")).to be(false)
 
     # Only the job that lists the pull request's files may read pull requests.

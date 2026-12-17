@@ -86,8 +86,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(port_group).to eq("t_fleet")
     placement = Rails.root.join("../tf-config/modules/placement/main.tf").read
     expect(placement).to include("name          = var.tenant_port_group", "value       = one(data.vsphere_network.tenant[*].id)")
-    Tenant::LEGACY_NAMES.each do |name|
-      root = Rails.root.join("../tf-config/projects", name)
+    # The legacy roots still on main, whichever those are: the owner deletes them through the console (LEGACY-TENANT-DELETE).
+    roots = Tenant::LEGACY_NAMES.map { Rails.root.join("../tf-config/projects", _1) }.select(&:directory?)
+    roots.each do |root|
       expect(root.join("providers.tf").read).not_to include("tenant_port_group", "var.tenants")
       expect(root.join("variables.tf").read).not_to include(%(variable "tenants"))
       expect(root.glob("*.tf").map(&:read).join).not_to include("tenant_network_id") # no legacy VM is on a tenant's port group
