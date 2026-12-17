@@ -57,7 +57,7 @@ RSpec.describe BackupPolicy do
     expect(policy(backup_method: "none").submit!(actor: operator)).to be_nil
     expect(policy(backup_method: "none").tap(&:validate).errors.full_messages).to eq([ "These are the services main has already: nothing to change." ])
     InstanceService.last.update!(services: { "docker" => {} })
-    expect(policy.refusal).to eq("Backups need the PostgreSQL service on shadetree: add it under Change services first.")
+    expect(policy.refusal).to eq("Backups need the PostgreSQL service on shadetree: install it on the Services tab first.")
     expect(policy(backup_method: "pg_dump", databases: "x").submit!(actor: operator)).to be_nil
   end
 

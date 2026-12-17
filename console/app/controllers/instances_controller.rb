@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services change_access change_backups sizes check_backups test_restore restore]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
@@ -38,20 +38,49 @@ class InstancesController < ApplicationController
     @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)
   end
 
-  # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
-  def show; end
+  # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details. The Backups
+  # tab is part of PostgreSQL's now (SERVICES-MARKETPLACE): its old address lands there.
+  def show
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups") if params[:tab] == "backups"
+  end
 
-  # Change services (P4-INSTALL, FR-4.2): opens a change that writes the instance's services file, checked by Ansible
-  # before approval and applied by Ansible after the merge.
-  def change_services
-    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
-    selected = form[:selected].is_a?(ActionController::Parameters) ? form[:selected].permit!.to_h : {}
-    inputs = form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {}
-    @services_request = ServicesRequest.new(instance: @instance, selected:, inputs:)
-    change = @services_request.submit!(actor: Current.operator)
-    return render(:show, status: :unprocessable_content) unless change
+  # Install, Edit and Remove on the Services tab and a service's tab (SERVICES-MARKETPLACE, P4-INSTALL, FR-4.2): each opens
+  # a change that writes the instance's services file, checked by Ansible before approval and applied by Ansible after the
+  # merge. A refused one shows its dialog again, with the reason.
+  def install_service
+    form = service_form
+    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups]), tab: "services", dialog: :install)
+  end
 
-    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  def edit_service
+    form = service_form
+    submit_service(ServicesRequest.edit(instance: @instance, service: form[:service], inputs: form[:inputs]), tab: form[:service], dialog: :edit)
+  end
+
+  # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups).
+  def remove_service
+    request = ServicesRequest.remove(instance: @instance, service: service_form[:service])
+    if request.entry && request.catalog.parts_of(request.service).any? && !name_confirmed?(@instance.name)
+      show_service_dialog(request, tab: request.service, dialog: :remove)
+      return refuse_unconfirmed_name(@instance.name, action: :show)
+    end
+    submit_service(request, tab: request.service, dialog: :remove)
+  end
+
+  # Retry a requested VM's first install of its services (SERVICES-MARKETPLACE): only while that install is what failed
+  # last and no services change has been applied since. Otherwise Edit settings opens a services change, which Ansible
+  # checks and the owner approves like any other.
+  def install_services
+    back = instance_path(@instance, tab: "services")
+    return redirect_to(back, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+
+    marketplace = ServiceMarketplace.new(@instance)
+    unless marketplace.retry_install?
+      return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: change its services with a services change instead.")
+    end
+
+    run = Runs.install_services!(change: marketplace.request_change, actor: Current.operator)
+    redirect_to back, notice: run ? "Installing #{@instance.name}'s services again." : "An install of #{@instance.name}'s services is already on its way."
   end
 
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
@@ -74,19 +103,19 @@ class InstancesController < ApplicationController
     form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
                    time: form["time"].to_s.strip.presence }.compact
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
     unless Array(policy["databases"]).include?(parameters[:database])
-      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
     end
 
     run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
     redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."
   rescue Runs::Refused => e
-    redirect_to instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
 
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
@@ -219,12 +248,34 @@ class InstancesController < ApplicationController
 
   def start_backup_run(starter, started, busy)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
-      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
     end
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), notice: run ? started : busy
+  end
+
+  # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
+  def service_form
+    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
+    { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
+      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at).to_h : {} }
+  end
+
+  def submit_service(request, tab:, dialog:)
+    change = request.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "#{request.operation_title}. The worker is opening the pull request and checking it with Ansible.") if change
+
+    show_service_dialog(request, tab:, dialog:)
+    render(:show, status: :unprocessable_content)
+  end
+
+  # The page again with the dialog open: on the Services tab for an install, on the service's tab otherwise.
+  def show_service_dialog(request, tab:, dialog:)
+    @services_request = request
+    params[:tab] = tab
+    params[dialog] = request.service
   end
 
   # Add outbound rule's destination: [the VM whose file changes (nil: this one), operation, values].

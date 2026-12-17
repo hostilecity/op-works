@@ -99,7 +99,7 @@ docs/
 
 ### FR-S.1 Runs
 
-- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, and `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
+- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense, and `service_install` from ADR 0009's marketplace amendment, a requested VM's first install of its services). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
 - A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
 - Only one `apply` runs at a time against a Terraform root (Terraform's state lock is the backstop, not the mechanism). A move between tenants holds the target's, the source's and the network project's roots from its merge until it's done, and nothing else applies on them meanwhile, so one move runs at a time (owner, 2026-12-13, DEC-23).

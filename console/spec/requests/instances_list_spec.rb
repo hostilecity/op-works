@@ -53,7 +53,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(chips("zulu").map { _1.text.squish }).to eq([ "Warning: Backups: Waiting", "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
     expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Warning: ", "Failure: ", "Warning: " ])
     expect(chips("zulu").map { _1["class"] }).to eq(%w[warn fail warn].map { "attention-chip attention-#{_1}" })
-    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "backups"), instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
+    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "postgres", anchor: "backups"), instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
     expect(chips("calm")).to be_empty
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end
@@ -239,10 +239,10 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(button.attributes.transform_values(&:value)).to include("aria-expanded" => "false", "aria-label" => "Actions for web", "aria-controls" => "actions_#{vm.id}")
     expect(menu.("web").at_css("ul##{button['aria-controls']}")["hidden"]).not_to be_nil
     expect(menu.("web").css("li a").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Resize", instance_path(vm, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(vm, tab: "services", anchor: "change_services_heading") ],
+      .to eq([ [ "Resize", instance_path(vm, tab: "settings", anchor: "resize_heading") ], [ "Services", instance_path(vm, tab: "services") ],
                [ "Retire", instance_path(vm, tab: "settings", anchor: "retire_heading") ] ])
-    expect(menu.("lb").css("li a").map(&:text)).to eq([ "Resize (grow only)", "Change services" ])
+    expect(menu.("lb").css("li a").map(&:text)).to eq([ "Resize (grow only)", "Services" ])
     expect(menu.("lb").at_css("a")["href"]).to eq(instance_path(lb, tab: "settings", anchor: "resize_heading"))
-    expect(menu.("orphan").css("li a").map(&:text)).to eq([ "Resize", "Change services" ])
+    expect(menu.("orphan").css("li a").map(&:text)).to eq([ "Resize", "Services" ])
   end
 end

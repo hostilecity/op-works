@@ -46,7 +46,6 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
   it "keeps a fixed tenant fixed on Check while it can take a VM, and brings the select back once it can't (PROJECT-PAGES)" do
     post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
     expect(page.at_css("#vm_request_tenant_fixed").text).to eq("fleet")
-    expect(page.text).to include("tf-config/tenants/fleet/instance_stg-fleet.tf")
     Tenant.find_by!(key: "fleet").update!(state: "deleting")
     post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
     expect(page.at_css("#vm_request_tenant_fixed")).to be_nil
@@ -207,7 +206,8 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.at_css("#vm_request_fleet_agent_error").text).to include("fleet_cmdb_dashboard_url in config/console.yml") # the public-name guard needs it (R107-N3)
     allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
     ask(fleet_agent: "1", check: true)
-    expect(page.text).to include("Pre-register stg-fleet in fleet-cmdb")
+    expect(page.at_css("#vm_request_fleet_agent")["checked"]).to eq("checked")
+    expect(page.at_css("#vm_request_fleet_agent_error")).to be_nil
     ask(fleet_agent: "1", fleet_token: token) # a pasted token is no longer a field: ignored, never kept
     change = ChangeRequest.sole
     expect(response).to redirect_to(change_request_path(change))
@@ -289,5 +289,102 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     allow(form).to receive(:valid?).and_return(true, false) # another request took it in between
     expect(form.submit!(actor: operator)).to be_nil
     expect(ChangeRequest.count).to eq(0)
+  end
+
+  # The Services step (SERVICES-MARKETPLACE; mockup services-v3-request.html): any catalog service, what it needs added
+  # and locked, written to the VM's services file in the same change and installed once the apply creates it.
+  describe "the Services step" do
+    let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
+    let(:postgres) { { app_user: "stg_fleet", app_databases: "stg_fleet_production, stg_fleet_production_cache", app_password: "STG_FLEET_DB" } }
+
+    def services(selected, inputs = {}, backups = {}) = { selected: selected.index_with { "1" }, inputs:, backups: }
+
+    def vm_access! = Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+
+    def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
+
+    it "offers only the fleet agent before a plan has recorded the catalog, and refuses services then" do
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.text).to include("Services Ansible installs can be chosen once a plan has recorded the catalog from main")
+      expect(page.css(".pk b").map(&:text)).to eq([ "Fleet agent" ])
+      ask(services: services(%w[docker]))
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("#vm_request_services_error").text).to include("Services can be chosen once a plan has recorded the catalog from main")
+      StoredCatalog.create!(commit_sha: "a" * 40, entries: { "docker" => "name: other\n" }, synced_at: Time.current) # recorded, but no longer checks
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.css(".pk b").map(&:text)).to eq([ "Fleet agent" ])
+    end
+
+    it "shows the catalog's cards, PostgreSQL's inputs and backups, and adds and locks what a service needs" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "GitHub Actions runner", "Fleet agent" ])
+      expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "CI/CD 1", "Agents 1" ])
+      expect(page.at_css("#vm_request_inputs_postgres_app_user")["name"]).to eq("vm_request[services][inputs][postgres][app_user]")
+      expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:weekly")
+      expect(page.at_css("#vm_request_backups_at")["value"]).to eq("03:00")
+      expect(page.text).not_to include("What will happen", "What happens")
+
+      ask(check: true, services: services(%w[postgres], { postgres: }, { choice: "pg_dump:daily", at: "01:30" }))
+      File.write(File.join(ENV["RUN_DUMPS"], "services-request.html"), response.body) if ENV["RUN_DUMPS"]
+      docker = page.at_css("#vm_request_services_docker")
+      expect([ docker["checked"], docker["disabled"] ]).to eq(%w[checked disabled])
+      expect(page.at_css("[data-for=docker]").text.squish).to eq("Added: PostgreSQL needs it")
+      expect(page.at_css("[data-for=postgres]").key?("hidden")).to be(true)
+      expect(page.at_css("#vm_request_inputs_postgres_app_user")["value"]).to eq("stg_fleet")
+      expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:daily")
+      expect(page.at_css("#vm_request_services_error").text).to include("need VM access to be installed")
+    end
+
+    it "writes the services file beside the VM's in one change, with PostgreSQL's backups, and says why it can't" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
+      ask(services: services(%w[postgres], { postgres: }))
+      expect(page.at_css("#vm_request_services_error").text).to include("backups need the Backup bucket")
+      ask(services: services(%w[postgres], { postgres: }, { choice: "none" }))
+      expect(page.at_css("#vm_request_services_error").text).to include("STG_FLEET_DB isn't set in Settings, Service secrets")
+      ask(services: services(%w[postgres], { postgres: postgres.except(:app_user) }, { choice: "none" }))
+      expect(page.at_css("#vm_request_services_error").text).to include("don't fit the catalog: postgres.app_user is required")
+
+      ServiceSecret.put!(name: "STG_FLEET_DB", value: "the database password", actor: operator)
+      bucket!
+      ask(services: services(%w[postgres], { postgres: }, { choice: "pgbackrest", at: "04:00" }))
+      change = ChangeRequest.sole
+      expect(response).to redirect_to(change_request_path(change))
+      expect(flash[:notice]).to end_with("Its services are installed once it is created.")
+      expect(change.title).to eq("Request stg-fleet in fleet with docker, postgres, backup_agent")
+      expect(change.paths).to eq([ "tf-config/tenants/fleet/instance_stg-fleet.tf", "tf-config/tenants/fleet/instance_stg-fleet.services.yml" ])
+      expect(change.target_path).to eq("tf-config/tenants/fleet/instance_stg-fleet.tf")
+      expect(change.services_file["services"]).to eq(
+        "docker" => {}, "postgres" => { "app_user" => "stg_fleet", "app_databases" => %w[stg_fleet_production stg_fleet_production_cache], "app_password" => { "secret" => "STG_FLEET_DB" } },
+        "backup_agent" => { "method" => "pgbackrest", "databases" => %w[stg_fleet_production], "at" => "04:00" }
+      )
+      expect(change.file_operations.last.last.content).to start_with("# Generated by the Homelab Cloud console")
+    end
+
+    it "takes a service alone, and malformed fields as nothing" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
+      post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, services: { selected: "x", inputs: "y", backups: "z" } } }
+      expect(ChangeRequest.sole.paths.size).to eq(1)
+      ChangeRequest.sole.destroy!
+      ask(name: "stg-runner", services: services(%w[github_runner nope], { github_runner: { repository: "hostilecity/op-works", labels: "op-works-ci" } }))
+      expect(ChangeRequest.sole.services_file["services"]).to eq("github_runner" => { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci] }, "docker" => {})
+    end
+
+    it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
+      allow(VmRequest).to receive(:fleet_agent_refusal).and_return("No agent release supports Ubuntu 26.04 LTS yet.")
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.at_css("#vm_request_fleet_agent")["disabled"]).to eq("disabled")
+      expect(page.at_css(".pk.gated").text.squish).to include("Not offered", "No agent release supports Ubuntu 26.04 LTS yet.")
+      ask(fleet_agent: "1")
+      expect(page.at_css("#vm_request_fleet_agent_error").text).to include("isn't offered: No agent release supports Ubuntu 26.04 LTS yet.")
+    end
+  end
+
+  it "says why a family has no fleet agent, and none for Debian 13" do
+    expect(VmRequest.fleet_agent_refusal).to be_nil
+    expect(VmRequest.fleet_agent_refusal("ubuntu2604")).to eq("No agent release supports Ubuntu 26.04 LTS yet.")
+    expect(VmRequest.fleet_agent_refusal("nope")).to eq("No agent release supports nope yet.")
   end
 end

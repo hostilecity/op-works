@@ -65,6 +65,7 @@ module Runs
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
+      "service_install" => Runs::ServiceInstallJob,
       "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
@@ -130,6 +131,16 @@ module Runs
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.check_services:#{tenant}:#{name}" ]))
       busy = Run.where(job_type: "service_check", state: %w[queued running], root: tenant).where("parameters->>'instance' = ?", name).exists?
       busy ? nil : start!(job_type: "service_check", parameters: { tenant:, instance: name }, actor:)
+    end
+  end
+
+  # A requested VM's first install of its services (SERVICES-MARKETPLACE), for its request change, after the apply that
+  # created it, or again from its Services tab, unless one for that change is already queued or running.
+  def install_services!(change:, actor:)
+    Run.transaction do
+      Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.service_install:#{change.id}" ]))
+      busy = Run.where(job_type: "service_install", state: %w[queued running]).where("parameters->>'change_request' = ?", change.id.to_s).exists?
+      busy ? nil : start!(job_type: "service_install", parameters: { tenant: change.root, change_request: change.id }, actor:)
     end
   end
 

@@ -206,7 +206,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
         "Failure: golf · fleet (Legacy) Legacy Failure: Stopped Open →"
       ]
     )
-    expect(item("alpha: no backup yet")["href"]).to eq(instance_path(waiting, tab: "backups"))
+    expect(item("alpha: no backup yet")["href"]).to eq(instance_path(waiting, tab: "postgres", anchor: "backups"))
     expect(item("bravo · shadetree")["href"]).to eq(instance_path(broken))
     expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview"))
     expect(item("golf")["href"]).to eq(instance_path(stopped))
