@@ -416,8 +416,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-6.8 Cloudflare tunnel (proposed)
 
-- The Cloudflare tunnel is a marketplace service (cloudflared) on a VM in a protected tenant (`edge`, owner, 2026-12-17; [ADR 0024](decisions/0024-tenant-postures-explicit-egress.md)'s amendment). Its hostname routes, each to one exposed port on one VM, live in that VM's services file; Ansible renders cloudflared's local configuration from them, and the VM holds only the tunnel's credential.
-- Each route adds its target to the source-`edge` rule in the target's tenant (FR-6.3), so the tunnel reaches only what it serves. The worker creates and removes each hostname's DNS record with a scoped Cloudflare token ([ADR 0003](decisions/0003-web-and-worker-split.md)'s amendment), never overwrites a record that points elsewhere, and moves one from another tunnel only on Move here with a fresh second factor, reversible by Move back (CLOUDFLARE-TUNNEL-SERVICE).
+- A Cloudflare tunnel (cloudflared) is a marketplace app installed on a VM in any tenant, one tunnel per install. Its routes, each a hostname to one exposed port on one VM, live in that VM's services file; Ansible renders cloudflared's local configuration from them, and the VM holds only the tunnel's credential (CLOUDFLARE-TUNNEL-SERVICE).
+- Each route adds its target to the rule from the tunnel VM's tenant in the target's tenant (FR-6.3), in the same change. The worker creates and removes the route's DNS record with a scoped Cloudflare token ([ADR 0003](decisions/0003-web-and-worker-split.md)'s amendment); a hostname that already has a record not pointing at the tunnel is refused until it is removed in Cloudflare.
 
 ### Access policy acceptance criteria
 

@@ -1,6 +1,6 @@
 # ADR 0009: Services are Ansible roles with closed inputs
 
-- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; **amendment proposed by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17; proposed, for the owner's approval): a service input that names other VMs' ports, and a change that writes the services file and access files together** (below)
+- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; **amendment proposed by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17; proposed, for the owner's approval): a service input that names other VMs' ports, and one change that writes the services file and the access file together** (below)
 - Decision issue: DEC-09
 - Requirements: `FR-4.1`, `FR-4.2`, `FR-4.3`, `AC-4.1`, `AC-4.2`, `AC-4.3`
 
@@ -37,8 +37,7 @@ The owner asked for a VM's services as an app marketplace, with backups part of 
 
 ## Amendment proposed: inputs that open rules (CLOUDFLARE-TUNNEL-SERVICE, 2026-12-17; proposed, for the owner's approval)
 
-The Cloudflare tunnel's routes (spec `docs/backlog/specs/cloudflare-tunnel-service.md`) are a service input that names other VMs' exposed ports: `routes`, a list of `{ hostname, vm, port, scheme }`, checked against the catalog like any input, `vm` a VM in a non-legacy tenant and `port` the name of one of its exposures.
+The Cloudflare tunnel's routes (spec `docs/backlog/specs/cloudflare-tunnel-service.md`) are a service input that names other VMs' exposed ports: `routes`, a list of `{ hostname, vm, port, scheme }`, checked against the catalog like any input, `port` being the name of one of `vm`'s exposures.
 
-- **One change for a route.** Adding, editing or removing a route writes the edge VM's services file and each affected target tenant's `access_tenant_<name>.tf` (the source-`edge` rule gains or loses that target, ACCESS-PORTS) in one change with one approval. Its check runs the network project's plan and Ansible's `--check --diff`; its apply runs the rule first, then `service_apply`, then the DNS step (ADR 0003's amendment); a removal runs the other way.
-- **The rule follows the routes.** A target some route uses can't be unticked in the tenant's Edit rule, nor its exposure removed; each refusal names the route.
-- Rejected: two linked changes (a services change and an access change) for one route: two approvals, and a window where one is applied without the other.
+- **One change per route.** Adding, editing or removing a route writes the tunnel VM's services file and the target tenant's `access_tenant_<name>.tf` (the rule from the tunnel VM's tenant gains or loses that target, ACCESS-PORTS) in one change with one approval. Its apply runs the rule first, then `service_apply`, then the DNS step (ADR 0003's amendment); a removal runs the other way. A target in the tunnel VM's own tenant needs no rule.
+- **The rule follows the routes.** A target a route uses can't be unticked in the tenant's Edit rule, nor its exposure removed; each refusal names the route.

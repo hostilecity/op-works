@@ -20,14 +20,14 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); each route's DNS state is read from Cloudflare by the worker. Routes live in the services file on main; adding one also adds its target to <a href="access-v4-tenant-tunnel.html">tenant edge's rule</a> in the target's tenant. A record that points at another tunnel (lb's, here) is never overwritten silently: <a href="services-v3-tunnel-move.html">Move here</a>. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>.</p>
+<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); each route's DNS state is read from Cloudflare by the worker. Routes live in the services file on main; adding one also adds its target to <a href="access-v4-tenant-tunnel.html">tenant apps's rule</a> in the target's tenant, and the worker creates its DNS record. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>. Drawn as if the worker created the tunnel and the package is a checksum-pinned .deb; both are open decisions.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / cloudflared</nav>
 <div class="head">
  <div>
   <div class="title"><h1>cloudflared</h1><span class="state">Running</span><span class="tag">Protected</span></div>
   <dl class="facts">
    <div><dt>Address</dt><dd class="mono">cloudflared-vm.hostilecity.net</dd></div>
-   <div><dt>Network</dt><dd>Tenant <a href="access-v4-tenant-edge.html">edge</a>, <span class="mono">10.27.192.50</span></dd></div>
+   <div><dt>Network</dt><dd>Tenant <a href="tenant.html">apps</a>, <span class="mono">10.27.192.50</span></dd></div>
    <div><dt>Size</dt><dd>1 vCPU, 1 GB memory, 20 GB disk</dd></div>
    <div><dt>Operating system</dt><dd>Debian 13</dd></div>
   </dl>
@@ -38,14 +38,14 @@
 <div class="asof"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>As of 14:03 UTC: connections and version from the VM, DNS from Cloudflare. Refreshed every 5 min.</span><a class="btn2 sm" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</a></div>
 <div class="tiles">
 <div class="tile"><span class="l">Connections</span><span class="v"><span class="stt">4 of 4</span></span><span class="s">QUIC, to ewr08 and iad03</span></div>
-<div class="tile"><span class="l">Routes</span><span class="v">5</span><span class="s">3 in place, 1 elsewhere, 1 pending</span></div>
+<div class="tile"><span class="l">Routes</span><span class="v">4</span><span class="s">3 in place, 1 pending</span></div>
 <div class="tile"><span class="l">Requests, last hour</span><span class="v">18.2 k</span><span class="s">0.3% errors at the origin</span></div>
 <div class="tile"><span class="l">cloudflared</span><span class="v">2026.11.1</span><span class="s">Pinned on main · up 6 days</span></div>
 </div>
 <div class="cols">
 <div class="panel">
 <section class="sec" id="routes" aria-labelledby="rt"><div class="sec-h"><h2 id="rt">Routes</h2><a class="btn2 sm" style="margin-left:auto" href="services-v3-tunnel-route.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add route</a></div>
-<div class="tw"><table class="d dense"><thead><tr><th>Hostname and target</th><th>DNS</th><th><span class="sr">Actions</span></th></tr></thead><tbody><tr><td><b style="font-weight:500" class="brk">shadetree.hostilecity.net</b><span class="sub">to prod-shadetree · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Proxied CNAME to this tunnel</span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">stg-shadetree.hostilecity.net</b><span class="sub">to stg-shadetree · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Proxied CNAME to this tunnel</span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">fleet.hostilecity.net</b><span class="sub">to fleet-api · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Moved here today 13:52 · <a href="services-v3-tunnel-move.html#back">Move back</a></span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr class="warn"><td><b style="font-weight:500" class="brk">homealert.hostilecity.net</b><span class="sub">to homealert · https <span class="pt">443/tcp</span></span></td><td><span class="stt warn">Points elsewhere</span><span class="sub">Another tunnel: <span class="mono">1b2c…cfargotunnel.com</span></span><a class="btn2 sm" style="margin-top:6px" href="services-v3-tunnel-move.html">Move here</a></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr class="dim"><td><b style="font-weight:500" class="brk">console.hostilecity.net</b><span class="sub">to console · https <span class="pt">443/tcp</span></span></td><td><span class="stt off">Pending</span><span class="sub">Change <a href="run.html">#81</a> waits for approval</span></td><td></td></tr></tbody></table></div>
+<div class="tw"><table class="d dense"><thead><tr><th>Hostname and target</th><th>DNS</th><th><span class="sr">Actions</span></th></tr></thead><tbody><tr><td><b style="font-weight:500" class="brk">shadetree.hostilecity.net</b><span class="sub">to prod-shadetree · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Proxied CNAME to this tunnel</span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">stg-shadetree.hostilecity.net</b><span class="sub">to stg-shadetree · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Proxied CNAME to this tunnel</span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">fleet.hostilecity.net</b><span class="sub">to fleet-api · https <span class="pt">443/tcp</span></span></td><td><span class="stt">In place</span><span class="sub">Proxied CNAME to this tunnel</span></td><td><div class="rowacts"><a class="lk" href="services-v3-tunnel-route.html#edit">Edit</a><a class="lk" href="services-v3-tunnel-route.html#remove">Remove</a></div></td></tr><tr class="dim"><td><b style="font-weight:500" class="brk">console.hostilecity.net</b><span class="sub">to console · https <span class="pt">443/tcp</span></span></td><td><span class="stt off">Pending</span><span class="sub">Change <a href="run.html">#81</a> waits for approval</span></td><td></td></tr></tbody></table></div>
 <p class="small muted" style="margin-top:8px">Any other hostname on this tunnel gets a 404.</p>
 </section>
 <section class="sec" aria-labelledby="lg"><div class="sec-h"><h2 id="lg">Log</h2><span class="aside">Last 6 lines of the service's journal, redacted on the worker</span></div>
@@ -59,19 +59,19 @@
 </div>
 <div class="panel">
 <section class="sec" aria-labelledby="tn"><div class="sec-h"><h2 id="tn">Tunnel</h2></div>
-<dl class="kv"><dt>Name</dt><dd class="mono">edge</dd><dt>Tunnel ID</dt><dd class="mono brk">6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10</dd>
+<dl class="kv"><dt>Name</dt><dd class="mono">apps</dd><dt>Tunnel ID</dt><dd class="mono brk">6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10</dd>
 <dt>Created by</dt><dd>The worker, 9 Dec · <a href="activity.html">run #4502</a></dd>
 <dt>Routes from</dt><dd>The services file on main, rendered by Ansible</dd>
 <dt>DNS zone</dt><dd>hostilecity.net</dd>
 <dt>Runs as</dt><dd><span class="mono">cloudflared</span>, systemd unit <span class="mono">cloudflared.service</span></dd>
 <dt>Credential</dt><dd><span class="fixed"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>On the VM only</span><br><span class="small muted">0600 root, given to the service by systemd; not in git, logs or Activity</span></dd></dl></section>
 <section class="sec" aria-labelledby="rr"><div class="sec-h"><h2 id="rr">Recent runs</h2><a class="aside" href="activity.html">All</a></div>
-<div class="row"><span class="dot"></span><div style="flex:1">Moved fleet.hostilecity.net here <span class="muted small">run #4561 · by you</span></div><span class="muted small">13:52</span></div>
+<div class="row"><span class="dot"></span><div style="flex:1">Applied change #80: route shadetree.hostilecity.net <span class="muted small">by you</span></div><span class="muted small">Today 11:20</span></div>
 <div class="row"><span class="dot"></span><div style="flex:1">Applied change #79: route stg-shadetree <span class="muted small">by you</span></div><span class="muted small">Tue 10:05</span></div>
 </section>
 <section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
 <dl class="kv"><dt>Service</dt><dd>cloudflare_tunnel, version 1</dd><dt>Package</dt><dd>cloudflared 2026.11.1, SHA-256 checked</dd><dt>Ansible check</dt><dd>In step, 13:40</dd></dl>
-<p class="small muted" style="margin-top:10px">Remove its routes first. Removing then stops cloudflared and deletes the tunnel in Cloudflare, as the worker created it.</p>
+<p class="small muted" style="margin-top:10px">Remove its routes first; Remove then stops cloudflared. A tunnel the worker created is deleted in Cloudflare with it.</p>
 <div class="btnrow"><button class="btn2 sm danger" disabled>Remove Cloudflare tunnel</button></div></section>
 </div></div>
 </div>

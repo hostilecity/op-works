@@ -1245,7 +1245,7 @@
   blocked_by: []
 
 - key: CLOUDFLARE-TUNNEL-SERVICE
-  title: "FR-6.8, FR-4.1: Cloudflare tunnel as a marketplace service, routes in the console, lb retired"
+  title: "FR-6.8, FR-4.1: Cloudflare tunnel as a marketplace app, with routes configured in the console"
   milestone: 8
   labels:
   - "area:console"
@@ -1255,9 +1255,9 @@
   - "security"
   covers: [FR-4.1, FR-4.2, FR-6.3, FR-6.8]
   spec: specs/cloudflare-tunnel-service.md
-  goal: "cloudflared runs as a marketplace service on a VM in a protected edge tenant, its hostname routes kept in git with each one opening only its target's inbound rule and DNS set by the worker, so lb can be retired."
+  goal: "A Cloudflare tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git, each opening its target's inbound rule and getting its DNS record from the worker."
   done:
-  - "The owner has approved the services-v3-tunnel*, access-v4-*-tunnel*, access-v4-tenant-edge and tenant-new-edge mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
-  - "The role installs the pinned, checksum-checked release as its own user; the credential is never in git, a log, Activity or a command line; adding a route adds its target to edge's rule, and Remove deletes only records it made."
-  - "An apply never overwrites a record pointing elsewhere; Move here and Move back need a fresh second factor and refuse a changed record; specs cover each DNS state; the ADR 0003, 0009 and 0024 amendments are merged."
-  blocked_by: [SERVICES-MARKETPLACE, ACCESS-PORTS, TENANT-CREATE]
+  - "The owner has approved the services-v3-tunnel* and access-v4-*-tunnel mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
+  - "The role installs the pinned, checked release as its own user; the tunnel credential is never in git, a log, Activity or a command line; a route change writes the services file and the target's rule in one change."
+  - "The worker creates a route's record and removes only its own; adding a hostname that already has another record is refused; the ADR 0003 and 0009 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE, ACCESS-PORTS]
