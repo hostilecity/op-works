@@ -184,7 +184,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(bell.text).not_to include("Restore ##{superseded.id}")
   end
 
-  it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without their Backups chip" do
+  it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without a Services chip about backups" do
     waiting = backed_up("alpha", status: "waiting", restore_test: "ok")
     broken = backed_up("bravo", status: "failed", restore_test: "failed", tenant: "legacy/shadetree", power_state: "off")
     backed_up("charlie", status: "ok")
@@ -212,6 +212,16 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(item("golf")["href"]).to eq(instance_path(stopped))
     expect(item("foxtrot").css(".attention-chip .sr-only").map(&:text)).to eq([ "Warning: " ])
     expect(item("golf").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
+  end
+
+  it "keeps a Services chip's other reasons when it leaves out the backup failure the Backups group lists" do
+    vm = backed_up("india", status: "failed")
+    run = Run.create!(job_type: "service_check", parameters: {}, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
+    ServiceCheck.create!(tenant: "legacy/fleet", name: "india", run:, state: "drifted", changed_tasks: 3, checked_at: now - 1.hour)
+    load
+    expect(groups["Backups (1)"]).to eq([ "Failure: india: backup check failed fleet (Legacy) Legacy · Status failed., 12 Dec 12:20 UTC Backups →" ])
+    expect(groups["Instances needing attention (1)"]).to eq([ "Warning: india · fleet (Legacy) Legacy Warning: Services: 3 tasks would change Open →" ])
+    expect(item("india · fleet")["href"]).to eq(instance_path(vm, tab: "services"))
   end
 
   it "shows an instance's disk filling from only its first and latest samples, as Instances does from the whole window" do

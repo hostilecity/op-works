@@ -1,10 +1,4 @@
-# The Backups card's results (P5-RUNS, FR-5.4).
+# The Backups card's results (P5-RUNS, FR-5.4): a backup check's state as a status level.
 module BackupsHelper
   KINDS = { "ok" => :ok, "waiting" => :warn, "problem" => :fail, "failed" => :fail }.freeze
-
-  def backup_check_status(check, none, label: nil)
-    return status(:warn, label ? "#{label}: #{none.sub(/\A[A-Z]/, &:downcase)}" : none) unless check
-
-    status(KINDS.fetch(check.state), [ label, check.summary ].compact.join(": "))
-  end
 end
