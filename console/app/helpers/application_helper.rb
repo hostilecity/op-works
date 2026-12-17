@@ -1,13 +1,13 @@
 module ApplicationHelper
   # The favicons' and logo's version in their URLs (shared/_icon_links): public/ is cached for a year without digests.
   ICON_VERSION = 2
-  # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon.
+  # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon. No Backups or Services area: backups
+  # are on a VM's PostgreSQL tab, and services are managed on each instance's page (owner, 2026-12-17).
   NAV = [
     [ "Overview", :root_path, :overview ],
     [ "Instances", :instances_path, :instances ],
     [ "Tenants", :tenants_path, :tenants ],
     [ "Images", :images_path, :images ],
-    [ "Services", :services_path, :services ],
     [ "Activity", :activity_path, :activity ],
     [ "Settings", :integrations_path, :settings ]
   ].freeze

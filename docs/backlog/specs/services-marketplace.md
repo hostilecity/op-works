@@ -53,4 +53,4 @@ Only some workflows need Docker, so the runner card shows no dependency and inst
 
 ## Out of scope
 
-The per-service tabs' contents (their own issues); new roles (each is a reviewed role, ADR 0009); the global Services and Backups pages in the side navigation (the Backups page is removed: owner, 2026-12-17).
+The per-service tabs' contents (their own issues); new roles (each is a reviewed role, ADR 0009); the global Services and Backups pages in the side navigation (both are removed: owner, 2026-12-17).

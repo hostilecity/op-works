@@ -112,7 +112,6 @@ Rails.application.routes.draw do
     # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.
     post :promote, on: :member
   end
-  get "services" => "services#index"
   # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
   post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.

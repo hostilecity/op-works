@@ -1,7 +1,7 @@
 require "rails_helper"
 
-# Services (P4-INSTALL, FR-4.2, AC-4.2, AC-4.3; mockup services.html): the catalog, what is installed where and drift,
-# an instance's services with Check now, and Settings → Service secrets.
+# Services (P4-INSTALL, FR-4.2, AC-4.2, AC-4.3): an instance's services with Check now, and Settings → Service secrets.
+# There is no /services page: services are managed on each instance's page (owner, 2026-12-17).
 RSpec.describe "Services", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
@@ -22,41 +22,6 @@ RSpec.describe "Services", :signed_in, type: :request do
 
   def vm_access!
     Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
-  end
-
-  describe "the Services page" do
-    it "says nothing is recorded before the first plan" do
-      get services_path
-      expect(page.text).to include("Nothing recorded yet", "records them from main")
-    end
-
-    it "lists the catalog as main had it, where each service is installed, and each instance's latest check" do
-      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      record("fleet", services: { "docker" => {}, "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production" ], "app_password" => { "secret" => "CMDB_DB" } } })
-      record("sandbox", services: { "docker" => {} })
-      record("ghost", services: { "docker" => {} }) # not a current instance
-      checked("fleet", "drifted", 2)
-      checked("sandbox", "in_sync", 0)
-      get services_path
-      expect(page.text).to include("as main had it at ccccccc", "PostgreSQL", "1 instance, 1 drifted", "2 instances, 1 drifted", "Drifted: 2 tasks would change", "In sync")
-      expect(page.text).not_to include("ghost")
-      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_present
-      expect(page.text).to include("Installed by cloud-init on first boot") if catalog.entries.values.any? { !_1.ansible? }
-
-      # Its own Tenant select (PROJECT-PAGES): where each is installed, in that tenant only; an unknown one is ignored.
-      get services_path(tenant: "legacy/homealert")
-      expect(page.at_css("select#services_tenant option[selected]")["value"]).to eq("legacy/homealert")
-      expect(page.at_css("a[href='#{instance_path(fleet)}']")).to be_nil
-      get services_path(tenant: "nope")
-      expect(response).to redirect_to(services_path)
-      expect(flash[:alert]).to eq("There is no tenant nope.")
-    end
-
-    it "says so when the recorded catalog no longer checks" do
-      StoredCatalog.create!(commit_sha: "c" * 40, entries: { "docker" => "name: docker\n" }, synced_at: Time.current)
-      get services_path
-      expect(page.text).to include("The catalog on main doesn't check, so it isn't shown: docker:")
-    end
   end
 
   describe "an instance's services" do

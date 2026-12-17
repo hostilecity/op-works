@@ -48,7 +48,7 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
   - Instances: in the filter row, beside the OS select.
   - Activity: in its filter card (`RunList` already takes `project`).
   - Overview: a select above its cards.
-  - Services: the same.
+  - Services: the same. *The Services page is removed (owner, 2026-12-17): services are managed on each instance's page.*
   - Backups: none. The `/backups` placeholder (`pages/area`) and its navigation entry are removed (owner, 2026-12-17).
 - **Request VM elsewhere:** Instances' and Overview's Request VM go to the chosen project's request when the list is filtered to one. Unfiltered, they open the form, whose Project select lists ready tenants only and names why each other project can't take a VM (proposed).
 
