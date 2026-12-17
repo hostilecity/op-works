@@ -53,8 +53,15 @@ module Runs
         end
       else
         session = read.idle_session(values["pid"])
+        return unquotable(session) if session && !session["database"].to_s.match?(Runs::Parameters::IDENTIFIER)
         "Session #{values['pid']} isn't one the last read listed idle in a transaction." unless session && session.values_at("database", "started") == values.values_at("database", "started")
       end
+    end
+
+    # A session in a database whose name the console can't check and quote (a quoted, mixed-case name): ended by hand.
+    def self.unquotable(session)
+      "Session #{session['pid']} is in #{session['database'].to_s.inspect}, a database name the console can't check and quote, so it can't end it. " \
+        "End it by hand: docker exec -u postgres postgres psql -c 'SELECT pg_terminate_backend(#{session['pid']})'."
     end
 
     def self.title(values)

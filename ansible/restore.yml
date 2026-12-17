@@ -7,10 +7,12 @@
 # restore_time (UTC, pgBackRest only) as environment variables, which the worker checked.
 #
 # Replace (restore_mode replace, after a typed name and a fresh second factor in the console): the copy is made the same
-# way under restore_into, beside the original, while the app runs. Then connections to the original are refused and
-# its sessions ended (the app is down from here), a full backup of the method in use is taken, and in one transaction
-# the original is renamed restore_keep, kept with connections refused, and the copy takes its name. A failure before the
-# swap allows connections to the original again and keeps the copy.
+# way under restore_into, beside the original, while the app runs, and given the original's owner, connection limit,
+# grants and settings. Then, if a backup isn't running and the worker's deadline leaves time for the backup, the
+# original's connection limit goes to 0 (every role but superusers refused; its grants untouched) and its sessions are
+# ended (the app is down from here), a full backup of the method in use is taken, and in one transaction the original
+# is renamed restore_keep, kept refusing connections, and the copy takes its name. A failure before the swap sets the
+# original's connection limit back and keeps the copy.
 - name: Restore
   hosts: backup_agent
   remote_user: engineer
@@ -24,6 +26,9 @@
     restore_time: "{{ lookup('env', 'OP_WORKS_RESTORE_TIME') }}"
     restore_mode: "{{ lookup('env', 'OP_WORKS_RESTORE_MODE') | default('new', true) }}"
     restore_keep: "{{ lookup('env', 'OP_WORKS_RESTORE_KEEP') }}"
+    # Unix time at which the worker stops the play (Runs::RestoreJob), and what the backup and the swap need before it.
+    restore_deadline: "{{ lookup('env', 'OP_WORKS_RESTORE_DEADLINE') | default('0', true) }}"
+    restore_backup_budget: 22500
     # Lists each backup unit that runs ("activating" while a oneshot runs) with when it started, as backup_now.yml does.
     restore_busy_cmd: >-
       set -euo pipefail;
@@ -49,6 +54,7 @@
           - postgres_app_user is match('^[a-z_][a-z0-9_]{0,62}\Z')
           - restore_mode in ['new', 'replace']
           - restore_mode == 'new' or (restore_keep is match('^[a-z_][a-z0-9_]{0,62}\Z') and restore_keep not in [restore_database, restore_into])
+          - restore_mode == 'new' or restore_deadline is match('^[1-9][0-9]{9}\Z')
         quiet: true
 
     # Any backup unit running: Replace takes its own full backup, and waits for none.
@@ -277,21 +283,17 @@
             stdin: "{{ lookup('ansible.builtin.file', 'sql/restore_copy_database_settings.sql') }}"
           changed_when: true
 
-        # What the revoke below takes away, as the grants that give it back: CONNECT for everyone who has it now.
-        - name: Note the connections to give back
+        # What the cut-off below changes, to set back if the replace stops before the swap.
+        - name: Note the original's connection limit
           ansible.builtin.command:
             argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
-            stdin: >-
-              SELECT format('GRANT CONNECT ON DATABASE %I TO %s', d.datname,
-              CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
-              FROM pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
-              WHERE d.datname = :'db' AND a.privilege_type = 'CONNECT';
-          register: restore_regrant
+            stdin: SELECT datconnlimit FROM pg_database WHERE datname = :'db';
+          register: restore_connlimit
           changed_when: false
 
-        - name: Report the connections to give back
+        - name: Report the connection limit to set back
           ansible.builtin.debug:
-            msg: "OP_WORKS_RESTORE_GRANTS {{ restore_regrant.stdout_lines | to_json }}"
+            msg: "OP_WORKS_RESTORE_CONNLIMIT {{ restore_connlimit.stdout | trim | int }}"
 
         # Again, now the copy is made: a backup that started meanwhile would race the one below.
         - name: Look for a backup that runs, again
@@ -311,16 +313,22 @@
             msg: A backup is running; the original was left alone.
           when: restore_busy_late.stdout | length > 0
 
-        # From here the app can't reach its database: the full backup below sees no more writes. Everyone who could
-        # connect loses CONNECT (the superuser connects anyway).
+        # The worker stops this play at its deadline (Runs::RestoreJob): the full backup (up to 6 hours) and the swap must
+        # fit before it, or the app would be left cut off. The worker's clock, as the deadline is.
+        - name: Check there is time left for the backup and the swap
+          ansible.builtin.assert:
+            that:
+              - (restore_deadline | int) - (lookup('ansible.builtin.pipe', 'date +%s') | int) >= restore_backup_budget
+            fail_msg: OP_WORKS_RESTORE_NO_TIME The restore took too long to leave time for the full backup; the original was left alone.
+            quiet: true
+
+        # From here the app can't reach its database: the full backup below sees no more writes. CONNECTION LIMIT 0 refuses
+        # every role but superusers, so the backup still connects, and the database's grants are left as they are.
         - name: Refuse connections to the original and end its sessions
           ansible.builtin.command:
             argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
             stdin: |-
-              SELECT format('REVOKE CONNECT ON DATABASE %I FROM %s', d.datname,
-                            CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
-                FROM pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
-               WHERE d.datname = :'db' AND a.privilege_type = 'CONNECT' \gexec
+              SELECT format('ALTER DATABASE %I CONNECTION LIMIT 0', :'db') \gexec
               SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = :'db' AND pid <> pg_backend_pid();
           changed_when: true
 
@@ -329,7 +337,7 @@
             msg: OP_WORKS_RESTORE_STOPPED
 
         # The method's own unit, so its keys and scripts are the timer's; systemctl start returns when it ends. Up to 6
-        # hours: the worker's timeout for a replace allows the restore and this (Runs::RestoreJob).
+        # hours, which the check above made sure the worker's deadline allows.
         - name: Take a full backup of the original first
           ansible.builtin.command:
             argv: [systemctl, start, "{{ 'op-works-backup-full.service' if backup_agent_method == 'pgbackrest' else 'op-works-backup.service' }}"]
@@ -363,13 +371,13 @@
           ansible.builtin.debug:
             msg: OP_WORKS_RESTORE_REPLACED
       rescue:
-        # Exactly the CONNECT grants it had before the revoke, nothing more.
+        # The connection limit it had before the cut-off; its grants were never changed.
         - name: Give the original its connections back
           ansible.builtin.command:
-            argv: "{{ restore_psql }}"
-            stdin: "{{ restore_regrant.stdout_lines | default([]) | map('regex_replace', '$', ';') | join('\n') }}"
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database, '--set=limit=' ~ (restore_connlimit.stdout | trim | int)] }}"
+            stdin: SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'db', :'limit'::int) \gexec
           changed_when: true
-          when: restore_regrant.stdout_lines | default([]) | length > 0
+          when: restore_connlimit.stdout is defined
 
         - name: Report nothing was replaced
           ansible.builtin.debug:
