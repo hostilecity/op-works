@@ -173,9 +173,10 @@ module InstancesHelper
   # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
   # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
   # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
-  # Backups group lists already and still show the rest (service_summary).
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons) do
-    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], **rest) = super
+  # Backups group lists already and still show the rest (service_summary). A detail that says when the services check ran
+  # keeps that time (at), for the exact time on hover.
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at) do
+    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, **rest) = super
   end
 
   # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
@@ -197,10 +198,11 @@ module InstancesHelper
                       sizes: disks_only ? SizeSample.disks_by_instance(tenants:, names:) : SizeSample.series_by_instance(tenants:, names:))
   end
 
-  def instance_signals(instance, planning: false, sources: instance_signal_sources([ instance ]))
+  # checking: the services check on its way (ServiceCheck.run_in_progress), which the instance's page passes.
+  def instance_signals(instance, planning: false, checking: nil, sources: instance_signal_sources([ instance ]))
     key = [ instance.tenant, instance.name ]
     row = sources.services[key]
-    [ configuration_signal(instance, planning), services_signal(instance, row, sources.service_checks[key], sources.backup_checks[key]),
+    [ configuration_signal(instance, planning), services_signal(instance, row, sources.service_checks[key], sources.backup_checks[key], checking),
       disk_signal(sources.sizes.fetch(key, [])) ]
   end
 
@@ -249,19 +251,26 @@ module InstancesHelper
   #         tab's Backups card;
   #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
   #      the detail adds how many more reasons wait behind it;
-  #   3. no check yet (none), else "N services, in sync" (ok).
-  def services_signal(instance, row, check, backup_check)
+  #   3. a check on its way (checking): "N services, checking" (none), the last result being about to go;
+  #   4. no check yet (none), else "N services, in sync" (ok).
+  # While a check is on its way, the last one's drift or failure isn't a reason (2a): it is no longer current. The instance
+  # page alone passes checking; Instances and the bell keep the last result until the check ends.
+  def services_signal(instance, row, check, backup_check, checking = nil)
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
-    summary = service_summary(service_reasons(instance, row, check, backup_check))
+    summary = service_summary(service_reasons(instance, row, (check unless checking), backup_check))
     return summary if summary
 
     count = pluralize(row.services.size, "service")
+    if checking
+      started = checking.started_at || checking.created_at
+      return InstanceSignal.new(label: "Services", value: "#{count}, checking", detail: "Started #{time_ago_in_words(started)} ago", level: :none, tab: "services", at: started)
+    end
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
-    InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services")
+    InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services", at: check.checked_at)
   end
 
   # The worst of a Services signal's reasons, failure before warning, else the first; it keeps them all (reasons), and its
@@ -284,7 +293,7 @@ module InstancesHelper
     return if check.nil? || check.state == "in_sync"
 
     value, level = check.state == "drifted" ? [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn ] : [ "Check failed", :fail ]
-    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check)
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check, at: check.checked_at)
   end
 
   def backup_reason(row, check)

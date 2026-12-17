@@ -71,6 +71,92 @@ RSpec.describe "Services", :signed_in, type: :request do
     end
   end
 
+  # Check now's feedback (owner, 2026-12-17): when the check ran, as "N ago" with the exact time on hover; while a check
+  # is on its way, Checking and its run instead of the result it replaces, until it ends and the page shows the new one.
+  describe "Check now feedback" do
+    def head = page.at_css(".mk-head .aside")
+
+    def rail_link = page.css(".signal-rail a").find { _1.at_css("span").text == "Services" }
+
+    def rail_services = rail_link.css("span").map { _1.text.squish }.reject(&:empty?).first(3).join(" | ")
+
+    before do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      record("fleet", services: { "docker" => {} })
+      vm_access!
+    end
+
+    it "says when the check ran as relative time, with the exact time on hover" do
+      check = travel_to(Time.utc(2026, 12, 17, 10, 0)) { checked("fleet", "in_sync") }
+      travel_to(Time.utc(2026, 12, 17, 12, 5)) { get instance_path(fleet, tab: "services") }
+      link = head.at_css("#services_check_run")
+      expect(link.text.squish).to eq("Ansible check about 2 hours ago")
+      expect(link["href"]).to eq(run_path(check.run))
+      expect(link.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
+      expect(head.text).to include("In sync")
+      rail = rail_link
+      expect(rail.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
+      expect(rail.at_css("time").text).to eq("Checked about 2 hours ago")
+    end
+
+    it "shows Checking and the new run after Check now, then the new result once that run ends" do
+      old = checked("fleet", "failed")
+      old.update!(checked_at: 3.hours.ago)
+      get instance_path(fleet, tab: "services")
+      expect(head.text).to include("Check failed")
+      expect(rail_services).to start_with("Services | Check failed")
+
+      post check_services_instance_path(fleet)
+      run = Run.last
+      follow_redirect!
+      expect(head.text.squish).to include("Ansible check started less than a minute ago: Checking")
+      expect(head.text).not_to include("Check failed")
+      expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
+      expect(head.at_css(".chip").text).to eq("Checking")
+      expect(page.at_css("article.svc-card").text).to include("Checking")
+      expect(rail_services).to eq("Services | 1 service, checking | Started less than a minute ago")
+      expect(page.css(".signal-rail .signal-fail")).to be_empty
+      # The page listens for runs, so the worker's claim and finish refresh it (Run#broadcast_state).
+      expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).to include("runs")
+      # A service's own tab says so in its About card too.
+      get instance_path(fleet, tab: "docker")
+      about = page.at_css("section[aria-labelledby=about_heading]")
+      expect(about.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checking · started less than a minute ago")
+      expect(about.text).not_to include("Check failed")
+      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
+
+      run.claim!(worker: "w1")
+      get instance_path(fleet, tab: "services")
+      expect(head.at_css(".chip").text).to eq("Checking")
+      ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: Time.current)
+      allow(Turbo::StreamsChannel).to receive(:broadcast_refresh_later_to).and_call_original
+      run.finish!("succeeded")
+      expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:runs)
+      get instance_path(fleet, tab: "services")
+      expect(head.text.squish).to include("Ansible check less than a minute ago: In sync")
+      expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
+      expect(head.at_css(".chip")).to be_nil
+      expect(page.at_css("article.svc-card").text).to include("In step")
+      expect(rail_services).to eq("Services | 1 service, in sync | Checked less than a minute ago")
+      get instance_path(fleet, tab: "docker")
+      about = page.at_css("section[aria-labelledby=about_heading]")
+      expect(about.text).to include("In sync")
+      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
+      expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).not_to include("runs")
+    end
+
+    it "keeps another reason on the rail while a check is on its way, and the last result on Instances" do
+      checked("fleet", "failed")
+      fleet.update!(fleet_host_id: 7, fleet_liveness: "stale", fleet_read_at: Time.current)
+      InstanceService.for(fleet).update!(services: { "docker" => {}, ServiceCatalog::FLEET_AGENT => {} })
+      Runs.check_services!(tenant: "legacy/fleet", name: "fleet", actor: operator)
+      get instance_path(fleet, tab: "services")
+      expect(rail_services).to start_with("Services | Agent stale")
+      get instances_path
+      expect(page.text).to include("Services: Check failed")
+    end
+  end
+
   describe "Backups (P5-POLICIES)" do
     let(:postgres) { { "app_user" => "cmdb", "app_databases" => %w[cmdb_production cmdb_production_queue], "app_password" => { "secret" => "CMDB_DB" } } }
 
