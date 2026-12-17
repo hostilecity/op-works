@@ -7,7 +7,7 @@ module NeedsYouHelper
   DEADLINE_WITHIN = 4.hours
   # Failed runs of these job types aren't listed: per-instance checks show under Backups and Instances, and integration
   # checks and image builds already raise an Alert that mails the owner.
-  QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build].freeze
+  QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build postgres_read].freeze
 
   # One thing that needs the owner. level: :warn, :fail or :wait (a change waiting, which is neither); title: the bold
   # line; tenant: whose it is (a tenant's key, or a system root), or nil; detail: the line under it, or nil; chips: [level, words] for an instance; href:

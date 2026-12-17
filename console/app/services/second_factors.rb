@@ -23,7 +23,9 @@ module SecondFactors
     "promote_image" => "promoting an image",
     "change_service_secret" => "changing a service secret",
     "resume_move" => "resuming a move",
-    "abandon_move" => "abandoning a move's import"
+    "abandon_move" => "abandoning a move's import",
+    "upgrade_postgres" => "upgrading PostgreSQL",
+    "replace_database" => "replacing a database"
   }.freeze
 
   class NotEnrolled < StandardError; end

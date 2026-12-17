@@ -1,0 +1,5 @@
+---
+# Set only by the console's postgres_upgrade run (SERVICE-TABS-POSTGRES), never by a services file: build the pgBackRest
+# image again from a freshly pulled postgres:17, without the cache, and redeploy postgres on it. Otherwise the image is
+# rebuilt only when its Dockerfile changes.
+backup_agent_rebuild: false

@@ -165,7 +165,7 @@ jobs:
           ansible-lint --profile production
           python -m unittest discover -s tests -v
           ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml
+          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
           # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
           python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited

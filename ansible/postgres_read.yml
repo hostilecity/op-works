@@ -1,0 +1,65 @@
+---
+# The PostgreSQL tab's read (SERVICE-TABS-POSTGRES, FR-4.2): the console's postgres_read run, limited to one host,
+# read-only. psql runs inside the container as the server's superuser over its local socket, so no password is passed
+# or printed; the SQL is in sql/ and replaces every literal of a session's statement on the server. Asks the registry
+# what postgres:17 is now (docker buildx imagetools, which pulls nothing). Prints the lines the worker reads back:
+#   OP_WORKS_POSTGRES_SERVER {...}, OP_WORKS_POSTGRES_DATABASE {...} per app database, OP_WORKS_POSTGRES_IMAGE "17.7" or "".
+- name: PostgreSQL read
+  hosts: postgres
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Check the inputs (the inventory checks them too)
+      ansible.builtin.assert:
+        that:
+          - postgres_app_databases | length > 0
+          - postgres_app_databases | reject('match', '^[a-z_][a-z0-9_]{0,62}\Z') | list | length == 0
+        quiet: true
+
+    - name: Read the server
+      ansible.builtin.command:
+        argv: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet,
+               --set=ON_ERROR_STOP=1, --dbname=postgres]
+        stdin: "{{ lookup('ansible.builtin.file', 'sql/postgres_read_server.sql') }}"
+      register: postgres_read_server
+      changed_when: false
+      check_mode: false
+
+    - name: Read each of the app's databases
+      ansible.builtin.command:
+        argv: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet,
+               --set=ON_ERROR_STOP=1, "--dbname={{ item }}"]
+        stdin: "{{ lookup('ansible.builtin.file', 'sql/postgres_read_database.sql') }}"
+      loop: "{{ postgres_app_databases }}"
+      register: postgres_read_databases
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ask the registry which version postgres:17 is now
+      ansible.builtin.command:
+        argv: [docker, buildx, imagetools, inspect, 'postgres:17', --format, '{{ "{{" }}json .Image{{ "}}" }}']
+      register: postgres_read_image
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report the server
+      ansible.builtin.debug:
+        msg: "OP_WORKS_POSTGRES_SERVER {{ postgres_read_server.stdout | trim | from_json | to_json }}"
+
+    - name: Report each database
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_POSTGRES_DATABASE {{ ((item.stdout | trim | from_json) if item.rc == 0 else
+          {'database': item.item, 'error': (item.stderr | default('') | truncate(200))}) | to_json }}
+      loop: "{{ postgres_read_databases.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Report the registry's version
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_POSTGRES_IMAGE {{ ((postgres_read_image.stdout | default('') | regex_findall('PG_VERSION=([0-9]+[.][0-9]+)') | first)
+          if postgres_read_image.rc == 0 else '') | default('', true) | to_json }}
