@@ -75,6 +75,9 @@ module ApplicationHelper
   # zones, so it says which.
   def clock(time) = time&.utc&.strftime("%-d %b %H:%M UTC")
 
+  # A time as "N ago", easy to read at a glance, with the exact time (clock) on hover: "5 minutes ago".
+  def time_ago(time) = tag.time("#{time_ago_in_words(time)} ago", datetime: time.utc.iso8601, title: clock(time))
+
   # The area's own page, or a page under it (Activity's audit log is /activity/audit).
   def current_nav?(path_helper)
     path = public_send(path_helper)
