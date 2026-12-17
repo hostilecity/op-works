@@ -1,6 +1,6 @@
 # ADR 0003: Web and worker split; catalog-only jobs
 
-- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): job parameters name a tenant or root, not a project; a move runs inside `apply`; one new job type, `abandon`, for a half-imported move (approved by the owner, 2026-12-13); amended by SERVICE-TABS-POSTGRES (2026-12-16, below, for the owner's approval): the job types `postgres_read`, `postgres_maintenance`, `postgres_upgrade` and `backup_now`, the `replace` mode of `restore`, and an Ansible apply outside a change for a minor upgrade; **amendment proposed by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17; proposed, for the owner's approval): the job type `tunnel_read`, and Account › Cloudflare Tunnel › Edit on the Cloudflare integration's token** (below)
+- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): job parameters name a tenant or root, not a project; a move runs inside `apply`; one new job type, `abandon`, for a half-imported move (approved by the owner, 2026-12-13); amended by SERVICE-TABS-POSTGRES (2026-12-16, below, for the owner's approval): the job types `postgres_read`, `postgres_maintenance`, `postgres_upgrade` and `backup_now`, the `replace` mode of `restore`, and an Ansible apply outside a change for a minor upgrade; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): `fleet_preregister` retired, and the fleet-cmdb credential opened by the Ansible runs that install the agent; **amendment proposed by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17; proposed, for the owner's approval): the job type `tunnel_read`, and Account › Cloudflare Tunnel › Edit on the Cloudflare integration's token** (below)
 - Decision issue: DEC-03
 - Requirements: `FR-S.1`, `FR-S.5`, `FR-1.1`, `AC-1.3`, `NFR-1`
 
@@ -40,6 +40,10 @@ Two job types for a VM's GitHub runner tab, each taking a tenant and an instance
 
 - `runner_read`: read-only. `ansible/runner_read.yml` reads the runner's service state, whether a job runs (its `Runner.Worker` process), the runner's own "Running job" lines, its registration, version and work folder; then the GitHub integration's token reads the repository's workflow runs and their jobs (Actions: Read-only, which the integration already needs; no Administration permission). Every 5 minutes for each VM with the runner, and from the tab's Refresh.
 - `runner_restart`: confirmed on the tab. `ansible/runner_restart.yml` waits up to 30 minutes for the current job to end, then restarts the runner's service, checking for a job again in the same command, so it doesn't cut a job it can see (one the runner accepts in that instant could still be). A job still running fails the run with nothing restarted. It reads no file in the runner's folder: the service is the one actions.runner.* unit systemd has.
+
+## Amendment: the fleet agent's job types (FLEET-AGENT-SERVICE, 2026-12-17; for the owner's approval)
+
+No job type is added. `fleet_preregister` is no longer started (ADR 0015 as amended): its runs stay in history, and the runs table's check still lists it. `service_apply`, `service_install` and `service_check` also open the fleet-cmdb integration's service credential on the worker when it is set up: the first two to get the agent's one-time token when main's services file lists it, all three to read the host's liveness. `fleet_retire` takes an applied retire, or an applied services change that removed the fleet agent, and nothing else.
 
 ## Amendment proposed: the Cloudflare Tunnel's read and the token's scope (CLOUDFLARE-TUNNEL-SERVICE, 2026-12-17; proposed, for the owner's approval)
 

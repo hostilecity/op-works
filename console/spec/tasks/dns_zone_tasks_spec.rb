@@ -76,7 +76,7 @@ RSpec.describe "tenants:convert_dns_zone" do
     retire = ChangeRequest.create!(root: "legacy/fleet", title: "Retire old in fleet (Legacy)", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ], **actor)
     expect(run).to include("Gave 1 recorded changes and 7 instances' recorded values the zone hostilecity.net.")
     expect(request.reload.files).to eq([ { "write" => old.merge("dns_zone" => "hostilecity.net") } ])
-    expect(request.file_operations.sole.last.body).to include(%(dns_zone    = "hostilecity.net"))
+    expect(request.file_operations.sole.last.body).to include(%(dns_zone   = "hostilecity.net"))
     expect(zoned.reload.files.first.dig("write", "dns_zone")).to eq("getshadetree.com")
     expect(retire.reload.files).to eq([ { "delete" => "tf-config/projects/fleet/instance_old.tf" } ])
     expect(run).to eq("Nothing to convert.\n") # idempotent

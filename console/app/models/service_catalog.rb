@@ -20,15 +20,44 @@ class ServiceCatalog
   CATEGORIES = { "runtime" => "Runtime", "databases" => "Databases", "ci" => "CI/CD", "networking" => "Networking", "monitoring" => "Monitoring",
                  "storage" => "Storage", "mail" => "Mail", "agents" => "Agents" }.freeze
   ICONS = %w[container database runner agent network monitor storage mail box].freeze
-  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of].freeze
+  # What Remove means (FLEET-AGENT-SERVICE, ADR 0009 amendment): stop_managing (the default) takes the service out of the
+  # file and leaves it on the VM; uninstall also plays the role's uninstall tasks (fleet_agent_remove.yml).
+  REMOVALS = %w[stop_managing uninstall].freeze
+  # Image-family gates (ADR 0020): fleet_agent, offered only on a family a fleet agent release supports.
+  FAMILY_GATES = %w[fleet_agent].freeze
+  # The fleet agent: no tab of its own, its card links to fleet-cmdb and says whether the host is online there.
+  FLEET_AGENT = "fleet_agent".freeze
+  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress].freeze
   INPUT_FIELDS = %w[label type required together_with description choices].freeze
 
   class Invalid < StandardError; end
 
   # category and icon are optional (a role without them shows under All, with the box glyph); part_of names the role this
   # one is configured through: it has no card or tab of its own and is added and removed with that role.
-  Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall, :category, :icon, :part_of) do
+  # removes: what Remove means (REMOVALS). family_gate: the gate an image family must pass (FAMILY_GATES), or nil. egress:
+  # the destinations the service needs out of a protected or private tenant, in words, for its card and dialog.
+  Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall, :category, :icon, :part_of,
+                      :removes, :family_gate, :egress) do
+    def initialize(removes: "stop_managing", family_gate: nil, egress: [], **rest) = super
+
     def ansible? = installed_by == "ansible"
+
+    def uninstalls? = removes == "uninstall"
+
+    def agent? = name == FLEET_AGENT
+
+    # A tab of its own once applied: every service Ansible installs but the fleet agent.
+    def tab? = ansible? && !agent?
+
+    # Why a VM of the image family (a key, or nil when unknown) can't have it, or nil (ADR 0020): no fleet agent release
+    # supports the family yet. A VM whose family isn't known is offered it: the agent's own preflight refuses an OS it
+    # doesn't support, and changes nothing.
+    def family_refusal(family)
+      return nil unless family_gate && family
+
+      found = ImageFamilies[family]
+      "No agent release supports #{found&.label || family} yet" if found.nil? || found.fleet_agent_since.nil?
+    end
 
     def card? = part_of.nil?
 
@@ -116,11 +145,17 @@ class ServiceCatalog
     raise Invalid, "#{role}: category must be one of #{CATEGORIES.keys.join(', ')}" if data.key?("category") && !CATEGORIES.key?(data["category"])
     raise Invalid, "#{role}: icon must be one of #{ICONS.join(', ')}" if data.key?("icon") && !ICONS.include?(data["icon"])
     raise Invalid, "#{role}: part_of must name another role" if data.key?("part_of") && !(NAME.match?(data["part_of"].to_s) && data["part_of"] != role)
+    raise Invalid, "#{role}: removes must be one of #{REMOVALS.join(', ')}" if data.key?("removes") && !REMOVALS.include?(data["removes"])
+    raise Invalid, "#{role}: family_gate must be one of #{FAMILY_GATES.join(', ')}" if data.key?("family_gate") && !FAMILY_GATES.include?(data["family_gate"])
+    raise Invalid, "#{role}: egress must list destinations in words" if data.key?("egress") && !egress?(data["egress"])
 
     Entry.new(name: role, title: data["title"], version: data["version"], description: data["description"], installed_by: data["installed_by"],
               depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"],
-              category: data["category"], icon: data["icon"] || "box", part_of: data["part_of"])
+              category: data["category"], icon: data["icon"] || "box", part_of: data["part_of"], removes: data["removes"] || "stop_managing",
+              family_gate: data["family_gate"], egress: Array(data["egress"]))
   end
+
+  def egress?(value) = value.is_a?(Array) && value.all? { _1.is_a?(String) && _1.strip.length.between?(1, 80) }
 
   def check_spec(role, inputs, key, spec)
     raise Invalid, "#{role}.#{key}: input names are lowercase identifiers" unless IDENTIFIER.match?(key.to_s)

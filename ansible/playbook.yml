@@ -37,3 +37,12 @@
   roles:
     - role: github_runner
       tags: github_runner
+
+- name: Fleet agent
+  hosts: fleet_agent
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: fleet_agent
+      tags: fleet_agent

@@ -1,12 +1,12 @@
 <%# Request VM's Services step (SERVICES-MARKETPLACE; mockup services-v3-request.html): the marketplace in compact form, a
     card with a checkbox per catalog service. What a ticked service needs is added and locked, with the reason;
     PostgreSQL's inputs and backups open in its card when ticked, as any ticked service's inputs do. The services are
-    written to the VM's services file in the same change and installed once it is created. The fleet agent is its card
-    too, installed at first boot by cloud-init (ADR 0008), and not offered where no agent release supports the family. %>
+    written to the VM's services file in the same change and installed once it is created. The fleet agent is a card like
+    the others, installed by the same Ansible run (FLEET-AGENT-SERVICE), and not offered where no agent release supports
+    the family (ADR 0020). %>
 <%# locals: (f:, invalid:, field_error:) %>
 <% cards = @request.service_cards %>
 <% locked = @request.locked %>
-<% agent_refusal = VmRequest.fleet_agent_refusal %>
 <section class="card flex flex-col gap-3" aria-labelledby="services_step_heading" data-controller="service-picker">
   <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
     <h2 id="services_step_heading" class="text-base font-medium">3. Services</h2>
@@ -33,28 +33,22 @@
     </div>
     <div class="pks">
       <% cards.each do |entry| %>
-        <% fleet = !entry.ansible? %>
-        <% gated = fleet ? agent_refusal : nil %>
-        <% offered = entry.ansible? || entry.name == "fleet_agent" %>
-        <% next unless offered %>
-        <% id = fleet ? "vm_request_fleet_agent" : "vm_request_services_#{entry.name}" %>
+        <% gated = VmRequest.gated(entry) %>
+        <% id = "vm_request_services_#{entry.name}" %>
         <div class="pk<%= ' gated' if gated %>" data-service-picker-target="card" data-name="<%= entry.name %>" data-title="<%= entry.title %>" data-category="<%= entry.category %>"
              data-needs="<%= entry.depends_on.join(' ') %>" data-text="<%= [ entry.name, entry.title, entry.description, entry.category_label ].compact.join(' ').downcase %>">
           <label class="pk-top" for="<%= id %>">
-            <% if fleet %>
-              <%= f.check_box :fleet_agent, id:, disabled: gated.present?, **invalid.(:fleet_agent, hint: "fleet_agent_hint") %>
-            <% else %>
-              <%= check_box_tag "vm_request[services][selected][#{entry.name}]", "1", @request.picked?(entry.name), id:, disabled: locked.key?(entry.name),
-                                data: { service_picker_target: "box", action: "service-picker#pick", chosen: @request.chosen.include?(entry.name) } %>
-            <% end %>
+            <%= check_box_tag "vm_request[services][selected][#{entry.name}]", "1", @request.picked?(entry.name), id:, disabled: locked.key?(entry.name) || gated.present?,
+                              "aria-describedby": (entry.egress.any? ? "service_#{entry.name}_egress" : nil),
+                              data: { service_picker_target: "box", action: "service-picker#pick", chosen: @request.chosen.include?(entry.name) } %>
             <%= service_icon(entry, size: 16, small: true) %>
             <span class="pk-t"><b><%= entry.title %></b><% if entry.category_label %><span><%= entry.category_label %></span><% end %></span>
             <% if gated %><span class="svc-pill off">Not offered</span><% end %>
             <span class="svc-pill info" data-service-picker-target="lock" data-for="<%= entry.name %>"<%= " hidden" unless locked.key?(entry.name) %>>Added: <span data-reason><%= locked[entry.name] %></span> needs it</span>
           </label>
           <p class="pk-d"><%= entry.description %></p>
-          <% if gated %><p class="pk-h"><%= gated %></p><% end %>
-          <% if fleet %><%= field_error.(:fleet_agent) %><% end %>
+          <% if gated %><p class="pk-h"><%= gated %>.</p><% end %>
+          <% if entry.egress.any? && !gated %><p class="pk-h" id="service_<%= entry.name %>_egress">Needs outbound to <%= entry.egress.to_sentence %> from a protected or private tenant: add them on its Access tab first.</p><% end %>
           <% backups_part = @request.catalog&.parts_of(entry.name)&.any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
           <% if entry.inputs.any? || backups_part %>
             <div class="pk-x">
@@ -76,5 +70,5 @@
         </div>
       <% end %>
     </div>
-  <p class="hint text-[12.5px]" id="fleet_agent_hint">The fleet agent needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API. The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the instance's user data, never into git, the plan, logs or this page. Approve within 23 hours, sooner if fleet-cmdb's tokens live shorter.</p>
+  <p class="hint text-[12.5px]">The fleet agent installs with the other services once the instance is created: the worker pre-registers the host in fleet-cmdb then, and its one-time token goes only to that Ansible run, never into git, the plan, logs or this page.</p>
 </section>

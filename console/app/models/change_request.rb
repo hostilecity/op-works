@@ -47,7 +47,8 @@ class ChangeRequest < ApplicationRecord
 
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
-  # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
+  # The latest fleet-cmdb run for this change (ADR 0015): a retire's host retirement, or the fleet agent's Remove's
+  # (FLEET-AGENT-SERVICE); a request's pre-registration before then.
   belongs_to :fleet_run, class_name: "Run", optional: true
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
@@ -67,12 +68,14 @@ class ChangeRequest < ApplicationRecord
   # while the console runs. The file is read by every root, but creates or changes no resource in any (modules/vm ignores
   # guestinfo after creation), so one root's plan, which must show no changes, stands for all.
   def self.agent_version_root = Rails.configuration.x.console.fetch(:console_vm).fetch(:tenant).to_s
-  # Where the change's fleet-cmdb host stands (ADR 0015). A request with the agent: registering, registered or
-  # register_failed. An applied retire: retiring, then retired, absent (no such host), by_hand (not the console's to
-  # retire) or retire_failed. nil: fleet-cmdb has no part in it.
+  # Where the change's fleet-cmdb host stands (ADR 0015). An applied retire, or an applied services change that removed
+  # the fleet agent (FLEET-AGENT-SERVICE): retiring, then retired, absent (no such host), by_hand (not the console's to
+  # retire) or retire_failed. nil: fleet-cmdb has no part in it. registering, registered and register_failed are a
+  # request's from before FLEET-AGENT-SERVICE, kept for its history.
   FLEET_STATES = %w[registering registered register_failed retiring retired absent by_hand unchecked retire_failed].freeze
-  # fleet_host_id: on a request, the host fleet-cmdb pre-registered for it; on a retire, its request's, copied when the
-  # retire opens, so the retire acts on that host and no other (review R107-B1).
+  # fleet_host_id: on a retire, the instance's host (Instance#fleet_host_id), copied when the retire opens, so the retire
+  # acts on that host and no other (review R107-B1); on the agent's Remove, copied when its apply has uninstalled it. On a
+  # request from before FLEET-AGENT-SERVICE, the host fleet-cmdb pre-registered for it.
 
   validates :state, inclusion: { in: STATES }
   validates :kind, inclusion: { in: KINDS }
@@ -93,10 +96,8 @@ class ChangeRequest < ApplicationRecord
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
   scope :pending, -> { where(state: OPEN).or(where(state: "failed").where.not(merge_sha: nil)) }
-  # Holds its name, and its fleet-cmdb host: pending, or still holding a sealed token it may use, such as a change whose
-  # apply stopped around the merge, which Plan again can still re-propose (review R107-S1). No other change may take the
-  # name, or ask fleet-cmdb for a new token for that host, which would undo this one's.
-  scope :holding, -> { pending.or(where.not(token_box: nil)) }
+  # Holds its name: pending. No other change may take the name.
+  scope :holding, -> { pending }
   # Changes that reached main, newest first: what main's file says is the first one's (review R91-3).
   scope :merged_newest_first, -> { where.not(merged_at: nil).order(merged_at: :desc, id: :desc) }
 
@@ -215,84 +216,20 @@ class ChangeRequest < ApplicationRecord
   # The changes checks_main? is true of, in SQL.
   scope :checking_main, -> { where(kind: "services").where("files #> '{0,services,main}' = 'true'::jsonb") }
 
+  # The roles a services change takes out that really uninstall (ServiceCatalog::Entry#uninstalls?, the fleet agent):
+  # its apply plays their uninstall before the services (FLEET-AGENT-SERVICE). Recorded when the change is made.
+  def uninstalls = kind == "services" ? Array(files.first.to_h.dig("services", "uninstall")) : []
+
+  # Whether it is a services change that removes the fleet agent, whose apply retires the host in fleet-cmdb.
+  def removes_agent? = uninstalls.include?(ServiceCatalog::FLEET_AGENT)
+
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
-  # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
-  # just after the worker got it from fleet-cmdb, and also by the expiry fleet-cmdb gave, whichever comes first, since
-  # fleet-cmdb's lifetime is a setting (ADR 0015, review R107-6). Approval closes an hour earlier, so the apply that
-  # follows (CI, merge, plan) still finds it valid (review R89-4).
-  TOKEN_LIFETIME = 24.hours
-  APPROVABLE_FOR = TOKEN_LIFETIME - 1.hour
-
-  # The sensitive variable a requested VM's file declares for its agent's token, or nil. Only a request creates the VM:
-  # a resize leaves its user data alone (modules/vm ignores later extra_config), so it needs no token.
-  def token_variable
-    return nil unless kind == "request"
-
-    file_operations.filter_map { |operation, file| file.token_variable if operation == :write && file.is_a?(Generated::InstanceFile) }.first
-  end
-
-  # The worker got the host's token from fleet-cmdb (Runs::FleetPreregisterJob): sealed here (CredentialBox), so it is
-  # never stored in clear, and opened only by the propose and apply runs. Returns false, keeping nothing, when the change
-  # is no longer waiting for it.
-  def registered!(host_id:, token:, expires_at: nil)
-    self.class.transaction do
-      lock!
-      next false unless proposing? && fleet_state == "registering"
-
-      seal_token!(token, expires_at:)
-      update!(fleet_host_id: host_id, fleet_state: "registered", fleet_note: nil)
-      true
-    end
-  end
-
-  # Seals the token to the worker (CredentialBox): this app can save it but never read it back (P2-REQUEST, ADR 0003).
-  def seal_token!(token, expires_at: nil)
-    update!(token_box: CredentialBox.seal(token, context: token_context), token_saved_at: Time.current, token_expires_at: expires_at)
-  end
-
-  # When approval closes: an hour before the token stops working, by either count. nil without a token.
-  def approve_by = token_saved_at && [ token_saved_at + APPROVABLE_FOR, token_expires_at&.-(1.hour) ].compact.min
-
-  # On the worker only: the token, for the plan and apply runs, as TF_VAR_<token_variable>.
-  def token = token_box && CredentialBox.open(token_box, context: token_context)
-
-  def token_expired?(now: Time.current) = token_variable.present? && (token_box.nil? || approve_by < now)
-
-  # A new token from fleet-cmdb (ADR 0015): after the pre-registration failed, or for a merged change, whose file is on
-  # main already, when its token expired or its apply failed. Rejecting a merged change would leave the file to create
-  # the VM unenrolled in a later apply (review R89-1), so the worker asks fleet-cmdb again and main is planned again.
-  def new_token?
-    token_variable.present? && ((merged? && (waiting_for_approval? || failed?)) || (failed? && fleet_state == "register_failed"))
-  end
-
-  # Starts the pre-registration run. Returns false when there is nothing to do, or, for a change not merged yet, when its
-  # name has been taken since it failed, in any tenant: by an instance or another change (review R107-B2). Checked
-  # under the request lock, as Request a VM checks it.
-  def request_token!(actor:)
-    self.class.transaction(requires_new: true) do
-      RequestLock.take
-      lock!
-      next false unless new_token?
-      next false if !merged? && name_in_use?
-
-      update!(state: "proposing", failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil)
-      start_preregistration!(actor:)
-      true
-    end
-  end
-
   # A fleet-cmdb run failed (Runs::FleetCmdbWork, or the worker stopped under it): the change says why and offers to try
-  # again. A failed pre-registration fails the change, which can't be planned without its token; a failed retire leaves
-  # the applied change as it is, since the VM is gone either way.
+  # again. A failed retire leaves the applied change as it is: the VM is gone, or its agent uninstalled, either way.
   def fleet_failed!(message)
-    message = message.to_s.first(1000)
-    if self.class.where(id:, fleet_state: "registering").update_all(fleet_state: "register_failed", fleet_note: message, updated_at: Time.current).positive?
-      failed!(from: "proposing", message: "fleet-cmdb: #{message}")
-    else
-      self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: "retire_failed", fleet_note: message, updated_at: Time.current).positive?
-    end
+    self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: "retire_failed", fleet_note: message.to_s.first(1000), updated_at: Time.current).positive?
   end
 
   # Whether an instance or another change holding its name (ChangeRequest.holding), in any tenant, has it now.
@@ -309,13 +246,24 @@ class ChangeRequest < ApplicationRecord
     self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: state, fleet_note: note.to_s.first(1000), updated_at: Time.current).positive?.tap { reload }
   end
 
-  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0015): the host its request pre-registered,
-  # by id, and no other. The apply starts it. The change's page offers it again after it failed, or when fleet-cmdb
-  # wasn't set up, but never while an instance or a pending change has the name again (review R107-B1): its new host
-  # isn't this one, and fleet-cmdb's answers are about hosts as they are now.
-  def fleet_retire? = kind == "retire" && applied? && fleet_state.nil?
+  # An applied retire retires its host in fleet-cmdb, once the VM is gone (ADR 0015): the instance's stored host, by id,
+  # and no other. So does an applied Remove of the fleet agent, once Ansible has uninstalled it (FLEET-AGENT-SERVICE). The
+  # apply starts it. The change's page offers it again after it failed, or when fleet-cmdb wasn't set up, but never while
+  # an instance or a pending change has a retired VM's name again (review R107-B1): its new host isn't this one, and
+  # fleet-cmdb's answers are about hosts as they are now; nor, for a Remove, once the VM's host is another (the agent
+  # installed again since).
+  # A Remove's starts while its apply runs, as soon as Ansible has uninstalled the agent.
+  def fleet_retire? = fleet_kind? && fleet_state.nil? && (applied? || (removes_agent? && applying?))
 
-  def fleet_retire_again? = kind == "retire" && applied? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state) && !name_in_use?
+  # A Remove's again even when the rest of its apply failed: the agent was uninstalled first.
+  def fleet_retire_again?
+    return false unless fleet_kind? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state)
+    return applied? && !name_in_use? if kind == "retire"
+
+    (applied? || (failed? && fleet_state.present?)) && fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
+  end
+
+  def fleet_kind? = kind == "retire" || removes_agent?
 
   # again: from the change's page, so the name must be free too.
   def retire_fleet_host!(actor:, again: false)
@@ -334,17 +282,8 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Tokens past their lifetime are of no use to anyone: removed by the hourly refresh (review R89-5).
-  def self.forget_expired_tokens!(now: Time.current)
-    where(token_saved_at: ...(now - TOKEN_LIFETIME)).or(where(token_expires_at: ...now)).update_all(token_box: nil, token_saved_at: nil, token_expires_at: nil)
-  end
-
-  # Once the VM exists or the change is dropped, the token has no use left.
-  def forget_token! = update_columns(token_box: nil, token_saved_at: nil, token_expires_at: nil)
-
-  # Creates the change and starts its first run, in one transaction: the propose run, or for a requested VM with the
-  # agent the fleet-cmdb pre-registration, which starts the propose run once it has the token (ADR 0015). Raises
-  # ActiveRecord::RecordInvalid or Runs::Refused with nothing created.
+  # Creates the change and starts its first run, the propose run, in one transaction. Raises ActiveRecord::RecordInvalid
+  # or Runs::Refused with nothing created.
   # audit: more values for the audit entry, such as a fleet agent change's old and new versions.
   # The parameter a kind's propose and apply runs name the root by: root for Terraform's (which may plan
   # the network project), tenant for Ansible's.
@@ -362,18 +301,9 @@ class ChangeRequest < ApplicationRecord
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
       change.supersede_earlier!(actor:)
-      if change.token_variable
-        change.start_preregistration!(actor:)
-      else
-        Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { root_parameter(kind) => root, change_request: change.id }, actor:)
-      end
+      Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { root_parameter(kind) => root, change_request: change.id }, actor:)
       change
     end
-  end
-
-  def start_preregistration!(actor:)
-    update!(fleet_state: "registering", fleet_note: nil)
-    update!(fleet_run: Runs.start!(job_type: "fleet_preregister", parameters: { tenant: root, change_request: id }, actor:))
   end
 
   # The newest run started for this change (a plan, an apply or a fleet-cmdb step), which the page links first. Found by
@@ -393,7 +323,6 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
-      next false if token_expired? # the VM would be created without enrolling: a new request with a new token
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
@@ -427,7 +356,7 @@ class ChangeRequest < ApplicationRecord
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
       next false unless waiting_for_approval? || replan? || stop_waiting_apply!(actor)
 
-      update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil, replan_head_sha: nil)
+      update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       close_pull!(actor:)
@@ -595,8 +524,8 @@ class ChangeRequest < ApplicationRecord
   def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
 
   # Whether the change can still go on with its pull request (CHANGE-PR-CLEANUP): open, merged and pending, or offering
-  # Plan again, Resume or a new token. Its pull request is never closed while it can.
-  def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume? || new_token?
+  # Plan again or Resume. Its pull request is never closed while it can.
+  def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume?
 
   # A tidy change's plans, each root's "No changes." (owner, 2026-12-13): approved without a second factor, and never
   # with anything to apply.
@@ -645,7 +574,6 @@ class ChangeRequest < ApplicationRecord
     said = failure.to_s.strip
     said += "." unless said.empty? || said.end_with?(".")
     update!(state: "superseded", superseded_by: by, replan_head_sha: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
-    forget_token!
     Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
     close_pull!(actor:) if close
   end
@@ -697,7 +625,7 @@ class ChangeRequest < ApplicationRecord
   APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze
 
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
-  # Its token goes too, unless Plan again could still use it (review R89-5). final: it can never go on (Runs::Final), so
+  # final: it can never go on (Runs::Final), so
   # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
   # worker run, whatever its kind (CHANGE-PR-CLEANUP).
   def failed!(from:, message:, final: false)
@@ -705,7 +633,6 @@ class ChangeRequest < ApplicationRecord
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?
     if failed && !reload.plan_again?
-      forget_token!
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
@@ -717,7 +644,6 @@ class ChangeRequest < ApplicationRecord
 
   def roots_checked? = new_record? || will_save_change_to_root? || will_save_change_to_source_root?
 
-  def token_context = "change_request:#{id}:fleet_token"
 
   # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
   # content given is replaced, so the bytes are always the catalog's rendering of the services.

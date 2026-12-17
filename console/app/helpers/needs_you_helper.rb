@@ -3,8 +3,6 @@
 # once what caused it is dealt with. Every tenant's items, each saying its tenant (a legacy one with its Legacy tag). One query for each source, however
 # many items; no worker calls, no Terraform, nothing read from GitHub or fleet-cmdb.
 module NeedsYouHelper
-  # An approval whose fleet-cmdb token window ends within this long is listed under its deadline.
-  DEADLINE_WITHIN = 4.hours
   # Failed runs of these job types aren't listed: per-instance checks show under Backups and Instances, and integration
   # checks and image builds already raise an Alert that mails the owner.
   QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build postgres_read].freeze
@@ -27,10 +25,8 @@ module NeedsYouHelper
   # Built once a request: the top bar renders it, and nothing caches it across requests, so it stays live.
   def needs_you
     @needs_you ||= begin
-      now = Time.current
-      due, waiting = ChangeRequest.waiting.includes(:plan_run).order(:id).partition { needs_you_due?(_1, now) }
+      waiting = ChangeRequest.waiting.includes(:plan_run).order(:id).to_a
       groups = [
-        Group.new(key: "due", title: "Approve before the deadline", items: due.sort_by { _1.approve_by || now - 1.year }.map { needs_you_due_item(_1, now) }),
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Apply failed: plan again", items: needs_you_failed_applies),
@@ -66,21 +62,6 @@ module NeedsYouHelper
       Item.new(level: :warn, title: "Tenant #{tenant.name}: assign #{tenant.interface_name} by hand", tenant: tenant.key,
                detail: "OPNsense refused the assignment", href: tenant_path(tenant.name, anchor: "assign"), action: "Assign")
     end
-  end
-
-  # Waiting with a token that's expired, or whose approval window closes within DEADLINE_WITHIN.
-  def needs_you_due?(change, now) = change.token_expired?(now:) || (change.approve_by.present? && change.approve_by <= now + DEADLINE_WITHIN)
-
-  def needs_you_due_item(change, now)
-    expired = change.token_expired?(now:) || change.approve_by < now
-    detail = if expired
-      "Token expired: request a new one"
-    else
-      safe_join([ tag.span("approve by #{clock(change.approve_by)}, in #{distance_of_time_in_words(now, change.approve_by)},", class: "bell-due"),
-                  " after which the token must be requested again" ])
-    end
-    Item.new(level: expired ? :fail : :warn, title: change.audit_label, tenant: change.root, detail:,
-             href: change_request_path(change), action: "Review")
   end
 
   # When the change's plan was ready: its plan run's end, or, without one, when the change last changed. The waiting

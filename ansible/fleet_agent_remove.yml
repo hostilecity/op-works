@@ -1,0 +1,26 @@
+---
+# Removing the fleet agent (FLEET-AGENT-SERVICE): a services change that takes fleet_agent out of a VM's services file
+# is applied by the worker's service_apply run, which plays this, limited to that VM, before playbook.yml (which no
+# longer lists the agent for it), then retires the host in fleet-cmdb. The inventory no longer groups the VM under
+# fleet_agent, so this play names every host and relies on --limit:
+#   ansible-playbook fleet_agent_remove.yml --limit <host> [--check]
+- name: Remove the fleet agent
+  hosts: all
+  remote_user: engineer
+  gather_subset:
+    - min
+  tasks:
+    # Never every host at once: without --limit this play would uninstall every VM's agent.
+    - name: Refuse more than one host
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+        fail_msg: Name exactly one host with --limit.
+        quiet: true
+      run_once: true
+
+    - name: Uninstall the fleet agent
+      ansible.builtin.include_role:
+        name: fleet_agent
+        tasks_from: uninstall

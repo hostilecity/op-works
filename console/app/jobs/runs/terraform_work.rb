@@ -176,7 +176,7 @@ module Runs
       elsif Tenants::Roots.host?(key) then host_env(workspace)
       else vm_env(workspace)
       end
-      state_env(workspace).merge(provider).merge(Tenants::Roots.without_vms?(key) ? {} : extra_terraform_env)
+      state_env(workspace).merge(provider)
     end
 
     # Terraform's environment with the state bucket's key alone, no provider's credential: enough to init a root and
@@ -212,9 +212,6 @@ module Runs
       vsphere = @integrations[Tenants::Roots.host?(key) ? "vsphere_network" : "vsphere"].settings
       [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
-
-    # Variables a job adds for Terraform alone (a requested VM's agent token).
-    def extra_terraform_env = {}
 
     def terraform_tool(log) = command(log, timeout: self.class::TERRAFORM_TIMEOUT)
 

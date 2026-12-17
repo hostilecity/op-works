@@ -20,41 +20,30 @@ variable "spike_disk_gb" {
   default     = 60
 }
 
-variable "spike_fleet_tokens" {
-  description = "One-time fleet-cmdb pre-registration token per spike VM name (#14). Omit a name to skip enrollment, and then set that VM's fleet_agent to false: the spike module declares every spike VM with the agent (P1-AGENTS)."
-  type        = map(string)
-  default     = {}
-  sensitive   = true
-}
-
 module "spike_cloud_init" {
   source   = "../../modules/cloud-init"
   for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
-  hostname            = each.key
-  admin_user          = var.admin_user
-  ssh_keys            = var.admin_ssh_public_keys
-  fleet_agent_version = var.fleet_agent_version
-  fleet_server_url    = var.fleet_server_url
-  fleet_token         = lookup(var.spike_fleet_tokens, each.key, null)
+  hostname   = each.key
+  admin_user = var.admin_user
+  ssh_keys   = var.admin_ssh_public_keys
 }
 
 module "spike" {
   source   = "../../modules/vm"
   for_each = toset(var.spike_image_ovf == null ? [] : var.spike_names)
 
-  name        = each.key
-  placement   = module.placement.placement
-  network_id  = module.placement.network_ids.public
-  num_cpus    = 1
-  memory      = 2048
-  disk_gb     = var.spike_disk_gb
-  disk_label  = "disk0"
-  guest_id    = "debian11_64Guest"
-  ovf_path    = var.spike_image_ovf
-  dns_zone    = "hostilecity.net"
-  guestinfo   = module.spike_cloud_init[each.key].guestinfo
-  fleet_agent = true
+  name       = each.key
+  placement  = module.placement.placement
+  network_id = module.placement.network_ids.public
+  num_cpus   = 1
+  memory     = 2048
+  disk_gb    = var.spike_disk_gb
+  disk_label = "disk0"
+  guest_id   = "debian11_64Guest"
+  ovf_path   = var.spike_image_ovf
+  dns_zone   = "hostilecity.net"
+  guestinfo  = module.spike_cloud_init[each.key].guestinfo
 }
 
 output "spike-ipv4" {

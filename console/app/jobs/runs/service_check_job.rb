@@ -2,9 +2,11 @@ module Runs
   # Ansible in check mode on one instance (P4-INSTALL, FR-4.2, AC-4.2): ansible-playbook --check --diff from main, limited
   # to its host, which changes nothing. Records what it found (ServiceCheck): in sync, drifted (tasks would change), or
   # failed (unreachable, a task failed, or the run stopped first). Daily for every instance with services
-  # (ServiceChecksJob), and on demand from the instance's page.
+  # (ServiceChecksJob), and on demand from the instance's page. For a VM whose fleet-cmdb host the console stored, it
+  # also reads whether fleet-cmdb has it online, for the fleet agent's card (FLEET-AGENT-SERVICE).
   class ServiceCheckJob < RunJob
     include AnsibleWork
+    include FleetEnrollment
 
     job_type "service_check"
     NEEDED = %w[github vm_access].freeze
@@ -14,6 +16,8 @@ module Runs
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     SUMMARIES = { "in_sync" => "In sync: nothing would change.", "drifted" => "Drifted: %<changed>d tasks would change. Nothing was changed." }.freeze
+
+    def secrets_for(run) = super.merge(fleet_secrets)
 
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
@@ -30,6 +34,7 @@ module Runs
         run.update_columns(summary:)
         log.console(summary)
       end
+      read_liveness(log, tenant, name)
     rescue StandardError # a failure, or an error RunJob ends the run on: either way the latest check says failed
       record!(run, "failed", commit_sha: run.commit_sha)
       raise

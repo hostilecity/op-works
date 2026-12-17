@@ -33,14 +33,15 @@ module Generated
     # guest_id: as vSphere knows the OS. dns_zone: the Cloudflare zone of its record, by name, which modules/vm looks up
     # (VM-DNS-ZONE, ADR 0023 point 6); nil only to read a change recorded before it again (its file had
     # zone_id = var.cloudflare_zone_id), and such a file is never written (writable?, Writer). dns_name: the record's name
-    # when it isn't <name>-vm. fleet_agent: FR-1.3.
+    # when it isn't <name>-vm. fleet_agent: true or false only for a file written before FLEET-AGENT-SERVICE, which kept
+    # the line (modules/vm ignores it now), so its file renders byte for byte as main has it; nil, and no line, for every
+    # other. Whether a VM has the agent is whether its services file lists it.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later
-    # default image changes no existing VM; it boots through cloud-init, which enrolls the fleet agent from a one-time
-    # token in its own sensitive variable when fleet_agent is set. Without it, no source: an imported or moved VM (#102).
+    # default image changes no existing VM; it boots through cloud-init. Without it, no source: an imported or moved VM (#102).
     # disk_label: one of DISK_LABELS, required for every file written; nil only to read a change recorded before
     # VM-ONE-SHAPE again, which renders the form of then (modules/vm/imported for a VM without image_ovf, no disk_label)
     # and is never written (writable?).
-    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: false, image_ovf: nil,
+    def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
                    disk_label: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
@@ -49,7 +50,7 @@ module Generated
       raise ArgumentError, "guest_id must be a vSphere guest ID" unless GUEST_ID.match?(guest_id.to_s)
       raise ArgumentError, "dns_zone must be a DNS zone name, as hostilecity.net" unless dns_zone.nil? || Integrations::Catalog::DOMAIN.match?(dns_zone)
       raise ArgumentError, "dns_name must be a lowercase DNS label" unless dns_name.nil? || NAME.match?(dns_name)
-      raise ArgumentError, "fleet_agent must be true or false" unless [ true, false ].include?(fleet_agent)
+      raise ArgumentError, "fleet_agent must be true, false or nil" unless [ true, false, nil ].include?(fleet_agent)
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
       raise ArgumentError, "disk_label must be #{DISK_LABELS.map(&:inspect).join(' or ')}" unless disk_label.nil? || DISK_LABELS.include?(disk_label)
 
@@ -57,7 +58,6 @@ module Generated
       @name = name
       @dns_zone = dns_zone
       @image_ovf = image_ovf
-      @fleet_agent = fleet_agent
       @disk_label = disk_label
       @arguments = {
         "name" => quoted(name),
@@ -72,7 +72,7 @@ module Generated
         **(dns_zone ? { "dns_zone" => quoted(dns_zone) } : { "zone_id" => "var.cloudflare_zone_id" }),
         "dns_name" => dns_name && quoted(dns_name),
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
-        "fleet_agent" => fleet_agent.to_s
+        "fleet_agent" => fleet_agent&.to_s
       }.compact
     end
 
@@ -95,8 +95,7 @@ module Generated
     def requested? = !@image_ovf.nil?
 
     # Whether it may be written: a file without its zone is the form from before VM-DNS-ZONE, and one without its disk
-    # label the form from before VM-ONE-SHAPE, kept only to read old changes again (their pages, update!, the token
-    # variable). Roots no longer declare var.cloudflare_zone_id, and modules/vm/imported is gone.
+    # label the form from before VM-ONE-SHAPE, kept only to read old changes again (their pages, update!). Roots no longer declare var.cloudflare_zone_id, and modules/vm/imported is gone.
     def writable? = !@dns_zone.nil? && !@disk_label.nil?
 
     # Which form it misses, for the Writer's refusal: :no_zone or :no_disk_label, or nil when writable.
@@ -108,20 +107,15 @@ module Generated
 
     def cloud_init_name = "#{name}_cloud_init"
 
-    # The variable that carries the agent's one-time token, given only to the runs that plan and apply this change, as
-    # TF_VAR_<it>. Hyphens become underscores: names have no underscores, so no two instances share one.
-    def token_variable = (requested? && @fleet_agent) ? "fleet_token_#{name.tr('-', '_')}" : nil
-
     # What this file declares, which no other file of its root may (Writer).
     def declarations
-      [ [ "module", name ], [ "output", output_name ] ] +
-        (requested? ? [ [ "module", cloud_init_name ] ] : []) + (token_variable ? [ [ "variable", token_variable ] ] : [])
+      [ [ "module", name ], [ "output", output_name ] ] + (requested? ? [ [ "module", cloud_init_name ] ] : [])
     end
 
     def content = Header.wrap(body)
 
     def body
-      [ (token_block if token_variable), (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
+      [ (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
@@ -136,23 +130,9 @@ module Generated
 
     private
 
-    def token_block
-      <<~HCL
-        variable "#{token_variable}" {
-          description = "One-time fleet-cmdb pre-registration token for #{name}'s agent, given by the console only to the runs that create it."
-          type        = string
-          default     = null
-          sensitive   = true
-        }
-      HCL
-    end
-
     def cloud_init_block
-      arguments = {
-        "hostname" => quoted(name), "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys",
-        "fleet_agent_version" => "var.fleet_agent_version", "fleet_server_url" => "var.fleet_server_url",
-        "fleet_token" => token_variable ? "var.#{token_variable}" : "null"
-      }
+      # No fleet agent at first boot (FLEET-AGENT-SERVICE): the worker's Ansible run installs it as a service.
+      arguments = { "hostname" => quoted(name), "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
       <<~HCL
         module "#{cloud_init_name}" {
           source = "../../modules/cloud-init"

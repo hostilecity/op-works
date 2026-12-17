@@ -51,12 +51,7 @@ if command -v vmware-rpctool >/dev/null; then
   case "$ud" in ""|"---") ok "guestinfo user data redacted" ;; *) bad "guestinfo user data still readable" ;; esac
 fi
 
-# Fleet agent, when enrolled (#14).
-if systemctl list-unit-files fleet-agent.service >/dev/null 2>&1; then
-  systemctl is-active --quiet fleet-agent && ok "fleet-agent running" || bad "fleet-agent not running"
-  [ ! -e /root/.fleet-enroll-token ] 2>/dev/null && ok "enrollment token removed" || bad "token file still present"
-else
-  printf 'skip  fleet-agent not installed (no token given)\n'
-fi
+# The fleet agent isn't checked here: a VM gets it from the worker's Ansible run (FLEET-AGENT-SERVICE), whose
+# fleet_agent role checks it runs and that no first-boot token file is left.
 
 exit $fail

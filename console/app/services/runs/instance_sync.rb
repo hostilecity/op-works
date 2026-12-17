@@ -24,12 +24,17 @@ module Runs
       @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
         seen.reject { moving.include?(_1.name) }.each { record(_1) }
-        Instance.where(tenant: @tenant, removed_at: nil).where.not(name: seen.map(&:name) + moving).update_all(removed_at: @now, updated_at: @now)
+        # A removed VM's fleet-cmdb host goes with it (FLEET-AGENT-SERVICE): its retire copied the id already, and a VM
+        # requested again under the name, which reuses this row, must never take that host for its own.
+        Instance.where(tenant: @tenant, removed_at: nil).where.not(name: seen.map(&:name) + moving)
+                .update_all(removed_at: @now, updated_at: @now, **FLEET_HOST_CLEARED)
       end
       # Open Instances pages reload (review R76-10).
       Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)
       seen.size
     end
+
+    FLEET_HOST_CLEARED = { fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil }.freeze
 
     private
 
@@ -37,6 +42,7 @@ module Runs
       instance = Instance.find_or_initialize_by(tenant: @tenant, name: found.name)
       appears = instance.new_record? || instance.removed_at
       instance.assign_attributes(**found.to_h.except(:name, :declared), file_values: file_values(found), observed_at: @now, last_plan_run: @run, removed_at: nil)
+      instance.assign_attributes(FLEET_HOST_CLEARED) if instance.removed_at_was # seen again: a new VM, whatever an old row kept
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.family ||= family_of(instance)
       # A VM first seen here, or seen again under a retired one's name: whether it grows its disk by itself, from the

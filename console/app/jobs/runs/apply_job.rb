@@ -41,9 +41,6 @@ module Runs
     CI_POLL = 30.seconds
     CI_WAIT = 30.minutes
     CI_START_WAIT = 10.minutes
-    # A new VM's fleet-cmdb token must outlast the apply: approval closes an hour before it expires, and CI may take
-    # CI_WAIT of that, so it's checked again before the merge.
-    TOKEN_LEFT = 30.minutes
 
     def execute(run, log)
       change = change_request(run)
@@ -82,7 +79,6 @@ module Runs
             reverted(change, log) if change.kind == "revert"
           end
           guest_grows_disk_on_instance(change)
-          change.forget_token! # the VM has it now, in its user data
           log.console("Applied #{main[0, 7]}.")
         end
       end
@@ -377,14 +373,8 @@ module Runs
       run.broadcast_state
     end
 
-    # CI passed (or failed, for merge! to say): the wait ends, and a new VM's token must still have long enough left.
-    def ci_passed!(change, run)
-      ci_waited(run)
-      return unless change.token_variable && change.token_expires_at && change.token_expires_at < Time.current + TOKEN_LEFT
-
-      refuse_unmerged!(change, "The fleet-cmdb token expires in under #{TOKEN_LEFT.inspect}, too soon to create the instance with it: nothing was merged. " \
-                               "Reject this change and request the instance again.")
-    end
+    # CI passed (or failed, for merge! to say): the wait ends.
+    def ci_passed!(_change, run) = ci_waited(run)
 
     def ci_not_finished!(change, run, states, waited, error)
       ci_waited(run)

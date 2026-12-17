@@ -1,12 +1,12 @@
 # Settings → Fleet agent (FR-1.5, ADR 0013; mockup fleet-agent.html): a new fleet agent version, checked and turned into
 # a change that writes only tf-config/generated/fleet_agent.tfvars (ChangeRequest.propose!). Before the change opens,
-# the release must be one a new VM can install: fleet-cmdb serves it, and the tag the enroll script reads exists.
+# the release must be one a VM can install: fleet-cmdb serves it, and the tag the install reads exists.
 class AgentVersionRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
 
-  # What first boot fetches (modules/cloud-init, fleet-enroll.sh.tftpl): the release's files from fleet-cmdb, and its
-  # trust roots and release key from the agent-v<version> tag on GitHub.
+  # What the install fetches (ansible/roles/fleet_agent, FLEET-AGENT-SERVICE): the release's files from fleet-cmdb, and
+  # its trust roots from the agent-v<version> tag on GitHub, which the image test boot reads the release key from too.
   REPOSITORY = "hostilecity/fleet-cmdb".freeze
   TAG_FILE = "https://raw.githubusercontent.com/#{REPOSITORY}/refs/tags/agent-v%s/agent/release-keys/current.pub".freeze
 
@@ -83,7 +83,7 @@ class AgentVersionRequest
 
   def tag_exists
     response = Integrations::Http.new(timeout: TIMEOUT).get(format(TAG_FILE, version))
-    return Check.new(true, "GitHub has the tag agent-v#{version} that first boot reads") if response.ok?
+    return Check.new(true, "GitHub has the tag agent-v#{version} that the install reads") if response.ok?
     return Check.new(false, "No tag agent-v#{version} in #{REPOSITORY} on GitHub: publish the release there first") if response.status == 404
 
     Check.new(false, "GitHub answered HTTP #{response.status} for agent-v#{version}: nothing was opened, try again")

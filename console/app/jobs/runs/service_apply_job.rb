@@ -4,17 +4,25 @@ module Runs
   # services file and ansible/ tree are the ones approved (ServicesPlan). Otherwise a new approval is needed and nothing
   # is applied. Afterwards a plan of its tenant's root records the new services, and a check shows where the instance stands.
   # Check and approve's change (SERVICES-CHECK-APPROVE) has no pull request: nothing is merged, and main is applied the same way.
+  #
+  # The fleet agent (FLEET-AGENT-SERVICE): when main's file lists it, the worker gets its one-time token from fleet-cmdb
+  # first (Runs::FleetEnrollment). A change that removes it plays fleet_agent_remove.yml before the services, which really
+  # uninstalls it, and as soon as that has finished retires its host in fleet-cmdb in a fleet_retire run of its own,
+  # whatever the rest of the apply does.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
+    include FleetEnrollment
 
     job_type "service_apply"
     NEEDED = %w[github vm_access].freeze
+    # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
+    READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[applying]
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets) }
 
     def execute(run, log)
       change = change_request(run)
@@ -39,12 +47,15 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
-          recap = playbook(log, workspace, host, env, check: false)
+          remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
+          recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
+          drop_unused_host(run, log, change.root, change.instance_name)
           unless recap&.finished?
             raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
           end
 
           change.update!(state: "applied")
+          read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")
           log.console("Applied #{main[0, 7]} to #{change.instance_name}: #{recap.changed} tasks changed.")
         end
@@ -53,6 +64,38 @@ module Runs
     end
 
     private
+
+    # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
+    # has finished, the host is retired, whatever the rest of the apply does (the agent is gone either way).
+    def remove_agent!(log, workspace, host, env, change, run)
+      recap = playbook(log, workspace, host, env, check: false, file: "fleet_agent_remove.yml")
+      return retire_removed_agent(change, run, log) if recap&.finished?
+
+      raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
+                                             "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
+    end
+
+    # Once the agent is uninstalled, its host in fleet-cmdb: retired by the id the instance stored, in a run of its own,
+    # started at once, so fleet-cmdb being down never undoes the apply and a later failure of the services never leaves
+    # the host enrolled; the change's page offers it again. A host the console didn't pre-register isn't retired: the
+    # change says to retire it by hand.
+    def retire_removed_agent(change, run, log)
+      id = Instance.current.find_by(tenant: change.root, name: change.instance_name)&.fleet_host_id
+      unless id
+        note = "The console didn't pre-register #{change.instance_name}'s host in fleet-cmdb, so it doesn't retire it: retire it there by hand."
+        change.update!(fleet_state: "by_hand", fleet_note: note)
+        return log.console(note)
+      end
+
+      change.update!(fleet_host_id: id)
+      log.console("Retiring #{change.instance_name}'s host in fleet-cmdb (##{id}) in a run of its own.") if change.retire_fleet_host!(actor: run.starter)
+    rescue StandardError => e
+      # Its own write, outside the transaction that rolled back: the change's page then shows the host and offers to
+      # retire it again, and a reinstall waits for that (review of #313).
+      note = "Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again."
+      ChangeRequest.where(id: change.id, fleet_state: nil).update_all(fleet_state: "retire_failed", fleet_note: note, updated_at: Time.current)
+      log.console(note)
+    end
 
     # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
     # so a failure to start them is only logged.

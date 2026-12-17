@@ -22,7 +22,7 @@ variable "ssh_keys" {
 }
 
 variable "fleet_agent_version" {
-  description = "fleet-agent release to install on first boot, as 0.1.1 (the tag is agent-v0.1.1). Null skips enrollment."
+  description = "For the image test boot only: the fleet-agent release it verifies, as 0.1.1 (the tag is agent-v0.1.1). A VM gets the agent from the worker's Ansible run (FLEET-AGENT-SERVICE), never at first boot."
   type        = string
   default     = null
 
@@ -33,12 +33,15 @@ variable "fleet_agent_version" {
 }
 
 variable "fleet_server_url" {
-  type    = string
-  default = "https://fleet-vm.hostilecity.net"
+  description = "For the image test boot only: where it downloads the release it verifies."
+  type        = string
+  default     = "https://fleet-vm.hostilecity.net"
 }
 
+# Deprecated (FLEET-AGENT-SERVICE): ignored. Kept so a request's branch from before the change, which still passes it,
+# validates; drop it once no such branch is open.
 variable "fleet_token" {
-  description = "One-time fleet-cmdb pre-registration token. Null skips enrollment."
+  description = "Unused: the fleet agent is installed by the worker's Ansible run, never at first boot."
   type        = string
   default     = null
   sensitive   = true
@@ -51,30 +54,17 @@ variable "test_disk_gb" {
 }
 
 locals {
-  enroll = var.fleet_agent_version != null && var.fleet_token != null
-  test   = var.test_disk_gb != null
+  test = var.test_disk_gb != null
 
-  enroll_script = var.fleet_agent_version == null ? "" : templatefile("${path.module}/templates/fleet-enroll.sh.tftpl", {
+  verify_script = local.test && var.fleet_agent_version != null ? templatefile("${path.module}/templates/fleet-verify.sh.tftpl", {
     version       = var.fleet_agent_version
     version_regex = replace(var.fleet_agent_version, ".", "\\.")
     server_url    = var.fleet_server_url
-    verify_only   = local.test
-  })
+  }) : ""
 }
 
 output "guestinfo" {
   sensitive = true
-
-  # A token without an agent version would create the VM without enrolling it, and no error would say so (P2-REQUEST).
-  precondition {
-    condition     = !(local.test && var.fleet_token != null)
-    error_message = "A test boot (test_disk_gb) verifies the agent release and never enrolls: give it no fleet_token."
-  }
-
-  precondition {
-    condition     = var.fleet_token == null || var.fleet_agent_version != null
-    error_message = "fleet_token is set but fleet_agent_version is null: set fleet_agent_version (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent) so the VM enrolls."
-  }
 
   value = {
     metadata = templatefile("${path.module}/templates/cloud-init-metadata.yaml.tftpl", { hostname = var.hostname })
@@ -83,8 +73,7 @@ output "guestinfo" {
       fqdn                    = "${var.hostname}-vm.${var.domain}"
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
-      fleet_enroll_script_b64 = local.enroll || local.test ? base64encode(local.enroll_script) : ""
-      fleet_enroll_token_b64  = local.enroll ? base64encode(var.fleet_token) : ""
+      fleet_verify_script_b64 = local.verify_script == "" ? "" : base64encode(local.verify_script)
       test_script_b64 = local.test ? base64encode(templatefile("${path.module}/templates/test-boot.sh.tftpl", {
         disk_gb       = coalesce(var.test_disk_gb, 0)
         agent_version = var.fleet_agent_version == null ? "" : var.fleet_agent_version

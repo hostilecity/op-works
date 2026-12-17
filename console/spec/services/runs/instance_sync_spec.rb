@@ -59,7 +59,7 @@ RSpec.describe Runs::InstanceSync do
   it "records each instance's image family: the imported six as Debian 13, a console build's from its image, the pre-promotion default as Debian 13, others unknown (ADR 0020)" do
     sync
     expect(Instance.order(:name).pluck(:name, :family)).to eq([ [ "fleet", "debian13" ], [ "newbox", nil ], [ "sandbox", "debian13" ] ])
-    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], fleet_agent: false, ovf_path:, network: nil, declared: nil, disk_label: "Hard disk 1", disk_count: 1) }
+    vm = ->(name, ovf_path) { Runs::TerraformPlan::Instance.new(name:, address: "module.#{name}", in_git: true, in_state: true, planned_action: nil, power_state: "on", num_cpus: 1, memory_mb: 2048, disk_gb: 20, ipv4: nil, dns_name: nil, guest_id: "ubuntu64Guest", drift: [], ovf_path:, network: nil, declared: nil, disk_label: "Hard disk 1", disk_count: 1) }
     build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, **Run.starter_columns(operator))
     Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w50", build_run: build, ova_path: "/rails/storage/images/u.ova")
     allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(default_image: { ovf_path: "/rails/storage/images/first.ova" }))
@@ -110,6 +110,26 @@ RSpec.describe Runs::InstanceSync do
       path.delete
       described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "tenant", file_values: nil)
+
+      # A file written since FLEET-AGENT-SERVICE has no fleet_agent line, and its values none either.
+      call["expressions"].delete("fleet_agent")
+      newer = values.except("fleet_agent").merge("network" => "tenant")
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **newer.symbolize_keys).content)
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to eq(newer)
     end
+  end
+
+  # FLEET-AGENT-SERVICE (review of #313): a VM's fleet-cmdb host goes when the VM does, so one requested again under the
+  # name, which reuses the row, never takes it for its own.
+  it "forgets a removed VM's fleet-cmdb host, and a row seen again keeps none" do
+    old = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: Time.current)
+    json = { "configuration" => { "root_module" => { "module_calls" => { "other" => { "source" => "../../modules/vm" } } } } }
+    sync(tenant: "legacy/fleet", with: Runs::TerraformPlan.new(json))
+    expect(old.reload).to have_attributes(removed_at: be_present, fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil)
+    old.update_columns(fleet_host_id: 245) # as if anything had kept it
+    json["configuration"]["root_module"]["module_calls"]["web"] = { "source" => "../../modules/vm" }
+    sync(tenant: "legacy/fleet", with: Runs::TerraformPlan.new(json))
+    expect(old.reload).to have_attributes(removed_at: nil, fleet_host_id: nil)
   end
 end

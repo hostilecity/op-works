@@ -1,8 +1,6 @@
 # Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html): the form's values, checked, and turned into a change
-# request with one generated file (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and the
-# fleet agent, opt-in: the worker then pre-registers the host in fleet-cmdb through its operator API before the pull
-# request opens (ADR 0015), so nobody pastes a token. The image is the default (Phase 3 brings choices); services and
-# backups arrive with Phases 4 and 5.
+# request with one generated file (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and
+# services. The image is the default (Phase 3 brings choices).
 #
 # The VM is made in a new tenant (ACCESS-SEGMENTS, ADR 0021, ADR 0023 point 4), written into that tenant's own root: the
 # tenant must be ready, its root written, and an address left in its /28; there's no network to choose. No new VM goes
@@ -14,7 +12,8 @@
 # Its Services step (SERVICES-MARKETPLACE; mockup services-v3-request.html) picks any catalog service Ansible installs,
 # with its inputs, and adds what each needs (locked, with the reason). They are written to the VM's services file in the
 # same change, checked with the catalog like any services file, and installed after the apply creates the VM
-# (Runs::ServiceInstallJob). The fleet agent is its card too, still installed by cloud-init at first boot (ADR 0008).
+# (Runs::ServiceInstallJob). The fleet agent is a card like the others (FLEET-AGENT-SERVICE), installed by the same run
+# with a one-time token the worker gets from fleet-cmdb then; it isn't offered where the image family has no agent release.
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -31,7 +30,6 @@ class VmRequest
   attribute :vcpus, :integer
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
-  attribute :fleet_agent, :boolean, default: false
   attribute :accept_warning, :boolean, default: false
 
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
@@ -39,8 +37,6 @@ class VmRequest
   validate :name_is_free
   validate :dns_zone_is_offered
   validate :size_is_known
-  validate :fleet_agent_offered
-  validate :fleet_cmdb_set_up_for_agent, if: -> { errors[:fleet_agent].none? }
   validate :services_fit
   validate :image_is_set
   validate :fits_capacity
@@ -79,19 +75,24 @@ class VmRequest
     end
   end
 
-  # The cards the step offers: every catalog entry that isn't part of another, in the marketplace's order. Before a plan
-  # has recorded the catalog, the fleet agent's alone: cloud-init installs it, so it needs no catalog (ADR 0008).
+  # The cards the step offers: every catalog entry Ansible installs that isn't part of another, in the marketplace's
+  # order. None before a plan has recorded the catalog.
   def service_cards
-    return [ FLEET_AGENT ] unless catalog
+    return [] unless catalog
 
-    catalog.cards.sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
+    catalog.cards.select(&:ansible?).sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
   end
 
-  FLEET_AGENT = ServiceCatalog::Entry.new(name: "fleet_agent", title: "Fleet agent", version: 1, description: "fleet-cmdb's agent, installed on first boot by cloud-init.",
-                                          installed_by: "cloud-init", depends_on: [], inputs: {}, ports: [], check: "", uninstall: "", category: "agents", icon: "agent", part_of: nil)
+  # Why the step doesn't offer entry for the VM's image family, or nil (ADR 0020): the fleet agent where no agent release
+  # supports the family.
+  def self.gated(entry) = entry.family_refusal(FAMILY)
 
-  # The services ticked, which Ansible installs.
-  def chosen = catalog ? Array(@service_selected).select { catalog.entries[_1]&.card? && catalog.entries[_1].ansible? } : []
+  # The services ticked, which Ansible installs, where the family allows them.
+  def chosen
+    return [] unless catalog
+
+    Array(@service_selected).select { (entry = catalog.entries[_1]) && entry.card? && entry.ansible? && self.class.gated(entry).nil? }
+  end
 
   # The dependencies the services ticked add: { role => the title of the first service that needs it }.
   def locked
@@ -123,12 +124,6 @@ class VmRequest
     found
   end
 
-  # Why the image family's VMs can't have the fleet agent, or nil (ADR 0020): no agent release supports it yet.
-  def self.fleet_agent_refusal(family = FAMILY)
-    found = ImageFamilies[family]
-    "No agent release supports #{found&.label || family} yet." if found.nil? || found.fleet_agent_since.nil?
-  end
-
   def name = super.to_s.strip.downcase
 
   # The zones the form offers, or nil when Cloudflare hasn't passed a check (Integrations::Cloudflare.refusal says why).
@@ -149,15 +144,15 @@ class VmRequest
     @capacity_result ||= resources_known? ? capacity.check(**resources) : nil
   end
 
-  # Creates the change and starts its first run: the propose run, or with the agent the fleet-cmdb pre-registration
-  # (ChangeRequest.propose!). Returns the change, or nil when the form has errors.
+  # Creates the change and starts its first run, the propose run (ChangeRequest.propose!). Returns the change, or nil when
+  # the form has errors.
   def submit!(actor:)
     return nil unless valid?
 
     under_request_lock do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path],
+                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL } # created from the image (VM-ONE-SHAPE)
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
@@ -243,19 +238,6 @@ class VmRequest
     errors.add(:dns_zone, "#{chosen_zone} isn't a zone the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
   end
 
-  # The worker pre-registers the host with the fleet-cmdb integration's service credential (ADR 0015).
-  def fleet_cmdb_set_up_for_agent
-    return if !fleet_agent || Integrations::FleetCmdb.ready?
-
-    errors.add(:fleet_agent, "needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml: the console " \
-                             "pre-registers the host through its operator API")
-  end
-
-  def fleet_agent_offered
-    reason = self.class.fleet_agent_refusal if fleet_agent
-    errors.add(:fleet_agent, "isn't offered: #{reason}") if reason
-  end
-
   # The services chosen fit the catalog, their secrets are set, and the worker can reach the VM to install them.
   def services_fit
     return if Array(@service_selected).empty?
@@ -265,6 +247,10 @@ class VmRequest
 
     if services.key?(ServicesRequest::BACKUP_ROLE) && !Integration.for("backup_bucket").set_up?
       return errors.add(:services, "backups need the Backup bucket: set it up in Settings, Integrations, or choose None")
+    end
+    # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
+    if services.key?(ServiceCatalog::FLEET_AGENT) && !Integrations::FleetCmdb.ready?
+      return errors.add(:services, "the fleet agent needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml")
     end
     Generated::ServicesFile.new(tenant:, name:, services:, catalog:) if Generated::InstanceFile::NAME.match?(name) && Tenants::Roots.vm.include?(tenant)
     problem = ServicesRequest.secret_problem(services)

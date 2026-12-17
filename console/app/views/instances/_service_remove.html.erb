@@ -1,14 +1,16 @@
 <%# Remove a service (SERVICES-MARKETPLACE; mockup services-v3-remove.html), from its tab's About card: the console stops
     managing it, and the catalog's uninstall says what stays. Refused while another service needs it; a service with
-    parts that stop with it (PostgreSQL's backups) asks for the VM's name. %>
+    parts that stop with it (PostgreSQL's backups) asks for the VM's name. The fleet agent (FLEET-AGENT-SERVICE), from its
+    card: Remove really uninstalls it and retires its host in fleet-cmdb, after the VM's name. %>
 <%# locals: (instance:, marketplace:, entry:) %>
 <% refused = @services_request if @services_request&.operation == "remove" && @services_request.service == entry.name %>
 <% form = refused || ServicesRequest.remove(instance:, service: entry.name) %>
 <% catalog = marketplace.catalog %>
 <% parts = catalog.parts_of(entry.name).select { marketplace.current.key?(_1.name) } %>
-<% confirm = catalog.parts_of(entry.name).any? %>
+<% uninstalls = entry.uninstalls? %>
+<% confirm = catalog.parts_of(entry.name).any? || uninstalls %>
 <% dependents = form.dependents %>
-<% back = instance_path(instance, tab: entry.name) %>
+<% back = instance_path(instance, tab: entry.tab? ? entry.name : "services") %>
 <% refusal = form.refusal %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
@@ -43,9 +45,15 @@
         <% if parts.any? %>
           <p class="svc-callout bad"><b><%= parts.map(&:title).to_sentence %> stop too.</b> <%= parts.one? ? "It is" : "They are" %> part of <%= entry.title %>.<%= " Backups already in the bucket stay until they expire." if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %></p>
         <% end %>
-        <p>The console stops managing <%= entry.title %>: the change removes it from the services file, and Ansible stops checking it.</p>
-        <p class="svc-callout">Ansible doesn't uninstall it. <%= entry.uninstall %></p>
-        <p class="text-[12.5px] text-muted">Opens a change for you to approve. The <%= entry.title %> tab goes once it is applied.</p>
+        <% if uninstalls %>
+          <p class="svc-callout bad"><b>This uninstalls the agent and retires <%= instance.name %>'s host in fleet-cmdb.</b> fleet-cmdb stops expecting reports from it.</p>
+          <p>Opens a change. On apply, Ansible stops and uninstalls the agent, then the worker retires the host through fleet-cmdb's operator API.</p>
+          <p class="text-[12.5px] text-muted">Only a host the console pre-registered can be retired this way. For an older one, the run says so and you retire it in fleet-cmdb by hand.</p>
+        <% else %>
+          <p>The console stops managing <%= entry.title %>: the change removes it from the services file, and Ansible stops checking it.</p>
+          <p class="svc-callout">Ansible doesn't uninstall it. <%= entry.uninstall %></p>
+          <p class="text-[12.5px] text-muted">Opens a change for you to approve. The <%= entry.title %> tab goes once it is applied.</p>
+        <% end %>
         <% if confirm %>
           <div class="svc-f">
             <label for="confirm_remove">Type <span class="font-mono"><%= instance.name %></span> to confirm</label>
@@ -58,7 +66,7 @@
       </div>
       <div class="svc-df">
         <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>>Open change</button>
+        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls ? "Uninstall and retire" : "Open change" %></button>
       </div>
     <% end %>
   <% end %>

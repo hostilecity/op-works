@@ -25,7 +25,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(rows.map(&:first)).to eq([ "newbox fleet (Legacy) Legacy", "orphan fleet (Legacy) Legacy", "paused fleet (Legacy) Legacy", "sandbox fleet (Legacy) Legacy",
                                       "unknown fleet (Legacy) Legacy", "fleet fleet (Legacy) Legacy", "lb Protected: can't be retired or shrunk platform (Legacy) Legacy" ])
-    expect(rows[5]).to eq([ "fleet fleet (Legacy) Legacy", "Running", "None", "2 vCPU, 4 GB memory, 40 GB disk", "fleet-vm.example.net 192.0.2.21", "Debian 13", "", "Resize Services Retire" ])
+    expect(rows[5]).to eq([ "fleet fleet (Legacy) Legacy", "Running", "None", "2 vCPU, 4 GB memory, 40 GB disk", "fleet-vm.example.net 192.0.2.21", "Debian 13", "Not installed", "Resize Services Retire" ])
     expect(rows.map(&:second)).to eq([ "Not created yet", "Not in git", "Suspended", "Stopped", "Unknown", "Running", "Running" ])
     expect(page.css("tbody .c-status span").map { _1["class"] }).to eq(%w[warn warn warn fail warn ok ok].map { "dot-status dot-#{_1}" })
     expect(rows[3][3..4]).to eq([ "2 vCPU, 1.5 GB memory, 40 GB disk", "fleet-vm.example.net No IP while stopped" ])
@@ -153,42 +153,49 @@ RSpec.describe "Instances", :signed_in, type: :request do
       settings[:fleet_cmdb_dashboard_url] = saved
     end
 
-    it "says on the list whether each instance has the agent, linking to its host in fleet-cmdb by hostname" do
-      instance(fleet_agent: true)
-      instance(name: "bare", address: "module.bare", fleet_agent: false)
-      instance(name: "unsaid", address: "module.unsaid", fleet_agent: nil)
+    def agent!(name, **attributes)
+      instance(name:, address: "module.#{name}", **attributes).tap do
+        InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services: { "fleet_agent" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+      end
+    end
+
+    # FLEET-AGENT-SERVICE: whether its services file lists the agent, and how fleet-cmdb last had the host.
+    it "says on the list whether each instance has the agent and how fleet-cmdb has it, linking to its host by hostname" do
+      agent!("fleet", fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: 1.hour.ago)
+      agent!("stale", fleet_host_id: 8, fleet_liveness: "offline", fleet_read_at: 1.hour.ago)
+      agent!("tardy", fleet_host_id: 9, fleet_liveness: "stale", fleet_read_at: 1.hour.ago)
+      agent!("unread")
+      instance(name: "bare", address: "module.bare")
       get instances_path
-      expect(rows.map { _1[6] }).to eq([ "No agent Install guide ↗ (opens in a new tab)", "Provisioned Open in fleet-cmdb ↗ (opens in a new tab)", "" ])
-      expect(page.at_css("tbody a[href='https://fleet.example.net/agents/install']")).to be_present
+      expect(rows.map { _1[6] }).to eq([ "Offline Open in fleet-cmdb ↗ (opens in a new tab)", "Stale Open in fleet-cmdb ↗ (opens in a new tab)", "Not installed",
+                                         "Online Open in fleet-cmdb ↗ (opens in a new tab)", "Installed Open in fleet-cmdb ↗ (opens in a new tab)" ])
+      expect(rows[0][2]).to include("Services: Agent offline") # a failure on the Services signal, so it sorts first
+      expect(rows[1][2]).to include("Services: Agent stale") # then a warning
+      expect(page.css("td.c-agent .dot-status").map { _1["class"].split.last }).to eq(%w[dot-fail dot-warn dot-off dot-ok dot-off])
       link = page.at_css("tbody a[href^='https://fleet.example.net/?']")
-      expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=fleet", "rel" => "noopener noreferrer")
+      expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=stale", "rel" => "noopener noreferrer")
       expect(link.at_css("span[aria-hidden='true']").text).to eq("↗")
       expect(link.at_css("span.sr-only").text).to eq(" (opens in a new tab)")
     end
 
-    it "links an instance with the agent to its host, and one without to fleet-cmdb's install guide, never install commands" do
-      get instance_path(instance(name: "stg-shadetree", address: "module.stg-shadetree", fleet_agent: true))
-      expect(page.text).to include("Provisioned with the fleet agent", "fleet_agent = true")
+    it "shows an instance with the agent with its host, and one without it where to add it, never install commands" do
+      get instance_path(agent!("stg-shadetree", fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: 1.hour.ago))
+      expect(page.at_css("#agent_heading").parent.text.squish).to include("Online in fleet-cmdb", "Installed by Ansible as a service. Read from fleet-cmdb about 1 hour ago.")
       expect(page.at_css("a[href='https://fleet.example.net/?q=stg-shadetree']").text).to eq("Find stg-shadetree in fleet-cmdb ↗ (opens in a new tab)")
-      get instance_path(instance(name: "bare", address: "module.bare", fleet_agent: false))
-      expect(page.text).to include("No agent", "fleet-cmdb's own install and approval flow")
-      expect(page.at_css("a[href='https://fleet.example.net/agents/install']").text).to eq("fleet-cmdb's install guide ↗ (opens in a new tab)")
+      get instance_path(agent!("pending", fleet_host_id: 8))
+      expect(page.at_css("#agent_heading").parent.text.squish).to include("Not read from fleet-cmdb yet")
+      get instance_path(instance(name: "bare", address: "module.bare"))
+      expect(page.at_css("#agent_heading").parent.text.squish).to include("Not installed", "Add it from the Services tab")
       expect(page.text).not_to match(/curl|install\.sh|--token/)
-      get instance_path(instance(name: "orphan", address: "module.orphan", in_git: false, fleet_agent: nil))
-      expect(page.text).to include("It is no longer in git, so its instance file can't say")
-      get instance_path(instance(name: "computed", address: "module.computed", fleet_agent: nil))
-      expect(page.text).to include("doesn't declare fleet_agent as a literal true or false")
-      expect(page.css("a[href^='https://fleet.example.net']")).to be_empty
     end
 
-    it "shows no fleet-cmdb links until the dashboard's address is set, and says where to set it" do
+    it "shows no fleet-cmdb links until the dashboard's address is set" do
       Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = nil
-      shown = instance(fleet_agent: true)
+      shown = agent!("fleet")
       get instances_path
-      expect(rows.first[6]).to eq("Provisioned")
+      expect(rows.first[6]).to eq("Installed")
       expect(page.css("tbody a[target='_blank']")).to be_empty
       get instance_path(shown)
-      expect(page.text).to include("fleet_cmdb_dashboard_url is set in config/console.yml")
       expect(page.css("a[target='_blank']")).to be_empty
     end
   end

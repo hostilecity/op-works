@@ -4,6 +4,10 @@
 # input names an environment variable (Settings, Service secrets), never a value. Removing a service from the file stops
 # the console managing it; Ansible doesn't uninstall it (each entry's uninstall says what to do by hand).
 #
+# The fleet agent (FLEET-AGENT-SERVICE) is a service like the others, with two differences: it is added only where its
+# image family has an agent release and fleet-cmdb is set up, and taking it out really uninstalls it (the catalog's
+# removes: uninstall), which the change records, so its apply plays the uninstall and retires the host in fleet-cmdb.
+#
 # The marketplace (SERVICES-MARKETPLACE; mockups services-v3-*.html) changes one service at a time: install adds it with
 # the dependencies main hasn't got (and, for PostgreSQL, its backups, which are part of it), edit replaces its inputs,
 # and remove takes it out with the roles that are part of it, refused while another service needs it. Each is still one
@@ -24,6 +28,7 @@ class ServicesRequest
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
+  validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
 
   # selected: { role => "1" } for the services to have. inputs: { role => { input => text } } as typed, a list's items
   # separated by commas or spaces.
@@ -174,10 +179,30 @@ class ServicesRequest
       names = services.keys
       title ||= operation_title
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
-      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services",
-                             files: [ { "services" => { "name" => instance.name, "services" => services } } ], actor:,
+      file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence }.compact
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file } ], actor:,
                              audit: { "services" => [ current.keys, names ] })
     end
+  end
+
+  # The roles this change takes out whose Remove really uninstalls them (the fleet agent).
+  def uninstalls = (current.keys - services.keys).select { catalog.entries[_1]&.uninstalls? }
+
+  # Why the fleet agent can't be added to this VM, or nil (FLEET-AGENT-SERVICE): its image family has no agent release
+  # (ADR 0020); fleet-cmdb isn't set up, so the worker couldn't get its token; or the host of its last Remove isn't retired
+  # yet, so a reinstall would find it still enrolled.
+  def agent_refusal
+    entry = catalog&.entries&.dig(ServiceCatalog::FLEET_AGENT) or return nil
+    family = entry.family_refusal(instance.family)
+    return "#{family}." if family
+    return "The fleet agent needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml." unless Integrations::FleetCmdb.ready?
+
+    # The latest Remove of it whose apply got as far as the uninstall: its retire not started (nil), under way or failed.
+    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: %w[applied failed])
+    removal = changes.order(id: :desc).find(&:removes_agent?)
+    return nil unless removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
+
+    "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
   end
 
   # Forgets the open changes it read, so RequestLock.hold checks again under the lock (also for ServicesMainCheck).
@@ -254,6 +279,11 @@ class ServicesRequest
     return if Integration.for("backup_bucket").set_up?
 
     errors.add(:base, "Backups need the Backup bucket: set it up in Settings, Integrations, or choose None.")
+  end
+
+  def agent_possible
+    problem = agent_refusal
+    errors.add(:base, problem) if problem
   end
 
   def changeable

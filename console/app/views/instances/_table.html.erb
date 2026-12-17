@@ -50,7 +50,7 @@
           <% if network %>
             <td role="cell" class="c-net"><%= tenant_vm_network(instance, network) %></td>
           <% else %>
-            <td role="cell" class="c-agent"><%= instance_agent(instance) %></td>
+            <td role="cell" class="c-agent"><%= instance_agent(row) %></td>
           <% end %>
           <td role="cell" class="c-act">
             <div class="row-menu" data-controller="disclosure">

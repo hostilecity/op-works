@@ -9,7 +9,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   let!(:small) { InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 20) }
   let!(:medium) { InstanceType.create!(name: "Medium", vcpus: 2, memory_gb: 4, disk_gb: 40) }
   let!(:instance) do
-    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40, fleet_agent: true,
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 40,
                      guest_grows_disk: true)
   end
   let!(:requested) do
@@ -46,8 +46,8 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 2 vCPU, 4 GB, 60 GB", state: "proposing")
     expect(change.files).to eq([ { "write" => values.merge("num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60) } ])
-    expect(change.token_variable).to be_nil # a resize leaves the user data alone: no token
-    expect(change.file_operations.sole.last.content).to include('variable "fleet_token_sandbox"', "default     = null")
+    # A VM requested before FLEET-AGENT-SERVICE keeps its file's fleet_agent line; its first-boot token is gone (FLEET-AGENT-SERVICE).
+    expect(change.file_operations.sole.last.content).to include("  fleet_agent = true\n").and(satisfy { !_1.include?("fleet_token") })
     expect(Run.order(:id).last).to have_attributes(job_type: "propose")
   end
 
@@ -167,7 +167,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
     expect(change).to have_attributes(kind: "retire", title: "Retire sandbox in fleet (Legacy)", files: [ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" } ])
-    expect(change.token_variable).to be_nil
+    expect(change.fleet_host_id).to be_nil # the console didn't pre-register its host
   end
 
   it "says a retired file is no longer the console's, even if one by that name is back" do

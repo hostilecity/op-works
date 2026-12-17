@@ -4,7 +4,6 @@ class RefreshPlansJob < ApplicationJob
   queue_as :default
 
   def perform
-    ChangeRequest.forget_expired_tokens!
     Runs.refresh_plans!(roots: Tenants::Roots.vm, actor: Audit::SYSTEM)
   end
 end
