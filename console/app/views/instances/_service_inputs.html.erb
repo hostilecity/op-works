@@ -16,7 +16,8 @@
      hint = service_input_hint(spec)
      tag.div(class: [ "svc-f", ("sm:col-span-2" if spec["type"] == "secret" && !compact) ]) { safe_join([ label_tag(id, "#{spec['label']}#{' (required)' if spec['required'] && !compact}"), control, tag.span(hint, id: "#{id}_hint", class: ("sr-only" if compact || hint.blank?)) ]) }
    end %>
-<% required, optional = entry.inputs.partition { |_, spec| spec["required"] } %>
+<%# Cloudflare Tunnel's routes are set on its Tunnel tab (TunnelRoute), never typed here. %>
+<% required, optional = entry.inputs.reject { |_, spec| spec["type"] == "routes" }.partition { |_, spec| spec["required"] } %>
 <% if required.any? %>
   <div class="svc-grid2"><% required.each do |input, spec| %><%= field_for.(input, spec) %><% end %></div>
 <% end %>

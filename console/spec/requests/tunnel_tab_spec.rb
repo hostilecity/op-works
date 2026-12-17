@@ -1,0 +1,290 @@
+require "rails_helper"
+
+# Cloudflare Tunnel's screens (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8; mockups services-v3-tunnel*.html): its marketplace
+# card and Install dialog with the outbound its tenant needs, the Tunnel tab (the read's age and tiles, Routes with each
+# record's DNS state, the journal redacted, the Tunnel card, Recent runs and About), Refresh, and the route dialogs, each
+# opening a change. Drawn on a tenant of its own, as the mockups.
+RSpec.describe "Tunnel tab", :signed_in, type: :request do
+  let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
+  let(:account) { "fedcba9876543210fedcba9876543210" }
+  let!(:tenant) { new_tenant!("apps", posture: "protected", state: "ready", root_written: true) }
+  let!(:vm) do
+    Instance.create!(tenant: "apps", name: "cloudflared", address: "module.cloudflared", in_git: true, in_state: true, power_state: "on", family: "debian13",
+                     dns_name: "cloudflared-vm.hostilecity.net", num_cpus: 1, memory_mb: 1024, disk_gb: 20)
+  end
+  let(:now) { Time.zone.parse("2026-12-17 14:05:00 UTC") }
+  let(:routes) do
+    [ { "hostname" => "shadetree.hostilecity.net", "vm" => "prod-shadetree", "port" => 443, "scheme" => "https" },
+      { "hostname" => "stg-shadetree.hostilecity.net", "vm" => "stg-shadetree", "port" => 443, "scheme" => "https" },
+      { "hostname" => "fleet.hostilecity.net", "vm" => "fleet-api", "port" => 443, "scheme" => "https" } ]
+  end
+  let(:vm_read) do
+    { "active_state" => "active", "sub_state" => "running", "load_state" => "loaded", "active_since" => "2026-12-11T09:00:00Z", "ready" => true, "connections" => 4,
+      "requests" => 118_200, "errors" => 355, "locations" => %w[ewr08 iad03], "version" => "2026.11.1", "tunnel_id" => "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10", "protocol" => "quic",
+      "journal" => [ { "time" => "13:52:10", "level" => "INF", "text" => "Registered tunnel connection connIndex=0 location=ewr08 protocol=quic" },
+                     { "time" => "13:52:10", "level" => "INF", "text" => "Registered tunnel connection connIndex=1 location=iad03 protocol=quic" },
+                     { "time" => "13:52:11", "level" => "INF", "text" => "Registered tunnel connection connIndex=2 location=ewr08 protocol=quic" },
+                     { "time" => "13:52:11", "level" => "INF", "text" => "Registered tunnel connection connIndex=3 location=iad03 protocol=quic" },
+                     { "time" => "13:58:40", "level" => "ERR", "text" => "Origin timed out path=/hooks?key=[redacted] originService=https://fleet-api-vm.hostilecity.net" },
+                     { "time" => "14:01:02", "level" => "INF", "text" => "Updated to new configuration version=14" } ] }
+  end
+
+  before do
+    travel_to(now)
+    StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+    cloudflare_checked!("hostilecity.net", account:)
+    %w[prod-shadetree stg-shadetree fleet-api console].each { Instance.create!(tenant: "apps", name: _1, address: "module.#{_1}", in_git: true, in_state: true, power_state: "on") }
+  end
+
+  def page = Nokogiri::HTML(response.body)
+
+  def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
+
+  def tiles = page.css("#tunnel_tiles .rn-tile").map { |tile| tile.css("span.l, span.v, span.s").map { _1.text.squish } }
+
+  def rows = page.css("#tunnel_routes tbody tr").map { |row| row.css("td").map { _1.text.squish } }
+
+  def facts(selector) = page.at_css(selector).css(".svc-dl dt, .svc-dl dd").map { _1.text.squish }.each_slice(2).to_h
+
+  def tab = ServiceCatalog::TUNNEL
+
+  def installed!(routes: self.routes)
+    InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: { tab => { "tunnel_name" => "apps" }.merge(routes.any? ? { "routes" => routes } : {}) },
+                            commit_sha: "a" * 40, synced_at: now)
+    ChangeRequest.create!(root: "apps", title: "Install Cloudflare Tunnel on cloudflared in apps", kind: "services", state: "applied", merge_sha: "c" * 40, merged_at: Time.zone.parse("2026-12-09 10:00 UTC"),
+                          files: [ { "services" => { "name" => "cloudflared", "services" => { tab => { "tunnel_name" => "apps" } } } },
+                                   { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => [] } } ],
+                          **ChangeRequest.requested_by(operator))
+  end
+
+  def run!(job_type, state, parameters: { "tenant" => "apps", "instance" => "cloudflared" })
+    Run.create!(job_type:, parameters:, root: "apps", state:, **Run.starter_columns(Audit::SYSTEM))
+  end
+
+  def read!(state: "online", vm: vm_read, read_at: now - 2.minutes, dns: routes.to_h { [ _1["hostname"], "in_place" ] })
+    TunnelRead.create!(tenant: "apps", name: "cloudflared", run: run!("tunnel_read", "succeeded"), state:, vm:, read_at:, samples: [ [ (now - 58.minutes).iso8601, 100_000, 300 ], [ read_at.iso8601, vm["requests"], vm["errors"] ] ],
+                       dns:, dns_run: run!("plan", "succeeded", parameters: { "root" => "apps" }), dns_read_at: now - 30.minutes)
+  end
+
+  def integrations!
+    Integration.transaction do
+      Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator)
+      Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator)
+    end
+  end
+
+  it "offers Cloudflare Tunnel as a card saying what outbound it needs, and installs it with what its tenant has and lacks" do
+    InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
+    get instance_path(vm, tab: "services")
+    dump("tunnel-marketplace")
+    card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Tunnel" }
+    expect(card.at_css(".svc-meta").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
+    expect(card.at_css(".svc-card-t span").text).to eq("Networking")
+
+    allow(ChangeRequest).to receive(:tenant_access_state).with("apps").and_return({ "egress" => [ { "alias" => "Cloudflare", "ports" => "443", "protocol" => "TCP" },
+                                                                                                   { "alias" => "debian", "ports" => "80:443", "protocol" => "TCP" } ] })
+    get instance_path(vm, tab: "services", install: tab)
+    dump("tunnel-install")
+    expect(page.at_css("#service_dialog_title").text).to eq("Install Cloudflare Tunnel on cloudflared")
+    expect(page.at_css("#services_request_inputs_cloudflare_tunnel_tunnel_name")["value"]).to eq("apps")
+    expect(page.at_css("[name*='[routes]']")).to be_nil
+    expect(page.css("#tunnel_outbound tbody tr").map { |row| row.css("td").map { _1.text.squish } }).to eq([
+      [ "Cloudflare Tunnel connections (QUIC, or HTTP/2 over TCP)", "7844 tcp, udp", "Missing" ], [ "Cloudflare Cloudflare's API; update checks are off", "443/tcp", "In place" ],
+      [ "debian apt and unattended-upgrades", "80, 443", "In place" ], [ "pkg.cloudflare.com Cloudflare's apt repository, for install and updates", "443/tcp", "Missing" ]
+    ])
+    expect(page.css("#service_dialog a").find { _1.text == "apps's Access tab" }["href"]).to eq("/tenants/apps?tab=access")
+
+    post install_service_instance_path(vm), params: { services_request: { service: tab, inputs: { tab => { tunnel_name: "apps" } } } }
+    change = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => [] })
+  end
+
+  it "says a public tenant has HTTP and HTTPS out built in, and a legacy tenant's outbound isn't known" do
+    tenant.update!(posture: "public")
+    InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
+    get instance_path(vm, tab: "services", install: tab)
+    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Missing", "In place", "In place", "In place" ])
+    legacy = Instance.create!(tenant: "legacy/shadetree", name: "edge", address: "module.edge", in_git: true, in_state: true, dns_name: "edge-vm.hostilecity.net")
+    get instance_path(legacy, tab: "services", install: tab)
+    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Not known" ] * 4)
+    expect(page.at_css("#service_dialog").text).to include("Add the missing ones on the tenant's Access tab.")
+  end
+
+  it "shows the tab as the mockup does: tiles, routes with their DNS state and a pending one, the log redacted, the Tunnel card, Recent runs and About" do
+    installed!
+    read = read!
+    ServiceCheck.create!(tenant: "apps", name: "cloudflared", run: run!("service_check", "succeeded"), state: "in_sync", changed_tasks: 0, checked_at: now - 25.minutes)
+    pending = ChangeRequest.create!(root: "apps", title: "Route console.hostilecity.net to console:443 on cloudflared's tunnel", kind: "services", state: "waiting_for_approval",
+                                    files: [ { "services" => { "name" => "cloudflared", "services" => { tab => { "tunnel_name" => "apps", "routes" => routes + [ routes.last.merge("hostname" => "console.hostilecity.net", "vm" => "console") ] } } } },
+                                             { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => %w[console.hostilecity.net fleet.hostilecity.net shadetree.hostilecity.net stg-shadetree.hostilecity.net] } } ],
+                                    **ChangeRequest.requested_by(operator))
+    get instance_path(vm, tab:)
+    dump("tunnel-tab")
+    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Settings])
+    expect(page.at_css("#tunnel_asof").text.squish).to eq("As of 17 Dec 14:03 UTC: connections and version from the instance, read by run ##{read.run_id}, DNS from plan ##{read.dns_run_id}. Refreshed every 5 min. Refresh")
+    expect(tiles).to eq([ [ "Connections", "4 of 4", "QUIC, to ewr08 and iad03" ], [ "Routes", "4", "3 in place, 1 pending" ], [ "Requests, last hour", "18.2 k", "0.3% errors at the origin" ],
+                          [ "cloudflared", "2026.11.1", "Version pinned on main · up 6 days" ] ])
+    expect(rows).to eq([
+      [ "fleet.hostilecity.net to fleet-api · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
+      [ "shadetree.hostilecity.net to prod-shadetree · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
+      [ "stg-shadetree.hostilecity.net to stg-shadetree · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
+      [ "console.hostilecity.net to console · 443, HTTPS", "Pending Change ##{pending.id} waits for your approval", "" ]
+    ])
+    expect(page.css("#tunnel_log pre .rd").map(&:text)).to eq([ "[redacted]" ])
+    expect(page.at_css("#tunnel_log pre").text.lines.size).to eq(6)
+    expect(facts("#tunnel_card")).to eq("Name" => "apps", "Tunnel ID" => "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10", "Created by" => "Terraform, 9 Dec · change ##{ChangeRequest.first.id}",
+                                        "Defined in" => "tenants/apps/instance_cloudflared.tunnel.tf", "Routes from" => "The services file on main, rendered by Ansible",
+                                        "DNS zone" => "hostilecity.net", "Runs as" => "cloudflared, systemd unit cloudflared.service",
+                                        "Credential" => "On the instance only 0600 root, given to the service by systemd; not in git, logs or Activity")
+    expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Waiting for approval: change ##{pending.id}, Route console.hostilecity.net")
+    about = page.css("section[aria-labelledby='about_heading']").last
+    expect(about.css("dd").map { _1.text.squish }).to eq([ "cloudflare_tunnel, version 1", "cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned", "In sync · 17 Dec 13:40 UTC" ])
+    expect(about.at_css("button[disabled]").text).to eq("Remove Cloudflare Tunnel")
+    expect(page.text).not_to include("VM")
+  end
+
+  it "says what it doesn't know yet: no read, a read on its way, an old one, a failed one, and records not planned, drifted or being removed" do
+    installed!(routes: routes.first(2))
+    get instance_path(vm, tab:)
+    expect(page.at_css("#tunnel_asof").text.squish).to eq("Not read yet. Refreshed every 5 min. Refresh")
+    expect(tiles.first(3)).to eq([ [ "Connections", "Not read yet", "Read every 5 minutes" ], [ "Routes", "2", "0 in place, 2 not in place" ], [ "Requests, last hour", "—", "Not read yet" ] ])
+    expect(rows.map(&:second)).to eq([ "Not planned yet Refresh plans its root" ] * 2)
+    expect(page.at_css("#tunnel_log").text).to include("Not read yet.")
+    expect(facts("#tunnel_card")["Tunnel ID"]).to eq("Not read yet")
+
+    TunnelRead.create!(tenant: "apps", name: "cloudflared", dns: { "shadetree.hostilecity.net" => "drifted", "stg-shadetree.hostilecity.net" => "pending" }, dns_run: run!("plan", "succeeded", parameters: { "root" => "apps" }))
+    reading = run!("tunnel_read", "running")
+    get instance_path(vm, tab:)
+    expect(page.at_css("#tunnel_asof").text.squish).to start_with("Not read yet; DNS from plan #")
+    expect(page.at_css("#tunnel_asof").text.squish).to include("Reading now: Tunnel read ##{reading.id}.")
+    expect(page.at_css("#refresh_tunnel")["disabled"]).to eq("disabled")
+    expect(rows.map(&:second)).to eq([ "Drifted Changed in Cloudflare; the next apply puts it back", "Pending Not applied yet" ])
+    reading.update!(state: "succeeded")
+
+    TunnelRead.delete_all
+    read!(state: "unreachable", read_at: now - 20.minutes, vm: vm_read.merge("journal" => []))
+    removal = ChangeRequest.create!(root: "apps", title: "Remove route", kind: "services", state: "waiting_for_approval",
+                                    files: [ { "services" => { "name" => "cloudflared", "services" => { tab => { "tunnel_name" => "apps", "routes" => routes.first(1) } } } },
+                                             { "tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => %w[shadetree.hostilecity.net] } } ],
+                                    **ChangeRequest.requested_by(operator))
+    get instance_path(vm, tab:)
+    expect(page.at_css("#tunnel_asof").text).to include("Older than 15 minutes.")
+    expect(tiles.first).to eq([ "Connections", "Not known", "The instance couldn't be reached" ])
+    expect(rows.second.second).to eq("Pending Change ##{removal.id} removes it")
+    expect(page.at_css("#tunnel_log").text).to include("The journal had no lines.")
+    removal.update!(state: "rejected")
+
+    TunnelRead.update_all(state: "failed")
+    get instance_path(vm, tab:)
+    expect(tiles.first.last).to eq("The last read failed")
+    TunnelRead.update_all(state: "offline", vm: vm_read.merge("active_state" => "failed", "connections" => 0, "requests" => 0, "errors" => 0))
+    get instance_path(vm, tab:)
+    expect(tiles.first).to eq([ "Connections", "0 of 4", "cloudflared is failed" ])
+    TunnelRead.update_all(state: "degraded", vm: vm_read.merge("connections" => 2, "protocol" => nil, "locations" => [], "active_since" => nil, "version" => nil), samples: [ [ (now - 2.minutes).iso8601, 0, 0 ] ])
+    get instance_path(vm, tab:)
+    expect(tiles.values_at(0, 2, 3)).to eq([ [ "Connections", "2 of 4", "" ], [ "Requests, last hour", "0", "No requests · since cloudflared started" ], [ "cloudflared", "—", "Version pinned on main" ] ])
+    expect(page.at_css("#tunnel_card").text).to include("Terraform, 9 Dec")
+  end
+
+  it "has no routes yet: says so, and offers Remove, which stops cloudflared and destroys the tunnel in one change" do
+    installed!(routes: [])
+    ChangeRequest.update_all(merged_at: nil, merge_sha: nil, state: "rejected")
+    get instance_path(vm, tab:)
+    expect(page.at_css("#tunnel_routes").text).to include("No routes yet.")
+    expect(facts("#tunnel_card")).to include("Created by" => "Terraform", "DNS zone" => "—")
+    expect(page.at_css("#tunnel_runs").text).to include("Rejected: change #")
+    expect(page.at_css("#remove_cloudflare_tunnel")["href"]).to eq(instance_path(vm, tab:, remove: tab))
+
+    get instance_path(vm, tab:, remove: tab)
+    dump("tunnel-remove")
+    expect(page.at_css("#service_dialog").text.squish).to include("This stops cloudflared and destroys the tunnel in Cloudflare.", "Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel")
+    expect(page.at_css("#service_dialog button[type=submit]").text).to eq("Open change")
+    post remove_service_instance_path(vm), params: { services_request: { service: tab }, ConfirmsName::PARAM => "cloudflared" }
+    change = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(change.files.last).to eq("delete" => "tf-config/tenants/apps/instance_cloudflared.tunnel.tf")
+    get instance_path(vm, tab: "services")
+    expect(page.text).not_to include("Recent runs")
+    ChangeRequest.delete_all
+    InstanceService.delete_all
+    get instance_path(vm, tab: "services")
+    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Settings])
+  end
+
+  it "reads the tunnel again on Refresh, once, with instance access and GitHub and the tunnel on main" do
+    post refresh_tunnel_instance_path(vm)
+    expect(flash[:alert]).to eq("Set up Instance access and GitHub in Settings, Integrations first.")
+    integrations!
+    post refresh_tunnel_instance_path(vm)
+    expect(flash[:alert]).to eq("cloudflared has no Cloudflare Tunnel on main.")
+    installed!
+    post refresh_tunnel_instance_path(vm)
+    expect(response).to redirect_to(instance_path(vm, tab:))
+    expect(flash[:notice]).to eq("Reading cloudflared's tunnel.")
+    expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(parameters: { "tenant" => "apps", "instance" => "cloudflared" }, started_by_type: "operator")
+    post refresh_tunnel_instance_path(vm)
+    expect(flash[:notice]).to eq("A read of cloudflared's tunnel is already on its way.")
+  end
+
+  it "adds, edits and removes routes in dialogs, each opening a change, and refuses in the dialog" do
+    installed!
+    read!
+    get instance_path(vm, tab:, route: "add")
+    dump("tunnel-route-add")
+    expect(page.at_css("#service_dialog_title").text).to eq("Add a route to apps")
+    expect(page.css("#tunnel_route_zone option").map(&:text)).to eq([ "hostilecity.net" ])
+    expect(page.css("#tunnel_route_vm option").map(&:text)).to eq([ "", "cloudflared", "console", "fleet-api", "prod-shadetree", "stg-shadetree" ])
+    expect(page.css("#tunnel_route_scheme option").map(&:text)).to eq([ "HTTPS, verifying the origin's certificate", "HTTP" ])
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "console", zone: "hostilecity.net", vm: "console", port: "443", scheme: "https" } }
+    change = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(flash[:notice]).to eq("Route console.hostilecity.net to console:443 on cloudflared's tunnel. The worker is opening the pull request and planning it.")
+    expect(change.files.last.dig("tunnel", "routes")).to include("console.hostilecity.net")
+
+    get instance_path(vm, tab:, route: "edit", hostname: "stg-shadetree.hostilecity.net")
+    expect(page.at_css("#service_dialog .svc-callout").text).to include("Change ##{change.id} for cloudflared's services is still open.")
+    expect(page.at_css("#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
+    change.update!(state: "rejected")
+    get instance_path(vm, tab:, route: "edit", hostname: "stg-shadetree.hostilecity.net")
+    dump("tunnel-route-edit")
+    expect(page.at_css("#service_dialog_title").text).to eq("Edit stg-shadetree.hostilecity.net")
+    expect(page.at_css("#tunnel_route_vm option[selected]").text).to eq("stg-shadetree")
+    expect(page.at_css("#service_dialog").text).to include("To change the hostname, add a new route and remove this one.")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "edit", route: "stg-shadetree.hostilecity.net", vm: "stg-shadetree", port: "443", scheme: "https" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#service_dialog [role=alert]").text.squish).to eq("Nothing was opened. These are the services main has already: nothing to change.")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "edit", route: "stg-shadetree.hostilecity.net", vm: "stg-shadetree", port: "8443", scheme: "http" } }
+    edit = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(edit))
+    expect(edit.files.size).to eq(1)
+    edit.update!(state: "rejected")
+
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    dump("tunnel-route-remove")
+    expect(page.at_css("#service_dialog_title").text).to eq("Remove fleet.hostilecity.net?")
+    expect(page.at_css("#service_dialog").text).to include("Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "remove", route: "fleet.hostilecity.net" } }
+    removal = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(removal))
+    expect(removal.files.last.dig("tunnel", "routes")).not_to include("fleet.hostilecity.net")
+    removal.update!(state: "rejected")
+
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shadetree", zone: "hostilecity.net", vm: "prod-shadetree", port: "443" } }
+    expect(response).to redirect_to(instance_path(vm, tab:, route: "edit", hostname: "shadetree.hostilecity.net"))
+    expect(flash[:alert]).to eq("shadetree.hostilecity.net is already a route: edit it instead.")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "99999" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#service_dialog_title").text).to eq("Add a route to apps")
+    expect(page.at_css("#tunnel_route_hostname")["value"]).to eq("shop")
+    expect(page.at_css("#service_dialog [role=alert]").text.squish).to eq("Nothing was opened. Port must be a port from 1 to 65535")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "rename" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    post tunnel_route_instance_path(vm), params: { tunnel_route: "x" }
+    expect(response).to have_http_status(:unprocessable_content)
+
+    get instance_path(vm, tab:, route: "edit", hostname: "gone.hostilecity.net")
+    expect(page.at_css("#service_dialog .svc-callout").text).to eq("gone.hostilecity.net isn't one of cloudflared's routes on main.")
+    expect(page.at_css("#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
+  end
+end

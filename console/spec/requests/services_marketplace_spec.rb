@@ -52,10 +52,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#services_heading").text).to eq("Services on fleet")
     # Backups are part of PostgreSQL: no card of their own.
     expect(cards).to eq([ [ "Docker", "Installed", "In step" ], [ "PostgreSQL", "Installed", "In step" ], [ "GitHub Actions runner", "Available", "" ],
-                          [ "Fleet agent", "Available", "" ] ])
+                          [ "Cloudflare Tunnel", "Available", "" ], [ "Fleet agent", "Available", "" ] ])
     expect(page.css("#services_installed, #services_available").map(&:text)).to eq(%w[Installed Available])
-    expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 4", "Installed 2", "Available 2" ])
-    expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "CI/CD 1", "Agents 1" ])
+    expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 5", "Installed 2", "Available 3" ])
+    expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 5", "Runtime 1", "Databases 1", "CI/CD 1", "Networking 1", "Agents 1" ])
     expect(page.css("article.svc-card")[1].at_css(".svc-meta").text).to eq("Needs Docker")
     expect(page.css("article.svc-card")[0].at_css("a")["href"]).to eq(instance_path(fleet, tab: "docker"))
     expect(page.css("article.svc-card")[2].at_css("a")["href"]).to eq(instance_path(fleet, tab: "services", install: "github_runner"))

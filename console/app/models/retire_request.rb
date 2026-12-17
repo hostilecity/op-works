@@ -20,6 +20,8 @@ class RetireRequest
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
+    # CLOUDFLARE-TUNNEL-SERVICE: its tunnel is Terraform beside its file, which a retire would leave in the root.
+    return "Cloudflare Tunnel is on #{instance.name}: remove it from its Tunnel tab first, so Terraform destroys the tunnel." if InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
     # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
     if (tidy = ChangeRequest.pending_tidy_for(instance.name))
       return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."

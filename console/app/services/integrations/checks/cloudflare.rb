@@ -2,7 +2,8 @@ module Integrations
   module Checks
     # Cloudflare with an API token (NFR-1): it is active, looks each allowed zone up by name (Zone Read, which modules/vm's
     # cloudflare_zone data source needs: VM-DNS-ZONE), reads DNS in it, and sees no other zone. Each zone it reads DNS in
-    # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare).
+    # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare). Cloudflare Tunnel
+    # (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment): the zones' one account is recorded, and its tunnels listed.
     class Cloudflare < Check
       API = "https://api.cloudflare.com/client/v4".freeze
       MAX_PAGES = 5
@@ -28,6 +29,23 @@ module Integrations
         end
         extra = zones.keys - wanted
         extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
+        tunnel_access(wanted.filter_map { zones[_1] })
+      end
+
+      # Account, Cloudflare Tunnel, Edit, which Terraform needs to create and destroy tunnels: the zones' account (one), from
+      # the zones themselves, recorded with its result for the tunnels' generated files (the ID isn't secret), and its
+      # tunnels listed. Listing proves the permission's read, which Edit includes; only creating a tunnel would prove Edit
+      # itself, and a check creates nothing.
+      def tunnel_access(zone_ids)
+        return if zone_ids.empty?
+
+        accounts = zone_ids.filter_map { get("/zones/#{_1}").then { |zone| zone.json.dig("result", "account", "id") if zone.ok? } }.uniq
+        return failed("Can't tell which one account the zones are in: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
+
+        tunnels = get("/accounts/#{accounts.first}/cfd_tunnel?per_page=1&is_deleted=false")
+        return passed("Lists Cloudflare Tunnels in the zones' account", "account" => { "id" => accounts.first }) if tunnels.ok?
+
+        failed("Can't list Cloudflare Tunnels in the zones' account: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit")
       end
 
       def visible_zones

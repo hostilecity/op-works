@@ -11,7 +11,8 @@ module ServicesHelper
     "monitor" => '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 12l3-3 2 2 4-4M9 20h6M12 16v4"/>',
     "storage" => '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/>',
     "mail" => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
-    "box" => '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
+    "box" => '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    "tunnel" => '<path d="M7.5 18.5h9.75a3.75 3.75 0 0 0 .6-7.45A5.5 5.5 0 0 0 7.3 9.6 4.5 4.5 0 0 0 7.5 18.5z"/><path d="M10 14.5h5M13 12.5l2 2-2 2"/>'
   }.freeze
 
   # A service's glyph in its coloured tile, or bare (tile: false) for a tab.

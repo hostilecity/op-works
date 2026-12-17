@@ -9,9 +9,14 @@ module Runs
   # first (Runs::FleetEnrollment). A change that removes it plays fleet_agent_remove.yml before the services, which really
   # uninstalls it, and as soon as that has finished retires its host in fleet-cmdb in a fleet_retire run of its own,
   # whatever the rest of the apply does.
+  #
+  # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork): a change that writes or deletes its tunnel file binds
+  # its approval to the root's plan too, and applies Terraform, then Ansible, with the tunnel's credential in the
+  # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
     include FleetEnrollment
+    include TunnelWork
 
     job_type "service_apply"
     NEEDED = %w[github vm_access].freeze
@@ -39,15 +44,22 @@ module Runs
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
           env = secret_env(log)
-          if ServicesPlan.for(content, tree, nil).fingerprint != change.approved_plan_hash
+          terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
+          services = ServicesPlan.for(content, tree, nil)
+          if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
-            plan = ServicesPlan.for(content, tree, "Main changed since the approved check. #{check_summary(playbook(log, workspace, host, env, check: true))}")
+            recheck = check_summary(playbook(log, workspace, host, env, check: true))
+            services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
+            plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
             run.update_columns(summary: plan.summary)
             change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
-            raise Runs::Failure.new("needs_approval", "main's services file or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
+            raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
           remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
+          remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+          apply_tunnel(change, log, workspace) if terraform
+          env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
           recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
           drop_unused_host(run, log, change.root, change.instance_name)
           unless recap&.finished?
@@ -73,6 +85,16 @@ module Runs
 
       raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
+    end
+
+    # Remove stops cloudflared before Terraform destroys its tunnel (CLOUDFLARE-TUNNEL-SERVICE): a tunnel destroyed under a
+    # running connector would leave it retrying. Nothing else is applied when it doesn't finish.
+    def remove_tunnel!(log, workspace, host, env, change)
+      recap = playbook(log, workspace, host, env, check: false, file: "cloudflare_tunnel_remove.yml")
+      return if recap&.finished?
+
+      raise Runs::Failure.new("exit_status", "Ansible didn't stop cloudflared on #{change.instance_name} " \
+                                             "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied, and the tunnel is still there")
     end
 
     # Once the agent is uninstalled, its host in fleet-cmdb: retired by the id the instance stored, in a run of its own,

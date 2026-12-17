@@ -356,6 +356,7 @@ module Runs
     def refuse_unexpected!(change, operation, target, result)
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return if EXPECTED.fetch(change.kind).include?(result)
+      return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
 
       path = operation == :write ? target.path : target
       name = change.instance_name
@@ -364,7 +365,7 @@ module Runs
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
         "retire" => "#{path} isn't on main: #{name} was already retired",
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
-        "services" => "main already has these services for #{change.instance_name}: nothing to change",
+        "services" => operation == :delete ? "#{path} isn't on main: nothing to delete" : "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
@@ -399,12 +400,23 @@ module Runs
       end
     end
 
+    def pull_merge_words(change)
+      if change.kind == "services" && change.tunnel?
+        "The console merges this pull request only after Terraform's plan and Ansible's check of it are approved with a second factor, and applies main with Terraform, " \
+          "then Ansible (FR-S.2, CLOUDFLARE-TUNNEL-SERVICE). The tunnel's credential stays in the root's state."
+      elsif change.kind == "services"
+        "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)."
+      else
+        "The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2)."
+      end
+    end
+
     def pull_body(change)
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
         "#{move_body(change)}" \
-        "#{change.kind == 'services' ? "The console merges this pull request only after Ansible's check of it is approved with a second factor, and applies main with Ansible (FR-S.2, P4-INSTALL)." : 'The console merges this pull request only after its plan is approved with a second factor, and applies the merged commit on main (FR-S.2).'}\n\n" \
+        "#{pull_merge_words(change)}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end
   end

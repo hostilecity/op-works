@@ -45,7 +45,11 @@
         <% if parts.any? %>
           <p class="svc-callout bad"><b><%= parts.map(&:title).to_sentence %> stop too.</b> <%= parts.one? ? "It is" : "They are" %> part of <%= entry.title %>.<%= " Backups already in the bucket stay until they expire." if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %></p>
         <% end %>
-        <% if uninstalls %>
+        <% if entry.tunnel? %>
+          <p class="svc-callout bad"><b>This stops cloudflared and destroys the tunnel in Cloudflare.</b> Its hostnames already have no routes.</p>
+          <p>Opens a change. On apply, Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel, and its file goes from the tenant's root.</p>
+          <p class="text-[12.5px] text-muted"><%= entry.uninstall %></p>
+        <% elsif uninstalls %>
           <p class="svc-callout bad"><b>This uninstalls the agent and retires <%= instance.name %>'s host in fleet-cmdb.</b> fleet-cmdb stops expecting reports from it.</p>
           <p>Opens a change. On apply, Ansible stops and uninstalls the agent, then the worker retires the host through fleet-cmdb's operator API.</p>
           <p class="text-[12.5px] text-muted">Only a host the console pre-registered can be retired this way. For an older one, the run says so and you retire it in fleet-cmdb by hand.</p>
@@ -66,7 +70,7 @@
       </div>
       <div class="svc-df">
         <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls ? "Uninstall and retire" : "Open change" %></button>
+        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>><%= uninstalls && !entry.tunnel? ? "Uninstall and retire" : "Open change" %></button>
       </div>
     <% end %>
   <% end %>

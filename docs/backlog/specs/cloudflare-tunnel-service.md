@@ -116,3 +116,16 @@ Add route also refuses:
 - Cloudflare Access policies for the hostnames.
 - Load balancing, several connector replicas, several tunnels on one VM.
 - Private network routing, TCP or SSH routes, wildcard hostnames.
+
+## As built (#324)
+
+Readings the build chose where the spec left a choice, each the simplest:
+
+- **One zone per tunnel.** `dns_zone` is the zone of the tunnel instance's own record, and Add route's Zone offers that zone when the Cloudflare token can edit it. A route in another zone would be another tunnel.
+- **The tunnel's ID** goes in cloudflared's configuration from the credential itself (its `TunnelID`), read by the role in a `no_log` task: one sensitive output, `tunnel_<vm>_credential`, and no second one. The Tunnel card shows the ID from the instance's read.
+- **The credential reaches Ansible only in the apply** of a change that writes the tunnel file (install, and a route added or removed). Every other run on the instance (checks, an edited route, another service's change) leaves the credential already on the instance as it is; a check of an instance without one skips the configuration and the service.
+- **The signing key** is `ansible/roles/cloudflare_tunnel/files/cloudflare-main.gpg`, which the owner adds in a reviewed pull request (the role's defaults say how); the role refuses to run without it.
+- **The lock file.** The install's propose run records hashicorp/random in the root's `.terraform.lock.hcl` with `terraform init -backend=false` before its commit; a new tenant's generated lock file keeps its header.
+- **DNS states** come from the root's plans: each plan of the root records each route record's state for the Tunnel tab.
+- **The install dialog's outbound rows** are In place when the tenant's outbound rules on main name the OPNsense alias `Cloudflare` (7844 TCP and UDP, 443 TCP), `debian` (80 and 443 TCP) or `pkg_cloudflare_com` (443 TCP) with those ports, or, for 80 and 443, when its posture has HTTP and HTTPS out built in. A legacy tenant's are Not known.
+- **Retire and Move** are refused while the instance has Cloudflare Tunnel: its tunnel file would stay in the root.

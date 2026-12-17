@@ -1,6 +1,6 @@
 # ADR 0009: Services are Ansible roles with closed inputs
 
-- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): the fleet agent is an Ansible role, Remove may uninstall, and an image-family gate
+- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): the fleet agent is an Ansible role, Remove may uninstall, and an image-family gate; amended by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17, below; its spec approved by the owner, 2026-12-17): two input types, an icon, and a services change that carries the tunnel's Terraform
 - Decision issue: DEC-09
 - Requirements: `FR-4.1`, `FR-4.2`, `FR-4.3`, `AC-4.1`, `AC-4.2`, `AC-4.3`
 
@@ -45,3 +45,12 @@ The owner decided on 2026-12-16 that the fleet agent is a marketplace card like 
   - `family_gate`: one of a closed list, today only `fleet_agent`: the role isn't offered on a VM whose image family has no agent release (`fleet_agent_since` in `config/image_families.yml`, ADR 0020); the card says why ("No agent release supports Ubuntu 26.04 LTS yet"). A VM whose family isn't known is offered it: the agent's own preflight refuses an OS it doesn't support and changes nothing.
   - `egress`: the destinations the role needs out of a protected or private tenant, in words, which its card and Install dialog show (the agent: raw.githubusercontent.com and fleet-cmdb's agent API).
 - **No tab for the fleet agent.** Its installed card says whether fleet-cmdb has the host online and links there, with Remove on the card.
+
+## Amendment: Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, 2026-12-17; its spec approved by the owner, 2026-12-17)
+
+The owner decided that Cloudflare Tunnel is a marketplace app whose tunnel and routes' DNS records are Terraform beside its services file (spec `docs/backlog/specs/cloudflare-tunnel-service.md`, mockups `docs/mockups/console/services-v3-tunnel*.html`, PR #316). What the catalog gains for it:
+
+- **Two input types,** checked by `ServiceCatalog` and `ansible/inventory.py` alike: `label`, one lowercase name of letters, digits and hyphens (the tunnel's name); and `routes`, a non-empty list of `{ hostname, vm, port, scheme }`, no hostname twice, `scheme` `https` or `http`. The inventory adds each route's `origin`, the name it gives that instance. A `routes` input is never typed in a dialog: the role's tab sets it.
+- **One more icon,** `tunnel`.
+- **`cloudflare_tunnel` removes with `uninstall`:** its apply plays `ansible/cloudflare_tunnel_remove.yml` (limited to the VM, refusing more than one host) before Terraform destroys the tunnel.
+- **A services change may carry the tunnel's file,** `instance_<vm>.tunnel.tf` (ADR 0004), written or deleted beside the services file; its check is Terraform's plan and Ansible's, under one approval, and its apply runs Terraform, then Ansible. It isn't offered at request: its tunnel is created by its own install's change.

@@ -1,0 +1,39 @@
+# The console's catalog entry for Cloudflare Tunnel (ADR 0009, FR-4.1, FR-6.8; CLOUDFLARE-TUNNEL-SERVICE). One install
+# is one tunnel. The tunnel and each route's DNS record are Terraform in the instance's tenant root, in the generated
+# instance_<name>.tunnel.tf beside its services file; this role installs cloudflared from Cloudflare's apt repository
+# and renders its configuration from the routes in the services file. The tunnel's credential lives only in Terraform
+# state: the worker reads it when it applies and passes it in the environment (OP_WORKS_TUNNEL_CREDENTIAL), never in
+# git, this file, a services file or a log. Routes never create or change access rules. Remove stops cloudflared
+# (cloudflare_tunnel_remove.yml), and Terraform destroys the tunnel in the same change.
+name: cloudflare_tunnel
+title: Cloudflare Tunnel
+version: 1
+description: "cloudflared: publishes hostnames on Cloudflare to ports on instances, with no port open to the internet."
+installed_by: ansible
+category: networking
+icon: tunnel
+removes: uninstall
+egress:
+  - "Cloudflare: 7844 tcp and udp, 443"
+  - pkg.cloudflare.com
+  - the Debian mirrors
+depends_on: []
+inputs:
+  tunnel_name:
+    label: Tunnel name
+    type: label
+    required: true
+    description: Its name in Cloudflare. Terraform creates it, locally managed, when the change is applied.
+  routes:
+    label: Routes
+    type: routes
+    required: false
+    description: Hostname to instance and port, set on the Tunnel tab.
+# Its metrics listen on 127.0.0.1 only.
+ports: []
+check: >-
+  The package, its pinned version and hold, the repository, the unit and the configuration rendered from the routes are as
+  the role sets them. The tunnel's credential is checked as present, never compared or shown.
+uninstall: >-
+  Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel. The package
+  and Cloudflare's repository stay on the instance.

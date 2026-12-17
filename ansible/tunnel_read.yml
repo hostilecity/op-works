@@ -1,0 +1,102 @@
+---
+# Cloudflare Tunnel's state, read-only (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8): the console's tunnel_read run, limited to
+# one host, every 5 minutes and from the Tunnel tab's Refresh. cloudflared's metrics and /ready on 127.0.0.1, its unit's
+# state, the tunnel's ID from its configuration, and its journal's last lines.
+#
+# Nothing it reads is printed: the journal can hold a query string or a header the origin logged. The play writes one
+# report to a 0600 file on the instance and fetches it into the worker's run workspace (OP_WORKS_TUNNEL_REPORT), where
+# the worker redacts it before keeping it. Every task that holds what it read is no_log, so a failure prints nothing of it.
+- name: Cloudflare Tunnel
+  hosts: cloudflare_tunnel
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  vars:
+    tunnel_read_metrics: http://127.0.0.1:20241
+    tunnel_read_report: "{{ lookup('ansible.builtin.env', 'OP_WORKS_TUNNEL_REPORT') }}"
+  tasks:
+    - name: Check where the report goes
+      ansible.builtin.assert:
+        that:
+          - tunnel_read_report is match('^/[A-Za-z0-9._/-]+$')
+        fail_msg: OP_WORKS_TUNNEL_REPORT must name a file on the worker for the report.
+        quiet: true
+
+    - name: Read the unit's state
+      ansible.builtin.command:
+        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp', --, cloudflared.service]
+      register: tunnel_read_unit
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read cloudflared's metrics
+      ansible.builtin.uri:
+        url: "{{ tunnel_read_metrics }}/metrics"
+        return_content: true
+        timeout: 10
+      register: tunnel_read_scrape
+      failed_when: false
+      no_log: true
+
+    - name: Read whether the tunnel is ready
+      ansible.builtin.uri:
+        url: "{{ tunnel_read_metrics }}/ready"
+        return_content: true
+        status_code: [200, 503]
+        timeout: 10
+      register: tunnel_read_ready
+      failed_when: false
+      no_log: true
+
+    - name: Read the tunnel's configuration
+      ansible.builtin.slurp:
+        src: /etc/cloudflared/config.yml
+      register: tunnel_read_config
+      failed_when: false
+      no_log: true
+
+    - name: Read the journal's last lines
+      ansible.builtin.command:
+        argv: [journalctl, --unit=cloudflared.service, --lines=6, --no-pager, --output=short-iso, --quiet]
+      register: tunnel_read_journal
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Make a private file for the report
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .json
+      register: tunnel_read_file
+
+    # Only the metrics the tab shows; the configuration's tunnel line alone.
+    - name: Write the report
+      vars:
+        tunnel_read_names: [ha_connections, total_requests, request_errors, server_locations]
+        tunnel_read_wanted: "^(cloudflared_tunnel_({{ tunnel_read_names | join('|') }})|build_info)[{ ]"
+      ansible.builtin.copy:
+        content: >-
+          {{ {'unit': tunnel_read_unit.stdout | default(''),
+              'metrics': (tunnel_read_scrape.content | default('')).splitlines() | select('match', tunnel_read_wanted) | list,
+              'ready': tunnel_read_ready.status | default(0),
+              'tunnel': (tunnel_read_config.content | default('') | b64decode).splitlines() | select('match', '^tunnel: ') | list,
+              'journal': tunnel_read_journal.stdout_lines | default([])} | to_json }}
+        dest: "{{ tunnel_read_file.path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Fetch the report to the worker
+      ansible.builtin.fetch:
+        src: "{{ tunnel_read_file.path }}"
+        dest: "{{ tunnel_read_report }}"
+        flat: true
+      no_log: true
+
+    - name: Remove the report from the instance
+      ansible.builtin.file:
+        path: "{{ tunnel_read_file.path }}"
+        state: absent

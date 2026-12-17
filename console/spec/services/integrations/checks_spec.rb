@@ -100,15 +100,21 @@ RSpec.describe Integrations::Check do
       stub_request(:get, %r{/dns_records}).to_return(json({ result: [] }))
       # Looked up by name, as modules/vm's cloudflare_zone data source does (VM-DNS-ZONE).
       stub_request(:get, %r{/zones\?name=}).to_return { |request| json({ result: [ { name: (name = request.uri.query_values["name"]), id: "id-#{name}" } ] }) }
+      # CLOUDFLARE-TUNNEL-SERVICE: each zone's account, and that account's tunnels.
+      stub_request(:get, %r{/zones/id-[a-z.]+\z}).to_return(json({ result: { account: { id: account } } }))
+      stub_request(:get, "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false").to_return(json({ result: [] }))
     end
+
+    let(:account) { "fedcba9876543210fedcba9876543210" }
 
     it "passes a token that sees exactly the projects' zones, over several pages, and records each zone it reads DNS in" do
       zones("homealert.app", pages: 2)
       zones("hostilecity.com", pages: 2, page: 2)
       expect(results).to eq([ [ true, "The token is active, until 2027-06-30" ], [ true, "Reads DNS in homealert.app" ], [ true, "Reads DNS in hostilecity.com" ],
-                              [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
+                              [ true, "Sees no zone outside homealert.app, hostilecity.com" ], [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 6, 30))
       expect(outcome.results.filter_map { _1["zone"] }).to eq([ { "name" => "homealert.app", "id" => "id-homealert.app" }, { "name" => "hostilecity.com", "id" => "id-hostilecity.com" } ])
+      expect(outcome.results.filter_map { _1["account"] }).to eq([ { "id" => account } ])
       expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
     end
 
@@ -118,7 +124,7 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "#{api}/zones?name=hostilecity.com").to_return(json({ result: [] }))
       expect(results.drop(1)).to eq([ [ false, "Can't look zone homealert.app up by name: give the token Zone Read" ],
                                       [ false, "Can't look zone hostilecity.com up by name: give the token Zone Read" ],
-                                      [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
+                                      [ true, "Sees no zone outside homealert.app, hostilecity.com" ], [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
       expect(outcome.results.filter_map { _1["zone"] }).to be_empty
     end
 
@@ -126,7 +132,23 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", "example.org")
       stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
-                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ] ])
+                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
+    end
+
+    # CLOUDFLARE-TUNNEL-SERVICE (ADR 0003's amendment): Account, Cloudflare Tunnel, Edit on the zones' one account.
+    it "fails a token that can't list the zones' account's tunnels, zones in two accounts, and none it can see" do
+      zones("homealert.app", "hostilecity.com")
+      stub_request(:get, "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      expect(results.last).to eq([ false, "Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit" ])
+      expect(outcome.results.filter_map { _1["account"] }).to be_empty
+
+      stub_request(:get, "#{api}/zones/id-hostilecity.com").to_return(json({ result: { account: { id: "0" * 32 } } }))
+      expect(results.last).to eq([ false, "Can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
+      stub_request(:get, %r{/zones/id-[a-z.]+\z}).to_return(json({ errors: [] }, status: 403))
+      expect(results.last).to eq([ false, "Can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
+
+      zones("example.org")
+      expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ]) # no zone of its own: no account to ask
     end
 
     it "stops at an inactive token, and at zones it can't list" do
