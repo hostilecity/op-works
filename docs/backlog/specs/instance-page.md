@@ -10,6 +10,7 @@ The instance page stacks drift, access, backups, sizes, services, resize, retire
 
 - **Header:** the instance's state and protection beside its name; Resize, Change services and Refresh; its project, address, size, operating system and network.
 - **Health rail:** configuration, backups, services, fleet agent and disk, each a one-line state with its level shown by a mark and colour, linking to the tab (and card) where it is acted on. The fleet agent signal says only that the agent was provisioned (FR-1.3).
+  **Amended (owner, 2026-12-17):** the rail has no Backups or Fleet agent signal. The Services signal sums up the VM's services, PostgreSQL's backups and the fleet agent, worst first (`InstancesHelper#services_signal`): the services file (not recorded, edited by hand, none); then the worst of a drifted or failed services check, a backup check that is a problem or failed, an installed agent offline or stale in fleet-cmdb (read once FLEET-AGENT-SERVICE lands) and PostgreSQL without a backup policy, failure before warning; then no check yet, or N services in sync. The rail is Configuration, Services and Disk.
 - **Tabs, in `?tab=`:** Overview (configuration, about, fleet agent), Services (services, change services, sizes), Access, Backups, Settings (resize, retire). Redirects and a refused form's answer land on their tab.
 
 ## Acceptance criteria

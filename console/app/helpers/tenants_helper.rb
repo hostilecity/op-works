@@ -57,13 +57,13 @@ module TenantsHelper
     first && instance_path(first, tab: "settings", anchor: "move_heading")
   end
 
-  # The rail (mockup tenant.html), as on the instance page: each signal sums up a tab and links to it.
+  # The rail (mockup tenant.html), as on the instance page: each signal sums up a tab and links to it. No Backups signal
+  # (owner, 2026-12-17): a VM's backups are in its Services signal, so Needs attention counts them.
   TenantSignal = Data.define(:label, :value, :detail, :level, :tab)
 
   def tenant_signals(page, rows)
     [ tenant_vms_signal(page), tenant_attention_signal(rows), tenant_changes_signal(page),
-      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access"),
-      tenant_backups_signal(page) ]
+      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access") ]
   end
 
   # A tenant deletion's hand step (ACCESS-SEGMENTS part 5): OPNsense refused the unassignment, and the owner makes it.
@@ -100,20 +100,5 @@ module TenantsHelper
     detail = needing.map { "##{_1.id} #{_1.waiting_for_approval? ? 'waiting' : 'apply failed'}" }.join("; ")
     TenantSignal.new(label: "Changes", value: "#{needing.size} #{needing.one? ? 'needs' : 'need'} you", detail:,
                      level: needing.any?(&:failed?) ? :fail : :warn, tab: "activity")
-  end
-
-  def tenant_backups_signal(page)
-    rows = page.backups
-    with = rows.select(&:policy?)
-    detail = "#{with.size} of #{pluralize(rows.size, 'VM')} #{with.size == 1 ? 'has' : 'have'} a policy"
-    return TenantSignal.new(label: "Backups", value: "No policies", detail:, level: :none, tab: "backups") if with.empty?
-
-    levels = with.map { _1.check ? BackupsHelper::KINDS.fetch(_1.check.state) : :none }
-    value, level = if levels.include?(:fail) then [ "Problem", :fail ]
-    elsif levels.include?(:warn) then [ "Waiting", :warn ]
-    elsif levels.include?(:none) then [ "Not checked yet", :none ]
-    else [ "Up to date", :ok ]
-    end
-    TenantSignal.new(label: "Backups", value:, detail:, level:, tab: "backups")
   end
 end

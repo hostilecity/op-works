@@ -115,7 +115,6 @@ Rails.application.routes.draw do
   get "services" => "services#index"
   # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
   post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
-  get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"
   resources :runs, only: :show

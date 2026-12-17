@@ -142,7 +142,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Services, Backups, Activity; Projects became Tenants, DEC-23), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Services, Activity; Projects became Tenants, DEC-23; no Backups area, since backups are part of each VM's PostgreSQL tab: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 

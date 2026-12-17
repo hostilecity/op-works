@@ -11,6 +11,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   def text = page.text.squish
 
+  def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
+
   def vm(name, tenant: "legacy/fleet", network: "protected", **attributes)
     Instance.create!(tenant:, name:, address: "module.#{name}", in_git: true, in_state: true, power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40,
                      network:, dns_name: "#{name}-vm.hostilecity.net", observed_at: 1.hour.ago, **attributes)
@@ -98,7 +100,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       end
       vm("one", network: "tenant")
       vm("two")
-      paths = [ tenants_path, legacy_tenant_path("fleet"), legacy_tenant_path("fleet", tab: "access"), legacy_tenant_path("fleet", tab: "backups") ]
+      paths = [ tenants_path, legacy_tenant_path("fleet"), legacy_tenant_path("fleet", tab: "access"), legacy_tenant_path("fleet", tab: "activity") ]
       few = paths.map { count.(_1) }
       8.times { |i| vm("vm#{i}", network: i.even? ? "tenant" : "protected") }
       expect(paths.map { count.(_1) }).to eq(few)
@@ -229,19 +231,6 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get tenant_path("fleet", tab: "activity") # the new tenant's own: its tenant change
       expect(page.css("section[aria-labelledby=changes_heading] .feed-row a").map(&:text)).to eq([ "Change ##{made.id}" ])
     end
-
-    it "shows the legacy tenant's Backups tab: each VM's policy, latest check and restore test" do
-      InstanceService.create!(tenant: "legacy/fleet", name: "sandbox", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
-                              services: { "backup_agent" => { "method" => "pg_dump", "interval" => "daily", "at" => "03:00", "databases" => [ "fleet_production" ] } })
-      BackupCheck.create!(tenant: "legacy/fleet", name: "sandbox", kind: "status", state: "ok", summary: "Last dump today, 412 MB.", checked_at: 2.hours.ago)
-      BackupCheck.create!(tenant: "legacy/fleet", name: "sandbox", kind: "restore_test", state: "ok", summary: "Passed: 18 tables.", checked_at: 1.day.ago)
-      get legacy_tenant_path("fleet", tab: "backups")
-      rows = page.css("section[aria-labelledby=backups_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
-      expect(rows[0]).to eq([ "fleet", "No policy", "Not backed up", "None", "Add a policy" ])
-      expect(rows[1][0..1]).to eq([ "sandbox", "pg_dump daily at 03:00 UTC fleet_production" ])
-      expect(rows[1][2]).to start_with("Last dump today, 412 MB. Checked")
-      expect(rows[1][3]).to start_with("Passed: 18 tables.")
-    end
   end
 
   describe "a new tenant with VMs in its own root" do
@@ -267,32 +256,27 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(rail).to eq([ [ "VMs", "2 of 13", "All in the tenant" ],
                            [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
-                           [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ],
-                           [ "Backups", "Up to date", "1 of 2 VMs has a policy" ] ])
-      expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access backups].map { tenant_path("web", tab: _1) })
-      expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "VMs1 (1 needs attention)", "Access", "Activity", "Backups" ])
+                           [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ] ])
+      expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access].map { tenant_path("web", tab: _1) })
+      # No Backups tab or signal (owner, 2026-12-17): each VM's Services signal carries its backups.
+      expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "VMs1 (1 needs attention)", "Access", "Activity" ])
+      dump("tenant")
       expect(page.css("td.c-name a").map(&:text)).to eq(%w[db api]) # attention first
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Tenant web In its /28", "Tenant web In its /28" ])
     end
 
-    it "reads each Backups and attention level on the rail" do
-      BackupCheck.create!(tenant: "web", name: "db", kind: "status", state: "waiting", summary: "No backup yet.", checked_at: 1.minute.ago)
+    it "counts a VM's backup problem as needing attention, through its Services signal" do
       ServiceCheck.delete_all
-      get tenant_path("web")
-      expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: backups waiting" ])
-      expect(rail[4]).to eq([ "Backups", "Waiting (needs attention)", "1 of 2 VMs has a policy" ])
       BackupCheck.create!(tenant: "web", name: "db", kind: "status", state: "problem", summary: "Overdue.", checked_at: Time.current)
       get tenant_path("web")
-      expect(rail[4]).to eq([ "Backups", "Problem (needs attention)", "1 of 2 VMs has a policy" ])
+      expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: services backup problem" ])
       BackupCheck.delete_all
       get tenant_path("web")
       expect(rail[1]).to eq([ "Needs attention", "None", "Every instance is fine" ])
-      expect(rail[4]).to eq([ "Backups", "Not checked yet", "1 of 2 VMs has a policy" ])
       InstanceService.delete_all
       db.update!(power_state: "off")
       get tenant_path("web")
       expect(rail[1]).to eq([ "Needs attention", "1 instance (needs attention)", "db: stopped" ])
-      expect(rail[4]).to eq([ "Backups", "No policies", "0 of 2 VMs have a policy" ])
     end
 
     it "counts the changes that need you on the rail, and refuses Request VM on a full tenant" do
@@ -443,8 +427,6 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get legacy_tenant_path("platform", tab: "activity")
       expect(text).to include("No changes yet.")
       expect(page.css("section[aria-labelledby=runs_heading] .feed-row").size).to eq(1)
-      get legacy_tenant_path("platform", tab: "backups")
-      expect(page.css("section[aria-labelledby=backups_heading] tbody tr").size).to eq(2)
     end
 
     it "refuses the request form by its address: a legacy tenant takes no new VMs" do
@@ -467,10 +449,11 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(page.at_css("#move_refused").text).to include("shadetree (Legacy) has no VMs left to move.")
     expect(page.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. Its root hasn't been read for this card yet: Check again runs a plan that reads its state.")
     expect(page.at_css("a[href='#{instances_path(tenant: 'legacy/shadetree')}']")).to be_nil
-    get legacy_tenant_path("shadetree", tab: "backups")
-    expect(text).to include("No VMs in shadetree yet.")
-    get legacy_tenant_path("shadetree", tab: "nope")
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("VMs")
+    # The Backups tab is gone (owner, 2026-12-17): its old address shows VMs, as an unknown tab does.
+    %w[backups nope].each do |tab|
+      get legacy_tenant_path("shadetree", tab:)
+      expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("VMs")
+    end
     vm("ghost", tenant: "legacy/shadetree", network: nil)
     get legacy_tenant_path("shadetree")
     expect(facts["Network"]).to eq("Not recorded")

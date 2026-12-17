@@ -184,7 +184,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(bell.text).not_to include("Restore ##{superseded.id}")
   end
 
-  it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without their Backups chip" do
+  it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without a Services chip about backups" do
     waiting = backed_up("alpha", status: "waiting", restore_test: "ok")
     broken = backed_up("bravo", status: "failed", restore_test: "failed", tenant: "legacy/shadetree", power_state: "off")
     backed_up("charlie", status: "ok")

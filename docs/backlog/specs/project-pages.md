@@ -30,7 +30,7 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
     - instances needing attention (`instance_rows`);
     - changes waiting for approval;
     - grants in and out;
-    - backups.
+    - backups. *Removed (owner, 2026-12-17): a VM's backups are in its Services signal, which Needs attention counts.*
   - **Tabs** (`?tab=`, as `InstancesHelper::INSTANCE_TABS` does, with `instance-page.css`'s tab style):
     - **VMs:** the project's instances with the Instances list's row style (`instances-table.css`, `instance_rows`), with a **Network** column in place of Agent: "Tenant fleet", or "Legacy protected /24" with a link to the VM's Settings tab to move it. A callout names each VM still to move.
     - **Access:** read-only.
@@ -39,7 +39,7 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
       - **Inside the tenant:** a line saying its VMs reach each other freely.
       - Read from main's access files in the network project, as `AccessRequest#current` reads one VM's. Each row links to the VM's Access tab, where grants change.
     - **Activity:** the five newest `ChangeRequest`s and `Run`s with this project, each linking to its page, with "All" links to Activity filtered to the project.
-    - **Backups:** per VM, its policy (`InstanceService#backup_policy?`), its latest `BackupCheck` status and its last restore test, each linking to the VM's Backups tab.
+    - **Backups:** *removed with its tab, partial and `TenantPage#backups` (owner, 2026-12-17): backups are on each VM's PostgreSQL tab, and `?tab=backups` shows VMs.* Was: per VM, its policy (`InstanceService#backup_policy?`), its latest `BackupCheck` status and its last restore test, each linking to the VM's Backups tab.
   - **Request VM** starts here, with the project fixed (`/projects/:project/request`, or `new_vm_request_path(project:)`).
     - While the tenant is creating, waiting or deleting, the button is shown disabled with a callout: why, and a link to the tenant's change.
     - With no tenant, the callout links to Create tenant.
@@ -49,7 +49,7 @@ Mockups (`docs/mockups/console/`, with `projects.css`, `instance-page.css`, `ins
   - Activity: in its filter card (`RunList` already takes `project`).
   - Overview: a select above its cards.
   - Services: the same.
-  - Backups: a select when its page is built (still the Phase 5 placeholder, `pages/area`).
+  - Backups: none. The `/backups` placeholder (`pages/area`) and its navigation entry are removed (owner, 2026-12-17).
 - **Request VM elsewhere:** Instances' and Overview's Request VM go to the chosen project's request when the list is filtered to one. Unfiltered, they open the form, whose Project select lists ready tenants only and names why each other project can't take a VM (proposed).
 
 ## What changes where `current_project` is used today

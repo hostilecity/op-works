@@ -42,3 +42,5 @@ The instance page follows the redesign mockups (`docs/mockups/console/instance-v
 - **Settings:** Resize and Retire.
 
 The fleet agent signal says only that the agent was provisioned; liveness stays fleet-cmdb's (FR-1.3, FLEET-STATE).
+
+**Amended (owner, 2026-12-17):** the rail has no Backups or Fleet agent signal. The Services signal sums up the VM's services, PostgreSQL's backups and the fleet agent, worst first (`InstancesHelper#services_signal`): the services file (not recorded, edited by hand, none); then the worst of a drifted or failed services check, a backup check that is a problem or failed, an installed agent offline or stale in fleet-cmdb (read once FLEET-AGENT-SERVICE lands) and PostgreSQL without a backup policy, failure before warning; then no check yet, or N services in sync. The rail is Configuration, Services and Disk.
