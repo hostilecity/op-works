@@ -30,9 +30,28 @@ class RetireRequest
     return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
     # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
+    # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with;
+    # an open migration of its tenant's files also deletes its own access file, which a retire deletes too.
+    if (open = pending_rules)&.kind == "access_migrate"
+      return "Change ##{open.id} moves tenant #{rules_tenant.name}'s rules into its own file: retire #{instance.name} once it's applied."
+    end
+    if (open = pending_rules) && (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == instance.name } }
+      return "Tenant #{rules_tenant.name}'s rules have a change waiting (##{open.id}) that #{instance.name} is in: finish it first, so it leaves them with it."
+    end
 
     nil
   end
+
+  # Its tenant's rules on main that target it (ACCESS-PORTS): retiring it takes it out of each, and a rule left with no
+  # target is removed, in a change of the tenant's file opened beside the retire. Listed on the Retire card.
+  def rules_losing
+    return [] unless rules_tenant
+
+    ChangeRequest.tenant_access_state(rules_tenant.key).to_h["rules"].to_a.select { |rule| rule["targets"].any? { _1["vm"] == instance.name } }
+  end
+
+  # The rules it leaves that keep no target, and so are removed.
+  def rules_removed = rules_losing.select { |rule| rule["targets"].all? { _1["vm"] == instance.name } }
 
   # The tenant's egress this VM holds in its access file (AccessRequest#tenant_egress): retiring it removes that egress
   # for every VM of the tenant, so the card and the run say so (a warning: the same egress can't be added on another VM
@@ -51,6 +70,7 @@ class RetireRequest
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015).
       change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
       remove_access(actor)
+      leave_rules(actor)
       change
     end
   end
@@ -73,6 +93,28 @@ class RetireRequest
                            files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
   end
 
+  # Its tenant (a new one) when it's placed there, whose file holds its rules.
+  def rules_tenant = (defined?(@rules_tenant) ? @rules_tenant : (@rules_tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
+
+  def pending_rules = rules_tenant && ChangeRequest.pending_tenant_access(rules_tenant.key)
+
+  # The change of its tenant's file without it (ACCESS-PORTS): every target on it gone, a rule left with none removed,
+  # and its ports no longer declared. Its exposures are deleted when the retire is applied (Runs::ApplyJob).
+  def leave_rules(actor)
+    return if rules_losing.empty?
+
+    state = ChangeRequest.tenant_access_state(rules_tenant.key).deep_dup.except("moved")
+    state["rules"] = state["rules"].filter_map { |rule| rule.merge("targets" => rule["targets"].reject { _1["vm"] == instance.name }).then { _1["targets"].empty? ? nil : _1 } }
+    targeted = state["rules"].flat_map { |rule| rule["targets"].map { _1.values_at("vm", "port") } }
+    state["vms"] = state["vms"].filter_map do |vm, spec|
+      ports = spec["ports"].select { |port, _| targeted.include?([ vm, port ]) }
+      [ vm, spec.merge("ports" => ports) ] if ports.any?
+    end.to_h
+    file = Generated::TenantAccessFile.new(tenant: rules_tenant.key, state:, posture: rules_tenant.posture)
+    files = file.empty? ? [ { "delete" => file.path } ] : [ { "tenant_access" => { "tenant" => rules_tenant.key, "state" => file.state } } ]
+    ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Take #{instance.name} out of #{rules_tenant.name}'s rules (retired)", kind: "access", files:, actor:)
+  end
+
   def generated?
     @generated = ChangeRequest.generated_values(instance).present? unless defined?(@generated)
     @generated
@@ -85,6 +127,7 @@ class RetireRequest
   end
 
   def reset_checks
+    remove_instance_variable(:@rules_tenant) if defined?(@rules_tenant)
     remove_instance_variable(:@pending_access) if defined?(@pending_access)
     remove_instance_variable(:@pending_change) if defined?(@pending_change)
     remove_instance_variable(:@generated) if defined?(@generated)

@@ -121,7 +121,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_100000) do
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -330,6 +330,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_100000) do
     t.index ["name"], name: "index_opnsense_aliases_on_name", unique: true
   end
 
+  create_table "port_exposures", force: :cascade do |t|
+    t.bigint "instance_id", null: false
+    t.string "name", limit: 31, null: false
+    t.string "ports", default: [], null: false, array: true
+    t.string "protocol", limit: 7, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["instance_id", "name"], name: "index_port_exposures_on_instance_id_and_name", unique: true
+    t.check_constraint "cardinality(ports) >= 1 AND cardinality(ports) <= 16", name: "port_exposures_ports_given"
+    t.check_constraint "protocol::text = ANY (ARRAY['TCP'::character varying, 'UDP'::character varying, 'TCP/UDP'::character varying]::text[])", name: "port_exposures_protocol_known"
+  end
+
   create_table "root_holds", force: :cascade do |t|
     t.string "root", limit: 255, null: false
     t.bigint "change_request_id", null: false
@@ -515,6 +527,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_100000) do
   add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "operator_sessions", "operators"
+  add_foreign_key "port_exposures", "instances", on_delete: :cascade
   add_foreign_key "root_holds", "change_requests", on_delete: :cascade
   add_foreign_key "run_log_lines", "runs", on_delete: :cascade
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade

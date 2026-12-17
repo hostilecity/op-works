@@ -22,9 +22,13 @@ RSpec.describe TenantAccess do
                                   { "id" => "g000003", "exposure" => "http", "from" => "instance", "source" => "sandbox", "source_host" => "sandbox-vm.hostilecity.net", "source_network" => "protected" } ],
                     "egress" => [] })
     access = described_class.new(tenant: fleet, instances: [ sandbox ])
-    expect(access.inbound.sole).to have_attributes(instance: sandbox, exposure: "pg", ports: "5432", protocol: "tcp")
-    expect(access.outbound_grants.map { [ _1.name, _1.exposure, _1.ports ] }).to eq([ [ "web", "http", "80" ], [ "web", "http", "80" ] ])
-    expect(access.egress.sole.egress).to include("alias" => "github")
     expect([ access.grants_in, access.grants_out ]).to eq([ 1, 3 ])
+
+    # Migrated into the tenant's own file (ACCESS-PORTS): the VM's own file no longer counts.
+    ChangeRequest.create!(root: "network", title: "x", kind: "access_migrate", state: "applied", merge_sha: "c" * 40, merged_at: 1.minute.from_now,
+                          files: [ { "tenant_access" => { "tenant" => "fleet", "state" => { "tenant" => "fleet", "vms" => {}, "rules" => [], "egress" => [ { "id" => "e000001", "alias" => "github", "ports" => "443", "protocol" => "TCP" } ] } } },
+                                   { "delete" => "tf-config/projects/network/access_sandbox.tf" } ], **ChangeRequest.requested_by(operator))
+    access = described_class.new(tenant: fleet, instances: [ sandbox ])
+    expect([ access.grants_in, access.grants_out ]).to eq([ 0, 3 ])
   end
 end

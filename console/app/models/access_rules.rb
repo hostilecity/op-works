@@ -66,9 +66,10 @@ class AccessRules
 
   # Every access file as main has it and as its open change would leave it, by VM name: two queries.
   def self.files
-    merged = ChangeRequest.select("DISTINCT ON (target_path) change_requests.*").where(kind: "access").where.not(merged_at: nil)
-                          .order(:target_path, merged_at: :desc, id: :desc).index_by(&:instance_name)
-    pending = ChangeRequest.pending.where(kind: "access").to_a.reject(&:merged?).index_by(&:instance_name)
+    migrated = ChangeRequest.migrated_paths # a file a merged migration deleted since is no longer on main (ACCESS-PORTS)
+    merged = ChangeRequest.vm_access.select("DISTINCT ON (target_path) change_requests.*").where.not(merged_at: nil)
+                          .order(:target_path, merged_at: :desc, id: :desc).reject { |change| migrated[change.target_path]&.then { _1 > change.merged_at } }.index_by(&:instance_name)
+    pending = ChangeRequest.vm_access.pending.to_a.reject(&:merged?).index_by(&:instance_name)
     (merged.keys | pending.keys).to_h do |name|
       main = merged[name]&.files&.first&.dig("access", "state")
       change = pending[name]
