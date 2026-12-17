@@ -38,7 +38,7 @@ module Runs
       outcome = Integrations::Check.for(integration, credential: @credential, log:, beat: -> { run.beat! }).call
       kept = integration.record_check!(run:, results: outcome.results, expires_at: outcome.expires_at)
       log.console("A newer test replaced this one, so Settings shows that one's result") unless kept
-      failures = outcome.results.count { !_1["ok"] }
+      failures = outcome.results.count { !_1["ok"] && !_1["optional"] } # an optional check gates only its own feature
       raise Runs::Failure.new("check_failed", "#{failures} of #{outcome.results.size} checks failed") unless Integration.passed?(outcome.results)
     end
 

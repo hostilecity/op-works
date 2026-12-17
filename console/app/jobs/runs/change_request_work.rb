@@ -105,9 +105,21 @@ module Runs
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
+      refuse_tunnel_retire!(plan, change) if change.kind == "retire"
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # A retire of an instance with Cloudflare Tunnel deletes its tunnel file (owner, 2026-12-17): the instance's tunnel
+    # module may only be deleted, and only then; a retire without that file never touches it.
+    def refuse_tunnel_retire!(plan, change)
+      prefix = "module.tunnel_#{change.instance_name}."
+      wrong = plan.resource_actions.select { |address, actions| address.start_with?(prefix) && !(actions == %w[delete] && change.deletes_tunnel?) }
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
+                                         "which this retire never does: nothing was changed")
     end
 
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval

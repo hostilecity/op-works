@@ -67,7 +67,7 @@ RSpec.describe "Cloudflare Tunnel" do
     it "refuses an install without the check's account, or with the instance's zone outside the token's" do
       cloudflare_checked!("hostilecity.net")
       install = -> { ServicesRequest.install(instance:, service: ServiceCatalog::TUNNEL, inputs: { ServiceCatalog::TUNNEL => { "tunnel_name" => "apps" } }).tap(&:validate).errors.full_messages }
-      expect(install.()).to eq([ "Cloudflare Tunnel needs Cloudflare's connection test to pass with Account, Cloudflare Tunnel, Edit: run it in Settings, Integrations." ])
+      expect(install.()).to eq([ "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again." ])
       cloudflare_checked!("example.org", account:)
       expect(install.()).to eq([ "cloudflared's record is in hostilecity.net, which the Cloudflare token can't edit: its routes go in that zone." ])
       instance.update!(dns_name: nil, file_values: { "dns_zone" => "example.org" })
@@ -204,13 +204,22 @@ RSpec.describe "Cloudflare Tunnel" do
     expect(Integrations::Cloudflare.account_id).to be_nil
   end
 
-  it "isn't offered at request, and holds back Retire and Move while it is on the instance" do
+  it "isn't offered at request; Retire removes it in the same change, and Move is refused while it is on the instance (owner, 2026-12-17)" do
     expect(VmRequest.new(tenant:).service_cards.map(&:name)).not_to include(ServiceCatalog::TUNNEL)
     expect(VmRequest.new(tenant:, services: { "selected" => { ServiceCatalog::TUNNEL => "1", "docker" => "1" } }).chosen).to eq([ "docker" ])
     installed!
     allow(ChangeRequest).to receive(:generated_values).and_return({ "disk_label" => "disk0" })
-    expect(RetireRequest.new(instance:).refusal).to eq("Cloudflare Tunnel is on cloudflared: remove it from its Tunnel tab first, so Terraform destroys the tunnel.")
+    retire = RetireRequest.new(instance:)
+    expect(retire).to have_attributes(refusal: nil, tunnel?: true)
+    change = retire.submit!(actor: operator)
+    expect(change.files).to eq([ { "delete" => "tf-config/tenants/apps/instance_cloudflared.tf" }, { "delete" => tunnel_path } ])
+    expect(change).to have_attributes(kind: "retire", deletes_tunnel?: true, target_path: "tf-config/tenants/apps/instance_cloudflared.tf")
+    wrong = ChangeRequest.new(root: "apps", title: "T", kind: "retire", files: [ { "delete" => "tf-config/tenants/apps/instance_cloudflared.tf" }, { "delete" => "tf-config/tenants/apps/instance_other.tunnel.tf" } ],
+                              **ChangeRequest.requested_by(operator))
+    expect(wrong.tap(&:validate).errors[:files]).to include("must be the instance's file, then its tunnel file, for a retire")
     instance.update!(power_state: "on")
-    expect(MoveRequest.new(instance:).refusal).to eq("Cloudflare Tunnel is on cloudflared: remove it from its Tunnel tab first, then install it again in the new tenant.")
+    expect(MoveRequest.new(instance:).refusal).to eq("Cloudflare Tunnel is on cloudflared: remove Cloudflare Tunnel first (from its Tunnel tab), then install it again in the new tenant.")
+    InstanceService.for(instance).update!(services: {})
+    expect(RetireRequest.new(instance:).tunnel?).to be(false)
   end
 end

@@ -88,7 +88,7 @@ class MoveRequest
     return "#{name} owns volumes, which don't move with it yet." if instance.disk_count.to_i > 1
     return "#{name}'s services file was edited by hand, so the console can't move it: convert it first." if services&.state == "edited"
     # CLOUDFLARE-TUNNEL-SERVICE: its tunnel is Terraform in its tenant's root, which a move doesn't carry.
-    return "Cloudflare Tunnel is on #{name}: remove it from its Tunnel tab first, then install it again in the new tenant." if services&.services.to_h.key?(ServiceCatalog::TUNNEL)
+    return "Cloudflare Tunnel is on #{name}: remove Cloudflare Tunnel first (from its Tunnel tab), then install it again in the new tenant." if services&.services.to_h.key?(ServiceCatalog::TUNNEL)
     if (tidy = ChangeRequest.pending_tidy_for(name))
       return "The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first."
     end

@@ -176,7 +176,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(change.failure).to eq("the plan also changes module.cloudflared.vsphere_virtual_machine.this, outside cloudflared's tunnel: apply apps's pending changes first, then make this change again; nothing was changed")
     end
 
-    it "refuses a route change whose plan would create, replace or delete the tunnel or its secret, or update a record" do
+    it "refuses a route change whose plan would create, replace or delete the tunnel or its secret, and puts a drifted record back" do
       main_has("#{root}/.terraform.lock.hcl", random_lock)
       records!("shadetree.hostilecity.net")
       files = [ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ]
@@ -190,12 +190,21 @@ RSpec.describe "Cloudflare Tunnel jobs" do
         expect(change.failure).to eq("the plan would #{words} #{address}, which this change never does: nothing was changed"), words
         change.update_columns(state: "rejected")
       end
+      # A drifted record is put back: an update of a record is a route change's.
       plan = tunnel_plan(install: false)
       plan["resource_changes"] << { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["shadetree.hostilecity.net"]', "module_address" => "module.tunnel_cloudflared",
                                     "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => [ "update" ], "after" => {} } }
       plan_json(plan)
       _run, change = proposed(propose(files, title: "Route"))
-      expect(change.failure).to start_with("the plan would update module.tunnel_cloudflared.cloudflare_record.route")
+      expect(change.state).to eq("waiting_for_approval")
+    end
+
+    it "refuses an install whose plan would replace the tunnel's secret" do
+      plan = tunnel_plan
+      plan["resource_changes"].find { _1["address"].end_with?("random_bytes.secret") }["change"]["actions"] = %w[delete create]
+      plan_json(plan)
+      _run, change = proposed(propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ]))
+      expect(change.failure).to eq("the plan would delete and create module.tunnel_cloudflared.random_bytes.secret, which this change never does: nothing was changed")
     end
 
     it "fails when terraform init doesn't record hashicorp/random, or the root's integrations aren't set up" do
@@ -247,6 +256,43 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       change = propose([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], title: "Remove", uninstall: [ ServiceCatalog::TUNNEL ])
       _run, change = proposed(change)
       expect(change.failure).to eq("#{root}/instance_cloudflared.tunnel.tf isn't on main: nothing to delete")
+    end
+  end
+
+  describe "a retire (owner, 2026-12-17)" do
+    before { stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces }) }
+
+    def retire_plan(tunnel_actions)
+      plan = fleet_plan_with("cloudflared", "delete")
+      plan["resource_changes"] += [ "random_bytes.secret", "cloudflare_zero_trust_tunnel_cloudflared.this", 'cloudflare_record.route["shadetree.hostilecity.net"]' ].map do |resource|
+        { "address" => "module.tunnel_cloudflared.#{resource}", "module_address" => "module.tunnel_cloudflared", "mode" => "managed", "type" => resource.split(".").first,
+          "change" => { "actions" => tunnel_actions, "after" => nil } }
+      end
+      plan
+    end
+
+    def retire!(files)
+      change = ChangeRequest.propose!(root: "apps", title: "Retire cloudflared in apps", kind: "retire", actor: operator, files:)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      change.reload
+    end
+
+    it "deletes the tunnel file with the instance's, and its plan may delete the tunnel's module, never more and never without it" do
+      main_has("#{root}/instance_cloudflared.tf", Generated::Header.wrap(%(module "cloudflared" {\n}\n)))
+      main_has("#{root}/instance_cloudflared.tunnel.tf", tunnel_file.content)
+      plan_json(retire_plan(%w[delete]))
+      files = [ { "delete" => "#{root}/instance_cloudflared.tf" }, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ]
+      change = retire!(files)
+      expect(change.failure).to be_nil
+      expect(change.state).to eq("waiting_for_approval")
+      expect(tool_calls("git", "add").last["args"]).to eq([ "add", "--", "#{root}/instance_cloudflared.tf", "#{root}/instance_cloudflared.tunnel.tf" ])
+      change.update_columns(state: "rejected")
+
+      plan_json(retire_plan(%w[delete create]))
+      expect(retire!(files).failure).to start_with("the plan would delete and create module.tunnel_cloudflared.random_bytes.secret")
+      ChangeRequest.update_all(state: "rejected")
+      plan_json(retire_plan(%w[delete]))
+      expect(retire!(files.first(1)).failure).to start_with("the plan would delete module.tunnel_cloudflared.random_bytes.secret, delete module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this")
     end
   end
 

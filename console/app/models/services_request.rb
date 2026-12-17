@@ -337,7 +337,7 @@ class ServicesRequest
     return unless after
 
     if before.nil?
-      return errors.add(:base, "Cloudflare Tunnel needs Cloudflare's connection test to pass with Account, Cloudflare Tunnel, Edit: run it in Settings, Integrations.") unless Integrations::Cloudflare.account_id
+      return errors.add(:base, "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again.") unless Integrations::Cloudflare.account_id
       zones = Integrations::Cloudflare.zones.to_a.map(&:name)
       errors.add(:base, "#{instance.name}'s record is in #{tunnel_zone.presence || 'no zone'}, which the Cloudflare token can't edit: its routes go in that zone.") unless zones.include?(tunnel_zone)
     elsif self.class.route_hostnames(after) != self.class.route_hostnames(before) && tunnel_on_main.nil?

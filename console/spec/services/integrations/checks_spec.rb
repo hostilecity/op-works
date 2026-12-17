@@ -142,14 +142,14 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       found = outcome
       expect(found.results.last).to include("ok" => false, "optional" => true,
-                                             "text" => "Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
+                                             "text" => "Optional: can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
       expect(Integration.passed?(found.results)).to be(true)
       expect(found.results.filter_map { _1["zone"] }.size).to eq(2) # Request instance's zones are kept
       expect(found.results.filter_map { _1["account"] }).to be_empty
-      expect(run.log_lines.pluck(:text)).to include("NOT AVAILABLE: Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
+      expect(run.log_lines.pluck(:text)).to include("NOT AVAILABLE: Optional: can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
 
       stub_request(:get, "#{api}/zones/id-hostilecity.com").to_return(json({ result: { account: { id: "0" * 32 } } }))
-      expect(results.last).to eq([ false, "Can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
+      expect(results.last).to eq([ false, "Optional: can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
       stub_request(:get, %r{/zones/id-[a-z.]+\z}).to_return(json({ errors: [] }, status: 403))
       expect(Integration.passed?(outcome.results)).to be(true)
       expect(Integration.passed?([ { "ok" => false, "optional" => true } ] + [ { "ok" => false } ])).to be(false)

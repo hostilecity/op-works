@@ -20,8 +20,6 @@ class RetireRequest
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    # CLOUDFLARE-TUNNEL-SERVICE: its tunnel is Terraform beside its file, which a retire would leave in the root.
-    return "Cloudflare Tunnel is on #{instance.name}: remove it from its Tunnel tab first, so Terraform destroys the tunnel." if InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
     # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
     if (tidy = ChangeRequest.pending_tidy_for(instance.name))
       return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
@@ -60,6 +58,10 @@ class RetireRequest
   # while this one holds it, so it's added again once the removal is applied).
   def tenant_egress = Tenant.placed?(instance) ? ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a : []
 
+  # Cloudflare Tunnel on main (CLOUDFLARE-TUNNEL-SERVICE; owner, 2026-12-17): the retire deletes its tunnel file too, so
+  # its apply destroys the tunnel and its routes' records with the instance.
+  def tunnel? = InstanceService.for(instance)&.state == "generated" && InstanceService.for(instance).services.key?(ServiceCatalog::TUNNEL)
+
   def self.egress_words(egress) = egress.map { "#{_1['alias']} on #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence
 
   # Under the same lock as requests and resizes, checked again there (review R91-1).
@@ -67,8 +69,8 @@ class RetireRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files: [ { "delete" => instance.instance_file } ],
-                                      actor:, kind: "retire")
+      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?) ]
+      change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files:, actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
       # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).
       change.update!(fleet_host_id: instance.fleet_host_id)

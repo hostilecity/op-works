@@ -104,7 +104,8 @@ module Runs
     # The root's plan for the change, which may change only the tunnel's module (its tunnel and records); anything else
     # on main is applied first, by its own change, and this one made again. Within the module, never a replace or a
     # delete of the tunnel or its secret, which would cut every route and change the credential: only an install creates
-    # them, only a Remove deletes them (and nothing else), and a route change creates or deletes its records alone.
+    # them, only a Remove deletes them (and nothing else), and a route change creates, updates (a drifted record put
+    # back) or deletes its records alone.
     TUNNEL_PARTS = %w[cloudflare_zero_trust_tunnel_cloudflared.this random_bytes.secret].freeze
     RECORD = /\Acloudflare_record\.route\["[^"]+"\]\z/
 
@@ -126,7 +127,7 @@ module Runs
 
     def tunnel_action?(change, resource, actions)
       return actions == %w[delete] if change.removes_tunnel?
-      return [ %w[create], %w[delete] ].include?(actions) if RECORD.match?(resource)
+      return [ %w[create], %w[update], %w[delete] ].include?(actions) if RECORD.match?(resource) # an update puts a drifted record back
 
       TUNNEL_PARTS.include?(resource) && actions == %w[create] && change.tunnel_values&.fetch("install", false) == true
     end

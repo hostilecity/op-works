@@ -239,6 +239,9 @@ class ChangeRequest < ApplicationRecord
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
   def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)
 
+  # Whether the change deletes the instance's tunnel file: a Remove of Cloudflare Tunnel, or a retire.
+  def deletes_tunnel? = %w[services retire].include?(kind) && files.drop(1).any? { _1["delete"] == Generated::TunnelFile.path_for(root, instance_name) }
+
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
@@ -718,6 +721,7 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
+    return retire_tunnel_matches if kind == "retire" && shape == [ [ "delete" ], [ "delete" ] ]
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
@@ -728,6 +732,13 @@ class ChangeRequest < ApplicationRecord
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
+  end
+
+  # A retire of an instance with Cloudflare Tunnel (owner, 2026-12-17): its instance file, then its tunnel file.
+  def retire_tunnel_matches
+    return if files.last["delete"] == Generated::TunnelFile.path_for(root, instance_name)
+
+    errors.add(:files, "must be the instance's file, then its tunnel file, for a retire")
   end
 
   # A services change of Cloudflare Tunnel: the services file, then the same instance's tunnel file written or deleted.
@@ -854,7 +865,7 @@ class ChangeRequest < ApplicationRecord
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
-      match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if kind == "services")
+      match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size
