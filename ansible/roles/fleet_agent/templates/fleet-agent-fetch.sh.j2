@@ -2,17 +2,19 @@
 # {{ ansible_managed }}
 # Downloads a fleet agent release into a new private directory and checks it (FLEET-AGENT-SERVICE): the same steps as
 # fleet-cmdb's docs/operations/install-agent.md, "Install unattended", steps 2 and 3. The signed manifest is checked
-# against the release keys pinned in op-works (ansible/roles/fleet_agent/files/release-keys, current and next), never a
-# key the server or a download offers, and the binary against the SHA-256 that manifest names. Installs nothing and takes
-# no token: the role runs the verified binary afterwards, with the token on its stdin.
+# against fleet-cmdb's release key at the release's own tag (agent/release-keys/current.pub at agent-v<version>, which by
+# fleet-cmdb's docs/releases.md is the key that signed that release), fetched here each time: op-works pins no key, so a
+# key rotation in fleet-cmdb needs nothing here (owner, 2026-12-17; ADR 0015 as amended). Never a key the agent API
+# offers. Then the binary against the SHA-256 that manifest names. Fails closed: no key, no install. Installs nothing and
+# takes no token: the role runs the verified binary afterwards, with the token on its stdin.
 #
-#   fleet-agent-fetch.sh <version> <server> <directory> <keys directory>
+#   fleet-agent-fetch.sh <version> <server> <directory>
 set -eu
+umask 077
 
 version="$1"
 server="$2"
 work="$3"
-keys="$4"
 
 case "$version" in
   *[!0-9.]* | "" | .* | *. | *..*) echo "fleet-agent-fetch: $version isn't a release version such as 0.1.1" >&2; exit 2 ;;
@@ -34,6 +36,11 @@ tag="agent-v$version"
 raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
 version_regex="$(printf '%s' "$version" | sed 's/[.]/\\./g')"
 cd "$work"
+# Everything below is downloaded, so untrusted until checked: the directory must be root's alone.
+if [ "$(stat -c '%u %a' .)" != "0 700" ]; then
+  echo "fleet-agent-fetch: $work must be owned by root with mode 0700" >&2
+  exit 1
+fi
 
 # fleet-cmdb's certificate is from Cloudflare's Origin CA, ECC or RSA: both roots are trusted for these downloads only,
 # not added to the VM's store. They protect the connection; the signature below is what proves the release.
@@ -50,16 +57,16 @@ fi
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
 
-# The manifest, verified with one of the pinned keys (a release is signed by one key; next takes over after a rotation).
-verified=""
-for key in "$keys"/current.pub "$keys"/next.pub; do
-  if minisign -V -p "$key" -m fleet-agent.manifest.json -o > fleet-agent.manifest.verified 2>/dev/null; then
-    verified="$key"
-    break
-  fi
-done
-if [ -z "$verified" ]; then
-  echo "fleet-agent-fetch: release $version's manifest isn't signed by a release key op-works pins: nothing was installed. Treat the server as suspect" >&2
+# The release key, from fleet-cmdb at the release's tag (the same source as the roots above). fleet-cmdb deletes the tags
+# of releases signed with a leaked key, so such a version then fails here. A file with no key (only comments) fails too.
+if ! curl -fsSL -o fleet-release-key.pub "$raw/release-keys/current.pub"; then
+  echo "fleet-agent-fetch: could not fetch $tag's release key (agent/release-keys/current.pub) from hostilecity/fleet-cmdb: nothing was installed" >&2
+  exit 1
+fi
+
+# The manifest, verified with that key.
+if ! minisign -V -p fleet-release-key.pub -m fleet-agent.manifest.json -o > fleet-agent.manifest.verified 2>/dev/null; then
+  echo "fleet-agent-fetch: release $version's manifest isn't signed by fleet-cmdb's release key at $tag: nothing was installed. Treat the server as suspect" >&2
   exit 1
 fi
 
@@ -71,4 +78,4 @@ if [ ! -s fleet-agent.sha256 ] || ! sha256sum -c --status fleet-agent.sha256; th
   exit 1
 fi
 chmod 0700 fleet-agent
-echo "fleet-agent-fetch: release $version verified with $(basename "$verified" .pub) key"
+echo "fleet-agent-fetch: release $version verified with $tag's release key"

@@ -1243,3 +1243,17 @@
   - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
   - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
   blocked_by: []
+
+- key: FLEET-AGENT-VAR-CLEANUP
+  title: "FR-1.3, FR-2.4: rewrite the instance files that still set fleet_agent, then drop modules/vm's fleet_agent variable"
+  milestone: 7
+  labels:
+  - "area:terraform"
+  - "area:console"
+  covers: [FR-1.3, FR-2.4]
+  spec: specs/fleet-agent-var-cleanup.md
+  goal: "No instance file sets fleet_agent any more, rewritten through the console so their checksums stay its own, and modules/vm loses the unused fleet_agent variable FLEET-AGENT-SERVICE kept."
+  done:
+  - "The 7 instance files that set fleet_agent (fleet, sandbox, security, console, lb, shadetree, stg-shadetree) are rewritten through the console without it; their plans show no change."
+  - "modules/vm has no fleet_agent variable, and git grep finds no fleet_agent = in tf-config outside comments; Infra CI passes."
+  blocked_by: [FLEET-AGENT-SERVICE]

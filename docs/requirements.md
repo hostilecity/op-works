@@ -301,7 +301,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - A service is an Ansible role in `ansible/roles/` with a catalog entry: name, version, description, typed inputs (with defaults and which are secrets), dependencies, the ports it opens, a check, and what uninstall does. (DEC-09)
 - The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
-- The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against keys pinned in git, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
+- The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against fleet-cmdb's release key at that release's tag, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
 
 ### FR-4.2 Install and drift
 

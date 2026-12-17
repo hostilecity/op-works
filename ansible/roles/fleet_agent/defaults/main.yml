@@ -20,6 +20,6 @@ fleet_agent_host_id: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_HOST_ID')
 
 # What the installer writes (fleet-cmdb's agent/README.md): an enrolled agent has its credential here.
 fleet_agent_config: /etc/fleet-agent/config.toml
-# Where the role keeps its own download-and-verify script and the pinned release keys.
+# Where the role keeps its own download-and-verify script. The release key is fetched with each install, from fleet-cmdb
+# at the release's own tag (ADR 0015, as amended), into the run's private download directory: op-works pins no key.
 fleet_agent_libexec: /usr/local/libexec/op-works
-fleet_agent_keys: /usr/local/share/op-works/fleet-release-keys
