@@ -1,9 +1,12 @@
 ---
 # A GitHub runner's state, read-only (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_read run, limited to one host,
-# every 5 minutes and by the tab's Refresh. Prints one line the worker reads back: OP_WORKS_RUNNER {...}. Nothing a job
-# printed is read: only the service's state, whether a Runner.Worker process runs, the runner's own "Running job" and
-# "completed with result" lines from its journal, its registration files (no credentials: those are in .credentials,
-# never read), its version, and the work folder's and the disk's sizes.
+# every 5 minutes and by the tab's Refresh. Prints one line the worker reads back: OP_WORKS_RUNNER {...}.
+#
+# The runner's folder is the runner user's, so a job can put anything there, a symlink to /etc/shadow included. This
+# play reads no file's content from it: only whether .runner is a regular file (registered), as root never following a
+# link. The service's name comes from systemd's unit files, not the folder's .service. What the runner's processes
+# print (its version, its journal lines) is reduced on the VM to the shapes the tab shows, so nothing else reaches the
+# console's log. Repository and labels come from main's services file, not the VM.
 - name: GitHub runner
   hosts: github_runner
   remote_user: engineer
@@ -12,20 +15,33 @@
   vars_files:
     - roles/github_runner/vars/main.yml
   tasks:
-    - name: Read the runner's files
-      ansible.builtin.slurp:
-        src: "{{ github_runner_home }}/{{ item }}"
-      register: runner_files
+    - name: Find the runner's service
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+      register: runner_units
+      changed_when: false
       failed_when: false
-      loop: [.service, .runner, .op-works-runner]
+      check_mode: false
 
+    # Exactly one unit of svc.sh's naming, or none: two would make the read ambiguous, so it reads as not installed.
     - name: Name the runner's service
+      vars:
+        runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
       ansible.builtin.set_fact:
-        runner_service: "{{ (runner_files.results[0].content | b64decode | trim) if runner_files.results[0].content is defined else '' }}"
+        runner_service: "{{ runner_names[0] if runner_names | length == 1 else '' }}"
+
+    - name: Look for the runner's registration
+      ansible.builtin.stat:
+        path: "{{ github_runner_home }}/.runner"
+        follow: false
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: runner_registration
 
     - name: Read the service's state
       ansible.builtin.command:
-        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp', "{{ runner_service }}"]
+        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp', --, "{{ runner_service }}"]
       register: runner_unit
       changed_when: false
       check_mode: false
@@ -47,7 +63,7 @@
       changed_when: false
       failed_when: false
       check_mode: false
-      when: runner_worker.rc == 0
+      when: runner_worker.rc == 0 and runner_worker.stdout | trim is match('^[0-9]+$')
 
     - name: Read the runner's lines about its jobs
       ansible.builtin.command:
@@ -56,8 +72,10 @@
       changed_when: false
       failed_when: false
       check_mode: false
+      no_log: true
       when: runner_service | length > 0
 
+    # As the runner's user: its own program, which a job could replace.
     - name: Read the runner's version
       become: true
       become_user: "{{ github_runner_user }}"
@@ -67,6 +85,7 @@
       changed_when: false
       failed_when: false
       check_mode: false
+      no_log: true
 
     - name: Measure the work folder
       ansible.builtin.command:
@@ -85,24 +104,26 @@
 
     - name: Read Docker's state
       ansible.builtin.command:
-        argv: [systemctl, show, '--property=LoadState,ActiveState', docker.service]
+        argv: [systemctl, show, '--property=LoadState,ActiveState', --, docker.service]
       register: runner_docker
       changed_when: false
       check_mode: false
 
     - name: Report the runner
       vars:
-        runner_job_lines: "{{ (runner_journal.stdout_lines | default([])) | select('search', '(Running job: |Job .* completed with result: )') | list }}"
+        runner_job_text: '[A-Za-z0-9 ._()/-]{1,100}'
+        runner_line: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}Z: (Running job: {{ runner_job_text }}|Job {{ runner_job_text }} completed with result: [A-Za-z]+)$'
+        runner_job_lines: "{{ (runner_journal.stdout_lines | default([])) | select('match', runner_line) | list }}"
+        runner_version_text: "{{ runner_version.stdout | default('') | trim }}"
       ansible.builtin.debug:
         msg: >-
           OP_WORKS_RUNNER {{ {
             'service': runner_service,
             'unit': runner_unit.stdout | default(''),
-            'registration': (runner_files.results[1].content | b64decode) if runner_files.results[1].content is defined else none,
-            'wanted': (runner_files.results[2].content | b64decode) if runner_files.results[2].content is defined else none,
-            'worker_seconds': (runner_worker_age.stdout | default('') | trim | int) if runner_worker.rc == 0 else none,
+            'registered': runner_registration.stat.exists and runner_registration.stat.isreg,
+            'worker_seconds': (runner_worker_age.stdout | default('') | trim | int) if runner_worker_age.stdout is defined else none,
             'job_lines': runner_job_lines[-20:],
-            'version': runner_version.stdout | default('') | trim | truncate(40),
+            'version': runner_version_text if runner_version_text is match('^[0-9]{1,4}([.][0-9]{1,6}){1,3}$') else none,
             'work_bytes': (runner_work.stdout.split()[0] | int) if runner_work.rc == 0 else none,
             'disk': runner_disk.stdout_lines[1] | trim | split | map('int') | list,
             'disk_limit': github_runner_disk_limit,

@@ -1,20 +1,35 @@
 ---
-# Restart a GitHub runner's service without cutting a job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
+# Restart a GitHub runner's service, waiting for its job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
 # run, confirmed on the runner's tab and limited to one host. It waits for the current job's Runner.Worker process to
-# end (up to 30 minutes), then restarts the service, checking again right before it. A job still running, or one that
-# started in between, leaves the service alone. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
+# end (up to 30 minutes), then restarts the service, checking again in the same command right before it. A job still
+# running, or one seen starting in between, leaves the service alone; a job the runner accepts in the instant between
+# that check and the restart, before its Worker starts, could still be cut (the window is narrowed, not closed). The
+# service's name comes from systemd's unit files, never from the runner's own folder, which a job can write. Prints one
+# line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
 - name: Restart the GitHub runner
   hosts: github_runner
   remote_user: engineer
   gather_facts: false
   become: true
-  vars_files:
-    - roles/github_runner/vars/main.yml
   tasks:
-    - name: Read the runner's service name
-      ansible.builtin.slurp:
-        src: "{{ github_runner_home }}/.service"
-      register: runner_service_file
+    - name: Find the runner's service
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+      register: runner_units
+      changed_when: false
+      check_mode: false
+
+    - name: Name the runner's service
+      vars:
+        runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
+      ansible.builtin.set_fact:
+        runner_service: "{{ runner_names[0] if runner_names | length == 1 else '' }}"
+
+    - name: Check there is one runner service
+      ansible.builtin.assert:
+        that: runner_service | length > 0
+        fail_msg: There is no runner service (actions.runner.*.service), or more than one, so none was restarted.
+        quiet: true
 
     - name: Wait for the current job to end
       ansible.builtin.command:
@@ -26,11 +41,9 @@
       changed_when: false
       failed_when: false
 
-    # The check and the restart are one command, so no job can start between them unseen.
     - name: Restart the service unless a job runs
       ansible.builtin.command:
-        argv: [sh, -c, 'if pgrep --full "[b]in/Runner[.]Worker" > /dev/null; then exit 3; fi; exec systemctl restart "$1"', sh,
-               "{{ runner_service_file.content | b64decode | trim }}"]
+        argv: [sh, -c, 'if pgrep --full "[b]in/Runner[.]Worker" > /dev/null; then exit 3; fi; exec systemctl restart -- "$1"', sh, "{{ runner_service }}"]
       register: runner_restart
       changed_when: runner_restart.rc == 0
       failed_when: runner_restart.rc not in [0, 3]
@@ -38,7 +51,7 @@
 
     - name: Read the service's state
       ansible.builtin.command:
-        argv: [systemctl, is-active, "{{ runner_service_file.content | b64decode | trim }}"]
+        argv: [systemctl, is-active, --, "{{ runner_service }}"]
       register: runner_active
       until: runner_active.stdout != 'activating'
       retries: 6
@@ -52,5 +65,5 @@
           OP_WORKS_RUNNER_RESTART {{ {
             'restarted': (runner_restart.rc | default(1)) == 0,
             'busy': runner_worker.rc == 0 or (runner_restart.rc | default(0)) == 3,
-            'active': runner_active.stdout | default('')
+            'active': runner_active.stdout | default('') | truncate(20)
           } | to_json }}

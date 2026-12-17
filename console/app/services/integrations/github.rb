@@ -161,14 +161,17 @@ module Integrations
     # A self-hosted runner's jobs (SERVICE-TABS-RUNNER), with Actions read alone: GitHub lists jobs by workflow run, not
     # by runner, so this lists the repository's runs created since since (newest first, up to RUN_PAGES pages) and reads
     # the jobs of each run not in known ("id/attempt" of a completed run read before: its jobs can't change), at most
-    # max_reads of them, keeping the jobs runner_name ran. Returns { jobs:, seen:, read:, completed:, complete: }:
-    # seen, every run listed ("id/attempt"); read, the runs whose jobs were read; completed, those of them that had
-    # finished; complete, false when a cap stopped it (the next read goes on).
+    # max_reads of them, keeping the jobs runner_name ran. Returns { jobs:, seen:, read:, completed:, complete:,
+    # listed_all:, errors: }: seen, every run listed ("id/attempt"); read, the runs whose jobs were read; completed, those
+    # of them that had finished; listed_all, false when the week has more runs than RUN_PAGES; complete, false when a cap
+    # stopped it (the next read goes on); errors, GitHub's answer for each run whose jobs couldn't be read (it is tried
+    # again next time, and the others are kept). Runs::Failure only when the runs can't be listed.
     RUN_PAGES = 3
+    JOB_PAGES = 5
 
     def runner_jobs(runner:, since:, known: [], max_reads: 40)
       runs = []
-      complete = true
+      listed_all = true
       (1..RUN_PAGES).each do |page|
         response = call(:get, "/repos/#{@repository}/actions/runs?created=%3E%3D#{since.utc.to_date.iso8601}&per_page=100&page=#{page}")
         refuse(response, "list the workflow runs") unless response.ok?
@@ -176,17 +179,17 @@ module Integrations
         runs.concat(listed)
         break if listed.size < 100
 
-        complete = false if page == RUN_PAGES
+        listed_all = false if page == RUN_PAGES
       end
       unread = runs.reject { _1["status"] == "completed" && known.include?(run_key(_1)) }
-      found = { jobs: [], seen: runs.map { run_key(_1) }, read: [], completed: [], complete: complete && unread.size <= max_reads }
+      found = { jobs: [], seen: runs.map { run_key(_1) }, read: [], completed: [], listed_all:, complete: listed_all && unread.size <= max_reads, errors: [] }
       unread.first(max_reads).each do |run|
-        response = call(:get, "/repos/#{@repository}/actions/runs/#{run['id']}/jobs?per_page=100")
-        refuse(response, "read the jobs of workflow run #{run['id']}") unless response.ok?
+        jobs = run_jobs(run["id"])
+        next found[:errors] << jobs if jobs.is_a?(String)
+
         found[:read] << run_key(run)
         found[:completed] << run_key(run) if run["status"] == "completed"
-        jobs = Array(response.json["jobs"]).select { _1.is_a?(Hash) && _1["runner_name"] == runner }
-        found[:jobs].concat(jobs.map { runner_job(run, _1) })
+        found[:jobs].concat(jobs.select { _1["runner_name"] == runner }.map { runner_job(run, _1) })
       end
       found
     end
@@ -194,6 +197,20 @@ module Integrations
     private
 
     def run_key(run) = "#{run['id']}/#{run['run_attempt'] || 1}"
+
+    # Every job of one workflow run's latest attempt, following its pages, or GitHub's answer in words when it fails.
+    def run_jobs(id)
+      (1..JOB_PAGES).each_with_object([]) do |page, jobs|
+        response = call(:get, "/repos/#{@repository}/actions/runs/#{id}/jobs?per_page=100&page=#{page}")
+        return "the jobs of workflow run #{id}: #{answer(response)}" unless response.ok?
+
+        listed = Array(response.json["jobs"]).select { _1.is_a?(Hash) }
+        jobs.concat(listed)
+        break jobs if listed.size < 100
+      end
+    rescue Runs::Failure, Http::Unreachable => e
+      "the jobs of workflow run #{id}: #{e.message}"
+    end
 
     # What the runner's tab shows of one job, and nothing else of GitHub's answer.
     def runner_job(run, job)

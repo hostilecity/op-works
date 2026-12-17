@@ -64,6 +64,9 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
   it "shows a busy runner: its job from the VM and GitHub, the last week's jobs, the Runner card and About" do
     read!("busy", vm: vm_read.merge("worker_seconds" => 185, "job" => "deploy"), jobs: [ job(7, nil, 3.minutes, nil, status: "in_progress"), *jobs ])
     get instance_path(vm, tab: "github_runner")
+    expect(page.at_css("#runner_jobs h2 + a")).to be_nil # no GitHub integration: no link to it
+    integrations!
+    get instance_path(vm, tab: "github_runner")
     dump("runner-busy")
     expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Settings" ])
     expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the VM, jobs from GitHub. Read every 5 minutes. Refresh")
@@ -79,7 +82,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
       [ "Deploy / deploy", "main @ 3e1f0c2", "Succeeded", "6 min 12 s", "15 Dec 16:09 UTC", "On GitHub" ],
       [ "Deploy / deploy", "main @ 3e1f0c2", "Cancelled", "1 min", "13 Dec 14:04 UTC", "On GitHub" ]
     ]) # the job from 9 days ago is past the week
-    expect(page.at_css("#runner_jobs a")["href"]).to eq("https://github.com/hostilecity/op-works/actions")
+    expect(page.at_css("#runner_jobs h2 + a")["href"]).to eq("https://github.com/hostilecity/op-works/actions") # the integration's repository, not the VM's
     expect(card).to eq("Name" => "runner", "Repository" => "hostilecity/op-works", "Labels" => "self-hosted Linux X64 op-works-deploy", "Version" => "2.338.0",
                        "Runs as" => "runner", "Docker" => "Available to jobs")
     expect(page.at_css("#restart_runner")["href"]).to eq(instance_path(vm, tab: "github_runner", restart: "runner"))
@@ -177,7 +180,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     dump("runner-restart")
     dialog = page.at_css("dialog#service_dialog")
     expect(dialog.at_css("#service_dialog_title").text).to eq("Restart the runner on runner?")
-    expect(dialog.text.squish).to include("A job is running now: Deploy / deploy. The restart waits for it.", "A running job is never cut")
+    expect(dialog.text.squish).to include("A job is running now: Deploy / deploy. The restart waits for it.", "If a job still runs then, nothing is restarted")
     expect(dialog.at_css("form")["action"]).to eq(restart_runner_instance_path(vm))
 
     expect { post restart_runner_instance_path(vm) }.to change(Run, :count).by(1)

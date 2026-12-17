@@ -1,7 +1,8 @@
 module Runs
   # Restart runner (SERVICE-TABS-RUNNER, FR-4.2), confirmed on the runner's tab: ansible/runner_restart.yml waits for the
-  # current job to end (up to 30 minutes) and restarts the runner's service, checking again for a job right before it,
-  # so it never cuts a running job. A job still running fails the run with nothing restarted: Retry once it ends. A
+  # current job to end (up to 30 minutes) and restarts the runner's service, checking again for a job in the same
+  # command, so it doesn't cut a job it can see (one the runner accepts in that instant could still be: the window is
+  # narrowed, not closed). A job still running fails the run with nothing restarted: Retry once it ends. A
   # restart is followed by a read, so the tab shows the runner again.
   class RunnerRestartJob < RunJob
     include AnsibleWork
@@ -26,7 +27,11 @@ module Runs
         report = reported(run)
         fail!(run, "refused", "A job was still running after 30 minutes, so the runner wasn't restarted. Retry once it ends.") if report["busy"] || !report["restarted"]
 
-        summary = "Restarted #{name}'s runner: its service is #{report['active'].presence || 'in an unknown state'}."
+        unless report["active"] == "active"
+          fail!(run, "check_failed", "#{name}'s runner was restarted, but its service is #{report['active'].presence || 'in an unknown state'}, not active: read its journal on the VM.")
+        end
+
+        summary = "Restarted #{name}'s runner: its service is active."
         run.update_columns(summary:)
         log.console(summary)
       end

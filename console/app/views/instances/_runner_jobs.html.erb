@@ -3,7 +3,7 @@
 <%# locals: (instance:, read:) %>
 <% current = read&.current_job %>
 <% github = current&.dig("github") %>
-<% repository = read&.vm&.dig("repository") %>
+<% repository = Integration.for("github").settings["repository"].to_s[%r{\A[\w.-]+/[\w.-]+\z}] %>
 <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="runner_job_heading" id="runner_job">
   <h2 id="runner_job_heading" class="text-base font-medium">Current job</h2>
   <% if current %>

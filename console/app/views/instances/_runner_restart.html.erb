@@ -1,4 +1,4 @@
-<%# Restart runner's confirmation (SERVICE-TABS-RUNNER): a worker run that waits for the current job, never cutting it. %>
+<%# Restart runner's confirmation (SERVICE-TABS-RUNNER): a worker run that waits for the current job to end first. %>
 <%# locals: (instance:, read:) %>
 <% back = instance_path(instance, tab: "github_runner") %>
 <% current = read&.current_job %>
@@ -14,7 +14,7 @@
       <% if current %>
         <p class="svc-callout info">A job is running now: <%= [ current.dig("github", "workflow"), current["name"] ].compact.join(" / ").presence || "a job" %>. The restart waits for it.</p>
       <% end %>
-      <p>The worker waits for the current job to end, up to 30 minutes, then restarts the runner's service. A running job is never cut: if one still runs then, nothing is restarted and you can retry.</p>
+      <p>The worker waits for the current job to end, up to 30 minutes, then restarts the runner's service. If a job still runs then, nothing is restarted and you can retry.</p>
       <p class="text-[12.5px] text-muted">It shows in Activity as a run.</p>
     </div>
     <div class="svc-df">

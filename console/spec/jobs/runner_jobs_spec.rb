@@ -14,8 +14,7 @@ RSpec.describe "GitHub runner jobs" do
   let(:report) do
     { "service" => "actions.runner.hostilecity-op-works.runner.service",
       "unit" => "LoadState=loaded\nActiveState=active\nSubState=running\nActiveEnterTimestamp=@1796810400",
-      "registration" => "\uFEFF{\"agentId\": 7, \"agentName\": \"runner\", \"gitHubUrl\": \"https://github.com/hostilecity/op-works\"}",
-      "wanted" => "repository: hostilecity/op-works\nlabels: op-works-deploy,deploy\n", "worker_seconds" => 185,
+      "registered" => true, "worker_seconds" => 185,
       "job_lines" => [ "2026-12-16 13:00:01Z: Running job: build", "2026-12-16 13:06:00Z: Job build completed with result: Succeeded", "2026-12-16 14:00:01Z: Running job: deploy" ],
       "version" => "2.338.0", "work_bytes" => 24_000_000_000, "disk" => [ 25_000_000_000, 80_000_000_000 ], "disk_limit" => 80, "user" => "runner",
       "docker" => "LoadState=loaded\nActiveState=active" }
@@ -28,8 +27,8 @@ RSpec.describe "GitHub runner jobs" do
   def lines(run) = run.log_lines.pluck(:text)
 
   def answer(messages, recap: "ok=12 changed=0 unreachable=0 failed=0")
-    items = messages.map { "ok: [runner-vm.example.net] => {\n    \"msg\": #{_1.to_json}\n}\n" }.join
-    fake.join("out").write("#{items}PLAY RECAP ****\nrunner-vm.example.net : #{recap}\n")
+    items = messages.map { "ok: [runner.example.net] => {\n    \"msg\": #{_1.to_json}\n}\n" }.join
+    fake.join("out").write("#{items}PLAY RECAP ****\nrunner.example.net : #{recap}\n")
   end
 
   def workflow_run(id, status: "completed", attempt: 1) = { id:, run_attempt: attempt, run_number: id - 800, name: "Deploy", status:, event: "push", head_branch: "main", head_sha: "3e1f0c2" + ("a" * 33) }
@@ -44,14 +43,18 @@ RSpec.describe "GitHub runner jobs" do
                                                                                       .to_return(status: 200, body: { total_count: runs.size, workflow_runs: runs }.to_json)
   end
 
-  def jobs!(run, jobs) = stub_request(:get, "#{api}/runs/#{run}/jobs?per_page=100").to_return(status: 200, body: { jobs: }.to_json)
+  def jobs!(run, jobs, page: 1) = stub_request(:get, "#{api}/runs/#{run}/jobs?per_page=100&page=#{page}").to_return(status: 200, body: { jobs: }.to_json)
+
+  def inputs!(inputs) = InstanceService.find_or_initialize_by(tenant: "runner", name: "runner")
+                                       .update!(state: "generated", services: { "docker" => {}, "github_runner" => inputs }, commit_sha: "a" * 40, synced_at: now)
 
   before do
     travel_to(now)
     Tenant.new_tenant(name: "runner", posture: "public", vlan_id: 2801, subnet: "10.28.192.16/28", state: "ready", root_written: true).save!
     save("github", { repository: "hostilecity/op-works" }, token)
     save("vm_access", { user: "engineer" }, ssh_key)
-    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "runner-vm.example.net" => { "instance_tenant" => "runner", "instance_name" => "runner" } } } }.to_json)
+    inputs!("repository" => "hostilecity/op-works", "labels" => %w[op-works-deploy deploy])
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "runner.example.net" => { "instance_tenant" => "runner", "instance_name" => "runner" } } } }.to_json)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
@@ -86,7 +89,7 @@ RSpec.describe "GitHub runner jobs" do
       jobs!(810, [ github_job(1, 810, conclusion: "failure", started: now - 1.day) ])
       run = read
       expect(run).to have_attributes(state: "succeeded", summary: "Busy: deploy. 2 jobs in the last 7 days.")
-      expect(calls.last["args"]).to include("runner_read.yml", "--limit", "runner-vm.example.net")
+      expect(calls.last["args"]).to include("runner_read.yml", "--limit", "runner.example.net")
       expect(calls.last["args"]).not_to include("--check")
       read = RunnerRead.sole
       expect(read).to have_attributes(state: "busy", run:, jobs_note: nil)
@@ -134,6 +137,24 @@ RSpec.describe "GitHub runner jobs" do
       expect(RunnerRead.sole.scanned_runs.size).to eq(101)
     end
 
+    it "follows a run's pages of jobs, and keeps a week's jobs of runs past the pages one read lists" do
+      answer([ "OP_WORKS_RUNNER #{report.to_json}" ])
+      runs!([ workflow_run(811) ])
+      jobs!(811, (1..100).map { github_job(1000 + _1, 811, runner: "other") })
+      jobs!(811, [ github_job(2, 811) ], page: 2)
+      read
+      expect(RunnerRead.sole.jobs.map { _1["id"] }).to eq([ 2 ])
+
+      old = { "id" => 7, "run" => "700/1", "status" => "completed", "conclusion" => "success", "started_at" => (now - 6.days).iso8601 }
+      gone = old.merge("id" => 8, "run" => "600/1", "started_at" => (now - 8.days).iso8601)
+      RunnerRead.sole.update!(jobs: [ old, gone ], scanned_runs: [ "700/1", "600/1" ])
+      (1..3).each { |page| runs!((1..100).map { workflow_run((page * 1000) + _1) }, page:) }
+      stub_request(:get, %r{\A#{api}/runs/\d+/jobs}).to_return(status: 200, body: { jobs: [] }.to_json)
+      read
+      expect(RunnerRead.sole.jobs.map { _1["id"] }).to eq([ 7 ]) # not listed, but within the week
+      expect(RunnerRead.sole.scanned_runs).to include("700/1", "600/1")
+    end
+
     it "stops at three pages of runs, saying so" do
       answer([ "OP_WORKS_RUNNER #{report.to_json}" ])
       (1..3).each { |page| runs!((1..100).map { workflow_run((page * 1000) + _1) }, page:) }
@@ -150,17 +171,23 @@ RSpec.describe "GitHub runner jobs" do
       expect(RunnerRead.sole.jobs_note).to eq("GitHub's jobs couldn't be read: GitHub wouldn't list the workflow runs (HTTP 403: Resource not accessible by personal access token)")
       expect(lines(run)).to include("GitHub's jobs couldn't be read: GitHub wouldn't list the workflow runs (HTTP 403: Resource not accessible by personal access token)")
       runs!([ workflow_run(811) ])
-      stub_request(:get, "#{api}/runs/811/jobs?per_page=100").to_return(status: 404, body: { message: "Not Found" }.to_json)
-      read
-      expect(RunnerRead.sole.jobs_note).to eq("GitHub's jobs couldn't be read: GitHub wouldn't read the jobs of workflow run 811 (HTTP 404: Not Found)")
+      stub_request(:get, "#{api}/runs/811/jobs?per_page=100&page=1").to_return(status: 404, body: { message: "Not Found" }.to_json)
+      run = read
+      expect(RunnerRead.sole.jobs_note).to eq("GitHub didn't answer for 1 of the runs; the next read tries them again.")
+      expect(lines(run)).to include("GitHub: the jobs of workflow run 811: HTTP 404: Not Found")
+      expect(RunnerRead.sole.scanned_runs).to be_empty
+      stub_request(:get, "#{api}/runs/811/jobs?per_page=100&page=1").to_return(status: 200, body: "not json")
+      expect(lines(read)).to include("GitHub: the jobs of workflow run 811: the answer (HTTP 200) wasn't JSON")
 
-      answer([ "OP_WORKS_RUNNER #{report.merge('wanted' => "repository: hostilecity/other\nlabels: x\n").to_json}" ])
+      inputs!("repository" => "hostilecity/other", "labels" => %w[x])
       read
       expect(RunnerRead.sole.jobs_note).to eq("Jobs are read for hostilecity/op-works only, the GitHub integration's repository; this runner serves hostilecity/other.")
-      answer([ "OP_WORKS_RUNNER #{report.merge('wanted' => nil).to_json}" ])
+      inputs!("repository" => "evil.com/x/y", "labels" => [ "X Y", "ok" ])
       read
       expect(RunnerRead.sole.jobs_note).to end_with("this runner serves another.")
-      answer([ "OP_WORKS_RUNNER #{report.merge('registration' => nil, 'unit' => 'LoadState=loaded\nActiveState=active').to_json}" ])
+      expect(RunnerRead.sole.vm.values_at("repository", "labels")).to eq([ nil, %w[ok] ])
+      inputs!("repository" => "hostilecity/op-works", "labels" => %w[deploy])
+      answer([ "OP_WORKS_RUNNER #{report.merge('registered' => false, 'unit' => 'LoadState=loaded\nActiveState=active').to_json}" ])
       run = read
       expect(RunnerRead.sole).to have_attributes(state: "offline", jobs_note: "The runner isn't registered, so it has no jobs.")
       expect(run.summary).to eq("Offline. 0 jobs in the last 7 days. The runner isn't registered, so it has no jobs.")
@@ -183,9 +210,9 @@ RSpec.describe "GitHub runner jobs" do
       read
       expect(RunnerRead.sole.vm.values_at("version", "work_bytes", "disk_used", "disk_size", "disk_limit", "worker_seconds", "active_since", "docker", "job"))
         .to eq([ nil, nil, nil, nil, nil, nil, nil, "not_installed", nil ])
-      answer([ "OP_WORKS_RUNNER #{report.merge('docker' => "LoadState=loaded\nActiveState=failed", 'registration' => '{not json').to_json}" ])
+      answer([ "OP_WORKS_RUNNER #{report.merge('docker' => "LoadState=loaded\nActiveState=failed", 'registered' => 'yes', 'service' => 'sshd.service').to_json}" ])
       read
-      expect(RunnerRead.sole.vm.values_at("docker", "registered", "runner_name")).to eq([ "inactive", false, nil ])
+      expect(RunnerRead.sole.vm.values_at("docker", "registered", "runner_name", "service")).to eq([ "inactive", false, "runner", nil ])
     end
 
     it "records nothing for a read that was cancelled" do
@@ -210,7 +237,7 @@ RSpec.describe "GitHub runner jobs" do
       expect(lines(read).last).to eq("Failed: The runner read didn't finish.")
       answer([])
       expect(lines(read).last).to eq("Failed: The play reported nothing.")
-      [ "OP_WORKS_RUNNER not json", "OP_WORKS_RUNNER []", "OP_WORKS_RUNNER #{report.except('docker').to_json}" ].each do |bad|
+      [ "OP_WORKS_RUNNER not json", "OP_WORKS_RUNNER []", "OP_WORKS_RUNNER #{report.except('docker').to_json}", "OP_WORKS_RUNNER #{report.except('registered').to_json}" ].each do |bad|
         answer([ bad ])
         expect(lines(read).last).to eq("Failed: The play's report isn't the shape runner_read.yml prints.")
       end
@@ -230,11 +257,14 @@ RSpec.describe "GitHub runner jobs" do
       answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: 'active' }.to_json}" ])
       run = restart
       expect(run).to have_attributes(state: "succeeded", summary: "Restarted runner's runner: its service is active.")
-      expect(calls.last["args"]).to include("runner_restart.yml", "--limit", "runner-vm.example.net")
+      expect(calls.last["args"]).to include("runner_restart.yml", "--limit", "runner.example.net")
       expect(Run.order(:id).last).to have_attributes(job_type: "runner_read", started_by_type: "operator", started_by_id: operator.id)
-      answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: '' }.to_json}" ])
       Run.where(job_type: "runner_read").update_all(state: "succeeded")
-      expect(restart.summary).to eq("Restarted runner's runner: its service is in an unknown state.")
+      answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: 'failed' }.to_json}" ])
+      expect(restart).to have_attributes(state: "failed", failure_reason: "check_failed",
+                                         summary: "runner's runner was restarted, but its service is failed, not active: read its journal on the VM.")
+      answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: '' }.to_json}" ])
+      expect(restart.summary).to start_with("runner's runner was restarted, but its service is in an unknown state")
     end
 
     it "fails with nothing restarted while a job still runs, or when the play doesn't finish or report, saying so" do
@@ -259,7 +289,7 @@ RSpec.describe "GitHub runner jobs" do
   describe RunnerReadsJob do
     def instance(name) = Instance.create!(tenant: "runner", name:, address: "module.#{name}", in_git: true, in_state: true)
 
-    def services(name, services) = InstanceService.create!(tenant: "runner", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: now)
+    def services(name, services) = InstanceService.find_or_initialize_by(tenant: "runner", name:).update!(state: "generated", services:, commit_sha: "a" * 40, synced_at: now)
 
     it "reads each current VM with the runner on main, as the system, not twice, every 5 minutes in production" do
       instance("runner")
