@@ -1243,3 +1243,20 @@
   - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
   - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
   blocked_by: []
+
+- key: CLOUDFLARE-TUNNEL-SERVICE
+  title: "FR-6.8, FR-4.1: Cloudflare Tunnel as a marketplace app, with routes configured in the console"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2, FR-6.8]
+  spec: specs/cloudflare-tunnel-service.md
+  goal: "Cloudflare Tunnel installs on a VM from the marketplace, one tunnel per install, with routes kept in git and rendered into cloudflared's config, and the tunnel and its DNS records as generated Terraform."
+  done:
+  - "The owner has approved the services-v3-tunnel* mockups; the built tab and dialogs match them at 1400 and 390 px."
+  - "Terraform creates the tunnel from a generated file in the tenant root; the role installs cloudflared from Cloudflare's apt repository, key and version pinned; the credential stays in state and reaches the VM only through env and no_log."
+  - "A route change writes the services file and the generated record file, never access rules, through plan, approval and apply; a hostname with a record outside the root is refused; the ADR 0003 amendment is merged."
+  blocked_by: [SERVICES-MARKETPLACE]
