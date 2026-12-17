@@ -60,11 +60,7 @@ RSpec.describe "Move jobs" do
     end
   end
 
-  def check_runs(change)
-    runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
-  end
+  def check_runs(change, *answers) = stub_ci(*(answers.presence || [ ci_passed ]), branch: change.branch)
 
   def propose(change)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").where("parameters->>'change_request' = ?", change.id.to_s).order(:id).last.id)
@@ -201,12 +197,12 @@ RSpec.describe "Move jobs" do
       expect(lines(change.plan_run || Run.where(job_type: "propose").last)).to include("sandbox's guest tools don't say whether it uses DHCP: make sure it does, or the move stops waiting for its tenant address.")
 
       fake.join("state_shadetree.json").write(source_state.merge("resources" => source_state["resources"].first(1)).to_json)
-      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no DNS record at module.sandbox: refresh, and move a VM the console sees in its state")
+      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no DNS record at module.sandbox: refresh, and move an instance the console sees in its state")
       bad_id = source_state.deep_dup.tap { _1["resources"].last["instances"].first["attributes"]["zone_id"] = "nope" }
       fake.join("state_shadetree.json").write(bad_id.to_json)
       expect(proposed.failure).to eq("sandbox's DNS record in shadetree (Legacy)'s state has no zone and record ID to import")
       fake.join("state_shadetree.json").write("")
-      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no VM at module.sandbox: refresh, and move a VM the console sees in its state")
+      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no instance at module.sandbox: refresh, and move an instance the console sees in its state")
       fake.join("state_shadetree.json").write("{")
       expect(proposed.failure).to eq("terraform state pull gave no JSON state")
 
@@ -356,7 +352,7 @@ RSpec.describe "Move jobs" do
         .to_return(status: 200, body: { merged: false, merge_commit_sha: nil, head: { sha: "b" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
       expect(change.plan_again!(actor: operator)).to be(true)
       propose(change)
-      expect(change.reload.failure).to eq("pull request #42 wasn't merged: close it on GitHub and make a new request")
+      expect(change.reload.failure).to eq("pull request #42 wasn't merged: the console closes it; make a new request")
       expect(RootHold.count).to eq(0)
     end
 
@@ -374,10 +370,38 @@ RSpec.describe "Move jobs" do
     it "lets go of the holds when the merge is refused" do
       change = proposed
       on_main(change)
-      stub_request(:get, %r{actions/workflows/infra-ci.yml/runs}).to_return(status: 200, body: { total_count: 0, workflow_runs: [] }.to_json)
+      check_runs(change, ci_passed, []) # passed when the apply waited for it (before any hold), then gone by the merge: refused, holds taken
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       Runs::ApplyJob.perform_now(change.reload.apply_run_id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+      expect(RootHold.count).to eq(0)
+    end
+
+    it "lets go of the holds when GitHub refuses the merge, as while a required check still runs (review of #253)" do
+      change = proposed
+      on_main(change)
+      check_runs(change)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Pull Request is not mergeable" }.to_json)
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: { merged: false, head: { sha: "b" * 40 } }.to_json)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+      expect(change.failure).to start_with("GitHub refused to merge pull request #42 (HTTP 405: Pull Request is not mergeable): nothing was merged.")
+      expect(RootHold.count).to eq(0)
+    end
+
+    it "refuses a move another change blocks at once, taking nothing, rather than after waiting for CI" do
+      change = proposed
+      on_main(change)
+      check_runs(change, [ { status: "in_progress" } ])
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      other = ChangeRequest.new(root: "network", title: "x", kind: "access", state: "waiting_for_approval", **ChangeRequest.requested_by(operator),
+                                files: [ { "delete" => Generated::AccessFile.path_for("runner") } ], target_path: Generated::AccessFile.path_for("runner"))
+      other.save!(validate: false)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.apply_run.reload).to have_attributes(state: "failed", parked_until: nil)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
+      expect(change.failure).to eq("Change ##{other.id} is open on network: finish it first: nothing was merged")
       expect(RootHold.count).to eq(0)
     end
   end
@@ -393,7 +417,8 @@ RSpec.describe "Move jobs" do
       runner = Instance.find_by(name: "runner")
       expect { ChangeRequest.propose!(root: "network", kind: "access", title: "x", actor: operator, files: [ { "delete" => Generated::AccessFile.path_for("runner") } ]) }
         .to raise_error(ChangeRequest::Held, "The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
-      expect(AccessRequest.new(instance: runner).refusal).to eq("The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
+      expect(runner).to be_present
+      expect(ChangeRequest.hold_refusal([ "network" ])).to eq("The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
       form = Class.new { include ActiveModel::Model }.new.tap { |f| f.define_singleton_method(:reset_checks) { nil } }
       expect(RequestLock.hold(form) { raise ChangeRequest::Held, "held" }).to be_nil
       expect(form.errors[:base]).to eq([ "held" ])

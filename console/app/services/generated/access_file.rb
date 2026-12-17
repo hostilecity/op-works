@@ -43,7 +43,7 @@ module Generated
       "opw_#{readable}_#{Digest::SHA256.hexdigest([ kind, *parts ].join('/'))[0, 6]}"
     end
 
-    # posture: the VM's tenant's, which limits its grants (ADR 0021 section 2); by default its tenant's row's, for a VM in
+    # posture: the VM's tenant's, which limits its grants (ADR 0024, amending ADR 0021 section 2); by default its tenant's row's, for a VM in
     # a tenant. modules/access checks the same from the network project's local.tenant_access.
     def initialize(name:, state:, posture: nil)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
@@ -107,7 +107,7 @@ module Generated
       networks = InstanceFile.networks.keys
       raise ArgumentError, "network must be one of #{[ *networks, TENANT ].join(', ')}" unless [ *networks, TENANT ].include?(state["network"])
       if (state["network"] == TENANT) != state["tenant"].present?
-        raise ArgumentError, "a VM in a tenant names its tenant, and only such a VM does"
+        raise ArgumentError, "an instance in a tenant names its tenant, and only such an instance does"
       end
       raise ArgumentError, "tenant must be a new tenant's name" if state["tenant"] && !Tenants::Roots::NAME.match?(state["tenant"].to_s)
       raise ArgumentError, "host must be a DNS name" unless HOST.match?(state["host"].to_s)
@@ -133,12 +133,15 @@ module Generated
         "grants" => grants, "egress" => egress }.reject { |key, value| key == "tenant" && value.nil? } # a legacy VM's state is as it was
     end
 
+    # The posture's limits (AccessPosture, ADR 0024): a protected tenant takes no grant from the internet, a private one
+    # grants only from protected tenants. modules/access refuses the same in the plan.
     def check_posture(grants)
-      accepted = AccessRequest.accepted_by(@posture)
-      refused = grants.reject { accepted.include?(_1["from"]) }
-      return if refused.empty? || @posture.nil?
+      return if @posture.nil?
 
-      raise ArgumentError, "a VM in a #{@posture} tenant takes no #{@posture == 'private' ? 'grants' : 'grants from the internet'}: #{refused.map { _1['id'] }.join(', ')}"
+      refused = AccessPosture.refused(@posture, grants)
+      return if refused.empty?
+
+      raise ArgumentError, "an instance in a #{@posture} tenant #{AccessPosture.limit(@posture)}: #{refused.map { _1['id'] }.join(', ')}"
     end
 
     def check_grant(grant, exposures, networks)

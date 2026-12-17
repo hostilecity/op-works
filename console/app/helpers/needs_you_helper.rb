@@ -7,7 +7,7 @@ module NeedsYouHelper
   DEADLINE_WITHIN = 4.hours
   # Failed runs of these job types aren't listed: per-instance checks show under Backups and Instances, and integration
   # checks and image builds already raise an Alert that mails the owner.
-  QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build].freeze
+  QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build postgres_read].freeze
 
   # One thing that needs the owner. level: :warn, :fail or :wait (a change waiting, which is neither); title: the bold
   # line; tenant: whose it is (a tenant's key, or a system root), or nil; detail: the line under it, or nil; chips: [level, words] for an instance; href:
@@ -98,7 +98,7 @@ module NeedsYouHelper
   def needs_you_failed_applies
     ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
       failed_at = change.apply_run&.finished_at || change.updated_at
-      Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "apply failed #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
+      Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "#{change.replan? ? 'plan refused' : 'apply failed'} #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
                href: change_request_path(change), action: change.kind == "move" && change.merged? ? "Resume" : "Plan again")
     end
   end
@@ -150,13 +150,13 @@ module NeedsYouHelper
 
     title = check.kind == "restore_test" ? "restore test failed" : BACKUP_TITLES.fetch(check.state)
     Item.new(level:, title: "#{instance.name}: #{title}", tenant: instance.tenant, detail: [ check.summary.presence, clock(check.checked_at) ].compact.join(", "),
-             href: instance_path(instance, tab: "backups"), action: "Backups")
+             href: instance_path(instance, tab: "postgres", anchor: "backups"), action: "Backups")
   end
 
-  # A row of Instances needing attention, without its Backups chip, which the Backups group lists: a row needing attention
-  # for that alone isn't repeated. Its state shows as a chip when at warning or failure.
+  # A row of Instances needing attention, without a Services chip's backup reason, which the Backups group lists: the
+  # chip shows its other reasons, if any (service_summary), and a row needing attention for backups alone isn't repeated. Its state shows as a chip when at warning or failure.
   def needs_you_instance_item(row)
-    signals = row.chips.reject { _1.label == "Backups" }
+    signals = row.chips.filter_map { _1.cause ? service_summary(_1.reasons.reject { |reason| reason.cause == :backups }) : _1 }
     state_kind, state_words = row.state
     chips = (state_kind.in?(%i[warn fail]) ? [ [ state_kind, state_words ] ] : []) + signals.map { [ _1.level, "#{_1.label}: #{_1.value}" ] }
     return if chips.empty?

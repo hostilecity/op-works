@@ -117,7 +117,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email)
     expect(flash[:notice]).to include("Rejected")
     post reject_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a change waiting for approval can be rejected.")
+    expect(flash[:notice]).to start_with("Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected.")
     approve
     expect(change.reload.state).to eq("rejected")
     get change_request_path(change)
@@ -126,7 +126,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   it "plans a merged change again after its apply failed, and only then" do
     post plan_again_change_request_path(change)
-    expect(flash[:notice]).to eq("Only a merged change whose apply failed can be planned again.")
+    expect(flash[:notice]).to eq("Only a failed change that offers Plan again can be planned again, once no later change of its file is open.")
     change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1")
     get change_request_path(change)
     expect(page.text).to include("merged but not applied", "terraform apply exited with status 1")
@@ -141,7 +141,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Opening the pull request and planning it", "The plan appears here", "Approval opens once the plan is made.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
-    expect(page.at_css("a[href='#{change_request_path(change)}']").text).to eq("Change ##{change.id}")
+    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
   end
 
   it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do
@@ -155,13 +155,56 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "says what a failure leaves: an open pull request and a new request, or Plan again when the merge may have happened (review R88-9)" do
     change.update!(state: "failed", failure: "GitHub wouldn't open the pull request (HTTP 422)")
     get change_request_path(change)
-    expect(page.text).to include("Nothing was merged or applied. The pull request stays open on GitHub: close it there. Make a new request to try again.")
+    expect(page.text).to include("Nothing was merged or applied. A worker run closes its pull request on GitHub. Make a new request to try again.")
     expect(page.css("form[action='#{plan_again_change_request_path(change)}']")).to be_empty
     change.update!(approved_at: Time.current)
     get change_request_path(change)
     expect(page.text).to include("The apply stopped around the merge: Plan again asks GitHub whether it was merged")
     post plan_again_change_request_path(change)
     expect(change.reload.state).to eq("proposing")
+  end
+
+  # CHANGE-PR-CLEANUP: a plan refused for main's network project offers Plan again on the same change (#264), with Reject
+  # beside it; a later change of the file supersedes a failed one, says so, and a worker run closes its pull request.
+  it "offers Plan again and Reject on a refused plan, and says which change superseded a failed one" do
+    change.update!(state: "failed", replan_head_sha: "b" * 40, failure: "the plan also changes module.tenant, outside the access files")
+    get change_request_path(change)
+    expect(page.text).to include("Once what refused its plan is dealt with, Plan again plans pull request #7's head again.")
+    expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_present
+    get root_path
+    expect(page.text).to include("plan refused")
+    post plan_again_change_request_path(change)
+    expect(flash[:notice]).to eq("Planning pull request #7 again. The new plan will wait for your approval.")
+
+    change.reload.update!(state: "failed", replan_head_sha: nil, approved_at: nil)
+    later = ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)
+    expect(change.reload).to have_attributes(state: "superseded", superseded_by: later)
+    expect(Run.where(job_type: "pull_close").last.parameters).to eq("change_request" => change.id)
+    expect(AuditEvent.where(action: Audit::Actions::CHANGE_SUPERSEDED).last.changeset).to include("superseded_by" => later.id)
+    get change_request_path(change)
+    expect(page.text).to include("Superseded by change ##{later.id}", "Nothing was merged: change ##{later.id}, a later change of its file, took its place.")
+    post reject_change_request_path(later.tap { _1.update_columns(state: "waiting_for_approval", pr_number: nil) })
+    expect(flash[:notice]).to eq("Rejected.")
+  end
+
+  # Review of #273: a change approved, then stopped around the merge, may have merged; only Plan again (asking GitHub)
+  # or the sweep (finding its pull request open) settles it, never a later change of its file.
+  it "never supersedes an approved change whose merge is unknown, and Plan again waits for the later change of its file" do
+    change.update!(state: "failed", approved_at: Time.current, approved_head_sha: "b" * 40, approved_plan_hash: "f" * 64, failure: "the worker hit an error (Timeout)")
+    later = ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)
+    expect(change.reload).to have_attributes(state: "failed", superseded_by: nil, plan_again?: true)
+    expect(Run.where(job_type: "pull_close")).to be_empty
+    expect(change.plan_again!(actor: operator)).to be(false) # the later change is pending: one change of a file at a time
+    later.update_columns(state: "rejected")
+    expect(change.plan_again!(actor: operator)).to be(true)
+  end
+
+  it "supersedes a refused plan's change before a Plan again that comes after it, which then finds nothing to do" do
+    change.update!(state: "failed", replan_head_sha: "b" * 40)
+    stale = ChangeRequest.find(change.id) # as a Plan again request loaded it, before the new request
+    ChangeRequest.propose!(root: "legacy/fleet", title: "Add stg-fleet again", files: change.files, actor: operator)
+    expect(stale.plan_again!(actor: operator)).to be(false) # its row lock reads superseded
+    expect(change.reload).to have_attributes(state: "superseded", replan_head_sha: nil)
   end
 
   it "refuses to approve once the fleet-cmdb token has expired, and rejecting forgets it (P2-REQUEST)" do
@@ -200,7 +243,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       get change_request_path(change)
       expect(page.text).to include("Pre-registering the host in fleet-cmdb", "Fleet preregister run ##{Run.last.id}")
       post request_token_change_request_path(change)
-      expect(flash[:notice]).to eq("This change doesn't take a new token, or another change for its VM has started since.")
+      expect(flash[:notice]).to eq("This change doesn't take a new token, or another change for its instance has started since.")
     end
 
     it "says where the token and the host stand once the change is applied or rejected (review R107-S6)" do
@@ -209,7 +252,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(page.text).to include("sealed to the worker until the apply", "Approve before")
       change.update_columns(state: "applied", token_box: nil, token_saved_at: nil)
       get change_request_path(change)
-      expect(page.text).to include("The VM has its token in its user data; the console holds none now.")
+      expect(page.text).to include("The instance has its token in its user data; the console holds none now.")
       change.update_columns(state: "rejected")
       get change_request_path(change)
       expect(page.text).to include("The host stays pending in fleet-cmdb and counts toward the console's cap of pending hosts (25 by default)")
@@ -289,7 +332,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
       get change_request_path(retire)
-      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The VM is retired either way.", "Retire in fleet-cmdb again")
+      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The instance is retired either way.", "Retire in fleet-cmdb again")
       post retire_fleet_host_change_request_path(retire)
       expect(flash[:notice]).to eq("Retiring the host in fleet-cmdb.")
       expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
@@ -301,11 +344,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "needs the VM-off confirmation to approve a plan that changes vCPU or memory (FR-2.3)" do
     change.update!(needs_power_off: true, kind: "resize")
     get change_request_path(change)
-    expect(page.text).to include("Needs the VM off", "I understand the VM is powered off")
+    expect(page.text).to include("Needs the instance off", "I understand the instance is powered off")
     expect(page.at_css("input#power_off")["required"]).to be_present
     approve
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:alert]).to eq("Nothing was approved: confirm that the VM may be powered off for this change.")
+    expect(flash[:alert]).to eq("Nothing was approved: confirm that the instance may be powered off for this change.")
     expect(change.reload.state).to eq("waiting_for_approval")
     expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) # the model checks it too
     # The same code still works: the missed box didn't spend it (review R91-6).

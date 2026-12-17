@@ -1,14 +1,13 @@
 module ApplicationHelper
   # The favicons' and logo's version in their URLs (shared/_icon_links): public/ is cached for a year without digests.
   ICON_VERSION = 2
-  # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon.
+  # Main navigation, in mockup order (FR-S.6). Each entry: label, path helper, icon. No Backups or Services area: backups
+  # are on a VM's PostgreSQL tab, and services are managed on each instance's page (owner, 2026-12-17).
   NAV = [
     [ "Overview", :root_path, :overview ],
     [ "Instances", :instances_path, :instances ],
     [ "Tenants", :tenants_path, :tenants ],
     [ "Images", :images_path, :images ],
-    [ "Services", :services_path, :services ],
-    [ "Backups", :backups_path, :backups ],
     [ "Activity", :activity_path, :activity ],
     [ "Settings", :integrations_path, :settings ]
   ].freeze
@@ -20,7 +19,6 @@ module ApplicationHelper
     tenants: '<rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/>',
     images: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
     services: '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
-    backups: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>',
     activity: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -31,7 +29,21 @@ module ApplicationHelper
     google: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11.5h8.5"/>',
     minus_circle: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
-    more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>'
+    more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+    # Access tabs (ACCESS-V3): what a rule's source or destination is, and the drawer's marks.
+    alias: '<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    network: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M8 4v16"/>',
+    gateway: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v5M15 9v5M9 14v6"/>',
+    ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    branch: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5L10.5 6 13 8.5"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    nobody: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    # ACCESS-PORTS: a refusal's line, and a rule's source to its targets.
+    warning: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
   }.freeze
 
   def icon(name, size: 20)

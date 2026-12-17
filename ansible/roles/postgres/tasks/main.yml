@@ -105,6 +105,15 @@
         path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
       register: postgres_pgbackrest_file
 
+    # Only from the console's postgres_upgrade run (postgres_pull, defaults/main.yml): the deploy below then recreates
+    # the container if the tag now names a newer image. With pgBackRest, the backup_agent role rebuilds its image on it.
+    - name: Pull postgres:17 again for a minor upgrade
+      community.docker.docker_image_pull:
+        name: postgres
+        tag: '17'
+        pull: always
+      when: postgres_pull | bool
+
     - name: Stack deploy
       community.docker.docker_compose_v2:
         project_name: postgres

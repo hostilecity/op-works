@@ -46,10 +46,10 @@ module TenantsHelper
   # Why none of a legacy tenant's VMs can move out now, or nil (TENANT-MOVE): none left, or no new tenant ready with its
   # root written to take them.
   def tenant_move_refusal(page)
-    return "#{page.tenant.label} has no VMs left to move." if page.instances.empty?
+    return "#{page.tenant.label} has no instances left to move." if page.instances.empty?
     return nil if Tenant.current.networked.exists?(state: "ready", root_written: true)
 
-    "No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written."
+    "No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written."
   end
 
   def tenant_move_out_path(page)
@@ -57,25 +57,13 @@ module TenantsHelper
     first && instance_path(first, tab: "settings", anchor: "move_heading")
   end
 
-  # The rail (mockup tenant.html), as on the instance page: each signal sums up a tab and links to it.
+  # The rail (mockup tenant.html), as on the instance page: each signal sums up a tab and links to it. No Backups signal
+  # (owner, 2026-12-17): a VM's backups are in its Services signal, so Needs attention counts them.
   TenantSignal = Data.define(:label, :value, :detail, :level, :tab)
 
   def tenant_signals(page, rows)
     [ tenant_vms_signal(page), tenant_attention_signal(rows), tenant_changes_signal(page),
-      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'grant')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access"),
-      tenant_backups_signal(page) ]
-  end
-
-  # Who a grant lets in, in words, linking a tenant to its page.
-  def grant_source(grant)
-    case grant["from"]
-    when "tenant"
-      source = grant["source"].to_s
-      safe_join([ "Tenant ", Tenant.current.networked.exists?(key: source) ? link_to(source, tenant_path(source), class: "text-primary") : source ])
-    when "network" then "Legacy #{grant['source']} /24"
-    when "instance" then "#{grant['source']}, on the legacy #{grant['source_network'] || 'unknown'} /24"
-    else "The internet, WAN port #{grant['wan_port']}"
-    end
+      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access") ]
   end
 
   # A tenant deletion's hand step (ACCESS-SEGMENTS part 5): OPNsense refused the unassignment, and the owner makes it.
@@ -91,7 +79,7 @@ module TenantsHelper
 
   def tenant_vms_signal(page)
     legacy = page.to_move.size
-    TenantSignal.new(label: "VMs", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
+    TenantSignal.new(label: "Instances", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
                      detail: legacy.positive? ? "#{legacy} still on a legacy /24" : "All in the tenant")
   end
 
@@ -101,7 +89,12 @@ module TenantsHelper
 
     first = needing.first
     chip = first.chips.first
-    detail = chip ? "#{first.instance.name}: #{chip.label.downcase} #{chip.value.downcase_first}" : "#{first.instance.name}: #{first.state.last.downcase}"
+    # A Services chip about backups or the agent says so in its value ("db: backup problem"); the rest need their label.
+    words = if chip.nil? then first.state.last.downcase
+    elsif chip.cause.in?([ nil, :check ]) then "#{chip.label.downcase} #{chip.value.downcase_first}"
+    else chip.value.downcase_first
+    end
+    detail = "#{first.instance.name}: #{words}"
     TenantSignal.new(label: "Needs attention", value: pluralize(needing.size, "instance"), detail:, level: needing.any? { _1.level == :fail } ? :fail : :warn, tab: "vms")
   end
 
@@ -112,20 +105,5 @@ module TenantsHelper
     detail = needing.map { "##{_1.id} #{_1.waiting_for_approval? ? 'waiting' : 'apply failed'}" }.join("; ")
     TenantSignal.new(label: "Changes", value: "#{needing.size} #{needing.one? ? 'needs' : 'need'} you", detail:,
                      level: needing.any?(&:failed?) ? :fail : :warn, tab: "activity")
-  end
-
-  def tenant_backups_signal(page)
-    rows = page.backups
-    with = rows.select(&:policy?)
-    detail = "#{with.size} of #{pluralize(rows.size, 'VM')} #{with.size == 1 ? 'has' : 'have'} a policy"
-    return TenantSignal.new(label: "Backups", value: "No policies", detail:, level: :none, tab: "backups") if with.empty?
-
-    levels = with.map { _1.check ? BackupsHelper::KINDS.fetch(_1.check.state) : :none }
-    value, level = if levels.include?(:fail) then [ "Problem", :fail ]
-    elsif levels.include?(:warn) then [ "Waiting", :warn ]
-    elsif levels.include?(:none) then [ "Not checked yet", :none ]
-    else [ "Up to date", :ok ]
-    end
-    TenantSignal.new(label: "Backups", value:, detail:, level:, tab: "backups")
   end
 end

@@ -2,14 +2,18 @@
 #   Terraform: fmt -check over tf-config/, validate in every legacy and new tenant root and the system roots, test in modules with tests (init -backend=false,
 #              so no state is read). tf-config/test-tenant-root/example/ is a new tenant's root as the console generates it
 #              (Generated::TenantRoot, TENANT-CREATE; a console spec keeps it equal), so fmt and validate check the
-#              generator's output before any tenant exists.
+#              generator's output before any tenant exists. tf-config/test-tenant-access/example/ is a tenant's access
+#              file as the console generates it (Generated::TenantAccessFile, ACCESS-PORTS), with a migration's moved
+#              blocks, checked the same way.
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
 #              "production" profile, with a syntax check.
 # On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
 # container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
-# are tags (python:3.12), so their patch releases arrive on their own. Dependabot proposes updates (.github/dependabot.yml).
+# are tags (python:3.12), so their patch releases arrive on their own. They come through Google's Docker Hub mirror
+# (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's runners on 2026-12-16 and blocked CI.
+# Dependabot proposes updates (.github/dependabot.yml).
 #
 # Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
 # filtering never leaves a required check pending.
@@ -61,7 +65,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
+      image: mirror.gcr.io/library/python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,9 +76,9 @@ jobs:
           terraform_wrapper: false
       - name: terraform fmt -check
         run: terraform -chdir=tf-config fmt -check -recursive -diff
-      - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's fixture, the image test boot's and the spikes')
+      - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's and tenant access file's fixtures, the image test boot's and the spikes')
         run: |
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/; do
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-tenant-access/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
@@ -97,7 +101,7 @@ jobs:
     timeout-minutes: 10
     container:
       # Debian with git, curl and unzip, which the setup actions need; 3.13, as ansible-core 2.22 requires (R122-1).
-      image: python:3.13
+      image: mirror.gcr.io/library/python:3.13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,7 +152,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     container:
-      image: python:3.12 # Debian with git, curl and unzip, which the setup actions need
+      image: mirror.gcr.io/library/python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,16 +161,17 @@ jobs:
         working-directory: ansible
         run: |
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
+          # The scripts copied to a VM and run (ansible/roles/*/files): POSIX sh, checked as such.
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
+          shellcheck --shell=sh roles/*/files/*.sh
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile production
           python -m unittest discover -s tests -v
           ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml sizes.yml backups.yml restore_test.yml restore.yml
+          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
-          # The first one found, not a named root's: a legacy root goes once it's emptied and deleted (LEGACY-TENANT-DELETE).
-          services="$(ls ../tf-config/projects/*/instance_*.services.yml ../tf-config/tenants/*/instance_*.services.yml 2>/dev/null | head -n 1)"
-          [ -n "$services" ] || { echo "no services file to edit"; exit 1; }
-          echo "# edited" >> "$services"
+          # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
+          python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited
           if ansible-playbook --syntax-check playbook.yml; then echo "an edited services file was accepted"; exit 1; fi
       # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
       # ansible.builtin. A syntax check too, as Packer's provisioner runs it.

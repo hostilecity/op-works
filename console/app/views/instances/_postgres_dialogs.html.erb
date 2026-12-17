@@ -1,0 +1,237 @@
+<%# The PostgreSQL tab's dialogs (SERVICE-TABS-POSTGRES; mockups services-v3-postgres-restore.html and
+    services-v3-postgres-actions.html), drawn open by the server from ?dialog= (or ?run= for a run's result), which the
+    drawer controller makes modal. Without script, Close and Cancel are links back to the tab. %>
+<%# locals: (instance:, inputs:, read:) %>
+<% dialog = params[:dialog].presence_in(PostgresHelper::DIALOGS) %>
+<% dialog ||= "backup_settings" if @backup_policy&.errors&.any? %>
+<% dialog ||= "restore_confirm" if @restore %>
+<% back = instance_path(instance, tab: "postgres", anchor: { "vacuum" => "hygiene", "reindex" => "hygiene", "terminate" => "hygiene" }.fetch(dialog, "backups")) %>
+<% run = Run.where(root: instance.tenant).where("parameters->>'instance' = ?", instance.name).find_by(id: params[:run]) if params[:run].present? %>
+<% pgbackrest = inputs&.dig("method") == "pgbackrest" %>
+<% ico = capture do %><span class="svc-ico sm svc-ico-database" aria-hidden="true"><%= icon(:services, size: 16) %></span><% end %>
+<% title = nil %>
+<% body = nil %>
+<% foot = nil %>
+<% case dialog %>
+<% when "backup_started" %>
+  <% title = "Backup started" %>
+  <% body = capture do %>
+    <p>Started <span class="font-mono"><%= Runs::BackupNowJob::UNITS.fetch(inputs&.dig("method").to_s, "the backup unit") %></span> on <%= instance.name %>: see <%= link_to "run ##{run&.id}", run ? run_path(run) : activity_path, class: "text-primary" %>. The schedule is unchanged.</p>
+    <p class="pg-small">Its size and duration show on this tab after the backup check the run starts when the unit ends.</p>
+  <% end %>
+  <% foot = link_to("Close", back, class: "btn", data: { action: "drawer#close" }) %>
+<% when "backup_busy" %>
+  <% busy = Run.where(job_type: "backup_now", state: %w[queued running], root: instance.tenant).where("parameters->>'instance' = ?", instance.name).last %>
+  <% title = "A backup is already running" %>
+  <% body = capture do %>
+    <div class="pg-callout"><%= status(:warn, "") %><div>Back up now is already on its way<%= ": run ##{busy.id}, started #{time_ago_in_words(busy.created_at)} ago" if busy %>. Wait for it to end, then back up again if you still need to.</div></div>
+  <% end %>
+  <% foot = link_to("OK", back, class: "btn", data: { action: "drawer#close" }) %>
+<% when "restore_test" %>
+  <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
+  <% title = test&.state == "ok" ? "Test restore passed" : (test ? "Test restore failed" : "No restore test yet") %>
+  <% body = capture do %>
+    <% if test.nil? %>
+      <p>No restore test has run yet. One runs weekly, or now with Test restore.</p>
+    <% elsif test.state == "ok" %>
+      <div class="pg-callout ok"><%= status(:ok, "") %><div>Restored the newest backup<%= " (#{test.backup_method})" if test.backup_method %> into a scratch server on <%= instance.name %>, counted, then removed it.<% if test.run %> <%= link_to "Run ##{test.run_id}", run_path(test.run), class: "underline" %><%= " took #{pg_duration(test.run.finished_at - test.run.started_at)}" if test.run.finished_at && test.run.started_at %>.<% end %></div></div>
+      <dl class="pg-dlg-kv">
+        <dt>Started</dt><dd>Yes, archiving off, no published port</dd>
+        <dt>Databases</dt><dd><%= test.details.to_h.map { |db, (tables, _)| "#{db}, #{pluralize(tables.to_i, 'table')}" }.join("; ") %></dd>
+      </dl>
+      <% counted = test.details.to_h.flat_map { |db, (_, rows)| rows.to_h.map { |table, n| [ table, db, n ] } } %>
+      <% if counted.any? %>
+        <table class="pg-table">
+          <thead><tr><th scope="col">Table</th><th scope="col">Rows in the restored copy</th></tr></thead>
+          <tbody><% counted.each do |table, db, n| %><tr><td class="font-mono"><%= table %><% if test.details.size > 1 %><span class="sub"><%= db %></span><% end %></td><td><%= number_with_delimiter(n) %></td></tr><% end %></tbody>
+        </table>
+      <% else %>
+        <p class="pg-small">No tables chosen to count: set them in Edit settings.</p>
+      <% end %>
+    <% else %>
+      <div class="pg-callout bad"><%= status(:fail, "") %><div><%= test.summary.presence || "The restore test stopped on an error." %></div></div>
+      <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the instance, or grow its disk in Settings, then test again.</p><% end %>
+    <% end %>
+  <% end %>
+  <% foot = safe_join([ (link_to("Resize disk", instance_path(instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline") if test && test.state != "ok" && test.summary.to_s.include?("free disk")),
+                        (link_to("Open run ##{test.run_id}", run_path(test.run), class: "btn-outline") if test&.run), link_to("Done", back, class: "btn", data: { action: "drawer#close" }) ].compact) %>
+<% when "restore" %>
+  <% databases = Array(inputs&.dig("databases")) %>
+  <% chosen = params[:database].presence_in(databases) || databases.first %>
+  <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
+  <% title = "Restore a database on #{instance.name}" %>
+  <% body = capture do %>
+    <% if databases.empty? %>
+      <p>There's no backup policy on main to restore from.</p>
+    <% else %>
+      <div class="pg-steps" aria-hidden="true"><span class="on"><i>1</i>Choose</span><span>›</span><span><i>2</i>Confirm, when replacing</span></div>
+      <div class="svc-f"><label for="restore_database">Database</label><%= select_tag "restore[database]", options_for_select(databases, chosen), id: "restore_database", class: "fld font-mono" %></div>
+      <% if pgbackrest %>
+        <h3>From</h3>
+        <% from = check&.details&.dig("restore_from") %>
+        <div class="svc-grid2">
+          <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present?, id: "restore_from_time" %><b>A point in time</b><span><%= from ? "Since #{Time.zone.parse(from).utc.strftime('%a %-d %b %H:%M UTC')}" : "Within the backups kept" %></span></label>
+          <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>
+        </div>
+        <div class="svc-f pg-time-only"><label for="restore_time">Time (UTC)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
+      <% else %>
+        <% dump = check&.details.to_h[chosen] %>
+        <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= pg_day(Time.zone.parse(dump["at"])) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
+      <% end %>
+      <h3>Into</h3>
+      <label class="svc-opt"><%= radio_button_tag "restore[mode]", "new", params[:restore_mode] != "replace", id: "restore_mode_new" %><b>A new database beside it</b><span>Nothing is overwritten. A name that exists is refused. Check it, then switch the app over yourself.</span>
+        <%= text_field_tag "restore[into]", params[:restore_into], id: "restore_into", class: "fld font-mono", placeholder: "#{chosen}_restored", "aria-label": "New database name", autocomplete: "off", spellcheck: false %></label>
+      <label class="svc-opt bad"><%= radio_button_tag "restore[mode]", "replace", params[:restore_mode] == "replace", id: "restore_mode_replace" %><b>Replace <%= chosen %></b><span>Overwrites the live database; two steps.</span></label>
+      <div class="pg-replace-only flex flex-col gap-3">
+        <% db = read&.database(chosen) %>
+        <div class="pg-callout bad mb-0!"><%= status(:fail, "") %><div><b>What it overwrites</b>
+          <ul class="mt-1 list-disc pl-5">
+            <li><span class="font-mono"><%= chosen %></span><% if db %>: <%= pg_bytes(db["bytes"]) %>, <%= pluralize(read.data.dig("tables", chosen, "count").to_i, "table") %>, at the last read<% end %></li>
+            <li>Every change after the chosen time<%= " (or the newest backup)" if pgbackrest %> is lost</li>
+          </ul></div></div>
+        <% full = Array(check&.details&.dig("backups")).reverse.find { _1["type"] == "full" && _1["seconds"] } %>
+        <p class="text-[13px]">First the restored copy is made beside it while the app runs. Then <span class="font-mono"><%= chosen %></span> refuses connections, so the app is down, and a full backup of it is taken<%= " (the last took #{pg_duration(full['seconds'])})" if full %>. Then the copy takes its name; the original is kept as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections, until you drop it.</p>
+      </div>
+    <% end %>
+  <% end %>
+  <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }),
+                        (tag.button(safe_join([ tag.span("Restore", class: "pg-new-only"), tag.span("Next", class: "pg-replace-only") ]), type: "submit", class: "btn") if databases.any?) ].compact) %>
+  <% form_url = restore_instance_path(instance) %>
+<% when "restore_confirm" %>
+  <% chosen = @restore.to_h["database"].to_s %>
+  <% full = Array(BackupCheck.latest(instance.tenant, instance.name, "status")&.details&.dig("backups")).reverse.find { _1["type"] == "full" && _1["seconds"] } %>
+  <% title = "Replace #{chosen}?" %>
+  <% body = capture do %>
+    <%= hidden_field_tag "restore[database]", chosen, id: nil %>
+    <%= hidden_field_tag "restore[time]", @restore["time"], id: nil %>
+    <%= hidden_field_tag "restore[mode]", "replace", id: nil %>
+    <%= hidden_field_tag "restore[step]", "confirm", id: nil %>
+    <div class="pg-steps" aria-hidden="true"><span class="done"><i>✓</i>Choose</span><span>›</span><span class="on"><i>2</i>Confirm</span></div>
+    <dl class="pg-dlg-kv">
+      <dt>Database</dt><dd class="font-mono"><%= chosen %></dd>
+      <dt>Restored to</dt><dd><%= @restore["time"].present? ? "#{@restore['time']} UTC" : "The newest backup" %></dd>
+      <dt>Before it</dt><dd>Refuses connections to it (the app is down), full backup of the current database</dd>
+      <dt>Downtime</dt><dd><%= full ? "About #{pg_duration(full['seconds'] + 120)}" : "As long as a full backup takes, and a minute" %></dd>
+      <dt>Kept</dt><dd>The original, as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections</dd>
+    </dl>
+    <% error = @confirm_name_error %>
+    <div class="svc-f"><label for="confirm_name"><span>Type <span class="font-mono"><%= chosen %></span> to confirm</span></label>
+      <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, "aria-invalid": (error ? "true" : nil),
+            data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
+      <% if error %><div role="alert"><%= status(:fail, error) %></div><% end %></div>
+    <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code" %>
+  <% end %>
+  <% foot = safe_join([ tag.span(safe_join([ icon(:activity, size: 14), " Worker run, recorded in Activity" ]), class: "mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"),
+                        link_to("Back", instance_path(instance, tab: "postgres", dialog: "restore", database: chosen, restore_mode: "replace", restore_time: @restore["time"].presence), class: "btn-outline"),
+                        tag.button("Replace #{chosen}", type: "submit", class: "btn-danger", data: { confirm_name_target: "button" }) ]) %>
+  <% form_url = restore_instance_path(instance) %>
+  <% form_data = { controller: "confirm-name", confirm_name_expected_value: chosen } %>
+<% when "backup_settings" %>
+  <% policy = @backup_policy || BackupPolicy.new(instance:) %>
+  <% refusal = policy.refusal %>
+  <% title = "Edit backup settings" %>
+  <% body = capture do %>
+    <% if policy.errors.any? %>
+      <div class="notice-alert" role="alert">Nothing was opened. <%= policy.errors.full_messages.to_sentence %></div>
+    <% elsif refusal %>
+      <p class="svc-callout"><%= refusal %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "underline" %><% end %></p>
+    <% end %>
+    <h3>Method</h3>
+    <% { "pg_dump" => [ "pg_dump", "A full dump on a schedule, encrypted with age. For small databases; loses up to one interval of data." ],
+         "pgbackrest" => [ "pgBackRest", "Full on Sundays, differential other days, WAL continuously. Encrypted (AES-256). Switching restarts postgres once." ],
+         "none" => [ "None", "Stops managing backups; the timers stay until removed by hand, and backups stay in the bucket." ] }.each do |value, (label, words)| %>
+      <label class="svc-opt"><%= radio_button_tag "backup_policy[backup_method]", value, policy.backup_method == value, id: "backup_policy_backup_method_#{value}" %><b><%= label %></b><span><%= words %></span></label>
+    <% end %>
+    <div class="svc-grid2">
+      <div class="svc-f"><label for="backup_policy_at">At (UTC)</label><%= text_field_tag "backup_policy[at]", policy.at, id: "backup_policy_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+      <div class="svc-f"><label for="backup_policy_keep_full">Full backups kept (pgBackRest)</label><%= number_field_tag "backup_policy[keep_full]", policy.keep_full, id: "backup_policy_keep_full", min: 1, max: 3650, placeholder: "4", class: "fld font-mono" %></div>
+      <div class="svc-f"><label for="backup_policy_interval">How often (pg_dump)</label><%= select_tag "backup_policy[interval]", options_for_select(BackupPolicy::INTERVALS.map { [ _1.capitalize, _1 ] }, policy.interval), id: "backup_policy_interval", class: "fld" %></div>
+    </div>
+    <div class="svc-f"><label for="backup_policy_databases">Databases</label><%= text_field_tag "backup_policy[databases]", policy.databases, id: "backup_policy_databases", class: "fld font-mono", autocomplete: "off", spellcheck: false %><span>Separated by commas. The app's own; queue, cache and cable are left out unless you add them.</span></div>
+    <div class="svc-f"><label for="backup_policy_restore_tables">Tables to count in restore tests</label><%= text_field_tag "backup_policy[restore_tables]", policy.restore_tables, id: "backup_policy_restore_tables", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "jobs, customers" %></div>
+    <p class="pg-small">Opens a change of <%= instance.name %>'s backup settings in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.tenant, instance.name) %></span>; its diff is in the pull request. Ansible applies it once you approve.</p>
+  <% end %>
+  <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Open change", type: "submit", class: "btn", disabled: refusal.present?) ]) %>
+  <% form_url = change_backups_instance_path(instance) %>
+<% when "vacuum", "reindex", "terminate" %>
+  <% values = { "action" => dialog, "database" => params[:database].to_s, "schema" => params[:schema].presence || "public", "table" => params[:table].presence, "index" => params[:index].presence, "pid" => params[:pid].to_i, "started" => params[:started].to_i } %>
+  <% refusal = Runs::PostgresMaintenanceJob.refusal(read, values.compact) %>
+  <% body_title, button = { "vacuum" => [ "VACUUM ANALYZE #{values['table'] || values['database']}?", "Run VACUUM ANALYZE" ], "reindex" => [ "Reindex #{values['index'] || values['table']} concurrently?", "Reindex" ],
+                            "terminate" => [ "End session #{values['pid']}?", "End session" ] }.fetch(dialog) %>
+  <% title = body_title %>
+  <% body = capture do %>
+    <%= hidden_field_tag "maintenance[action]", dialog, id: nil %>
+    <% if refusal %>
+      <p class="svc-callout bad"><%= refusal %></p>
+    <% elsif dialog == "vacuum" %>
+      <% t = values["table"] && read.table(values["database"], values["schema"], values["table"]) %>
+      <%= hidden_field_tag "maintenance[database]", values["database"], id: nil %><%= hidden_field_tag "maintenance[schema]", values["schema"], id: nil %><%= hidden_field_tag "maintenance[table]", values["table"], id: nil %>
+      <div class="svc-f"><label for="maintenance_scope">Scope</label>
+        <%= select_tag "maintenance[scope]", options_for_select([ ([ "Table: #{values['table']} (#{values['database']})", "table" ] if values["table"]), [ "Whole database: #{values['database']}", "database" ] ].compact), id: "maintenance_scope", class: "fld" %></div>
+      <p>Reclaims dead rows<% if t %> (<%= pg_pct(pg_dead_pct(t["live"], t["dead"])) %><%= ", about #{pg_bytes(t['bytes'].to_i * pg_dead_pct(t['live'], t['dead']) / 100)} of the table" if t["bytes"] %>)<% end %> for reuse and updates statistics. Reads and writes go on; it doesn't shrink the file.</p>
+      <p class="pg-small">Runs <span class="font-mono">VACUUM (ANALYZE, VERBOSE)</span> with a 2 h timeout.</p>
+    <% elsif dialog == "reindex" %>
+      <% i = read.index(values["database"], values["schema"], values["index"].to_s) %>
+      <%= hidden_field_tag "maintenance[database]", values["database"], id: nil %><%= hidden_field_tag "maintenance[schema]", values["schema"], id: nil %>
+      <%= hidden_field_tag "maintenance[index]", values["index"], id: nil %><%= hidden_field_tag "maintenance[table]", i ? i["table"] : values["table"], id: nil %>
+      <% if i %>
+        <div class="svc-f"><label for="maintenance_scope">Scope</label>
+          <%= select_tag "maintenance[scope]", options_for_select([ [ "Index: #{i['index']}", "index" ], [ "Every index of #{i['table']}", "table" ] ]), id: "maintenance_scope", class: "fld" %></div>
+        <p>Builds a fresh copy beside it and swaps it in. Writes go on; about <%= pg_bytes(i["bloat_bytes"]) %> may be freed.</p>
+        <p class="pg-small">Needs free disk for one more copy (about <%= pg_bytes(i["bytes"]) %>, more for the whole table). If it fails, the invalid copy is dropped and the old index stays.</p>
+      <% end %>
+    <% else %>
+      <% s = read.idle_session(values["pid"]) %>
+      <%= hidden_field_tag "maintenance[pid]", values["pid"], id: nil %><%= hidden_field_tag "maintenance[started]", values["started"], id: nil %><%= hidden_field_tag "maintenance[database]", values["database"], id: nil %>
+      <p><span class="font-mono"><%= s["application"].presence || "A session" %></span> has been idle in a transaction for <%= pg_duration(s["seconds"]) %> at the last read. Ending it rolls that transaction back; the app's own retry runs it again if it has one.</p>
+      <p class="pg-small">Runs <span class="font-mono">pg_terminate_backend(<%= values["pid"] %>)</span>, only if it is still idle in a transaction. Query values are never shown or logged.</p>
+    <% end %>
+  <% end %>
+  <% foot = safe_join([ tag.span(safe_join([ icon(:activity, size: 14), " Worker run, recorded in Activity" ]), class: "mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"),
+                        link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button(button, type: "submit", class: "btn", disabled: refusal.present?) ]) %>
+  <% form_url = maintain_postgres_instance_path(instance) %>
+<% when "upgrade" %>
+  <% refusal = Runs::PostgresUpgradeJob.refusal(instance) %>
+  <% title = "Upgrade PostgreSQL to #{read&.newer_version || 'a newer minor version'}?" %>
+  <% body = capture do %>
+    <% if refusal %><p class="svc-callout bad"><%= refusal %></p><% end %>
+    <p>Pulls <span class="font-mono">postgres:17</span><%= safe_join([ ", rebuilds ", tag.span("op-works/postgres-pgbackrest:17", class: "font-mono") ]) if pgbackrest %>, and recreates the container. Data and settings stay.</p>
+    <div class="pg-callout mb-0!"><%= status(:warn, "") %><div><%= instance.name %>'s app can't reach its database for about 30 s.<%= " Backups go on; WAL archiving resumes when it is back." if pgbackrest %></div></div>
+    <p class="pg-small">An Ansible apply outside a change: the services file doesn't change, only the image.</p>
+    <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "upgrade_code" %>
+  <% end %>
+  <% foot = safe_join([ tag.span(safe_join([ icon(:activity, size: 14), " Worker run" ]), class: "mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted"),
+                        link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Upgrade", type: "submit", class: "btn", disabled: refusal.present?) ]) %>
+  <% form_url = upgrade_postgres_instance_path(instance) %>
+<% else %>
+  <% if run %>
+    <% label = pg_run_title(run) %>
+    <% title = run.finished? ? "#{label} #{run.state == 'succeeded' ? 'finished' : 'failed'}" : "#{label} started" %>
+    <% body = capture do %>
+      <% if run.state == "succeeded" %>
+        <div class="pg-callout ok"><%= status(:ok, "") %><div><%= run.summary %> Run #<%= run.id %><%= " took #{pg_duration(run.finished_at - run.started_at)}" if run.finished_at && run.started_at %>.</div></div>
+      <% elsif run.finished? %>
+        <div class="pg-callout bad"><%= status(:fail, "") %><div><%= run.summary.presence || "It ended #{run.state}#{" (#{run.failure_reason.humanize(capitalize: false)})" if run.failure_reason}" %>: the log says why.</div></div>
+      <% else %>
+        <p>Run #<%= run.id %> is <%= run.state %> on the worker. This dialog updates when it ends.</p>
+        <%= turbo_stream_from :runs %>
+      <% end %>
+    <% end %>
+    <% foot = safe_join([ link_to("Open run", run_path(run), class: "btn-outline"), link_to("Done", back, class: "btn", data: { action: "drawer#close" }) ]) %>
+  <% end %>
+<% end %>
+<% if title %>
+  <div class="svc-scrim" aria-hidden="true"></div>
+  <dialog id="pg_dialog" class="svc-dialog" open aria-labelledby="pg_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-action="cancel->drawer#cancel">
+    <% inner = capture do %>
+      <div class="svc-dh"><%= ico %><h2 id="pg_dialog_title"><%= title %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+      <div class="svc-db"><%= body %></div>
+      <div class="svc-df"><%= foot %></div>
+    <% end %>
+    <% if form_url %>
+      <%= form_with url: form_url, method: :post, data: { turbo: false, **(form_data || {}) }, class: "pg-form" do %><%= inner %><% end %>
+    <% else %>
+      <%= inner %>
+    <% end %>
+  </dialog>
+<% end %>

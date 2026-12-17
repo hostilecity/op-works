@@ -1,11 +1,15 @@
 # The console's catalog entry for this role (ADR 0018, FR-5.1, FR-5.2). Each input is the role variable
 # backup_agent_<input>. The bucket, its keys and the age recipient aren't inputs: the worker sets them from the Backup
-# bucket integration (OP_WORKS_BACKUP_* in the run's environment), so they're never in git or a services file.
+# bucket integration (OP_WORKS_BACKUP_* in the run's environment), so they're never in git or a services file. It is
+# part of PostgreSQL (part_of, ADR 0009): no card of its own; installing PostgreSQL sets its inputs, removing it removes it.
 name: backup_agent
 title: Database backups
 version: 1
 description: Backs up the instance's PostgreSQL databases to the Backup bucket, by pg_dump on a schedule or by pgBackRest with continuous WAL.
 installed_by: ansible
+category: databases
+icon: database
+part_of: postgres
 depends_on: [docker, postgres]
 inputs:
   method:

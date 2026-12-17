@@ -6,9 +6,14 @@ module Integrations
     # optional: may be left blank (stored as nil). destination: decides where the credential is sent, so it is bound
     # into the sealed box and a change needs the credential typed again (review R73-1). bound_when_blank: false leaves a
     # blank value out of the box's context, for a destination field added after credentials were saved, so those still
-    # open while it is blank; set, it is bound like any other (review R100-1).
-    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination, :bound_when_blank) do
-      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false, bound_when_blank: true) = super
+    # open while it is blank; set, it is bound like any other (review R100-1). former: the name the field was saved under
+    # before a rename, which still counts as saved until the operator saves the integration again (and a data migration
+    # copies it across), so a rename never unsets an integration.
+    Field = Data.define(:name, :label, :kind, :hint, :optional, :destination, :bound_when_blank, :former) do
+      def initialize(name:, label:, kind:, hint: nil, optional: false, destination: false, bound_when_blank: true, former: nil) = super
+
+      # Whether settings hold a value for it, under its name or its former one.
+      def saved?(settings) = settings.key?(name) || (!former.nil? && settings.key?(former))
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
@@ -71,7 +76,7 @@ module Integrations
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
-        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones VMs' records may go in, separated by commas: Request VM offers each one the test reaches") ],
+        fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
         secret: Secret.new(name: "api_token", label: "API token", hint: "Zone Read and DNS Edit on these zones only (NFR-1)"),
         checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these" ]
       ),
@@ -79,7 +84,7 @@ module Integrations
         key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
-          Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes,
+          Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes, former: "prefix", # one prefix before TENANT-CREATE
                     hint: "Where state lives, each ending in /, separated by commas: projects/ for legacy tenants' and the system roots' state (projects/<name>), " \
                           "tenants/ for new tenants' (tenants/<name>). Create tenant needs tenants/")
         ],
@@ -117,12 +122,12 @@ module Integrations
         checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
       ),
       Provider.new(
-        key: "vm_access", label: "VM access (SSH)", checker_name: "Integrations::Checks::VmAccess",
-        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every VM (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
+        key: "vm_access", label: "Instance access (SSH)", checker_name: "Integrations::Checks::VmAccess",
+        fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every instance (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
                            hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
-                                 "Its public key goes in admin_ssh_public_keys and in authorized_keys on the VMs that were created before it."),
-        checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the VMs" ]
+                                 "Its public key goes in admin_ssh_public_keys and in authorized_keys on the instances that were created before it."),
+        checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the instances" ]
       ),
       Provider.new(
         key: "backup_bucket", label: "Backup bucket", checker_name: "Integrations::Checks::BackupBucket",
@@ -132,7 +137,7 @@ module Integrations
                                  "docs/runbooks/console-setup.md, Backup bucket, has each account's roles. Keep an offline copy of the age identity: " \
                                  "without it no backup can be read."),
         checks: [ "The writer uploads under pgdump/ and is refused reading or deleting", "The reader reads and is refused deleting",
-                  "pgBackRest's key lists pgbackrest/ and is refused pgdump/", "Shows the age recipient the VMs encrypt to" ]
+                  "pgBackRest's key lists pgbackrest/ and is refused pgdump/", "Shows the age recipient the instances encrypt to" ]
       )
     ].freeze
 

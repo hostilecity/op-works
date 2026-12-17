@@ -1,5 +1,5 @@
 <%# A tenant's page (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenant.html, tenant-legacy.html,
-    tenant-access.html, tenant-activity.html, tenant-backups.html, tenant-creating.html): its header, a rail whose signals
+    tenant-access.html, tenant-activity.html, tenant-creating.html): its header, a rail whose signals
     link to the tabs, and the tabs (?tab=, as the instance page's).
     A new tenant's: Request VM starts here, with the tenant fixed, and is refused with the reason while the tenant isn't
     ready or its root isn't written. Its Delete is at the foot of the VMs tab.
@@ -28,28 +28,28 @@
   <% if tenant.legacy? %>
     <% if move_refusal %>
       <%# Shown, but refused while no VM can move (TENANT-MOVE, TENANT-CREATE): focusable, so its reason is read with it. %>
-      <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="move_refused">Move VMs out</button>
+      <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="move_refused">Move instances out</button>
     <% else %>
-      <%= link_to "Move VMs out", move_out, class: "btn" %>
+      <%= link_to "Move instances out", move_out, class: "btn" %>
     <% end %>
   <% elsif page.refusal %>
     <%# Shown, but refused: it stays focusable so its reason (the callout) is read with it. %>
-    <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="request_refused">Request VM</button>
+    <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="request_refused">Request instance</button>
   <% else %>
-    <%= link_to "Request VM", new_vm_request_path(tenant: tenant.key), class: "btn" %>
+    <%= link_to "Request instance", new_vm_request_path(tenant: tenant.key), class: "btn" %>
   <% end %>
 <% end %>
 <% change = page.current_change %>
 <dl class="tenant-facts">
   <% if tenant.legacy? %>
-    <div><dt>Network</dt><dd><%= page.legacy_networks.any? ? page.legacy_networks.map { "Legacy #{_1} /24, #{Tenants.legacy_subnet(_1)}" }.join("; ") : (page.instances.any? ? "Not recorded" : "No VMs left") %></dd></div>
+    <div><dt>Network</dt><dd><%= page.legacy_networks.any? ? page.legacy_networks.map { "Legacy #{_1} /24, #{Tenants.legacy_subnet(_1)}" }.join("; ") : (page.instances.any? ? "Not recorded" : "No instances left") %></dd></div>
   <% else %>
     <div><dt>Network</dt><dd>VLAN <span class="font-mono text-xs"><%= tenant.vlan_id %></span>, <span class="font-mono text-xs"><%= tenant.cidr %></span>, gateway <span class="font-mono text-xs"><%= tenant.gateway %></span></dd></div>
   <% end %>
   <div><dt>Terraform root</dt><dd class="font-mono text-xs leading-5 break-all"><%= tenant.root %><%= " (not written yet)" unless tenant.root_written? %></dd></div>
   <div><dt>State</dt><dd class="font-mono text-xs leading-5 break-all"><%= tenant.state_prefix %></dd></div>
   <% if tenant.legacy? %>
-    <div><dt>VMs</dt><dd><%= page.instances.empty? ? "None left" : "#{page.instances.size} left" %></dd></div>
+    <div><dt>Instances</dt><dd><%= page.instances.empty? ? "None left" : "#{page.instances.size} left" %></dd></div>
   <% else %>
     <% if change %>
       <div><dt><%= tenant.ready? ? "Since" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "text-primary" %>, <%= tenant.ready? ? "#{(change.merged_at || change.created_at).utc.strftime('%-d %b')}" : "opened #{clock(change.created_at)}" %></dd></div>
@@ -61,11 +61,11 @@
   <% namesake = page.network_tenant %>
   <div class="callout-note" id="legacy_why" role="note">
     <div class="flex flex-col gap-1">
-      <h2>A legacy tenant takes no new VMs</h2>
+      <h2>A legacy tenant takes no new instances</h2>
       <p class="text-sm"><%= name %> is the former project <%= name %>. It keeps its root and state as they are and never gets a VLAN.
-        Move each VM into a new tenant from its Settings tab: it keeps its name and DNS name, and gets an address in that tenant's /28.
-        Request new VMs in a new tenant<% if namesake %>, such as <%= link_to name, tenant_path(namesake.name), class: "text-primary" %><% end %>.</p>
-      <% if move_refusal %><p class="text-sm" id="move_refused"><strong>Move VMs out isn't open yet.</strong> <%= move_refusal %></p><% end %>
+        Move each instance into a new tenant from its Settings tab: it keeps its name and DNS name, and gets an address in that tenant's /28.
+        Request new instances in a new tenant<% if namesake %>, such as <%= link_to name, tenant_path(namesake.name), class: "text-primary" %><% end %>.</p>
+      <% if move_refusal %><p class="text-sm" id="move_refused"><strong>Move instances out isn't open yet.</strong> <%= move_refusal %></p><% end %>
     </div>
   </div>
 <% else %>
@@ -80,14 +80,14 @@
       <div class="flex flex-col gap-1">
         <% if tenant.state == "deleting" %>
           <h2>Tenant <%= name %> is being deleted</h2>
-          <p class="text-sm">No VM can be requested into it. Follow the deletion <%= link_to "below", tenant_path(name, anchor: "delete"), class: "text-primary" %><% if change %> and on <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %>.</p>
+          <p class="text-sm">No instance can be requested into it. Follow the deletion <%= link_to "below", tenant_path(name, anchor: "delete"), class: "text-primary" %><% if change %> and on <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %>.</p>
         <% elsif tenant.state == "awaiting_assignment" %>
-          <h2>Request VM opens when tenant <%= name %> is ready</h2>
+          <h2>Request instance opens when tenant <%= name %> is ready</h2>
           <p class="text-sm">OPNsense refused the interface's assignment, so it waits for you to make it by hand: assign the VLAN device<%= " #{tenant.vlan_device}" if tenant.vlan_device %> with description <span class="font-mono text-xs"><%= tenant.interface_name %></span> and address <span class="font-mono text-xs"><%= tenant.gateway_cidr %></span>, and add it to Kea's interfaces.</p>
           <% if tenant.note.present? %><p class="hint text-sm"><%= tenant.note %></p><% end %>
           <%= render "tenants/assign", tenant:, verify: true %>
         <% elsif !tenant.ready? %>
-          <h2>Request VM opens when tenant <%= name %> is ready</h2>
+          <h2>Request instance opens when tenant <%= name %> is ready</h2>
           <p class="text-sm">
             <% if tenant.assign_change_request %>
               Its port group, VLAN device and OPNsense interface are in place. Its second change, for DHCP, the alias and the rules, is
@@ -102,8 +102,8 @@
         <% elsif !tenant.root_written? %>
           <%# Write its root (TENANT-CREATE, ADR 0023 point 7): a tenant made before TENANT-CREATE, or mapped by TENANT-RENAME. %>
           <% root_request = TenantRootRequest.new(tenant:) %>
-          <h2 id="root_heading" tabindex="-1">Its VM root isn't written yet</h2>
-          <p class="text-sm">Tenant <%= name %>'s network is ready, but its own Terraform root, <span class="font-mono text-xs"><%= tenant.root %></span>, isn't on main yet: no VM can be requested into it, or moved into it, until it's written.
+          <h2 id="root_heading" tabindex="-1">Its instance root isn't written yet</h2>
+          <p class="text-sm">Tenant <%= name %>'s network is ready, but its own Terraform root, <span class="font-mono text-xs"><%= tenant.root %></span>, isn't on main yet: no instance can be requested into it, or moved into it, until it's written.
             Write its root opens one change with the root's four generated files, <span class="font-mono text-xs">backend.tf</span>, <span class="font-mono text-xs">providers.tf</span>, <span class="font-mono text-xs">variables.tf</span> and its provider lock, with state under <span class="font-mono text-xs"><%= tenant.state_prefix %></span>.
             Its plan must show no changes; its apply writes the root's first, empty state.</p>
           <% if (pending = root_request.pending) %>
@@ -115,7 +115,7 @@
           <% end %>
         <% else %>
           <h2>Tenant <%= name %> is full</h2>
-          <p class="text-sm">Its /28 has room for <%= Tenants::VM_ADDRESSES %> VMs. Retire one to make room.</p>
+          <p class="text-sm">Its /28 has room for <%= Tenants::VM_ADDRESSES %> instances. Retire one to make room.</p>
         <% end %>
       </div>
     </div>
@@ -134,7 +134,9 @@
     <% end %>
   </ul>
 <% end %>
-<% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
+<% access_pending = tenant.legacy? ? 0 : TenantRules.new(tenant:).changes.size %>
+<% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "access" => [ access_pending, "pending", "pending" ],
+              "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
 <nav class="tab-bar" aria-label="Tenant">
   <% TenantPage::TABS.each do |key, label| %>
     <%= link_to tenant_page_path(tenant, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>

@@ -30,6 +30,9 @@ module Runs
       addresses.filter_map { instance(_1) }.sort_by(&:name)
     end
 
+    # A root variable's value as the plan took it (ACCESS-V3: the network project's tenant settings, NetworkSetting), or nil.
+    def variable(name) = @plan.dig("variables", name, "value")
+
     # As Terraform sums it up: "Plan: 1 to import, 2 to add, 1 to change, 0 to destroy." without "Plan:", or "No changes."
     def summary
       counts = Hash.new(0)
@@ -171,7 +174,7 @@ module Runs
       disks = Array(vm["disk"])
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
-                   disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: vm["default_ip_address"].presence,
+                   disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: GuestAddress.pick(vm["default_ip_address"], vm["guest_ip_addresses"]),
                    dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil,
                    # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence,

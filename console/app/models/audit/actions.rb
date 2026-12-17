@@ -25,6 +25,8 @@ module Audit
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
     CHANGE_SUPERSEDED = "change_request.superseded"
+    # An access change took another operation while it waited for approval (ACCESS-V3): a new commit on its branch.
+    CHANGE_JOINED = "change_request.joined"
     TENANT_DELETING = "tenant.deleting"
     TENANT_DELETED = "tenant.deleted"
     # TENANT-RENAME's migration (ADR 0023 point 7): the one event recording the projects' new keys, and its reversal.
@@ -44,6 +46,9 @@ module Audit
     MOVE_ABANDONED = "move.abandoned"
     # CONSOLE-MOVE-RUNBOOK: the console's own VM, moved by hand, and its records moved to its new tenant (ConsoleMove).
     MOVE_RECORDED_BY_HAND = "move.recorded_by_hand"
+    # ACCESS-PORTS (ADR 0001's exception): a VM's exposed port, saved at once in the console's database, changing no rule.
+    EXPOSURE_ADDED = "exposure.added"
+    EXPOSURE_REMOVED = "exposure.removed"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -69,6 +74,7 @@ module Audit
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",
       CHANGE_SUPERSEDED => "Change superseded",
+      CHANGE_JOINED => "Change extended",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",
       TENANTS_RENAMED => "Projects became tenants",
@@ -83,7 +89,9 @@ module Audit
       SERVICE_SECRET_REMOVED => "Service secret removed",
       MOVE_RESUMED => "Move resumed",
       MOVE_ABANDONED => "Move's import abandoned",
-      MOVE_RECORDED_BY_HAND => "Move by hand recorded"
+      MOVE_RECORDED_BY_HAND => "Move by hand recorded",
+      EXPOSURE_ADDED => "Port exposed",
+      EXPOSURE_REMOVED => "Port no longer exposed"
     }.freeze
 
     ALL = LABELS.keys.freeze

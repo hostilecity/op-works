@@ -3,6 +3,7 @@ module Runs
   # passed on the approved head (ApplyJob#merge!), then runs Ansible from main against the instance, but only if main's
   # services file and ansible/ tree are the ones approved (ServicesPlan). Otherwise a new approval is needed and nothing
   # is applied. Afterwards a plan of its tenant's root records the new services, and a check shows where the instance stands.
+  # Check and approve's change (SERVICES-CHECK-APPROVE) has no pull request: nothing is merged, and main is applied the same way.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
 
@@ -20,7 +21,8 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
-        merge!(change, log) unless change.merged?
+        await_checks!(change, run, log)
+        merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
           run.update_columns(commit_sha: main)

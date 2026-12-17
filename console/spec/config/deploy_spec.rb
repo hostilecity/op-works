@@ -103,8 +103,11 @@ RSpec.describe "config/deploy.yml" do
     secrets = { "SECRET_KEY_BASE" => "s", "DATABASE_PASSWORD" => "d", "GOOGLE_CLIENT_SECRET" => "g", "SECOND_FACTOR_KEY" => "k",
                 "DEPLOY_TOKEN" => "t", "CREDENTIALS_PRIVATE_KEY" => "p", "SMTP_PASSWORD" => "m", "SENTRY_DSN" => "e" }
     config = rendered(**EVERYTHING.merge(secrets))
-    saved = secrets.keys.index_with { ENV[_1] }
-    secrets.each { ENV[_1] = _2 }
+    # Reading .kamal/secrets runs its $(cat "$TLS_CERT_FILE"): the PEM files stay named while it is read, or cat prints
+    # "cat: '': No such file or directory" to the log.
+    files = SETTINGS.slice("TLS_CERT_FILE", "TLS_KEY_FILE")
+    saved = secrets.merge(files).keys.index_with { ENV[_1] }
+    secrets.merge(files).each { ENV[_1] = _2 }
     %w[web worker].each do |role|
       env = config.role(role).secrets_io("console.lan").read
       config.role(role).env("console.lan").secret_keys.each { |key| expect(env).to include("#{key}=#{secrets.fetch(key)}"), "#{role}: #{key}" }

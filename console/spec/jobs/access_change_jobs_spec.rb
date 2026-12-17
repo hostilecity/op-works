@@ -35,6 +35,117 @@ RSpec.describe "Access change jobs" do
                                      "first (tf-config/bin/tf network), then Plan again; nothing was changed")
   end
 
+  # ACCESS-PORTS: a tenant's migration writes its file and deletes its VMs', and its plan may only move and update.
+  it "plans a migration of a tenant's VMs' access files, refusing any plan that would create or destroy" do
+    new_tenant!("shadetree")
+    vm = placed_vm!("shadetree", "stg-shadetree")
+    vm_state = state.merge("network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net",
+                           "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "network", "source" => "public" } ])
+    vm_file!("stg-shadetree", vm_state)
+    fake.join("files/tf-config/projects/network/access_stg-shadetree.tf").write(Generated::AccessFile.new(name: "stg-shadetree", state: vm_state).content)
+    change_of = ->(address, actions) { { "address" => address, "module_address" => address[/\Amodule\.[^.]+/], "mode" => "managed", "type" => "opnsense_firewall_filter", "change" => { "actions" => actions } } }
+    moved = [ change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"]", [ "update" ]),
+              change_of.("module.access_tenant_shadetree.opnsense_firewall_alias.hosts[\"stg-shadetree\"]", [ "no-op" ]) ]
+    plan_json(opnsense_plan.merge("resource_changes" => moved))
+    change = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+    expect(vm.port_exposures.sole.name).to eq("postgres")
+    run = Run.where(job_type: "propose").order(:id).last
+    expect(lines(run)).to include("Created tf-config/projects/network/access_tenant_shadetree.tf", "Deleted tf-config/projects/network/access_stg-shadetree.tf")
+
+    change.update_columns(state: "rejected")
+    plan_json(opnsense_plan.merge("resource_changes" => moved + [ change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"]", [ "create" ]),
+                                                                  change_of.("module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]", [ "delete" ]) ]))
+    again = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(again.reload.failure).to eq("a migration may only move its objects and update their descriptions, but the plan would " \
+                                       "create module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"] " \
+                                       "and delete module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]: nothing was changed")
+
+    # An update beyond the description, or of an object outside the tenant's module and its VMs' old ones, is refused too.
+    again.update_columns(state: "rejected")
+    beyond = change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"]", [ "update" ])
+                      .deep_merge("change" => { "before" => { "description" => "opw stg-shadetree grant", "sequence" => 5000, "id" => "u1" },
+                                                "after" => { "description" => "opw shadetree rule", "sequence" => 4000, "id" => nil }, "after_unknown" => { "id" => true } })
+    described = beyond.deep_merge("change" => { "after" => { "sequence" => 5000 } })
+    outside = change_of.("module.access_other-vm.opnsense_firewall_filter.egress[\"e000009\"]", [ "update" ])
+    plan_json(opnsense_plan.merge("resource_changes" => [ described ]))
+    ok = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(ok.reload).to have_attributes(state: "waiting_for_approval", failure: nil) # the description, and an id the plan can't know yet
+    ok.update_columns(state: "rejected")
+    plan_json(opnsense_plan.merge("resource_changes" => [ beyond, outside ]))
+    third = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(third.reload.failure).to eq("a migration may only move its objects and update their descriptions, but the plan would " \
+                                       "update module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"] beyond its description " \
+                                       "and update module.access_other-vm.opnsense_firewall_filter.egress[\"e000009\"]: nothing was changed")
+  end
+
+  # Owner bug (2026-12-16): a note-only edit wrote the same bytes, so its change was refused as "nothing to change". The
+  # tenant's file holds its notes now: the change writes the file again and waits for approval like any other.
+  it "proposes a note's edit of a tenant's file as a change of the file" do
+    new_tenant!("shadetree")
+    main = { "tenant" => "shadetree", "vms" => {}, "rules" => [], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP", "reason" => "Errors" } ] }
+    tenant_file!("shadetree", main)
+    fake.join("files/tf-config/projects/network/access_tenant_shadetree.tf").write(Generated::TenantAccessFile.new(tenant: "shadetree", state: main).content)
+    OpnsenseAlias.create!(name: "Sentry", alias_type: "host", seen_at: Time.current)
+    change = TenantAccessRequest.new(tenant: Tenant.find_by!(key: "shadetree"), operation: "note", params: { id: "e000001", reason: "Errors and traces" }).submit!(actor: operator)
+    plan_json(opnsense_plan.merge("resource_changes" => [])) # a note changes nothing in OPNsense
+    run = Run.where(job_type: "propose").order(:id).last
+    Runs::ProposeJob.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+    expect(lines(run)).to include("Updated tf-config/projects/network/access_tenant_shadetree.tf")
+  end
+
+  # Change #13 (#264): its plan refused because main's network project wasn't applied, the owner saw no Plan again and
+  # made a new request, leaving the pull request open. Now the refusal keeps the pushed head, and Plan again plans that
+  # head again; a pull request gone, conflicting or moved ends the change for good, and a worker run closes it.
+  it "keeps a plan refused for main's network project for Plan again, which plans the pull request's head again (CHANGE-PR-CLEANUP)" do
+    change_of = ->(address, actions) { { "address" => address, "module_address" => address[/\Amodule\.[^.]+/], "mode" => "managed", "type" => "opnsense_firewall_filter", "change" => { "actions" => actions } } }
+    plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of.("module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"]", [ "update" ]) ]))
+    change = ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator, files: [ { "access" => { "name" => "fleet", "state" => state } } ])
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload).to have_attributes(state: "failed", pr_number: 42, replan_head_sha: "b" * 40, plan_again?: true, replan?: true, pull_live?: true)
+    expect(Run.where(job_type: "pull_close")).to be_empty
+    expect(ChangeRequest.plan_again).to eq([ change ])
+
+    pull = ->(**values) { stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: { merged: false, state: "open", mergeable: true, mergeable_state: "clean", head: { ref: change.branch, repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" } }.merge(values).to_json) }
+    pull.()
+    plan_json(opnsense_plan) # main's network project applied by hand since
+    expect(change.plan_again!(actor: operator)).to be(true)
+    again = Run.where(job_type: "propose").order(:id).last
+    Runs::ProposeJob.perform_now(again.id)
+    expect(again.reload).to have_attributes(state: "succeeded", commit_sha: "b" * 40)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: "b" * 40, plan_run: again, replan_head_sha: nil)
+    expect(tool_calls("git", "fetch").last["args"]).to eq([ "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ])
+    expect(tool_calls("git", "push").size).to eq(1) # nothing pushed again
+    expect(lines(again).last).to end_with("Pull request #42's head, planned again, waits for approval.")
+
+    replan = lambda do
+      change.update_columns(state: "failed", replan_head_sha: "b" * 40)
+      change.plan_again!(actor: operator)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      change.reload
+    end
+    { { state: "closed" } => "was closed on GitHub:", { merged: true, state: "closed" } => "was merged outside the console, so main now holds its file: check main, then",
+      { mergeable: false, mergeable_state: "dirty" } => "conflicts with main, so it can never merge:" }.each do |values, said|
+      pull.(**values)
+      expect(replan.()).to have_attributes(state: "failed", failure: "pull request #42 #{said} make a new request if it's still needed; nothing was planned", replan_head_sha: nil, plan_again?: false)
+    end
+    pull.(mergeable: nil, mergeable_state: "unknown") # GitHub hasn't worked it out yet: not a conflict, so it's planned
+    expect(replan.()).to have_attributes(state: "waiting_for_approval", replan_head_sha: nil)
+    answer("head", "e" * 40) # someone pushed to its branch
+    expect(replan.().failure).to eq("#{change.branch} is at eeeeeee, not the bbbbbbb the console pushed: nothing was changed; make a new request")
+    expect(Run.where(job_type: "pull_close").count).to eq(4)
+
+    change.update_columns(state: "failed", replan_head_sha: "b" * 40)
+    expect(change.reject!(actor: operator)).to be(true)
+    expect(change.reload).to have_attributes(state: "rejected", replan_head_sha: nil)
+    expect(Run.where(job_type: "pull_close").count).to eq(5)
+  end
+
   it "writes the access file on a branch and plans the network project with OPNsense's key, not vSphere's" do
     change = ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator,
                                     files: [ { "access" => { "name" => "fleet", "state" => state } } ])
@@ -47,6 +158,130 @@ RSpec.describe "Access change jobs" do
     expect(plan["dir"]).to end_with("/repo/tf-config/projects/network")
     expect(plan["env"]).to include("TF_VAR_opnsense_api_key" => "k" * 20)
     expect(plan["env"].keys).not_to include("TF_VAR_vsphere_password")
+  end
+
+  it "records the network project's tenant settings from plans of main only, never a pull request's head (ACCESS-V3)" do
+    plan_json(opnsense_plan.merge("variables" => { "tenant_management" => { "value" => { "legacy_protected" => { "interface" => "lan", "net" => "10.27.0.0/24" }, "bad" => "x" } },
+                                                   "tenant_baseline" => { "value" => { "fleet_agent" => { "net" => "10.27.0.5", "port" => 443, "protocol" => "TCP" } } } }))
+    old = NetworkSetting.create!(management: {}, baseline: {}, read_at: 1.day.ago)
+    ChangeRequest.propose!(root: "network", title: "Expose postgres on fleet", kind: "access", actor: operator, files: [ { "access" => { "name" => "fleet", "state" => state } } ])
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(NetworkSetting.sole).to have_attributes(id: old.id, management: {}) # the pull request's head: not recorded
+
+    plan = Runs.start!(job_type: "plan", parameters: { root: "network" }, actor: operator)
+    Runs::PlanJob.perform_now(plan.id)
+    expect(NetworkSetting.sole).to have_attributes(management: { "legacy_protected" => { "interface" => "lan", "net" => "10.27.0.0/24" } },
+                                                   baseline: { "fleet_agent" => { "net" => "10.27.0.5", "port" => "443", "protocol" => "TCP" } }, run_id: plan.id)
+    expect(NetworkSetting.record!(Runs::TerraformPlan.new({ "variables" => { "tenant_management" => { "value" => [] } } }))).to have_attributes(management: {}, baseline: {}, run_id: nil)
+  end
+
+  describe "a rule that joins the open change (ACCESS-V3, a tenant's file since ACCESS-PORTS)" do
+    let!(:fleet) { new_tenant!("fleet") }
+    let(:tenant_state) { { "tenant" => "fleet", "vms" => {}, "rules" => [], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] } }
+
+    before { %w[Stripe Github].each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) } }
+
+    def aliases_of(change) = change.files.first.dig("tenant_access", "state", "egress").map { _1["alias"] }
+    let(:pull) { { head: { ref: "", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false, html_url: "https://github.com/hostilecity/op-works/pull/42" } }
+
+    def joined
+      change = ChangeRequest.propose!(root: "network", title: "Allow fleet out to Sentry", kind: "access", actor: operator, files: [ { "tenant_access" => { "tenant" => "fleet", "state" => tenant_state } } ])
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: main_sha, joined_from: nil)
+      @before = change.attributes.slice("files", "title", "plan_run_id", "plan_hash", "head_sha", "base_sha")
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }).to_json)
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Stripe", ports: "443", protocol: "TCP" })
+      expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
+      expect(change.reload).to have_attributes(state: "proposing", title: "Allow fleet out to Sentry; allow fleet out to Stripe")
+      expect(change.joined_from).to include("title" => "Allow fleet out to Sentry", "head_sha" => "b" * 40, "operation_title" => "Allow fleet out to Stripe")
+      expect(aliases_of(change)).to contain_exactly("Sentry", "Stripe")
+      expect(AuditEvent.where(action: Audit::Actions::CHANGE_JOINED).sole.changeset).to include("operation" => "egress")
+      FileUtils.rm_f(fake.join("calls"))
+      change
+    end
+
+    def propose = Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+
+    it "pushes the new file as a commit on the change's branch, updates its pull request, and plans the head again" do
+      change = joined
+      answer("fetch_head", "b" * 40)
+      answer("next_head", "e" * 40)
+      update = stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+               .with { |r| JSON.parse(r.body).then { _1["title"] == change.title && _1["body"].include?("access_tenant_fleet.tf") } }.to_return(status: 200, body: "{}")
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha, pr_number: 42, joined_from: nil)
+      expect(update).to have_been_requested
+      expect(tool_calls("git").map { _1["args"].first(2) }).to include([ "fetch", "--depth" ], [ "checkout", "-B" ], [ "commit", "-m" ], [ "push", "origin" ])
+      expect(tool_calls("git", "checkout").sole["args"]).to eq([ "checkout", "-B", change.branch, "b" * 40 ])
+      expect(tool_calls("git", "commit").sole["args"][2]).to eq("Allow fleet out to Stripe")
+    end
+
+    it "puts the change back as it was, waiting for approval, when nothing was pushed" do
+      change = joined
+      answer("fetch_head", "f" * 40)
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", joined_from: nil, **@before,
+                                               failure: "Allow fleet out to Stripe wasn't added: #{change.branch} isn't at the commit its last plan was made from (bbbbbbb): " \
+                                                        "nothing was pushed. The change waits for approval as it was.")
+      expect(tool_calls("git", "push")).to be_empty
+      expect(Run.where(job_type: "propose").order(:id).last).to have_attributes(state: "failed")
+    end
+
+    it "keeps the pushed head for Plan again when the change fails after the push, and ends it for good when its pull request was closed" do
+      change = joined
+      answer("fetch_head", "b" * 40)
+      answer("next_head", "e" * 40)
+      stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+      change_of = { "address" => "module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"]", "module_address" => "module.tenant", "mode" => "managed", "type" => "opnsense_firewall_filter",
+                    "change" => { "actions" => [ "update" ] } }
+      plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of ])) # main's network project not applied
+      propose
+      expect(change.reload).to have_attributes(state: "failed", head_sha: "e" * 40, replan_head_sha: "e" * 40, joined_from: nil, replan?: true, title: "Allow fleet out to Sentry; allow fleet out to Stripe")
+      expect(aliases_of(change)).to contain_exactly("Sentry", "Stripe")
+
+      plan_json(opnsense_plan) # applied by hand since: Plan again plans the pushed head, pushing nothing
+      expect(change.plan_again!(actor: operator)).to be(true)
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha, replan_head_sha: nil)
+      expect(tool_calls("git", "push").size).to eq(1)
+
+      other = joined_again(change)
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }, state: "closed").to_json)
+      answer("fetch_head", "e" * 40)
+      answer("next_head", "f" * 40)
+      propose
+      expect(other.reload).to have_attributes(state: "failed", head_sha: "f" * 40, replan_head_sha: nil, plan_again?: false,
+                                              failure: "pull request #42 was closed on GitHub: make a new request if it's still needed")
+    end
+
+    it "applies a joined change planned again without asking again, when main didn't move" do
+      change = joined
+      answer("fetch_head", "b" * 40)
+      answer("next_head", "e" * 40)
+      stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+      change_of = { "address" => "module.tenant[\"fleet\"].opnsense_firewall_filter.web[\"80\"]", "module_address" => "module.tenant", "mode" => "managed", "type" => "opnsense_firewall_filter",
+                    "change" => { "actions" => [ "update" ] } }
+      plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of ]))
+      propose
+      plan_json(opnsense_plan)
+      change.plan_again!(actor: operator)
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha)
+
+      stub_ci(ci_passed, branch: change.branch, head: "e" * 40)
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
+      answer("head", "c" * 40) # main after the merge, whose first parent is main_sha: main didn't move
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      Runs::ApplyJob.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(state: "applied", merge_sha: "c" * 40)
+      expect(tool_calls("terraform", "apply")).to be_one
+    end
+
+    def joined_again(change)
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Github", ports: "443", protocol: "TCP" })
+      expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
+      change
+    end
   end
 
   it "refuses a deletion of a file main doesn't have" do

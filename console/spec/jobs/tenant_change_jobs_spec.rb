@@ -46,9 +46,7 @@ RSpec.describe "Tenant change jobs" do
   # Infra CI passed on the pull request, and main holds its files once it's merged.
   def check_runs(change)
     on_main(change)
-    runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
+    stub_ci(ci_passed, branch: change.branch)
   end
 
   let!(:merge) do
@@ -62,7 +60,7 @@ RSpec.describe "Tenant change jobs" do
       Integration.for("vsphere_network").change!(settings: { server: "esxi.lan", user: "op-works-net" }, secret: net_password, actor: operator)
     end
     FileUtils.mkdir_p([ fake.join("files/tf-config/projects/network"), fake.join("files/tf-config/projects/host"), fake.join("files/tf-config/generated") ])
-    FileUtils.cp(Rails.root.join("../tf-config/generated/tenants.tfvars"), fake.join("files/tf-config/generated/tenants.tfvars"))
+    fake.join("files/tf-config/generated/tenants.tfvars").write(Generated::TenantsFile.for([]).content) # main's, with no new tenant yet
     # terraform show answers with the plan of the root it runs in, and apply fails in a root that has apply_fails_<root>.
     fake.join("terraform").write(fake.join("terraform").read
       .sub(%{show) cat "#{fake}/plan.json" ;;}, %{show) f="#{fake}/plan_$(basename "$PWD").json"; if [ -f "$f" ]; then cat "$f"; else cat "#{fake}/plan.json"; fi ;;})

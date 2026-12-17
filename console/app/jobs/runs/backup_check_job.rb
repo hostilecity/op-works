@@ -92,7 +92,7 @@ module Runs
       backups = Array(report["backups"]).select { _1.is_a?(Array) && _1.size == 4 }
       status = report["stanza_status"]
       if status && status != 0 && !(status == NO_BACKUP_YET && backups.empty?)
-        problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the VM."
+        problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the instance."
       end
       newest = backups.max_by { _1[0].to_i }
       last = newest && Time.zone.at(newest[0].to_i)
@@ -104,10 +104,22 @@ module Runs
       if behind?(archived_wal, current_wal) && now.to_i - archived.to_i > ARCHIVE_LAG
         problems << "WAL archiving is behind: the last segment archived was #{archived_wal}, #{((now.to_i - archived.to_i) / 3600.0).round(1)} hours ago, and #{current_wal} is current."
       end
-      details = { "backups" => backups.last(5).map { |stop, type, bytes, error| { "at" => Time.zone.at(stop.to_i).utc.iso8601, "type" => type, "bytes" => bytes, "error" => error } },
+      details = { "backups" => timed(report).last(5).map { |(stop, type, bytes, error), start| backup_detail(stop, type, bytes, error, start) },
                   "restore_from" => report["oldest_start"] && Time.zone.at(report["oldest_start"].to_i).utc.iso8601,
                   "last_archived_at" => (Time.zone.at(archived.to_i).utc.iso8601 if archived.to_i.positive?), "archive_max" => report["archive_max"] }
       { problems:, details:, last: }
+    end
+
+    # Each well-formed backup with when it began, from the play's starts, which run alongside its backups.
+    def timed(report)
+      starts = Array(report["starts"])
+      Array(report["backups"]).each_with_index.filter_map { |backup, i| [ backup, starts[i] ] if backup.is_a?(Array) && backup.size == 4 }
+    end
+
+    # One pgBackRest backup: when it stopped, its type and size, and how long it took when the play said when it began.
+    def backup_detail(stop, type, bytes, error, start)
+      took = stop.to_i - start.to_i if start.is_a?(Integer) && start.positive? && stop.to_i >= start
+      { "at" => Time.zone.at(stop.to_i).utc.iso8601, "type" => type, "bytes" => bytes, "error" => error }.merge(took ? { "seconds" => took } : {})
     end
 
     # Whether segments are waiting: the current WAL file is more than one past the last archived (the current one is

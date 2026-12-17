@@ -42,13 +42,31 @@ Rails.application.routes.draw do
     post :retire, on: :member
     post :move, on: :member
     post :check_services, on: :member
-    post :change_services, on: :member
+    # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
+    # retries a requested VM's first install.
+    post :install_service, on: :member
+    post :edit_service, on: :member
+    post :remove_service, on: :member
+    post :install_services, on: :member
+    # Check and approve (SERVICES-CHECK-APPROVE): a services change of main's file as it is, checked, then approved.
+    post :check_approve_services, on: :member
     post :change_backups, on: :member
     post :check_backups, on: :member
     post :test_restore, on: :member
     post :restore, on: :member
+    # The PostgreSQL tab's runs (SERVICE-TABS-POSTGRES): its read, Back up now, maintenance and the minor upgrade.
+    member do
+      post "postgres/refresh" => "postgres#refresh", as: :refresh_postgres
+      post "postgres/backup" => "postgres#back_up_now", as: :back_up_now
+      post "postgres/maintain" => "postgres#maintain", as: :maintain_postgres
+      post "postgres/upgrade" => "postgres#upgrade", as: :upgrade_postgres
+    end
     get :sizes, on: :member
-    post :change_access, on: :member
+    post :expose, on: :member
+    post :unexpose, on: :member
+    # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
+    post :refresh_runner, on: :member
+    post :restart_runner, on: :member
   end
   # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
   # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy
@@ -74,6 +92,11 @@ Rails.application.routes.draw do
     post "root", action: :root, as: :write_tenant_root
     post "unassigned", action: :unassigned, as: :unassigned_tenant
   end
+  # A tenant's rules (ACCESS-PORTS): one change of its access file, and the move of its VMs' own files into it.
+  scope "tenants/:name", constraints: { name: /#{tenant_name}/ }, controller: "tenant_access" do
+    post "access", action: :change, as: :change_tenant_access
+    post "access/migrate", action: :migrate, as: :migrate_tenant_access
+  end
   # The old project paths (TENANT-RENAME), for bookmarks: each redirects (301) to its tenant's, keeping its query string.
   # Every old project was legacy, so a project's page is its legacy tenant's; its old tenant paths go to the tenant the
   # rename mapped it to, else to the legacy tenant. Their POST actions answer 410 Gone, with a link.
@@ -89,10 +112,8 @@ Rails.application.routes.draw do
     # Approve and promote (P3-PROMOTE, FR-3.3): a second factor, then the default for new requests.
     post :promote, on: :member
   end
-  get "services" => "services#index"
   # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
   post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
-  get "backups" => "pages#backups"
   # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
   get "activity" => "runs#index"
   resources :runs, only: :show

@@ -1,5 +1,103 @@
-# Services (P4-INSTALL, ADR 0009): how a check reads, and an input's value as the page may show it.
+# Services (P4-INSTALL, ADR 0009): how a check reads, and an input's value as the page may show it. The marketplace
+# (SERVICES-MARKETPLACE): a service's glyph, its card's state, and an input's field.
 module ServicesHelper
+  # The catalog's closed list of glyphs (ServiceCatalog::ICONS), drawn inline: no vendor logos (FR-S.6).
+  SERVICE_GLYPHS = {
+    "container" => '<rect x="3" y="10" width="5" height="4"/><rect x="9" y="10" width="5" height="4"/><rect x="15" y="10" width="5" height="4"/><rect x="9" y="5" width="5" height="4"/><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"/>',
+    "database" => '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"/><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"/>',
+    "runner" => '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+    "agent" => '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+    "network" => '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    "monitor" => '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 12l3-3 2 2 4-4M9 20h6M12 16v4"/>',
+    "storage" => '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/>',
+    "mail" => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+    "box" => '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
+  }.freeze
+
+  # A service's glyph in its coloured tile, or bare (tile: false) for a tab.
+  def service_icon(entry, size: 22, small: false, tile: true)
+    svg = tag.svg(SERVICE_GLYPHS.fetch(entry.icon, SERVICE_GLYPHS["box"]).html_safe, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+                  "stroke-width": "1.9", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
+    tile ? tag.span(svg, class: [ "svc-ico", "svc-ico-#{entry.icon}", ("sm" if small) ]) : svg
+  end
+
+  # What a field for an input says under it, by the input's type.
+  def service_input_hint(spec)
+    { "identifiers" => "Names separated by commas.", "labels" => "Labels separated by commas.", "secret" => "The name of a service secret (Settings, Service secrets), never the value.",
+      "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name.", "time" => "UTC, as HH:MM. #{spec['description']}".strip,
+      "count" => "A whole number. #{spec['description']}".strip }.fetch(spec["type"], spec["description"].to_s)
+  end
+
+  # An input's value as a field shows it: a list joined by commas, a secret by its name.
+  def service_input_text(value)
+    case value
+    when Array then value.join(", ")
+    when Hash then value["secret"]
+    else value
+    end
+  end
+
+  # A card's pill and its words: [pill class, pill, note].
+  def service_card_state(card, marketplace)
+    case card.state
+    when :installed then [ "", "Installed", card.entry.ansible? ? service_card_check(marketplace) : "Provisioned at first boot" ]
+    when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
+    when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
+    when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]
+    when :not_offered then [ "off", "Not offered", service_not_offered(card.entry, marketplace.instance) ]
+    else [ "off", "Available", nil ]
+    end
+  end
+
+  def service_change_words(change)
+    { "proposing" => "is being opened", "waiting_for_approval" => "waits for your approval", "applying" => "is being applied" }.fetch(change.state, "is open")
+  end
+
+  # What stopped a service's install, and how to go on: Retry while the request's own install may run again, Check and
+  # approve when main as it is can be checked and approved (SERVICES-CHECK-APPROVE), else a services change (Edit settings,
+  # or Plan again on the change that failed).
+  def service_failure_words(card, marketplace)
+    settings = card.entry.inputs.any?
+    if card.run.failure_reason == "needs_approval" && card.run.job_type == "service_install"
+      return "Nothing was installed: main's services file or Ansible roles changed after its request was approved. #{service_check_fix(marketplace, settings)}."
+    end
+
+    stopped = card.task ? "Ansible stopped at \"#{card.task}\"" : "Ansible didn't finish"
+    fix = if marketplace.retry_install?
+      settings ? "If a setting is wrong (an expired token, say), Edit settings opens a services change with new ones; otherwise Retry" : "Retry runs it again"
+    elsif card.run.job_type == "service_apply" && !marketplace.check_and_approve? && !marketplace.check_change
+      "Plan again on its change#{', or change its settings with Edit settings' if settings}"
+    else service_check_fix(marketplace, settings)
+    end
+    "#{stopped}: #{card.message&.delete_suffix('.') || 'see the run'}. #{fix}."
+  end
+
+  # Check and approve's words on a failed card: what it does, or where its open change stands.
+  def service_check_fix(marketplace, settings)
+    if (change = marketplace.check_change)
+      "Change ##{change.id} checks main as it is now and #{service_change_words(change)}"
+    elsif marketplace.check_and_approve?
+      "Check and approve checks main as it is now and applies it once you approve#{'; Edit settings opens a services change with new settings instead' if settings}"
+    else
+      settings ? "Edit settings opens a services change that installs it again" : "A services change installs it again"
+    end
+  end
+
+  # Why a service Ansible doesn't install isn't offered on this VM (the fleet agent, until FLEET-AGENT-SERVICE).
+  def service_not_offered(entry, instance)
+    family = ImageFamilies[instance.family]
+    return "No agent release supports #{family.label} yet" if entry.name == "fleet_agent" && family && family.fleet_agent_since.nil?
+
+    "Installed at first boot, only on an instance requested with it"
+  end
+
+  def service_card_check(marketplace)
+    check = ServiceCheck.latest_for(marketplace.instance)
+    return "Not checked yet" unless check
+
+    { "in_sync" => "In step", "drifted" => "Drifted" }.fetch(check.state, "Check failed")
+  end
+
   def service_check_status(check)
     return tag.span("Not checked yet", class: "hint") unless check
 

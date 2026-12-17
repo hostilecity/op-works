@@ -68,7 +68,7 @@ module Runs
       return unless holder.merged_at
 
       retire = ChangeRequest.where(kind: "retire", target_path: holder.target_path).where("merged_at > ?", holder.merged_at).order(merged_at: :desc).first or return
-      "fleet-cmdb's host #{hostname} (##{id}) is the old VM's: change ##{retire.id} retired that VM, but not its host in fleet-cmdb. " \
+      "fleet-cmdb's host #{hostname} (##{id}) is the old instance's: change ##{retire.id} retired that instance, but not its host in fleet-cmdb. " \
         "Use \"Retire in fleet-cmdb again\" on change ##{retire.id}, or retire host ##{id} in fleet-cmdb, then pre-register again"
     end
 
@@ -84,10 +84,10 @@ module Runs
         "fleet-cmdb already has a host named #{hostname} (##{id}) that the console didn't pre-register. Retire it in fleet-cmdb, or request another name"
       when "host_enrolled"
         if merged # the apply created the VM before it stopped, and its agent enrolled (review R107-5)
-          "fleet-cmdb's host #{hostname} (##{id}) has enrolled: the VM exists and its agent runs, so it needs no new token. Refresh Instances to see it; " \
+          "fleet-cmdb's host #{hostname} (##{id}) has enrolled: the instance exists and its agent runs, so it needs no new token. Refresh Instances to see it; " \
             "this change needs nothing more"
         else
-          "fleet-cmdb's host #{hostname} (##{id}) has enrolled an agent already, so it isn't a new VM's. Retire it in fleet-cmdb first, or request another name"
+          "fleet-cmdb's host #{hostname} (##{id}) has enrolled an agent already, so it isn't a new instance's. Retire it in fleet-cmdb first, or request another name"
         end
       when "host_retired" then "fleet-cmdb's host #{hostname} (##{id}) was retired while the console asked for its token: pre-register again"
       when "too_many_pending_hosts"

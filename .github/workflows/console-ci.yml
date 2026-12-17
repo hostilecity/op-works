@@ -3,12 +3,18 @@
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
 # (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
 # homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
-# runner. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
+# runner, pulled through Google's Docker Hub mirror (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's
+# runners on 2026-12-16. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
 #
 # Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
-# Require the "Console CI" job in branch protection. It always runs and passes when console/
-# was not touched, so path filtering never leaves a required check pending.
+# Require the "Console CI" job in branch protection. It always runs, and passes when nothing it watches changed, so
+# path filtering never leaves a required check pending.
+#
+# A pull request whose only watched changes are instance files (instance_<name>.tf and .services.yml, which the console
+# opens pull requests for: moves, services changes and requests, whose apply waits for this check) runs just the specs
+# that check the committed files, in about a minute rather than bin/ci's eight (owner, 2026-12-15). A push to main
+# always runs the full suite.
 name: Console CI
 
 on:
@@ -18,7 +24,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read # paths-filter lists PR files through the API
 
 concurrency:
   group: console-ci-${{ github.ref }}
@@ -29,8 +34,13 @@ jobs:
   changes:
     name: Detect console changes
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists PR files through the API
     outputs:
       console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
+      # Instance files changed, and nothing else bin/ci watches: the services job alone runs.
+      services_only: ${{ github.event_name == 'pull_request' && steps.filter.outputs.console != 'true' && steps.filter.outputs.services == 'true' }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -39,13 +49,21 @@ jobs:
           filters: |
             console:
               - 'console/**'
-              # The catalog and the services files the console's specs check (P4-ROLES).
+              # The catalog the console's specs check (P4-ROLES).
               - 'ansible/roles/*/meta/console.yml'
-              - 'tf-config/projects/*/instance_*.services.yml'
               # The collections the worker image must install at the same versions (spec/config/worker_ansible_collections_spec.rb).
               - 'ansible/requirements.yml'
               # Every workflow: spec/config/workflows_spec.rb checks which runner each job uses and that none has a secret.
               - '.github/workflows/**'
+            # Instance files, in legacy and new tenants' roots. spec/services/generated/services_file_spec.rb checks
+            # each committed services file against the catalog, beside its instance file (P4-ROLES), so an instance
+            # file removed without its services file is caught too; instance_file_spec.rb checks each instance file is
+            # one the console wrote, intact (#254).
+            services:
+              - 'tf-config/projects/*/instance_*.services.yml'
+              - 'tf-config/tenants/*/instance_*.services.yml'
+              - 'tf-config/projects/*/instance_*.tf'
+              - 'tf-config/tenants/*/instance_*.tf'
 
   test:
     name: bin/ci
@@ -55,13 +73,13 @@ jobs:
     timeout-minutes: 30
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
-      image: ruby:3.4.13
+      image: mirror.gcr.io/library/ruby:3.4.13
     defaults:
       run:
         working-directory: console
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -107,6 +125,53 @@ jobs:
           bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
           rm -rf tmp/kamal-gems
 
+  # The committed instance and services files, for a pull request that changes only them. The suite's own setup,
+  # without bin/ci's other steps: the specs boot the app, which needs the database, and read tenants' rows.
+  services:
+    name: Services files
+    needs: changes
+    if: needs.changes.outputs.services_only == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: mirror.gcr.io/library/ruby:3.4.13
+    defaults:
+      run:
+        working-directory: console
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the image's Ruby is .ruby-version's
+        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
+
+      - name: Install the gems
+        run: bundle install --jobs 4
+
+      # Creates the database, loads schema.rb and seeds the legacy tenants' rows.
+      - name: Prepare the database
+        run: bin/rails db:prepare
+
+      - name: Check the committed instance and services files
+        run: bundle exec rspec spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb
+
   image:
     name: Image and Kamal config
     needs: changes
@@ -128,7 +193,7 @@ jobs:
       - name: Install the gems, in Ruby's image
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle -v "$PWD:/console" -w /console \
-            "ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
+            "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
 
       # Dummy settings for config/deploy.yml, used by every step below.
       - name: Set the deploy settings Kamal renders
@@ -147,7 +212,7 @@ jobs:
           cat > "$RUNNER_TEMP/ruby" <<SH
           #!/bin/sh
           exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
-            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
+            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
           SH
           chmod +x "$RUNNER_TEMP/ruby"
 
@@ -155,14 +220,14 @@ jobs:
         run: '"$RUNNER_TEMP/ruby" bundle exec kamal config --version "$GITHUB_SHA" > /dev/null'
 
       - name: Build the image
-        run: docker build --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
+        run: docker build --build-arg BASE_REGISTRY=mirror.gcr.io --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
 
       # PostgreSQL on a network of this run's own, never published on the host (R117-8).
       - name: Start PostgreSQL
         run: |
           docker network create --label op-works-ci="$CI_NAME" "$CI_NAME" > /dev/null
           docker run -d --name "$CI_NAME-postgres" --label op-works-ci="$CI_NAME" --network "$CI_NAME" --network-alias postgres \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s postgres:17 > /dev/null
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s mirror.gcr.io/library/postgres:17 > /dev/null
           for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$CI_NAME-postgres")" = healthy ] && exit 0; sleep 1; done
           echo "::error::PostgreSQL never became healthy"; exit 1
 
@@ -214,7 +279,7 @@ jobs:
 
   result:
     name: Console CI
-    needs: [changes, test, image]
+    needs: [changes, test, image, services]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -222,6 +287,7 @@ jobs:
         if: >-
           needs.changes.result != 'success' ||
           (needs.test.result != 'success' && needs.test.result != 'skipped') ||
-          (needs.image.result != 'success' && needs.image.result != 'skipped')
+          (needs.image.result != 'success' && needs.image.result != 'skipped') ||
+          (needs.services.result != 'success' && needs.services.result != 'skipped')
         run: exit 1
-      - run: echo "Console CI passed (or console/ was not changed)."
+      - run: echo "Console CI passed (or nothing it watches was changed)."

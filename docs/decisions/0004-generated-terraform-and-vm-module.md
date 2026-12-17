@@ -1,6 +1,6 @@
 # ADR 0004: A vm module and generated per-instance files
 
-- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): the console also writes a new tenant's generated root files and a move's `import_*` and `removed_*` files, and may delete an emptied legacy tenant's whole root (only with an empty state, through a pull request the owner approves); and the vm module is one shape for every VM, created, imported or moved, so `modules/vm/imported` goes (VM-ONE-SHAPE; owner, 2026-12-13)
+- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): the console also writes a new tenant's generated root files and a move's `import_*` and `removed_*` files, and may delete an emptied legacy tenant's whole root (only with an empty state, through a pull request the owner approves); and the vm module is one shape for every VM, created, imported or moved, so `modules/vm/imported` goes (VM-ONE-SHAPE; owner, 2026-12-13); **amended by ACCESS-PORTS (proposed, for the owner's approval in its pull request): the console writes one access file per tenant, `tf-config/projects/network/access_tenant_<name>.tf`, and deletes the `access_<name>.tf` files of a tenant's VMs when it migrates them into it** (below)
 - Decision issue: DEC-04
 - Requirements: `FR-0.3`, `FR-1.2`, `FR-2.2`, `FR-2.4`, `AC-0.3`, `AC-1.1`
 
@@ -23,4 +23,5 @@ Rejected: parsing and rewriting the existing files (fragile); a separate Terrafo
 - The generated files are readable by hand and runnable without the console.
 - A hand edit to a generated file is detected by its checksum, and the console refuses to overwrite it.
 - Generated files sit directly in their project's root (`tf-config/projects/<project>/`, ADR 0010), named `instance_<name>.tf`, because Terraform loads only the `.tf` files in the root directory, not its subdirectories. The prefix is what marks them as the console's. (Changed from `tf-config/instances/` while building P0-VM-MODULE, #11.)
+- ACCESS-PORTS (proposed): the network project's generated kinds are `access_tenant_<name>.tf`, a tenant's rules (header and checksum as every generated file), and `access_<name>.tf` for a VM still on a legacy /24, as ADR 0016 had them. The console deletes a tenant's VMs' `access_<name>.tf` in the one change that moves their rules into the tenant's file (`access_migrate`), and deletes a tenant's file when its last rule goes. Hand-written files there stay the owner's.
 - `lifecycle.prevent_destroy` must be a literal in Terraform, so "protected" cannot be a module input; the console enforces it by refusing any plan that destroys a protected instance (FR-1.2, P2-APPROVE-APPLY).

@@ -12,6 +12,9 @@ CI (Console CI, Infra CI) runs on GitHub's hosted runners, free since the reposi
 - **The runner's group allows only Deploy on main.** In the organization's Settings → Actions → Runner groups, put the runner in a group with "Allow public repositories" on (a group refuses public repositories by default, and Deploy would then wait forever), selected repositories `op-works`, and "Selected workflows" `hostilecity/op-works/.github/workflows/deploy.yml@refs/heads/main`. A pull request's edited workflow is then never given this runner.
 - **Who can push.** Add a ruleset on `.github/workflows/**` so workflow changes land only through reviewed pull requests.
 - **What persists.** After every job, a clean-up hook removes the containers, volumes and networks the job started (R118-10). It also prunes images over a week old and the default builder's cache over three days old, and everything unused once the root disk is past 80% (`github_runner_disk_limit`). A daily timer (`op-works-runner-cleanup.timer`) runs the same script, skipping while a job runs, so a runner that stopped mid-job is cleaned too. This is the `github_runner` role's, so it reaches the runner VM, not lb's hand-installed runner (added after lb's disk filled, 2026-12-11).
+- **What runs as root.** The runner's user is in the `docker` group, which is as good as root on the VM, so a job that wants root can have it until RUNNER-DOCKER-OPTIONAL (#296) takes the runner out of that group. Until then the role keeps root from running anything in the runner's folder (which any job can change) once the runner has started, as defence in depth. `installdependencies.sh` runs as root only in the run that unpacks the checked release: if it fails, delete the folder and run the role again. `svc.sh install` runs only before the runner has ever started (a root-owned marker, `/usr/local/lib/op-works/runner-started`). The service is the one `actions.runner.*` unit systemd has, never the folder's `.service`. The clean-up the daily timer runs as root is root's own `/usr/local/lib/op-works/runner-job-completed.sh`. Root still writes some files into the folder (the release, `.op-works-runner`) without following links. To reinstall a runner whose unit is gone, remove the folder and that marker by hand, or retire the VM.
+- **Moving the job-completed hook.** A running listener keeps the hook it read when it started. When the role changes the hook in `.env`, it restarts the runner once its job ends, waiting up to 10 minutes. If a job is still running then, the runner keeps the old hook in its folder and the role says so. Use Restart runner on the VM's GitHub runner tab, and the role's next run removes the old hook.
+- **Watching it.** The VM's GitHub runner tab in the console shows its status (online, busy or offline), the current job and the last week's jobs, read every 5 minutes and by Refresh (SERVICE-TABS-RUNNER). The scheduled reads don't show in Activity unless one fails or is cancelled (owner, 2026-12-17); the tab links its latest read. Restart runner there waits for the current job to end, then restarts the service.
 
 The runner is the `github_runner` Ansible role (`ansible/roles/github_runner`) on top of `docker`. It holds no vSphere, Cloudflare, state-bucket or tunnel credentials.
 
@@ -19,7 +22,7 @@ Until it runs, lb's runner carries `op-works-deploy` (#117). This runbook ends w
 
 ## 1. Create the VM
 
-On the console, request it through Instances → Request VM:
+On the console, request it through Instances → Request instance:
 
 | Name | Tenant | Network | Size | Disk | Fleet agent |
 |---|---|---|---|---|---|
@@ -27,7 +30,7 @@ On the console, request it through Instances → Request VM:
 
 `runner` sits on protected with the console VM it deploys to.
 
-Since TENANT-RENAME (ADR 0023), a legacy tenant such as platform takes no new VMs: Request VM offers only a new tenant whose root is written (TENANT-CREATE). Until then, a new runner waits for such a tenant; the steps below still hold for the VM and its services once it's requested there.
+Since TENANT-RENAME (ADR 0023), a legacy tenant such as platform takes no new VMs: Request instance offers only a new tenant whose root is written (TENANT-CREATE). Until then, a new runner waits for such a tenant; the steps below still hold for the VM and its services once it's requested there.
 
 A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). (Legacy tenant platform's #103 re-import, once a precondition here, was applied on 2026-12-12.) Each request opens a pull request; approving it merges and applies it.
 

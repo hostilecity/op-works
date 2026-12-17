@@ -15,13 +15,24 @@ class ServiceCatalog
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
   REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
   ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
-  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall].freeze
+  # The marketplace's closed lists (SERVICES-MARKETPLACE, ADR 0009 amendment): a card's category, which groups and filters
+  # it, and its icon, one of the console's own glyphs (no vendor logos, FR-S.6).
+  CATEGORIES = { "runtime" => "Runtime", "databases" => "Databases", "ci" => "CI/CD", "networking" => "Networking", "monitoring" => "Monitoring",
+                 "storage" => "Storage", "mail" => "Mail", "agents" => "Agents" }.freeze
+  ICONS = %w[container database runner agent network monitor storage mail box].freeze
+  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of].freeze
   INPUT_FIELDS = %w[label type required together_with description choices].freeze
 
   class Invalid < StandardError; end
 
-  Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall) do
+  # category and icon are optional (a role without them shows under All, with the box glyph); part_of names the role this
+  # one is configured through: it has no card or tab of its own and is added and removed with that role.
+  Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall, :category, :icon, :part_of) do
     def ansible? = installed_by == "ansible"
+
+    def card? = part_of.nil?
+
+    def category_label = CATEGORIES[category]
   end
 
   attr_reader :entries, :data
@@ -40,8 +51,20 @@ class ServiceCatalog
     @entries.each_value do |entry|
       unknown = entry.depends_on - @entries.keys
       raise Invalid, "#{entry.name} depends on #{unknown.join(', ')}, not in the catalog" if unknown.any?
+      next unless entry.part_of
+
+      parent = @entries[entry.part_of]
+      raise Invalid, "#{entry.name} is part of #{entry.part_of}, not in the catalog" unless parent
+      raise Invalid, "#{entry.name} is part of #{entry.part_of}, which is itself part of another" if parent.part_of
+      raise Invalid, "#{entry.name} is part of #{entry.part_of}, so it depends on it" unless entry.depends_on.include?(entry.part_of)
     end
   end
+
+  # The entries the marketplace shows as cards: every one not part of another.
+  def cards = entries.values.select(&:card?)
+
+  # The roles configured through name (part_of), added and removed with it.
+  def parts_of(name) = entries.values.select { _1.part_of == name }
 
   def fetch(name) = entries.fetch(name) { raise Invalid, "#{name} isn't in the catalog" }
 
@@ -90,9 +113,13 @@ class ServiceCatalog
     raise Invalid, "#{role}: inputs must be a mapping" unless inputs.is_a?(Hash)
     inputs.each { |key, spec| check_spec(role, inputs, key, spec) }
     raise Invalid, "#{role}: a role cloud-init installs takes no inputs" if data["installed_by"] == "cloud-init" && inputs.any?
+    raise Invalid, "#{role}: category must be one of #{CATEGORIES.keys.join(', ')}" if data.key?("category") && !CATEGORIES.key?(data["category"])
+    raise Invalid, "#{role}: icon must be one of #{ICONS.join(', ')}" if data.key?("icon") && !ICONS.include?(data["icon"])
+    raise Invalid, "#{role}: part_of must name another role" if data.key?("part_of") && !(NAME.match?(data["part_of"].to_s) && data["part_of"] != role)
 
     Entry.new(name: role, title: data["title"], version: data["version"], description: data["description"], installed_by: data["installed_by"],
-              depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"])
+              depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"],
+              category: data["category"], icon: data["icon"] || "box", part_of: data["part_of"])
   end
 
   def check_spec(role, inputs, key, spec)

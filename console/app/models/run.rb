@@ -10,7 +10,8 @@ class Run < ApplicationRecord
     "error" => "The worker hit an error",
     "check_failed" => "A connection test found a problem",
     "needs_approval" => "The plan changed: the new plan waits for approval",
-    "refused" => "The change was refused before anything changed"
+    "refused" => "The change was refused before anything changed",
+    "rejected" => "The change was rejected while it waited: nothing was merged"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run
@@ -20,6 +21,16 @@ class Run < ApplicationRecord
   validates :started_by_type, inclusion: { in: %w[operator system] }
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
+
+  # The reads the worker starts on a schedule for a VM's service tab: each runner every 5 minutes (RunnerReadsJob), each
+  # PostgreSQL server hourly (PostgresReadsJob). Owner, 2026-12-17 (FR-1.4): the system's stay out of the run lists while
+  # queued, running or once succeeded; a failed or cancelled one is listed, as is a read someone started (Refresh). Each
+  # keeps its run page, which its VM's tab links.
+  SCHEDULED_READS = %w[runner_read postgres_read].freeze
+  QUIET_STATES = %w[queued running succeeded].freeze
+
+  # The runs Activity, Overview and a tenant's page list.
+  scope :listed, -> { where.not(job_type: SCHEDULED_READS, started_by_type: "system", state: QUIET_STATES) }
 
   # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes
   # (the hourly plans: create, claim, finish) reaches open pages as one refresh (review R83-3).
@@ -60,6 +71,31 @@ class Run < ApplicationRecord
     claimed
   end
 
+  # Parked (Runs::Parked): running, its job enqueued again for parked_until and on no worker thread meanwhile.
+  def parked? = running? && parked_until.present?
+
+  # Parks the run until wait from now. Its heartbeat is set to then, so Runs.recover_interrupted! ends it only if its job
+  # doesn't come back. Returns false when the run was ended meanwhile.
+  def park!(wait, now: Time.current)
+    parked = Run.where(id:, state: "running").update_all(parked_until: now + wait, heartbeat_at: now + wait, updated_at: now).positive?
+    reload
+    parked
+  end
+
+  # The parked run's job is back: running on worker again, as a claim would. Raises Runs::Paused while a deploy has paused
+  # runs (the run stays parked). Returns false when it was ended meanwhile (its change rejected while it waited), which
+  # the update's condition decides against ChangeRequest#reject!'s, so only one of the two goes ahead.
+  def unpark!(worker:, now: Time.current)
+    Run.transaction do
+      DeployPause.take_lock(shared: true)
+      raise Runs::Paused if DeployPause.paused?(now:)
+
+      unparked = Run.where(id:, state: "running").where.not(parked_until: nil).update_all(parked_until: nil, heartbeat_at: now, worker:, updated_at: now).positive?
+      reload
+      unparked
+    end
+  end
+
   # The heartbeat. Returns false once the run is no longer running (ended elsewhere), so its job can stop.
   def beat!(now: Time.current) = Run.where(id:, state: "running").update_all(heartbeat_at: now).positive?
 
@@ -70,7 +106,7 @@ class Run < ApplicationRecord
     raise ArgumentError, "#{state} is not a finished state" unless FINISHED.include?(state)
 
     finished = Run.transaction do
-      updated = Run.where(id:, state: from).update_all(state:, failure_reason: reason, exit_status:, finished_at: now, updated_at: now)
+      updated = Run.where(id:, state: from).update_all(state:, failure_reason: reason, exit_status:, finished_at: now, parked_until: nil, updated_at: now)
       next false if updated.zero?
 
       reload
@@ -84,11 +120,16 @@ class Run < ApplicationRecord
 
   def starter = started_by_type == "system" ? Audit::SYSTEM : Operator.find(started_by_id)
 
+  # The change this run was started for (a propose, plan, apply, abandon or fleet-cmdb step), or nil: its page links
+  # back to it (runs/_header).
+  def change_request = parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
+
   def failure_text = FAILURE_REASONS.fetch(failure_reason, failure_reason.to_s.humanize)
 
-  # The run's header on open pages (runs/_header), replaced live by the worker.
+  # The run's header and its change's card on open pages (runs/_header, runs/_change), replaced live by the worker.
   def broadcast_state
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })
+    Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_change", partial: "runs/change", locals: { run: self })
     Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
   end
 end

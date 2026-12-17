@@ -5,6 +5,10 @@
 # A move (TENANT-MOVE, mockup instance-move-run.html) shows its steps and held roots here, and its ways on: Resume (a
 # second factor), Revert (a change of its own, approved like any), Abandon (a second factor and the VM's name typed) and,
 # once done, its tidy change, which the owner approves without a second factor (owner, 2026-12-13).
+#
+# Every action here that starts a run lands on that run's page (show_run), so its log is watched live and, when it fails,
+# read in place, with a way back to the change on it (runs/_header). The run exists when the action returns: each model
+# method starts it with Runs.start! in its own transaction, before the redirect.
 class ChangeRequestsController < ApplicationController
   include ConfirmsName
 
@@ -23,14 +27,18 @@ class ChangeRequestsController < ApplicationController
   def approve
     plan_hash = params[:plan_hash].is_a?(String) ? params[:plan_hash] : nil
     if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
-      redirect_to change_request_path(@change), notice: "Approved. The worker merges the pull request and applies the merged commit."
+      show_run @change.apply_run, notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else
       redirect_to change_request_path(@change), alert: "Nothing was approved: the plan on this page is no longer the one waiting. Review the current plan."
     end
   end
 
   def reject
-    notice = @change.reject!(actor: Current.operator) ? "Rejected. The pull request stays open on GitHub for you to close." : "Only a change waiting for approval can be rejected."
+    notice = if @change.reject!(actor: Current.operator)
+      @change.pr_number ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected."
+    else
+      "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
+    end
     redirect_to change_request_path(@change), notice:
   end
 
@@ -40,7 +48,7 @@ class ChangeRequestsController < ApplicationController
     notice = if @change.request_token!(actor: Current.operator)
       "Asking fleet-cmdb for a new token. The change is then planned again; the new plan will wait for your approval."
     else
-      "This change doesn't take a new token, or another change for its VM has started since."
+      "This change doesn't take a new token, or another change for its instance has started since."
     end
     redirect_to change_request_path(@change), notice:
   end
@@ -54,15 +62,16 @@ class ChangeRequestsController < ApplicationController
 
   # A move's ways on (MoveChange): each says whether it started.
   def resume
-    notice = @change.resume!(actor: Current.operator) ? "Resuming from step #{@change.move_step_number}. The worker re-plans what's left and applies it." : "Only a merged move that stopped can be resumed."
-    redirect_to change_request_path(@change), notice:
+    return redirect_to(change_request_path(@change), notice: "Only a merged move that stopped can be resumed.") unless @change.resume!(actor: Current.operator)
+
+    show_run @change.apply_run, notice: "Resuming from step #{@change.move_step_number}. The worker re-plans what's left and applies it."
   end
 
   def revert
     revert = @change.revert!(actor: Current.operator)
-    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the VM.") unless revert
+    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the instance.") unless revert
 
-    redirect_to change_request_path(revert), notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
+    show_run revert.latest_run, change: revert, notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
@@ -71,7 +80,7 @@ class ChangeRequestsController < ApplicationController
     run = @change.abandon!(actor: Current.operator)
     return redirect_to(change_request_path(@change), alert: "Abandon is offered only after a failed step 1, before a revert.") unless run
 
-    redirect_to run_path(run), notice: "Abandoning move ##{@change.id}'s import: the worker removes exactly its addresses from #{@change.target_label}'s state."
+    show_run run, notice: "Abandoning move ##{@change.id}'s import: the worker removes exactly its addresses from #{@change.target_label}'s state."
   end
 
   # The tidy change again, after proposing it failed when the move finished.
@@ -79,17 +88,25 @@ class ChangeRequestsController < ApplicationController
     return redirect_to(change_request_path(@change), alert: "Only a move that's done and has no tidy change takes one.") unless @change.tidy_due?
 
     tidy = @change.propose_tidy!(actor: Current.operator)
-    redirect_to change_request_path(tidy), notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
+    show_run tidy.latest_run, change: tidy, notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
 
   def plan_again
-    notice = @change.plan_again!(actor: Current.operator) ? "Planning main again. The new plan will wait for your approval." : "Only a merged change whose apply failed can be planned again."
-    redirect_to change_request_path(@change), notice:
+    replan = @change.replan?
+    return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
+
+    show_run @change.latest_run, notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
   end
 
   private
+
+  # The run an action started, whose page follows it live and links back to its change. Its change's page instead if
+  # there is no run, which a model method that started one never leaves: a safe landing, not a path taken.
+  def show_run(run, notice:, change: @change)
+    redirect_to run ? run_path(run) : change_request_path(change), notice:
+  end
 
   # A move and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
   # nothing approved. approve! checks a deletion once more under the request lock.
@@ -105,6 +122,6 @@ class ChangeRequestsController < ApplicationController
   def refuse_without_power_off
     return unless @change.needs_power_off && params[:power_off] != "1"
 
-    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
+    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the instance may be powered off for this change."
   end
 end

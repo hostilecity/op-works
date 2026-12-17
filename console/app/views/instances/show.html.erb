@@ -6,6 +6,8 @@
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
 <%= turbo_stream_from :instances if request.get? %>
+<%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. %>
+<%= turbo_stream_from :runs if request.get? && @planning_run %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -15,7 +17,6 @@
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
   <%= link_to "Resize", instance_path(@instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline" %>
-  <%= link_to "Change services", instance_path(@instance, tab: "services", anchor: "change_services_heading"), class: "btn-outline" %>
   <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
@@ -28,6 +29,9 @@
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
+<% if @planning_run %>
+  <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
+<% end %>
 <ul class="signal-rail" aria-label="Health">
   <% instance_signals(@instance, planning: @planning).each do |signal| %>
     <li>
@@ -40,14 +44,25 @@
   <% end %>
 </ul>
 <nav class="tab-bar" aria-label="<%= @instance.name %>">
+  <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
+  <% service_tabs = instance_service_tabs %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
+    <% if key == "services" && service_tabs.any? %>
+      <span class="tab-sep" aria-hidden="true"></span>
+      <% service_tabs.each do |entry| %>
+        <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
+          <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.title %>
+        <% end %>
+      <% end %>
+    <% end %>
   <% end %>
 </nav>
 <% case tab %>
 <% when "overview" %>
   <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
     <div class="flex min-w-0 flex-col gap-4">
+        <%= render "network", instance: @instance %>
         <section class="card flex flex-col gap-3" aria-labelledby="drift_heading">
           <div class="flex flex-wrap justify-between gap-2">
             <h2 id="drift_heading" class="text-base font-medium">Configuration</h2>
@@ -60,7 +75,7 @@
           </div>
           <% if !@instance.in_state %>
             <p><%= status(:warn, "Not created yet") %> <span class="text-ink-soft">: in git, not in vSphere</span></p>
-            <p class="hint">Its instance file is merged; the VM is created when main is applied.</p>
+            <p class="hint">Its instance file is merged; the instance is created when main is applied.</p>
           <% elsif !@instance.in_git %>
             <p><%= status(:warn, "No longer in git") %> <span class="text-ink-soft">: in vSphere, not in git</span></p>
             <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if @instance.protected %></p>
@@ -95,7 +110,7 @@
                 </table>
               </div>
             <% end %>
-            <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
+            <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the instance on its own.</p>
           <% end %>
         </section>
     </div>
@@ -145,18 +160,17 @@
     </div>
   </div>
 <% when "services" %>
-  <div class="flex max-w-5xl flex-col gap-4">
-    <%= render "services", instance: @instance %>
-    <%= render "sizes", instance: @instance %>
+  <div class="flex flex-col gap-5">
+    <%= render "services", instance: @instance, marketplace: instance_marketplace %>
+    <%# With PostgreSQL, its tab charts the databases against the disk (SERVICE-TABS-POSTGRES). %>
+    <% unless instance_service_tabs.any? { _1.name == "postgres" } %><div class="max-w-5xl"><%= render "sizes", instance: @instance %></div><% end %>
   </div>
-<% when "access" %>
-  <%= render "access", instance: @instance %>
-<% when "backups" %>
-  <%= render "backups", instance: @instance %>
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
+<% else %>
+  <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.catalog.fetch(tab) %>
 <% end %>

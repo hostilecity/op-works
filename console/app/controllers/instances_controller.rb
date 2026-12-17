@@ -4,10 +4,15 @@
 class InstancesController < ApplicationController
   include ConfirmsName
   include RefusesUnknownTenant
+  include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services change_services change_access change_backups sizes check_backups test_restore restore]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
+  # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
+  # spend one, then a fresh second factor.
+  before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
+  require_second_factor "replace_database", fresh: true, only: :restore, if: :replace_confirmed?
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -37,20 +42,65 @@ class InstancesController < ApplicationController
     @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)
   end
 
-  # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details.
-  def show; end
+  # One instance (P1-DRIFT, mockup instance.html): its drift between git, state and vSphere, and its details. The Backups
+  # tab is part of PostgreSQL's now (SERVICES-MARKETPLACE): its old address lands there.
+  def show
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups") if params[:tab] == "backups"
+  end
 
-  # Change services (P4-INSTALL, FR-4.2): opens a change that writes the instance's services file, checked by Ansible
-  # before approval and applied by Ansible after the merge.
-  def change_services
-    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
-    selected = form[:selected].is_a?(ActionController::Parameters) ? form[:selected].permit!.to_h : {}
-    inputs = form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {}
-    @services_request = ServicesRequest.new(instance: @instance, selected:, inputs:)
-    change = @services_request.submit!(actor: Current.operator)
-    return render(:show, status: :unprocessable_content) unless change
+  # Install, Edit and Remove on the Services tab and a service's tab (SERVICES-MARKETPLACE, P4-INSTALL, FR-4.2): each opens
+  # a change that writes the instance's services file, checked by Ansible before approval and applied by Ansible after the
+  # merge. A refused one shows its dialog again, with the reason.
+  def install_service
+    form = service_form
+    submit_service(ServicesRequest.install(instance: @instance, service: form[:service], inputs: form[:inputs], backups: form[:backups]), tab: "services", dialog: :install)
+  end
 
-    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s services. The worker is opening the pull request and checking it with Ansible."
+  def edit_service
+    form = service_form
+    submit_service(ServicesRequest.edit(instance: @instance, service: form[:service], inputs: form[:inputs]), tab: form[:service], dialog: :edit)
+  end
+
+  # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups).
+  def remove_service
+    request = ServicesRequest.remove(instance: @instance, service: service_form[:service])
+    if request.entry && request.catalog.parts_of(request.service).any? && !name_confirmed?(@instance.name)
+      show_service_dialog(request, tab: request.service, dialog: :remove)
+      return refuse_unconfirmed_name(@instance.name, action: :show)
+    end
+    submit_service(request, tab: request.service, dialog: :remove)
+  end
+
+  # Retry a requested VM's first install of its services (SERVICES-MARKETPLACE): only while that install is what failed
+  # last and no services change has been applied since. Otherwise Edit settings opens a services change, which Ansible
+  # checks and the owner approves like any other.
+  def install_services
+    back = instance_path(@instance, tab: "services")
+    return redirect_to(back, alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+
+    marketplace = ServiceMarketplace.new(@instance)
+    unless marketplace.retry_install?
+      return redirect_to(back, alert: "There is no failed first install of #{@instance.name}'s services to retry: " \
+                                      "#{marketplace.check_and_approve? ? 'Check and approve checks main as it is now and applies it once approved.' : 'change its services with a services change instead.'}")
+    end
+
+    run = Runs.install_services!(change: marketplace.request_change, actor: Current.operator)
+    redirect_to back, notice: run ? "Installing #{@instance.name}'s services again." : "An install of #{@instance.name}'s services is already on its way."
+  end
+
+  # Check and approve (SERVICES-CHECK-APPROVE): only where the Services tab offers it (ServiceMarketplace#check_and_approve?),
+  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
+  def check_approve_services
+    unless ServiceMarketplace.new(@instance).check_and_approve?
+      return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: " \
+                                                                          "#{@instance.name} needs neither now.")
+    end
+
+    form = ServicesMainCheck.new(instance: @instance)
+    change = form.submit!(actor: Current.operator)
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. #{form.errors.full_messages.to_sentence}") unless change
+
+    redirect_to change_request_path(change), notice: "Checking main's services for #{@instance.name}. Review the check here, then approve it to apply them."
   end
 
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
@@ -68,24 +118,34 @@ class InstancesController < ApplicationController
 
   def test_restore = start_backup_run(:test_restore!, "Testing a restore of #{@instance.name}'s newest backup.", "A restore test of #{@instance.name} is already on its way.")
 
-  # Restore (P5-RUNS, FR-5.4): a database into a new one beside it, never over one that exists.
+  # Restore (P5-RUNS, FR-5.4; SERVICE-TABS-POSTGRES, mockup services-v3-postgres-restore.html): a database into a new
+  # one beside it, never over one that exists, in one step. Replace is two: step 1 posts here and gets step 2, which asks
+  # for the database's name and a fresh authenticator code, then starts the run.
   def restore
-    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
+    form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
-                   time: form["time"].to_s.strip.presence }.compact
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+                   time: form["time"].to_s.strip.presence, mode: ("replace" if form["mode"] == "replace") }.compact
+    parameters.delete(:into) if parameters[:mode]
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
     unless Array(policy["databases"]).include?(parameters[:database])
-      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
+    end
+
+    if parameters[:mode] && !replace_confirmed?
+      _, errors = Runs::RestoreJob.parameter_schema.validate(parameters)
+      raise Runs::Refused, errors if errors.any?
+
+      return show_restore_step(form)
     end
 
     run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
-    redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."
+    redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
   rescue Runs::Refused => e
-    redirect_to instance_path(@instance, tab: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
 
   # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
@@ -103,21 +163,16 @@ class InstancesController < ApplicationController
     send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"
   end
 
-  # Access (ACCESS-POLICIES, FR-6.2, FR-6.3): one change to what the instance exposes, who may reach it, or where it may
-  # go, as a change of its access file in the network project.
-  def change_access
-    form = params[:access_request].is_a?(ActionController::Parameters) ? params[:access_request] : ActionController::Parameters.new
-    values = form.permit(:operation, :name, :ports, :protocol, :exposure, :from, :source, :wan_port, :reason, :id, :alias, :network, :source_network, :confirm_same_network).to_h
-    @access_request = AccessRequest.new(instance: @instance, operation: values.delete("operation"), params: values)
-    change = @access_request.submit!(actor: Current.operator)
-    return render(:show, status: :unprocessable_content) unless change
+  # Expose port and Remove (ACCESS-PORTS, FR-6.2; mockups access-v4-expose.html, access-v4-vm-states.html): saved at once
+  # in the console's database, audited, with no change; a refused one shows its dialog again on the Overview.
+  def expose = exposure_change("expose", "Exposed %s on #{@instance.name}. It changes no rule: add it to a rule on #{@instance.name}'s tenant's Access tab.")
 
-    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s access. The worker is opening the pull request and planning the network project."
-  end
+  def unexpose = exposure_change("remove", "%s is no longer exposed on #{@instance.name}.")
 
   # Sync now (ACCESS-EGRESS): reads OPNsense's aliases on the worker, read-only.
   def sync_aliases
-    back = Instance.current.find_by(id: params[:instance_id])&.then { instance_path(_1, tab: "access") } || instances_path
+    tenant = params[:tenant_key].present? ? Tenant.current.find_by(key: params[:tenant_key].to_s) : nil
+    back = (tenant && helpers.tenant_page_path(tenant, tab: "access")) || instances_path
     return redirect_to(back, alert: "Set up OPNsense in Settings, Integrations first.") unless Integration.for("opnsense").set_up?
 
     run = Runs.sync_aliases!(actor: Current.operator)
@@ -126,11 +181,19 @@ class InstancesController < ApplicationController
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
-    return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
     return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
 
     run = Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+  end
+
+  # The GitHub runner tab's Refresh and Restart runner (SERVICE-TABS-RUNNER, FR-4.2): a read of the runner, which changes
+  # nothing, and a restart that waits for the current job to end, confirmed in its dialog. Each is a worker run.
+  def refresh_runner = start_runner_run(:read_runner!, "Reading #{@instance.name}'s runner.", "A read of #{@instance.name}'s runner is already on its way.")
+
+  def restart_runner
+    start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runner once its current job ends.", "A restart of #{@instance.name}'s runner is already on its way.")
   end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
@@ -204,19 +267,90 @@ class InstancesController < ApplicationController
     rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.tenant ] <=> [ b.instance.name, b.instance.tenant ]) }
   end
 
+  # The restore dialog's fields; "from latest" leaves out a time typed before it was chosen.
+  def restore_form
+    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time, :mode, :step, :from).to_h : {}
+    form["from"] == "latest" ? form.except("time") : form
+  end
+
+  def replace_confirmed? = restore_form["mode"] == "replace" && restore_form["step"] == "confirm"
+
+  # Step 2 of Replace: the page again with its confirm dialog.
+  def show_restore_step(form)
+    @restore = form
+    params[:tab] = "postgres"
+    params[:dialog] = "restore_confirm"
+    render(:show)
+  end
+
+  def confirm_replaced_name
+    database = restore_form["database"].to_s.strip
+    return if name_confirmed?(database)
+
+    @restore = restore_form
+    params[:tab] = "postgres"
+    params[:dialog] = "restore_confirm"
+    refuse_unconfirmed_name(database.presence || "the database's name", action: :show)
+  end
+
   def start_backup_run(starter, started, busy)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
-      return redirect_to(instance_path(@instance, tab: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.")
     end
-    return redirect_to(instance_path(@instance, tab: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    redirect_to instance_path(@instance, tab: "backups"), notice: run ? started : busy
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), notice: run ? started : busy
+  end
+
+  # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
+  def start_runner_run(starter, started, busy)
+    back = instance_path(@instance, tab: "github_runner")
+    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "#{@instance.name} has no GitHub runner on main.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
+
+    run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to back, notice: run ? started : busy
+  end
+
+  def service_form
+    form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
+    { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
+      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at).to_h : {} }
+  end
+
+  def submit_service(request, tab:, dialog:)
+    change = request.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "#{request.operation_title}. The worker is opening the pull request and checking it with Ansible.") if change
+
+    show_service_dialog(request, tab:, dialog:)
+    render(:show, status: :unprocessable_content)
+  end
+
+  # The page again with the dialog open: on the Services tab for an install, on the service's tab otherwise.
+  def show_service_dialog(request, tab:, dialog:)
+    @services_request = request
+    params[:tab] = tab
+    params[dialog] = request.service
+  end
+
+  def exposure_change(operation, said)
+    form = params[:expose_request].is_a?(ActionController::Parameters) ? params[:expose_request] : ActionController::Parameters.new
+    @expose_attempt = ExposeRequest.new(instance: @instance, operation:, params: form.permit(:name, :ports, :protocol).to_h)
+    exposure = @expose_attempt.submit!(actor: Current.operator)
+    return redirect_to(instance_path(@instance, anchor: "network_heading"), notice: format(said, exposure.name)) if exposure
+
+    params[:tab] = "overview"
+    params[:dialog] = operation == "expose" ? "expose" : "unexpose"
+    render(:show, status: :unprocessable_content)
   end
 
   def load_instance
     @instance = Instance.current.find(params[:id])
-    @planning = planning([ @instance.tenant ]).any?
+    # A plan of its tenant on its way, such as the one an apply starts to read the VMs again (Runs::ApplyJob#refresh): the
+    # page says it's updating, linking to it, until it ends (owner, 2026-12-14).
+    @planning_run = Run.where(job_type: "plan", state: %w[queued running], root: @instance.tenant).order(:id).last
+    @planning = @planning_run.present?
     @retire = RetireRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize

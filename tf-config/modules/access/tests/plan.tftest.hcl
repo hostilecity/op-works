@@ -121,13 +121,101 @@ run "protected_tenant_takes_no_internet_grant" {
   expect_failures = [var.tenants]
 }
 
-run "private_tenant_takes_no_grant" {
+# A private tenant takes grants only from protected tenants (ADR 0024).
+run "private_tenant_takes_a_protected_tenant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = {
+      fleet     = { interface = "opt9", alias = "opw_t_fleet", posture = "private" }
+      shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "protected" }
+    }
+    grants = [{ id = "g4", exposure = "postgres", from = "tenant", source = "shadetree" }]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.tenant_grants["g4"].interface.interface == toset(["opt10"]) && opnsense_firewall_filter.tenant_grants["g4"].filter.source.net == "opw_t_shadetree"
+    error_message = "A private tenant's VM takes a grant from a protected tenant, on that tenant's interface."
+  }
+}
+
+run "private_tenant_takes_no_public_tenant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = {
+      fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "private" }
+      lb    = { interface = "opt11", alias = "opw_t_lb", posture = "public" }
+    }
+    grants = [{ id = "g4", exposure = "postgres", from = "tenant", source = "lb" }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_private_tenant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = {
+      fleet     = { interface = "opt9", alias = "opw_t_fleet", posture = "private" }
+      homealert = { interface = "opt12", alias = "opw_t_homealert", posture = "private" }
+    }
+    grants = [{ id = "g4", exposure = "postgres", from = "tenant", source = "homealert" }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_legacy_network" {
   command = plan
   variables {
     network = "tenant"
     tenant  = "fleet"
     tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "private" } }
-    grants  = [{ id = "g2", exposure = "agent-api", from = "network", source = "public" }]
+    grants  = [{ id = "g2", exposure = "agent-api", from = "network", source = "protected" }]
   }
   expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_legacy_vm" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "private" } }
+    grants  = [{ id = "g1", exposure = "postgres", from = "instance", source = "ci", source_host = "ci-vm.hostilecity.net", source_alias = "opw_fleet_g1", source_network = "protected" }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_internet_grant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "private" } }
+    grants  = [{ id = "g3", exposure = "agent-api", from = "internet", wan_port = 8443 }]
+  }
+  expect_failures = [var.tenants]
+}
+
+# Public may reach protected by grant, as before.
+run "protected_tenant_takes_a_public_tenant" {
+  command = plan
+  variables {
+    network = "tenant"
+    tenant  = "fleet"
+    tenants = {
+      fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "protected" }
+      lb    = { interface = "opt11", alias = "opw_t_lb", posture = "public" }
+    }
+    grants = [{ id = "g4", exposure = "postgres", from = "tenant", source = "lb" }]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.tenant_grants["g4"].filter.source.net == "opw_t_lb"
+    error_message = "A protected tenant's VM takes a grant from a public tenant."
+  }
 }

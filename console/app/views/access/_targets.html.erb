@@ -1,0 +1,20 @@
+<%# A rule's targets (ACCESS-PORTS): every port the tenant's VMs expose, one checkbox each; from the internet each takes
+    its own WAN port. adding: the ones an edit adds, marked. %>
+<%# locals: (targets:, ticked:, wan:, internet:, step:, adding:) %>
+<fieldset>
+  <legend><% if step %><span class="stepn"><%= step %></span><% end %>Targets <span class="opt-t" data-tenant-rule-target="targetsHint"><%= internet ? "(one or more, each with a WAN port)" : "(one or more)" %></span></legend>
+  <ul class="pick">
+    <% targets.each_with_index do |t, i| %>
+      <li>
+        <label class="pick-opt t4<%= ' wan' if internet %><%= ' adding' if adding.include?(t.key) %>">
+          <input type="checkbox" name="tenant_access_request[targets][]" value="<%= t.key %>" id="target_<%= i %>" <%= "checked" if ticked.include?(t.key) %> data-action="tenant-rule#update" data-tenant-rule-target="target" data-label="<%= t.vm %> <%= t.port %>">
+          <span class="nm"><%= t.vm %> · <%= t.port %> <span class="font-mono"><%= t.ports %></span><% if adding.include?(t.key) %><small>adding</small><% end %></span>
+          <span class="wanf" data-tenant-rule-target="wan" <%= "hidden" unless internet %>>
+            <input type="number" min="1" max="65535" class="fld font-mono w-[90px]" name="tenant_access_request[wan_ports][<%= t.key %>]" value="<%= wan[t.key] %>" aria-label="WAN port for <%= t.vm %> <%= t.port %>" placeholder="WAN port">
+          </span>
+        </label>
+      </li>
+    <% end %>
+  </ul>
+  <p class="tip w" data-tenant-rule-target="internetTip" <%= "hidden" unless internet %>><%= icon(:info, size: 14) %><span>Each forward opens its instance's port to the whole internet. Prefer a route through the Cloudflare tunnel.</span></p>
+</fieldset>

@@ -1,0 +1,46 @@
+<%# One inbound rule (ACCESS-PORTS; mockup access-v4-tenant.html): source → targets, each a VM's exposed port, note,
+    status and its menu (Edit, Edit note, Remove). A target an open change adds is marked +, one it takes away −. %>
+<%# locals: (row:, tenant:, actionable:) %>
+<% usable = actionable && !row.builtin? && row.status != :removing %>
+<tr id="rule-<%= row.id || "built-#{row.label.parameterize}" %>" class="<%= { builtin: "built", pending: "pending", editing: "pending", removing: "pending removing", gone: "warnrow" }[row.status] %>">
+  <td class="r-src-cell">
+    <div class="r-ent"><%= rule_icon(row.kind) %><div class="r-txt">
+      <span class="r-src"><%= row.label %></span> <small class="r-sub"><%= row.detail %></small>
+      <% if row.status == :gone && usable %><div class="r-why"><%= link_to "Remove this rule", tenant_access_url(tenant, drawer: "remove", rule: row.id), "aria-label": "Remove #{row.name}" %></div><% end %>
+    </div></div>
+  </td>
+  <td class="r-arr" aria-hidden="true"><%= icon(:arrow, size: 16) %></td>
+  <td class="r-tgc"><span class="sr-only">to </span>
+    <ul class="tgs">
+      <% row.targets.each do |t| %>
+        <li class="tg<%= { add: ' add', rm: ' rm' }[t.mark] %><%= ' flat' if row.builtin? %>">
+          <% if t.mark %><i aria-hidden="true"><%= t.mark == :add ? "+" : "−" %></i><% end %>
+          <b><%= t.vm %></b><% if t.port %> <span class="dot-sep">·</span> <span class="pn"><%= t.port %></span><% end %> <span class="pt"><%= t.ports %></span>
+          <% if t.wan_port %><span class="pt">from WAN <%= t.wan_port %></span><% end %>
+          <% if t.mark %><span class="sr-only"> (<%= t.mark == :add ? "adding" : "removing" %>)</span><% end %>
+        </li>
+      <% end %>
+    </ul>
+  </td>
+  <td class="r-note"><%= row.note %><% if row.note_change %> <span class="r-note-pd"><span class="pill pd">Pending</span> <%= link_to "##{row.note_change.id}", change_request_path(row.note_change), class: "text-xs text-primary", "aria-label": "Note in change ##{row.note_change.id}" %></span><% end %></td>
+  <td class="r-status"><div class="r-st">
+    <% if row.status == :builtin %><span class="r-lock"><%= icon(:lock, size: 14) %>Built in</span>
+    <% elsif row.status == :gone %><span class="pill bad">Source gone</span>
+    <% elsif row.status == :active %><span class="pill ok">Active</span>
+    <% else %><span class="pill pd"><%= row.status.to_s.humanize %></span><% if row.change %> <%= link_to "##{row.change.id}", change_request_path(row.change), class: "text-xs text-primary", "aria-label": "Change ##{row.change.id}" %><% end %>
+    <% end %>
+  </div></td>
+  <td class="r-act">
+    <% if usable %>
+      <div class="relative inline-block" data-controller="disclosure">
+        <button type="button" id="menu_button_<%= row.id %>" class="row-menu-button" aria-label="Actions for <%= row.name %>" aria-expanded="false" aria-haspopup="true" aria-controls="menu-<%= row.id %>"
+                data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
+        <div id="menu-<%= row.id %>" class="row-menu-list" hidden data-disclosure-target="menu">
+          <% [ [ "Edit", "edit", "text-ink" ], [ "Edit note", "note", "text-ink" ], [ "Remove", "remove", "text-fail" ] ].each do |label, drawer, color| %>
+            <%= link_to label, tenant_access_url(tenant, drawer:, rule: row.id), class: "block px-4 py-2 #{color} no-underline hover:bg-hover" %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+  </td>
+</tr>

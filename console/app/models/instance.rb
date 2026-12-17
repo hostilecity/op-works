@@ -2,6 +2,8 @@
 # state, and observed in vSphere. Written by Runs::PlanJob; protected is set by hand (bin/rails instances:protect).
 class Instance < ApplicationRecord
   belongs_to :last_plan_run, class_name: "Run", optional: true
+  # The ports it exposes (ACCESS-PORTS): the console's database only, ADR 0001's exception.
+  has_many :port_exposures, -> { order(:name) }, dependent: :delete_all
 
   # tenant: the key of the tenant whose root holds its file (legacy/fleet, or fleet for a new tenant).
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants } }
@@ -57,7 +59,7 @@ class Instance < ApplicationRecord
   end
 
   # The records keyed by tenant that follow a VM moved into another tenant (ADR 0023 point 5, step 5): besides its row.
-  MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample" ].freeze
+  MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample", "PostgresRead" ].freeze
 
   # Moves a VM's row, its services and backup policy, and its backup, service and size history from one tenant to
   # another, inside the caller's transaction: a move's step 5 (Runs::MoveWork) and the console's own move by hand

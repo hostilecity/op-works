@@ -12,7 +12,7 @@
     <% end %>
     <% page.recent_changes.each do |change| %>
       <% kind, words = change_states.fetch(change.state) %>
-      <% words = "Failed, merged: plan again" if change.plan_again? %>
+      <% words = (change.merged? ? "Failed, merged: plan again" : "Failed: plan again") if change.plan_again? %>
       <% words = "Failed at step #{change.move_step_number}: resume" if change.resume? %>
       <div class="feed-row">
         <div class="min-w-0 flex-1"><%= link_to "Change ##{change.id}", change_request_path(change), class: "text-primary" %>: <%= change.title %> <span class="block text-xs"><%= status(kind, words) %></span></div>

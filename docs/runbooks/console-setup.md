@@ -21,7 +21,7 @@ Each step links to its section below or to its own runbook.
 The console checks and applies Ansible roles on VMs over SSH from its worker.
 
 1. **Make the worker a key.** On any machine, run `ssh-keygen -t ed25519 -N '' -C homelab-console-worker -f console-worker`. Keep the private key only long enough to paste it in step 2, then delete both files.
-2. **Settings → Integrations → VM access (SSH).**
+2. **Settings → Integrations → Instance access (SSH).**
    - **User:** the admin user cloud-init creates (`admin_user` in `tf-config/shared.tfvars`, `engineer` today). Images are built with passwordless sudo for this name (`/etc/sudoers.d/90-op-works`). If it ever changes, build a new image, and on existing VMs correct or remove that file.
    - **Private key:** the contents of `console-worker`.
 
@@ -68,15 +68,40 @@ Each new tenant has its own VLAN and /28 (ADR 0021, ADR 0023). Before the first 
 1. **Settings → Integrations → ESXi host networking:** the same host as the ESXi host integration, the user `op-works-net`, and its password. The test passes only if that account holds **Host.Config.Network** and nothing that manages VMs, other host configuration or permissions. The console uses it for the host root (`tf-config/projects/host`, tenants' port groups) and nowhere else.
 2. **The OPNsense key's user also needs Interfaces: Assignments,** for the worker to assign each tenant's interface (the spike showed that privilege alone is enough).
 3. **`tenant_management`** in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into tenants comes from: the worker's and runner's network and its OPNsense interface, seeded as `legacy_protected = { interface = "lan", net = "10.27.0.0/24" }`. A tenant's plan refuses to run with it empty. When the console and runner move into tenants, add theirs, then drop the legacy one.
-4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS, time and the web, such as the fleet agent's API.
+4. **`tenant_baseline`** in the same file lists what every tenant may reach besides DNS and time, whatever its posture, such as the fleet agent's API. Only a public tenant has HTTP and HTTPS out built in; a protected or private one reaches the internet by egress grants to your aliases only (ADR 0024).
 5. **The state bucket account reaches `tenants/` as well as `projects/`** (TENANT-CREATE; owner, 2026-12-13). Each new tenant's state is `tenants/<name>`, and Create tenant is refused until the state bucket integration lists both prefixes. Widen the account's IAM condition on the bucket to both, for object access and for listing:
 
+   Look at the bucket's bindings first, and note the old one's role and condition:
+
    ```
-   gcloud storage buckets add-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectUser \
-     --condition='title=op-works-state,expression=resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/projects/") || resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/tenants/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("projects/") || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("tenants/")'
+   gcloud storage buckets get-iam-policy gs://STATE_BUCKET --format=yaml
    ```
 
-   Remove the old binding with the `projects/`-only condition (`gcloud storage buckets remove-iam-policy-binding ... --condition=...`). Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
+   Write the condition to a file. Don't pass it inline with `--condition='title=...,expression=...'`: gcloud splits that flag on commas, and the expression has commas in it, so the command fails.
+
+   ```
+   cat > op-works-state.yaml <<'YAML'
+   title: op-works-state
+   description: op-works console state, projects/ and tenants/
+   expression: >-
+     resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/projects/") ||
+     resource.name.startsWith("projects/_/buckets/STATE_BUCKET/objects/tenants/") ||
+     api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("projects/") ||
+     api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("tenants/")
+   YAML
+   gcloud storage buckets add-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectUser \
+     --condition-from-file=op-works-state.yaml
+   ```
+
+   `roles/storage.objectUser` is enough: it reads, writes, lists and deletes objects, and the console never changes object ACLs, which is all `roles/storage.objectAdmin` adds.
+
+   Then remove the old binding with the `projects/`-only condition. When its role differs from the new one, as when it was `roles/storage.objectAdmin`, remove every binding of that role for the account:
+
+   ```
+   gcloud storage buckets remove-iam-policy-binding gs://STATE_BUCKET --member="serviceAccount:STATE_ACCOUNT" --role=roles/storage.objectAdmin --all
+   ```
+
+   When it has the same role as the new one, `--all` would remove the new binding too: write the old condition to its own file, as above, and pass it with `--condition-from-file` instead. Run `get-iam-policy` again: the account must hold one binding, `roles/storage.objectUser` with the `op-works-state` condition. Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
 6. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
 7. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
 8. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.
@@ -127,14 +152,24 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
 
    Approve the pull request as usual. Check the VM with `systemctl list-timers 'op-works-backup*'`; after the first run, `/var/lib/op-works-backup/succeeded` has a line per backup, and objects appear in the bucket.
 
-8. **Check it.** On the instance's Backups card, **Check backups now** reads the timers, the newest backups and WAL archiving; the daily check does the same at 06:10 UTC and emails an alert when a timer stopped, a backup is overdue or failed, or WAL archiving is off or failing. **Test a restore now** restores the newest backup into a scratch server on the VM and counts rows (the weekly test runs Mondays at 06:40 UTC). For pg_dump the worker downloads the dump, so the VM needs free disk for one restored copy; for pgBackRest, room for the restored cluster.
+8. **Check it.** On the instance's PostgreSQL tab, in Backups, **Check backups now** reads the timers, the newest backups and WAL archiving; the daily check does the same at 06:10 UTC and emails an alert when a timer stopped, a backup is overdue or failed, or WAL archiving is off or failing. **Test restore** restores the newest backup into a scratch server on the VM and counts rows (the weekly test runs Mondays at 06:40 UTC); its result is under the Restore test row. For pg_dump the worker downloads the dump, so the VM needs free disk for one restored copy; for pgBackRest, room for the restored cluster. A test refused for room says how much is free and needed. **Back up now** starts one backup outside the schedule (`op-works-backup.service` for pg_dump, `op-works-backup-diff.service` for pgBackRest), refused while a backup runs; its size and duration show after the backup check its run starts when the unit ends.
 
-9. **Restore.** On the Backups card, **Restore a database** restores into a new database beside the original (`<database>_restored` by default), from the newest backup, or for pgBackRest from a moment you give in UTC (`YYYY-MM-DD HH:MM:SS`, no later than the newest archived WAL the last check saw). Nothing that exists is changed; the copy does add to the next pgBackRest backup's size until you drop it. Extensions the source has are made by the superuser first. The run checks free disk on both the backup folder's and postgres's filesystems. If a run is stopped part-way (the worker restarted), its message says so: drop the half-made database with `docker exec -u postgres postgres dropdb <name>`, and the next restore or restore test removes the scratch server and folder. To put the copy in place of the original, after checking it:
+9. **Restore.** In Backups, **Restore…** restores into a new database beside the original (`<database>_restored` by default), from the newest backup, or for pgBackRest from a moment you give in UTC (`YYYY-MM-DD HH:MM:SS`, no later than the newest archived WAL the last check saw). Nothing that exists is changed; the copy does add to the next pgBackRest backup's size until you drop it. Extensions the source has are made by the superuser first. The run checks free disk on both the backup folder's and postgres's filesystems. If a run is stopped part-way (the worker restarted), its message says so: drop the half-made database with `docker exec -u postgres postgres dropdb <name>`, and the next restore or restore test removes the scratch server and folder.
+
+   **Replace** (the second choice under Into) does the swap for you, in two steps: the database's name typed and a fresh authenticator code. It is refused while a backup runs, or when the restore took so long that the full backup wouldn't fit before the run's deadline (the copy is then kept). The copy is made as `<database>_restoring` while the app runs, keeping its objects' grants, and given the original's owner, connection limit, database grants and settings (every object belongs to the app's user, as in any console restore; comments on the database aren't copied); then the original's connection limit goes to 0, refusing every role but superusers, and its sessions are ended (the app is down from here; its grants are left as they are; the app's role owns the database and could lift the limit with `ALTER DATABASE ... CONNECTION LIMIT -1`, which the app itself never runs), a full backup of the method in use is taken, and the original is renamed `<database>_before_<YYYYMMDDHHMM>`, refusing connections, as the copy takes its name. Check the app, then drop the old one: `docker exec -u postgres postgres dropdb <database>_before_<time>`. A failure before the swap sets the original's connection limit back and keeps the copy as `<database>_restoring` (drop it before trying again). If a replace stops part-way after the original refused connections (the worker restarted), finish or undo it by hand:
    ```
-   # on the VM, with the app stopped (kamal app stop, from the app's repository)
+   # on the VM: see which names exist
+   docker exec -u postgres postgres psql -c '\l shadetree_production*'
+   # undo: set the original's connection limit back (the run's log has it, after OP_WORKS_RESTORE_CONNLIMIT; -1 is none), and drop the copy
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production CONNECTION LIMIT -1'
+   docker exec -u postgres postgres dropdb shadetree_production_restoring
+   # or finish, once the full backup has run: swap the names
    docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production RENAME TO shadetree_production_old'
-   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production_restored RENAME TO shadetree_production'
-   # start the app, check it, and drop shadetree_production_old when you're sure
+   docker exec -u postgres postgres psql -c 'ALTER DATABASE shadetree_production_restoring RENAME TO shadetree_production'
    ```
+
+   Object grants are restored as the app's user (`pg_restore --role`). A grant the app's user couldn't make itself fails the restore, and nothing is replaced: one made by another role (a non-owner grantor), or on an extension's member objects (`GRANT ... ON FUNCTION pg_stat_statements(...)`, say). Then either restore into a new database and replace by hand, as above, with the grants made by their own roles afterwards; or move those grants into the app's own migrations, so the app's user grants them, and replace again.
+
+10. **Maintenance and the minor upgrade.** The PostgreSQL tab is read hourly (Refresh reads it now). Its Hygiene items offer VACUUM ANALYZE, Reindex concurrently and End session, each a confirmed run in Activity that names only what the last read listed, from a read under two hours old (End session names the session by pid, database and start, so a reused pid is never ended). When the registry's `postgres:17` is a newer minor version than the server, the Version tile offers **Upgrade**: with a fresh authenticator code, Ansible applies the postgres and backup_agent roles with `postgres_pull` and `backup_agent_rebuild`, pulling the image again (and rebuilding pgBackRest's on it) and recreating the container, about 30 seconds without the database. It runs only while the last Ansible check of the VM is in step, under a day old and newer than the apply of the last services change to it, and no services change is open. Its read uses `docker buildx imagetools inspect postgres:17`, which needs the Docker buildx plugin (Docker's apt packages install it) and the registry reachable from the VM; without them the tile says it couldn't ask.
 
 **Restoring by hand, without the console.** A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.

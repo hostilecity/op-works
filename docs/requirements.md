@@ -99,7 +99,7 @@ docs/
 
 ### FR-S.1 Runs
 
-- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, and `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
+- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense, and `service_install` from ADR 0009's marketplace amendment, a requested VM's first install of its services). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
 - A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
 - Only one `apply` runs at a time against a Terraform root (Terraform's state lock is the backstop, not the mechanism). A move between tenants holds the target's, the source's and the network project's roots from its merge until it's done, and nothing else applies on them meanwhile, so one move runs at a time (owner, 2026-12-13, DEC-23).
@@ -142,7 +142,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Services, Backups, Activity; Projects became Tenants, DEC-23), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -213,6 +213,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - The activity page lists every run, filterable by type, instance and state, with its log.
+- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
 - The bell lists what waits on the owner on every page: approvals and fleet-cmdb token deadlines, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version
@@ -307,6 +308,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/tenants/<tenant>/instance_<name>.services.yml`, or a legacy tenant's `tf-config/projects/<name>/`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
+- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a fresh second factor, applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
 
 ### FR-4.3 Inventory and inputs
 
@@ -322,13 +324,14 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.1 Policies
 
-- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its Backups tab (DEC-18):
+- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its PostgreSQL tab (DEC-18; SERVICE-TABS-POSTGRES, for the owner's approval):
   - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, for small databases, kept as long as the bucket's lifecycle rule for that period says (set by the owner; the console holds no key that can change the bucket). Restores into any Postgres version.
   - **pgBackRest**: a full physical backup weekly (Sundays at a set time), differentials on the other days, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
   - **None.**
 - Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
 - Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.
 - Applying a policy applies the backup-agent service with Ansible (FR-4.2); it is not a Terraform change. pgBackRest switches the postgres service to an image with pgBackRest in it.
+- **Back up now** takes one backup outside the schedule by the method's own unit (a pg_dump of each database, or a pgBackRest differential), refused while one runs, and the tab reports it from the backup check that follows (SERVICE-TABS-POSTGRES).
 
 ### FR-5.2 Agents and keys
 
@@ -347,12 +350,12 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Each backup reports to the console: time, size, result; for pgBackRest also the last archived WAL and the window it can restore to.
 - A restore test restores the latest backup into a scratch Postgres and checks row counts of chosen tables, on the policy's schedule (by default weekly).
-- A restore goes into a new database beside the original by default. Replacing the original asks for a fresh second factor, stops the app's services and backs up the current database first. pgBackRest restores to a chosen point in time.
+- A restore goes into a new database beside the original by default. Replacing the original asks for the database's name and a fresh second factor, is refused while a backup runs, takes the app off the database (its connection limit set to 0 and its sessions ended, its grants and containers left alone) and backs up the current database first, then keeps the original under another name. The copy keeps its objects' grants and gets the original's owner, database grants and settings; its objects belong to the app's user (SERVICE-TABS-POSTGRES, for the owner's approval). pgBackRest restores to a chosen point in time.
 - An overdue or failed backup, WAL archiving that falls behind, or a failed restore test raises an alert and shows on the overview and the instance's page.
 
 ### FR-5.5 Database and volume sizes
 
-- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's Backups tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
+- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's PostgreSQL tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
 - A volume expected to be full within 30 days at its 90-day rate raises an alert.
 
 ### Phase 5 acceptance criteria
@@ -360,7 +363,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - [ ] **AC-5.1** shadetree on pgBackRest restores into a new database to a point in time ten minutes ago, and a VM on pg_dump has its dump in the bucket after its scheduled time, with a passing restore test.
 - [ ] **AC-5.2** A VM's pg_dump key is refused by Google Cloud Storage when it tries to read or delete a dump.
 - [ ] **AC-5.3** Stopping a VM's backup timer, or pgBackRest's WAL archiving, raises an alert within one day.
-- [ ] **AC-5.4** The Backups tab shows a database's daily size for the last 90 days and when its volume will be full.
+- [ ] **AC-5.4** The PostgreSQL tab shows a database's daily size for the last 90 days and when its volume will be full.
 
 ## 10a. Network access policies
 
@@ -373,14 +376,16 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-6.2 Exposures
 
-- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing writes `tf-config/projects/network/access_<name>.tf` through a change request. Exposing alone allows nothing.
+- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing alone allows nothing.
+- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): a VM in a tenant only exposes ports, saved at once in the console's database with no approval and no firewall change, audited ([ADR 0001](decisions/0001-git-is-the-source-of-truth.md)'s exception for exposures). A port a rule targets can't be removed. A VM on a legacy /24 is read-only, its `access_<name>.tf` as it is.
 
 ### FR-6.3 Access grants
 
 - Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
-- With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows (public all, protected no internet, private none), and a grant from its own tenant is refused as already allowed.
+- With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): public all of them; protected no internet; private only protected tenants, never a public or private tenant, a legacy network, a VM on one or the internet. Only public takes the internet (a port forward). A grant from its own tenant is refused as already allowed, and a grant the posture refuses is refused by the console, the generated access file and the network project's plan, never silently dropped.
 - A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
+- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
 
 ### FR-6.4 Addresses
 
@@ -395,7 +400,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.6 Default deny on protected and private (planned)
 
 - The owner's direction (2026-12-06): protected and private get no implicit egress or ingress. Every flow in or out of them is an access grant, an egress grant to an OPNsense alias, or a baseline grant. Public may keep global rules made in OPNsense.
-- A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense, each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE), the package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out.
+- For tenants ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): only a public tenant has HTTP and HTTPS out to the internet built in (`modules/tenant`'s `web` rule, 8910), with the block of every private range (8900) before it so that rule reaches only the internet. A protected or private tenant's egress is explicit only: each outbound flow is a grant to an OPNsense alias or to another VM's exposed port. Every tenant, whatever its posture, keeps DNS to its gateway, time (NTP, NTS-KE) to anywhere, the baseline (`tenant_baseline`), SSH from the management network (`tenant_management`) and the final block, which drops the rest, private ranges included.
+- A baseline, also in the network project, keeps what every VM needs: DNS to OPNsense and each family's time source (Debian's pool for `systemd-timesyncd`; Ubuntu's NTS hosts and any bootstrap server, recorded by UBI-SPIKE). The package mirrors images and patching use, the fleet agent's API, and the worker's route to OPNsense's API and GitHub, so the console can't lock itself out, are what every tenant needs as `tenant_baseline` entries or grants (ADR 0024: `tenant_baseline` is empty today, so on a protected or private tenant they are grants).
 - Traffic between two VMs on one subnet never reaches OPNsense, so VMs live in tenants with their own VLANs (FR-6.7, ADR 0021, DEC-23); OPNsense is the only enforcement. (OQ-9)
 - Switching a network over is a change request whose plan lists every flow that the grants and baseline still allow, and OPNsense's hand-made pass rules for that network are removed by the owner, not by the console.
 
@@ -404,10 +410,15 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - A new tenant has one VLAN, one /28, one posture (public, protected or private) and its own Terraform root, per [ADR 0021](decisions/0021-tenants-one-vlan-each.md) and [ADR 0023](decisions/0023-tenants-own-roots-cross-state-moves.md). VMs in one tenant reach each other; every flow between tenants is filtered by OPNsense only. No firewall rules inside VMs or Docker are generated from grants (owner, 2026-12-08).
 - Postures are address pools: public `10.28.192.0/20` (VLAN IDs 2801–2899), protected `10.27.192.0/20` (2701–2799), private `10.29.192.0/20` (2901–2999), set in `config/console.yml` (proposed, ADR 0021). Today's public, protected and private /24s are legacy (owner, 2026-12-08 and 2026-12-12), and so are the four legacy tenants on them (FR-S.7): no new VM is made on one, a legacy tenant is never converted to a VLAN (owner, 2026-12-13), and every VM there, console and lb included, moves into a new tenant.
 - Creating a tenant takes a name and a posture. It is two change requests and an assignment (ADR 0021 section 5): the first, approved once, makes the ESXi port group and the OPNsense VLAN device and writes the tenant's generated, empty VM root (`tf-config/tenants/<name>/`, state prefix `tenants/<name>`), whose plan shows no changes; the worker then assigns the interface through OPNsense's API (a verified hand step only if the API refuses); the second adds Kea DHCP, the tenant's alias, posture rules and the baseline. It's refused for a name a non-legacy tenant has, a reserved name, or a full posture. One tenant is created at a time. Deleting runs the other way, from any state, once nothing uses the tenant: its rules, then its OPNsense interface, then its VLAN device, port group and VM root. An emptied legacy tenant is deleted with its root in one change (DEC-23).
-- Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources are proposed: public accepts other tenants, legacy networks and the internet; protected accepts other tenants and legacy networks; private accepts none inbound, apart from the baseline's management flows.
+- Grants come from a tenant, a legacy network or the internet, and go to a VM's exposure. Posture limits on sources ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), amending ADR 0021 section 2): public accepts other tenants, legacy networks and the internet; protected accepts other tenants (public ones included) and legacy networks; private accepts only protected tenants, apart from the baseline's management flows. Only public tenants have HTTP and HTTPS out built in; protected and private reach out by grant only (FR-6.6).
 - A VM moves into another ready new tenant from its Settings tab, which gives it a new address in that tenant's /28 and keeps its name and DNS name. The move crosses states in one reviewed change, run in order: one apply of the target root's reviewed plan imports the VM and switches its network card to the target's port group; then `removed { destroy = false }` in the source root; then its egress rules move; then a restart and the new address; then its records move with it (owner, 2026-12-13). A half-imported move can be abandoned by a console run the owner starts with a second factor, which removes exactly its import addresses from the target's state, then reverted (DEC-23). The VM is never recreated, and a failed step is resumed from where it stopped (DEC-23). This replaces the in-place move of ADR 0021 section 4. A hand-written instance file is converted to the generated form first, in a pull request whose plan shows no changes. The console's own VM moves by hand with a runbook (owner, 2026-12-12).
 - A VM is requested only into a ready new tenant with an address left, from that tenant's page; the form has no network to choose.
-- Tenants lists every tenant, new and legacy (a legacy one tagged Legacy, even when a new tenant has its name), with posture, VLAN, /28, VMs against 13 and state, or for a legacy tenant the legacy /24s its VMs are on; then the VMs still on the legacy /24s and the room left in each posture. Each tenant has a page with a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). A new tenant's page holds Request VM and its Delete; a legacy tenant's page holds only "Move VMs out" and, once empty, Delete. A deleted legacy tenant is hidden from Tenants, which lists it under "Show deleted", and its page says when and by which change it was deleted; its runs, changes and audit entries keep its name and Legacy tag, and its empty state object stays in the bucket for the owner to delete by hand (LEGACY-TENANT-DELETE).
+- Tenants lists every tenant, new and legacy (a legacy one tagged Legacy, even when a new tenant has its name), with posture, VLAN, /28, VMs against 13 and state, or for a legacy tenant the legacy /24s its VMs are on; then the VMs still on the legacy /24s and the room left in each posture. Each tenant has a page with a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). A new tenant's page holds Request instance and its Delete; a legacy tenant's page holds only "Move instances out" and, once empty, Delete. A deleted legacy tenant is hidden from Tenants, which lists it under "Show deleted", and its page says when and by which change it was deleted; its runs, changes and audit entries keep its name and Legacy tag, and its empty state object stays in the bucket for the owner to delete by hand (LEGACY-TENANT-DELETE).
+
+### FR-6.8 Cloudflare Tunnel (proposed)
+
+- Cloudflare Tunnel (cloudflared) is a marketplace app installed on a VM in any tenant, one tunnel per install. Its routes, each a hostname to a VM and port, live in that VM's services file; Ansible renders cloudflared's local configuration from them, and the VM holds only the tunnel's credential (CLOUDFLARE-TUNNEL-SERVICE).
+- A route never creates, changes or removes an access rule or exposure: access is managed on the Access tabs as for any VM (owner, 2026-12-17). The tunnel and each route's DNS record are Terraform, generated by the console in the VM's tenant root and changed through a change like any other (owner, 2026-12-17: Terraform is the pattern); the root's Cloudflare token gains Cloudflare Tunnel Edit ([ADR 0003](decisions/0003-web-and-worker-split.md)'s amendment). A hostname that already has a record outside the root is refused until it is removed in Cloudflare.
 
 ### Access policy acceptance criteria
 

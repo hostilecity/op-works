@@ -1,4 +1,4 @@
-"""inventory.py against the repository's own instance and services files, and the files it must refuse (P4-ROLES)."""
+"""inventory.py against the repository's own instance and services files, layouts of its own, and the files it must refuse (P4-ROLES)."""
 import contextlib
 import os
 import hashlib
@@ -21,20 +21,58 @@ def generated(body):
 
 
 class RepositoryTest(unittest.TestCase):
-    def test_groups_hosts_by_service_and_tenant(self):
+    def test_reads_the_repositorys_own_files(self):
+        """Whatever VMs main has, none once every one is retired: each host is a tenant's, and the system roots hold none."""
         listing = inventory.inventory()
-        # Every PostgreSQL host has Docker; lb has Docker alone, for the Actions runner until #50.
-        self.assertEqual(sorted(listing["docker"]["hosts"]), sorted(listing["postgres"]["hosts"] + ["lb.hostilecity.net"]))
-        self.assertIn("stg-shadetree-vm.hostilecity.net", listing["postgres"]["hosts"])
-        self.assertNotIn("sandbox-vm.hostilecity.net", listing["docker"]["hosts"])
-        self.assertIn("lb.hostilecity.net", listing["tenant_legacy_platform"]["hosts"])
-        self.assertEqual(listing["_meta"]["hostvars"]["lb.hostilecity.net"]["instance_tenant"], "legacy/platform")
+        hostvars = listing["_meta"]["hostvars"]
+        self.assertTrue(all(v["instance_tenant"] for v in hostvars.values()))
         self.assertFalse(any(group.startswith(("tenant_legacy_network", "tenant_legacy_host")) for group in listing))
-        stg = listing["_meta"]["hostvars"]["stg-shadetree-vm.hostilecity.net"]
-        self.assertEqual(stg["postgres_app_databases"], ["shadetree_staging", "shadetree_staging_cache", "shadetree_staging_queue", "shadetree_staging_cable"])
-        self.assertEqual(stg["postgres_app_password"], "{{ lookup('env', 'SHADETREE_STAGING_DB_PASSWORD') }}")
+
+
+class LayoutTest(unittest.TestCase):
+    """A tf-config of the test's own: main's VMs change with every request, move and retire, so none is named here."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.original = inventory.TF_CONFIG
+        inventory.TF_CONFIG = self.dir
+
+    def tearDown(self):
+        inventory.TF_CONFIG = self.original
+        shutil.rmtree(self.dir)
+
+    def vm(self, root, name, services=None, dns_name=None):
+        (self.dir / root).mkdir(parents=True, exist_ok=True)
+        (self.dir / root / f"instance_{name}.tf").write_text(f'module "{name}" {{\n  dns_name = "{dns_name}"\n}}\n' if dns_name else f'module "{name}" {{}}\n')
+        if services is not None:
+            (self.dir / root / f"instance_{name}.services.yml").write_text(generated(services))
+
+    def test_no_vms_at_all(self):
+        (self.dir / "projects/network").mkdir(parents=True)
+        (self.dir / "tenants").mkdir()
+        self.assertEqual(inventory.inventory(), {"_meta": {"hostvars": {}}})
+
+    def test_groups_hosts_by_service_and_tenant(self):
+        postgres = ("docker: {}\npostgres:\n  app_user: app\n  app_databases:\n  - app_staging\n  - app_staging_cable\n"
+                    "  app_password:\n    secret: APP_STAGING_DB_PASSWORD\n  kamal_network: kamal\n  kamal_subnet: 172.30.5.0/24\n")
+        self.vm("tenants/app", "stg-app", postgres)
+        self.vm("tenants/app", "sandbox")
+        self.vm("projects/platform", "lb", "docker: {}\n", dns_name="lb")
+        self.vm("projects/home", "security", "docker: {}\n")
+        self.vm("projects/network", "nope")
+        listing = inventory.inventory()
+        self.assertEqual(sorted(listing["docker"]["hosts"]), ["lb.hostilecity.net", "security-vm.hostilecity.net", "stg-app-vm.hostilecity.net"])
+        self.assertEqual(listing["postgres"]["hosts"], ["stg-app-vm.hostilecity.net"])
+        self.assertEqual(sorted(listing["tenant_app"]["hosts"]), ["sandbox-vm.hostilecity.net", "stg-app-vm.hostilecity.net"])
+        self.assertEqual(listing["tenant_legacy_platform"]["hosts"], ["lb.hostilecity.net"])
+        hostvars = listing["_meta"]["hostvars"]
+        self.assertEqual(hostvars["lb.hostilecity.net"]["instance_tenant"], "legacy/platform")
+        self.assertFalse(any(group.startswith(("tenant_legacy_network", "tenant_legacy_host")) for group in listing))
+        stg = hostvars["stg-app-vm.hostilecity.net"]
+        self.assertEqual(stg["postgres_app_databases"], ["app_staging", "app_staging_cable"])
+        self.assertEqual(stg["postgres_app_password"], "{{ lookup('env', 'APP_STAGING_DB_PASSWORD') }}")
         self.assertEqual((stg["postgres_kamal_network"], stg["postgres_kamal_subnet"]), ("kamal", "172.30.5.0/24"))
-        self.assertNotIn("postgres_kamal_network", listing["_meta"]["hostvars"]["security-vm.hostilecity.net"])
+        self.assertNotIn("postgres_kamal_network", hostvars["security-vm.hostilecity.net"])
 
 
 class AnsiblePythonTest(unittest.TestCase):

@@ -182,4 +182,376 @@
     .tenants-table .c-state { @apply order-2 justify-self-end text-right; }
     .tenants-table .c-wide { @apply col-span-3; }
   }
+
+  /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule
+     lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
+  .pend-bar { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#fff4d6] px-3.5 py-2.5 text-[13.5px] text-[#3d2c00]; }
+  .pend-bar > span { flex: 1 1 220px; }
+  .rules-panel { @apply flex flex-col rounded-lg border border-line bg-white; }
+  .rules-sec { @apply border-b border-line-soft px-5 py-4 last:border-b-0; }
+  .rules-head { @apply mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2; }
+  .rules-head h2 { @apply text-base font-medium; }
+  .rules-head .sub { @apply text-[12.5px] text-muted; }
+  .rules-head .rules-add { @apply ml-auto; }
+  .btn-sm { @apply px-3 py-1.5 text-sm; }
+  .rules { @apply w-full border-collapse text-[13.5px]; }
+  .rules th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium whitespace-nowrap text-muted; }
+  .rules td { @apply border-b border-[#eceff2] py-2.5 pr-3 align-top leading-5; }
+  .rules tr:last-child td { @apply border-b-0; }
+  .rules td:first-child, .rules th:first-child { @apply pl-3; }
+  .rules td.r-port { @apply w-[150px] whitespace-nowrap; }
+  .rules td.r-port b { @apply block font-mono text-[13px] font-semibold; }
+  .rules td.r-port span { @apply block text-[12.5px] leading-[18px] text-muted; }
+  .rules td.r-note { @apply w-[24%]; }
+  .rules td.r-status { @apply w-[150px] whitespace-nowrap; }
+  .rules td.r-act { @apply w-9 pr-0 text-right; }
+  .rules td.r-act .row-menu-button { @apply -my-1.5 align-top; }
+  .rules tr.built td { @apply bg-[#fafbfc] text-muted; }
+  .rules tr.built td.r-port b { @apply font-medium text-muted; }
+  .rules tr.pending td { @apply bg-[#fffaf0]; }
+  .rules tr.pending td:first-child { box-shadow: inset 3px 0 0 #d29b00; }
+  .rules tr.removing td.r-port b, .rules tr.removing .r-src { @apply text-muted line-through; }
+  .rules tr.warnrow td:first-child { box-shadow: inset 3px 0 0 var(--color-fail); }
+  .r-ent { @apply flex items-start gap-1.5; }
+  .r-ent > svg { @apply mt-0.5 flex-none text-muted; }
+  .r-txt { @apply min-w-0; }
+  .r-src { @apply block font-medium; }
+  .r-src .r-tag { @apply ml-1.5 align-top font-normal; }
+  .r-sub { @apply block text-[12.5px] leading-[18px] text-muted; }
+  .r-sub:empty { @apply hidden; }
+  .r-why { @apply mt-1 text-[12.5px] leading-[18px] text-fail; }
+  .r-why > span { @apply mr-1; }
+  .r-why.w { @apply text-warn-text; }
+  .r-why button { @apply cursor-pointer font-medium text-primary underline; }
+  .r-st { @apply flex min-h-5 flex-wrap items-center gap-x-1.5; }
+  .r-lock { @apply inline-flex items-center gap-1.5 text-[12.5px] text-muted; }
+  .pill.ok { @apply border-line bg-white text-ink-soft; }
+  .pill.pd { @apply border-transparent bg-[#fff4d6] text-[#8a5a00]; }
+  .pill.bad { @apply border-transparent bg-[#fdecec] text-fail; }
+  .pill.wn { @apply border-transparent bg-[#fef7e0] text-warn-text; }
+  .rules-empty { @apply flex flex-col items-center gap-2 rounded-[10px] border border-dashed border-line bg-[#fafbfc] px-4 py-7 text-center; }
+  .rules-empty h3 { @apply font-medium; }
+  .rules-empty p { @apply max-w-[420px] text-[13.5px] text-muted; }
+  .rules-quick { @apply mt-1 flex flex-wrap justify-center gap-2; }
+
+  .drawer { @apply fixed inset-y-0 right-0 left-auto z-40 m-0 flex h-dvh max-h-none w-[560px] max-w-full flex-col border-0 bg-white p-0 text-ink shadow-[-8px_0_28px_rgba(27,31,36,.18)]; }
+  .drawer:not([open]) { @apply hidden; }
+  .drawer::backdrop { background: rgba(27, 31, 36, .38); }
+  .drawer-form { @apply flex min-h-0 flex-1 flex-col; }
+  .drawer-head { @apply flex items-start gap-3 border-b border-line px-5 pt-[18px] pb-3.5; }
+  .drawer-head h2 { @apply text-lg font-semibold; }
+  .drawer-head p { @apply mt-1 text-[13px] text-muted; }
+  .drawer-head .drawer-x { @apply ml-auto; }
+  .drawer-body { @apply flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1.5 pb-5; }
+  .drawer-foot { @apply flex flex-wrap items-center gap-2.5 border-t border-line bg-[#fafbfc] px-5 py-3.5; }
+  .drawer-foot .note2 { @apply flex flex-[1_1_200px] items-center gap-1.5 text-[12.5px] text-muted; }
+  .drawer fieldset { @apply m-0 min-w-0 border-0 p-0; }
+  .drawer legend, .drawer .lbl { @apply mt-3.5 mb-2 block p-0 text-[13.5px] font-semibold; }
+  .drawer .opt-t { @apply font-normal text-muted; }
+  .stepn { @apply mr-2 inline-flex size-5 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary; }
+  .presets { @apply grid grid-cols-4 gap-2; }
+  .preset { @apply relative flex cursor-pointer flex-col gap-px rounded-lg border border-line px-2.5 py-[9px] text-[13px] has-checked:border-2 has-checked:border-primary has-checked:bg-[#f4f8fe] has-checked:px-[9px] has-checked:py-2 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary; }
+  .preset input { @apply pointer-events-none absolute opacity-0; }
+  .preset b { @apply font-semibold; }
+  .preset span { @apply font-mono text-xs text-muted; }
+  .preset .ex { @apply absolute top-1.5 right-2 font-sans text-[11px] font-medium text-ok; }
+  .row2 { @apply mt-2.5 flex flex-wrap gap-2.5; }
+  .fld-label { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
+  .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink; }
+  .pick-grp { @apply mt-2.5; }
+  .pick-grp h3 { @apply mb-1 text-xs font-semibold tracking-[.02em] text-muted uppercase; }
+  .pick { @apply m-0 list-none overflow-hidden rounded-lg border border-line p-0; }
+  .pick li { @apply border-t border-[#eceff2] first:border-t-0; }
+  .pick-opt { @apply grid cursor-pointer grid-cols-[20px_22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 px-3 py-[7px] text-[13.5px] has-checked:bg-[#f4f8fe] has-checked:shadow-[inset_3px_0_0_var(--color-primary)]; }
+  .pick-opt input { @apply m-0 accent-primary; }
+  .pick-opt svg { @apply text-muted; }
+  .pick-opt .nm { @apply min-w-0 font-medium; }
+  .pick-opt .nm small { @apply block text-[12.5px] font-normal text-muted; }
+  .pick-opt .meta { @apply font-mono text-xs whitespace-nowrap text-muted; }
+  .pick-opt.off { @apply cursor-not-allowed bg-[#fafbfc]; }
+  .pick-opt.off .nm { @apply text-muted; }
+  .pick-opt.off .nm small { @apply text-[#7a5300]; }
+  .tip { @apply mt-2 flex items-start gap-2 rounded-lg bg-[#f1f4f7] px-3 py-[9px] text-[12.5px] text-[#3a424c]; }
+  .tip.w { @apply bg-[#fff4d6] text-[#3d2c00]; }
+  .plan-box { @apply overflow-hidden rounded-lg border border-line text-[13px]; }
+  .plan-box .ph { @apply flex flex-wrap items-center gap-2 border-b border-line bg-[#f6f8fa] px-3 py-2 text-[12.5px] text-muted; }
+  .plan-box .ph .font-mono { @apply text-ink; }
+  .plan-box ul { @apply m-0 list-none py-1.5; }
+  .plan-box li { @apply grid grid-cols-[18px_minmax(0,1fr)] gap-1.5 px-3 py-[5px] leading-[1.45]; }
+  .plan-box li .sg { @apply font-mono font-bold text-ok; }
+  .plan-box li.mod .sg { @apply text-warn-text; }
+  .plan-box li.del .sg { @apply text-fail; }
+  .plan-box li small { @apply block text-xs text-muted; }
+  .seg { @apply inline-flex overflow-hidden rounded-lg border border-line; }
+  .seg label { @apply cursor-pointer border-l border-line px-3.5 py-[7px] text-[13px] font-medium first:border-l-0 has-checked:bg-primary-soft has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-primary; }
+  .seg input { @apply absolute opacity-0; }
+
+  /* ACCESS-PORTS (mockups access-v4*.html): inbound rows read source → targets, each target one VM's exposed port; the
+     VM page's Network card; dialogs, the drawer's parts centred and narrower. */
+  .rules.r4 td.r-src-cell { @apply w-[24%]; }
+  .rules.r4 td.r-note { @apply w-[20%]; }
+  .rules td.r-arr { @apply w-[22px] pr-2 text-[#9aa3ad]; }
+  .rules td.r-arr svg { @apply mt-0.5; }
+  .rules.r4o td.r-src-cell { @apply w-[30%]; }
+  .rules.r4o td.r-port { @apply w-[130px]; }
+  .rules tr.built .r-src { @apply text-muted; }
+  .tgs { @apply m-0 flex list-none flex-col gap-[5px] p-0; }
+  .tg { @apply flex flex-wrap items-baseline gap-x-[5px] leading-5; }
+  .tg b { @apply font-medium; }
+  .tg .dot-sep { @apply text-[#9aa3ad]; }
+  .tg i { @apply w-3 font-mono font-bold not-italic; }
+  .tg.add { @apply text-[#6b4700]; }
+  .tg.add i { @apply text-[#b07d00]; }
+  .tg.rm b, .tg.rm .pn, .tg.rm .pt { @apply text-muted line-through; }
+  .tg.rm i { @apply text-fail; }
+  .tg.flat b { @apply text-muted; }
+  .pt { @apply font-mono text-[12.5px] text-muted; }
+  .legacy-note { @apply flex items-start gap-2 rounded-lg bg-[#f1f4f7] px-3 py-2.5 text-[13px] text-[#3a424c]; }
+  .legacy-note svg { @apply mt-px flex-none; }
+  .net-ports { @apply w-full border-collapse text-[13.5px]; }
+  .net-ports th { @apply border-b border-line py-1.5 pr-3 text-left text-[12.5px] font-medium text-muted; }
+  .net-ports td { @apply border-b border-[#eceff2] py-2.5 pr-3 align-top leading-5; }
+  .net-ports tr:last-child td { @apply border-b-0; }
+  .net-ports td.np-port { @apply w-[34%] whitespace-nowrap; }
+  .net-ports td.np-port b { @apply font-semibold; }
+  .net-ports td.np-act { @apply w-9 pr-0 text-right; }
+  .net-ports td.np-act .row-menu-button { @apply -mt-1.5; }
+  .np-sources { @apply m-0 flex list-none flex-col gap-1 p-0; }
+  .np-sources li { @apply flex items-center gap-[7px]; }
+  .np-sources li > svg { @apply flex-none text-muted; }
+  .np-source { @apply font-medium text-primary no-underline hover:underline; }
+  .drawer.modal { @apply inset-x-0 top-[84px] bottom-auto mx-auto h-auto max-h-[calc(100dvh-120px)] w-[540px] rounded-xl shadow-[0_12px_40px_rgba(27,31,36,.28)]; }
+  .drawer.modal .drawer-head { @apply border-b-0; }
+  .drawer.modal .drawer-body { @apply gap-3.5 pb-[18px]; }
+  .drawer.modal .drawer-foot { @apply justify-end; }
+  .drawer .refuse { @apply m-0 flex items-start gap-2 rounded-lg bg-[#fdecec] px-3 py-2.5 text-[13.5px] leading-[1.45] text-[#7f1d1d]; }
+  .drawer .refuse svg { @apply mt-0.5 flex-none; }
+  .drawer .refuse a { @apply font-medium text-inherit; }
+  .drawer .btn-outline.danger { @apply mr-auto border-[#f0c2c2] text-fail; }
+  .drawer .note2:empty { @apply hidden; }
+  .presets.presets-3 { @apply grid-cols-3; }
+  .preset.off { @apply cursor-not-allowed bg-[#fafbfc] text-muted; }
+  .preset.off .ex { @apply static mt-0.5 self-start rounded-full bg-[#eef1f4] px-1.5 text-[11px] text-muted; }
+  .pick-opt.t4 { @apply grid-cols-[20px_minmax(0,1fr)_auto]; }
+  .pick-opt.t4 .nm .font-mono { @apply ml-1 text-xs font-normal text-muted; }
+  .pick-opt.adding { @apply bg-[#fffaf0] shadow-[inset_3px_0_0_#d29b00]; }
+  .pick-opt.adding small { @apply text-[#8a5a00] font-medium; }
+  .pick-opt .wanf input:disabled { @apply bg-[#f6f8fa] text-muted; }
+  .pick-opt .nm small a { @apply text-primary; }
+  .fixed-src { @apply rounded-lg border border-line bg-[#fafbfc] px-3 py-[9px] text-[13.5px]; }
+  @media (width < 760px) {
+    .rules-head .rules-add { @apply ml-0; }
+    .rules thead { @apply hidden; }
+    .rules, .rules tbody { @apply block; }
+    .rules tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "port st act" "src src src" "note note note"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] px-3 py-2.5; }
+    .rules tr:last-child { @apply border-b-0; }
+    .rules td, .rules td:first-child { @apply block w-auto! border-0 p-0; }
+    .rules td.r-port { grid-area: port; }
+    .rules td.r-port b { @apply inline; }
+    .rules td.r-port span { @apply ml-1.5 inline; }
+    .rules td.r-src-cell { grid-area: src; }
+    .rules td.r-note { grid-area: note; @apply text-[12.5px] text-muted empty:hidden; }
+    .rules td.r-status { grid-area: st; }
+    .rules td.r-act { grid-area: act; }
+    .rules tr.built { @apply bg-[#fafbfc]; }
+    .rules tr.pending { @apply bg-[#fffaf0]; box-shadow: inset 3px 0 0 #d29b00; }
+    .rules tr.warnrow { box-shadow: inset 3px 0 0 var(--color-fail); }
+    .rules tr td:first-child { box-shadow: none !important; }
+    .rules tr.built td, .rules tr.pending td { @apply bg-transparent; }
+    .drawer { @apply w-full shadow-none; }
+    .presets { @apply grid-cols-2; }
+    .pick-opt { @apply grid-cols-[20px_20px_minmax(0,1fr)]; }
+    .pick-opt .meta { @apply col-start-3; }
+    .drawer-foot .btn, .drawer-foot .btn-outline { @apply flex-auto; }
+    .rules.r4 tr { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "src st act" "tg tg tg" "note note note"; }
+    .rules.r4 td.r-arr { @apply hidden; }
+    .rules.r4 td.r-tgc { grid-area: tg; @apply pl-6!; }
+    .rules.r4 td.r-tgc::before { content: "→ to"; @apply block text-xs text-muted; }
+    .rules.r4 td.r-note, .rules.r4o td.r-note { @apply pl-6!; }
+    .rules.r4o tr { grid-template-areas: "src st act" "port port port" "note note note"; }
+    .rules.r4o td.r-port { @apply pl-6!; }
+    .rules td.r-src-cell { grid-area: src; }
+    .net-ports thead { @apply hidden; }
+    .net-ports, .net-ports tbody { @apply block; }
+    .net-ports tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "port act" "who who"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] py-2.5; }
+    .net-ports tr:last-child { @apply border-b-0; }
+    .net-ports td { @apply block w-auto! border-0 p-0; }
+    .net-ports td.np-port { grid-area: port; }
+    .net-ports td.np-who { grid-area: who; }
+    .net-ports td.np-act { grid-area: act; }
+    .drawer.modal { @apply inset-0 max-h-none w-full rounded-none shadow-none; }
+    .presets.presets-3 { @apply grid-cols-3; }
+  }
+
+  /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
+     (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
+  .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
+  .tab-sep { @apply mx-1 my-2 w-px flex-none bg-line max-sm:hidden; }
+  .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
+  .mk-head h2 { @apply text-base font-medium; }
+  .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
+  .mk-top { @apply flex flex-wrap items-center gap-x-3 gap-y-2.5; }
+  .mk-search { @apply relative max-w-[380px] flex-[1_1_260px] max-sm:max-w-none; }
+  .mk-search svg { @apply absolute top-[9px] left-2.5 text-muted; }
+  .mk-search input { @apply box-border h-9 w-full rounded-md border border-line bg-white pr-3 pl-[34px]; }
+  .mk-seg { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
+  .mk-seg a { @apply border-l border-line px-3 py-[7px] text-[13px] whitespace-nowrap text-ink no-underline first:border-l-0; }
+  .mk-seg a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
+  .mk-cats { @apply flex flex-wrap gap-1.5; }
+  .mk-cat { @apply inline-flex h-[30px] items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] whitespace-nowrap text-ink no-underline; }
+  .mk-cat .c { @apply text-xs text-muted; }
+  .mk-cat[aria-current] { @apply border-ink bg-ink text-white; }
+  .mk-cat[aria-current] .c { @apply text-[#c9d1d9]; }
+  .mk-grp { @apply flex flex-col gap-2.5; }
+  .mk-grp-h { @apply flex items-baseline gap-2.5; }
+  .mk-grp-h h2 { @apply text-[15px] font-medium; }
+  .mk-grp-h span { @apply text-[12.5px] text-muted; }
+  .mk-cards { @apply grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3 max-sm:grid-cols-1; }
+  .svc-card { @apply relative flex flex-col gap-2.5 rounded-[10px] border border-line bg-white p-4; }
+  .svc-card.inst { @apply border-[#b9d3f7] shadow-[inset_0_3px_0_var(--color-primary)]; }
+  .svc-card.pend { @apply border-[#e9cf8a] shadow-[inset_0_3px_0_#d29b00]; }
+  .svc-card.fail { @apply border-[#f0c2c2] shadow-[inset_0_3px_0_var(--color-fail)]; }
+  .svc-card.off { @apply bg-[#fafbfc]; }
+  .svc-card-h { @apply flex items-start gap-3; }
+  .svc-card-t { @apply min-w-0 flex-1; }
+  .svc-card-t b { @apply block text-[15px] font-semibold; }
+  .svc-card-t span { @apply text-xs text-muted; }
+  .svc-desc { @apply text-[13px] leading-[1.45] text-[#3a424c]; }
+  .svc-meta { @apply flex flex-wrap gap-x-2.5 gap-y-1 text-[12.5px] text-muted empty:hidden; }
+  .svc-meta span { @apply inline-flex items-center gap-1; }
+  .svc-foot { @apply mt-auto flex flex-wrap items-center gap-2 border-t border-[#eceff2] pt-2.5; }
+  .svc-foot .note { @apply min-w-0 flex-[1_1_120px] text-[12.5px] text-muted; }
+  .svc-foot .act { @apply ml-auto; }
+  .svc-card.fail .svc-foot .note { @apply order-last basis-full; }
+  .svc-ico { @apply inline-flex size-10 flex-none items-center justify-center rounded-[10px] bg-[#455a64] text-white; }
+  .svc-ico.sm { @apply size-7 rounded-[7px]; }
+  .svc-ico-container { @apply bg-[#1d63b8]; }
+  .svc-ico-database { @apply bg-[#3b4a8f]; }
+  .svc-ico-runner { @apply bg-[#24292f]; }
+  .svc-ico-agent { @apply bg-[#1a7f37]; }
+  .svc-ico-network { @apply bg-[#7a4b00]; }
+  .svc-ico-monitor { @apply bg-[#00677d]; }
+  .svc-ico-storage { @apply bg-[#5d3a9b]; }
+  .svc-pill { @apply inline-block rounded-full bg-[#e9f6ec] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ok; }
+  .svc-pill.off { @apply bg-[#eef1f4] text-muted; }
+  .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }
+  .svc-pill.bad { @apply bg-[#fdecec] text-fail; }
+  .svc-pill.info { @apply bg-primary-soft text-primary-dark; }
+  .btn-sm2 { @apply px-3 py-1.5 text-[13px]; }
+  .svc-dl { @apply grid grid-cols-[minmax(0,40%)_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13.5px]; }
+  .svc-dl dt { @apply text-muted; }
+  .svc-dl dd { @apply min-w-0 break-words; }
+  /* The GitHub runner tab (SERVICE-TABS-RUNNER; mockup services-v3-runner.html): the read's age and four tiles. */
+  .rn-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
+  .rn-asof .rn-refresh { @apply ml-auto max-sm:ml-0; }
+  .rn-asof .rn-refresh button { @apply inline-flex items-center gap-1.5; }
+  .rn-tiles { @apply grid grid-cols-4 overflow-hidden rounded-lg border border-line bg-white max-md:grid-cols-2; }
+  .rn-tile { @apply flex min-w-0 flex-col gap-0.5 border-l border-line px-4 py-3 first:border-l-0 max-md:border-t max-md:nth-[-n+2]:border-t-0 max-md:odd:border-l-0; }
+  .rn-tile .l { @apply text-[12.5px] text-muted; }
+  .rn-tile .v { @apply text-[17px] font-semibold break-words; }
+  .rn-tile .s { @apply text-[12.5px] text-muted; }
+  .rn-label { @apply mr-1 mb-1 font-mono; }
+
+  /* Drawn open by the server, a dialog sits over a scrim on the whole page, which scrolls under it; once the drawer
+     controller opens it as a modal, it is fixed on the screen and scrolls inside, its backdrop takes the scrim's place,
+     and closed, it goes with it. */
+  body:has(.svc-scrim) { @apply relative; }
+  .svc-scrim { @apply absolute inset-0 z-30 hidden bg-[rgba(27,31,36,.42)]; }
+  .svc-scrim:has(+ dialog[open]:not(:modal)) { @apply block; }
+  .svc-dialog { @apply absolute inset-x-0 top-[84px] z-40 mx-auto box-border w-[560px] max-w-[calc(100%-16px)] rounded-xl border-0 bg-white p-0 text-[14px] text-ink shadow-[0_12px_40px_rgba(27,31,36,.28)] max-sm:top-[72px]; }
+  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
+  .svc-dialog:not([open]) { @apply hidden; }
+  .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
+  .svc-dh { @apply flex items-start gap-3 px-5 pt-[18px] pb-1.5; }
+  .svc-dh h2 { @apply text-[17px] leading-[1.35] font-semibold; }
+  .svc-dh .x { @apply -mt-1 ml-auto inline-flex size-8 flex-none items-center justify-center rounded-full text-muted hover:bg-hover; }
+  .svc-db { @apply flex flex-col gap-3.5 px-5 pt-2 pb-[18px]; }
+  .svc-db h3 { @apply text-[12.5px] font-semibold tracking-[.02em] text-muted; }
+  .svc-df { @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3; }
+  .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
+  .svc-dep .t { @apply min-w-0 flex-1; }
+  .svc-callout { @apply rounded-lg bg-[#fff4d6] px-3 py-2.5 text-[13px] text-[#3d2c00]; }
+  .svc-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
+  .svc-callout.info { @apply bg-primary-soft text-[#0b2e66]; }
+  .svc-grid2 { @apply grid grid-cols-2 gap-3 max-sm:grid-cols-1; }
+  .svc-f { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
+  .svc-f .fld, .pk-x .fld { @apply w-full; }
+  .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
+  .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
+  .svc-opt span { @apply text-[12.5px] text-muted; }
+
+  .pks { @apply grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] items-start gap-2.5 max-sm:grid-cols-1; }
+  .pk { @apply flex flex-col gap-1.5 rounded-[10px] border border-line bg-white px-3.5 py-3 has-[.pk-top_input:checked]:border-[#b9d3f7] has-[.pk-top_input:checked]:bg-[#f8fbff]; }
+  .pk.gated { @apply bg-[#fafbfc]; }
+  .pk[hidden] { @apply hidden; }
+  .pk-top { @apply flex cursor-pointer flex-wrap items-center gap-2.5; }
+  .pk-top input { @apply m-0 size-4 accent-primary; }
+  .pk-t { @apply flex min-w-0 flex-[1_1_150px] flex-col; }
+  .pk-t b { @apply text-[14px] font-semibold; }
+  .pk-t span { @apply text-xs text-muted; }
+  .pk-d { @apply text-[12.5px] text-[#3a424c]; }
+  .pk-h { @apply text-[12.5px] text-muted; }
+  .pk-x { @apply mt-0.5 hidden flex-col gap-2 border-t border-[#eceff2] pt-2.5; }
+  .pk:has(.pk-top input:checked) .pk-x { @apply flex; }
+  .pk-x .svc-f { @apply text-xs; }
+
+  /* The PostgreSQL tab (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). */
+  .pg-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
+  .pg-asof form { @apply ml-auto max-sm:ml-0; }
+  .pg-tiles { @apply grid grid-cols-5 overflow-hidden rounded-[10px] border border-line bg-white max-lg:grid-cols-2; }
+  .pg-tile { @apply flex min-w-0 flex-col gap-[3px] border-l border-line px-4 py-3 first:border-l-0 max-lg:border-t max-lg:border-l-0 max-lg:nth-[-n+2]:border-t-0 max-lg:even:border-l max-lg:last:col-span-2; }
+  .pg-tile .l { @apply text-[12.5px] text-muted; }
+  .pg-tile .v { @apply text-[17px] font-semibold; }
+  .pg-tile .s { @apply text-[12.5px] text-muted; }
+  .pg-cols { @apply grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]; }
+  .pg-panel { @apply min-w-0 rounded-[10px] border border-line bg-white; }
+  .pg-sec { @apply border-t border-line px-5 py-[18px] first:border-t-0 max-sm:px-4; }
+  .pg-sec-h { @apply mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1; }
+  .pg-sec-h h2 { @apply text-base font-medium; }
+  .pg-sec-h .aside { @apply ml-auto text-[12.5px] text-muted; }
+  .pg-sec h3 { @apply mb-2 text-[13px] font-semibold; }
+  .pg-kv { @apply m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13.5px]; }
+  .pg-kv dt { @apply text-muted; }
+  .pg-kv dd { @apply m-0 min-w-0 break-words; }
+  .pg-small { @apply text-[12.5px] text-muted; }
+  .pg-bk2 { @apply grid gap-6 sm:grid-cols-2 max-sm:gap-4; }
+  .pg-actions { @apply mt-3.5 flex flex-wrap gap-2; }
+  .pg-callout { @apply mb-3.5 flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
+  .pg-callout.ok { @apply bg-[#e9f6ec] text-[#0f3d1c]; }
+  .pg-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
+  .pg-callout.info { @apply bg-primary-soft text-[#0b2e66]; }
+  .pg-callout svg { @apply mt-0.5 flex-none; }
+  .pg-row { @apply flex items-start gap-3 border-t border-[#eceff2] py-3 first:border-t-0; }
+  .pg-row .t { @apply min-w-0 flex-1; }
+  .pg-row b { @apply font-medium; }
+  .pg-row .al { @apply mt-1.5 flex flex-wrap items-center gap-1.5; }
+  .pg-row .ico-warn { @apply mt-0.5 flex-none text-[#b07d00]; }
+  .pg-row .ico-ok { @apply mt-0.5 flex-none text-ok; }
+  .pg-row .ico-info { @apply mt-0.5 flex-none text-muted; }
+  .pg-table { @apply w-full border-collapse text-[13.5px]; }
+  .pg-table th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium text-muted; }
+  .pg-table td { @apply border-b border-[#eceff2] py-2 pr-3 align-top; }
+  .pg-table tr:last-child td { @apply border-b-0; }
+  .pg-table .r { @apply text-right; }
+  .pg-table .nw { @apply whitespace-nowrap; }
+  .pg-table .sub { @apply block text-xs leading-[17px] text-muted; }
+  .pg-table tr.warn td { @apply bg-[#fffaf0]; }
+  .pg-table tr.warn td:first-child { @apply pl-2 shadow-[inset_3px_0_0_#d29b00]; }
+  .pg-table .hide-sm { @apply max-sm:hidden; }
+  .pg-chart text { @apply fill-muted text-[11px]; }
+  .pg-steps { @apply flex gap-2 text-[12.5px] text-muted; }
+  .pg-steps span { @apply inline-flex items-center gap-1.5; }
+  .pg-steps i { @apply inline-flex size-[18px] items-center justify-center rounded-full bg-[#eef1f4] text-[11px] font-semibold not-italic; }
+  .pg-steps .on { @apply font-medium text-ink; }
+  .pg-steps .on i { @apply bg-primary text-white; }
+  .pg-steps .done i { @apply bg-[#e9f6ec] text-ok; }
+  .pg-dlg-kv { @apply m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13px]; }
+  .pg-dlg-kv dt { @apply text-muted; }
+  .pg-dlg-kv dd { @apply m-0 min-w-0 break-words; }
+  .svc-opt.bad { @apply has-checked:border-fail; }
+  .svc-opt .fld { @apply static mt-1.5 w-full; }
+  .pg-form .pg-replace-only { @apply hidden; }
+  .pg-form:has(#restore_mode_replace:checked) .pg-replace-only { @apply flex; }
+  .pg-form:has(#restore_mode_replace:checked) .pg-new-only { @apply hidden; }
+  .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 }

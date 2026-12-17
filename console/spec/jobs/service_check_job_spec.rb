@@ -147,6 +147,14 @@ RSpec.describe Runs::ServiceCheckJob do
     expect(ServiceCheck.last).to have_attributes(state: "drifted", changed_tasks: 3)
   end
 
+  # The recap ends the log: on a long one, it is read from the last lines, not the first (SERVICES-MARKETPLACE review).
+  it "reads the recap at the end of a log longer than 50 lines" do
+    fake.join("recap").write("#{(1..80).map { "TASK [docker : Step #{_1}] ok" }.join("\n")}\nPLAY RECAP\nstg-shadetree-vm.hostilecity.net : ok=90    changed=2    unreachable=0    failed=0")
+    run = check
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "succeeded", summary: "Drifted: 2 tasks would change. Nothing was changed.")
+  end
+
   it "fails, and records a failed check, when the host is unreachable or a task fails" do
     recap(unreachable: 1)
     fake.join("exit").write("4")
@@ -219,7 +227,7 @@ RSpec.describe Runs::ServiceCheckJob do
     Integration.for("vm_access").destroy!
     run = check
     described_class.perform_now(run.id)
-    expect(lines(run).last).to eq("Failed: VM access (SSH) is not set up in Settings, Integrations")
+    expect(lines(run).last).to eq("Failed: Instance access (SSH) is not set up in Settings, Integrations")
   end
 
   it "starts one check per instance at a time" do

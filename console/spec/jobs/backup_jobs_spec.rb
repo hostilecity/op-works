@@ -112,7 +112,7 @@ RSpec.describe "Backup jobs" do
                                             "archiver" => [ "off", "100", "200", "3", now.to_i.to_s ]))
       check
       expect(BackupCheck.last.problems).to eq([
-        "pgBackRest reports its stanza with code 1: run pgbackrest info on the VM.",
+        "pgBackRest reports its stanza with code 1: run pgbackrest info on the instance.",
         "The newest pgBackRest backup, from 2026-12-04 22:36:40 UTC, ended in an error.",
         "The newest pgBackRest backup is from 2026-12-04 22:36:40 UTC: overdue.",
         "WAL archiving is \"off\", not on: no point-in-time restore past the last backup.",
@@ -250,7 +250,8 @@ RSpec.describe "Backup jobs" do
       run = restore(time: "2026-12-07 05:50:00")
       expect(run).to have_attributes(state: "succeeded", summary: "Restored shadetree_production into shadetree_restored on shadetree as at 2026-12-07 05:50:00 UTC. Check it, then point the app at it or copy what you need.")
       expect(calls.last["args"]).to include("restore.yml")
-      expect(calls.last["restore"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_restored", "OP_WORKS_RESTORE_TIME" => "2026-12-07 05:50:00")
+      expect(calls.last["restore"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_restored", "OP_WORKS_RESTORE_TIME" => "2026-12-07 05:50:00",
+                                          "OP_WORKS_RESTORE_MODE" => "new", "OP_WORKS_RESTORE_KEEP" => "")
     end
 
     it "fetches and decrypts pg_dump's newest dump for the play, and refuses a point in time for pg_dump" do

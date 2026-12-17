@@ -6,7 +6,9 @@
 # had an ADR 0021 tenant, on that tenant's network (the new tenant of its name, network_tenant). A new tenant's VMs are
 # in its own root, on its VLAN.
 class TenantPage
-  TABS = { "vms" => "VMs", "access" => "Access", "activity" => "Activity", "backups" => "Backups" }.freeze
+  # No Backups tab (owner, 2026-12-17): backups are on each VM's PostgreSQL tab, and its Services signal says when they
+  # need attention.
+  TABS = { "vms" => "Instances", "access" => "Access", "activity" => "Activity" }.freeze
   # The Activity tab's changes and runs, newest first; the rest are on Activity, filtered to the tenant.
   RECENT = 5
 
@@ -113,22 +115,7 @@ class TenantPage
   # Its changes that wait on the owner: approvals, and failed applies to plan again (as the bell lists them).
   def changes_needing_you = (@changes_needing_you ||= changes.waiting.or(changes.plan_again).order(:id).to_a)
 
-  def recent_runs = (@recent_runs ||= Run.where(root: key).order(created_at: :desc, id: :desc).limit(RECENT).to_a)
-
-  # The Backups tab: per VM, its services row (its policy), its latest backup check and its latest restore test.
-  Backup = Data.define(:instance, :service, :check, :restore) do
-    def policy? = service&.backup_policy? || false
-  end
-
-  def backups
-    @backups ||= begin
-      names = instances.map(&:name)
-      services = InstanceService.where(tenant: key, name: names).index_by(&:name)
-      checks = BackupCheck.latest_by_instance("status", tenants: [ key ], names:)
-      restores = BackupCheck.latest_by_instance("restore_test", tenants: [ key ], names:)
-      instances.map { Backup.new(instance: _1, service: services[_1.name], check: checks[[ key, _1.name ]], restore: restores[[ key, _1.name ]]) }
-    end
-  end
+  def recent_runs = (@recent_runs ||= Run.listed.where(root: key).order(created_at: :desc, id: :desc).limit(RECENT).to_a)
 
   private
 

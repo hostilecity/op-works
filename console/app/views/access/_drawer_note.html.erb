@@ -1,0 +1,17 @@
+<%# Edit note (ACCESS-PORTS): an inbound or outbound rule's note, as a change of the tenant's file. %>
+<%# locals: (rules:, row:, attempt:) %>
+<% tenant = rules.tenant %>
+<% form = rules.form %>
+<% close_url = tenant_access_url(tenant) %>
+<%= render layout: "access/drawer", locals: { id: "edit_note_drawer", title: "Edit note", sub: "#{row.label}, in #{tenant.name}'s access file", close_url:, opener: "menu_button_#{row.id}" } do %>
+  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false } do |f| %>
+    <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "note", id: nil %><%= f.hidden_field :operation, value: "note" %><%= f.hidden_field :id, value: row.id %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: %>
+      <div class="fld-label text-ink"><label for="tenant_access_request_reason" class="lbl">Note</label>
+        <%= f.text_field :reason, value: access_value("reason", row.note.to_s), maxlength: 200, class: "fld w-full", autofocus: true %></div>
+      <%= render "access/plan", form:, lines: [ tag.li(tag.span("~", class: "sg") + " " + tag.span("Change the note of #{row.label}'s rule"), class: "mod") ] %>
+    </div>
+    <%= render "access/foot", form:, close_url: %>
+  <% end %>
+<% end %>

@@ -69,7 +69,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       emptied!
       get legacy_tenant_path("fleet")
       dump("legacy-delete-ready")
-      expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to eq([ "No VMs, and no change open on its root",
+      expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to eq([ "No instances, and no change open on its root",
                                                                                  "Its state holds no managed resource: read by plan ##{check_run.id}, 14 Dec 15:10 UTC Check again",
                                                                                  "Its last plan shows no changes" ])
       form = card.at_css("form[action='#{delete_legacy_tenant_path('fleet')}']")

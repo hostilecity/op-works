@@ -1,10 +1,18 @@
 ---
-# A restore into a new database beside the original, on the backup host (P5-RUNS, FR-5.4, AC-5.1): the console's
-# restore run, limited to one host. Never replaces a database: createdb refuses a name that exists. pgBackRest restores
+# A restore on the backup host (P5-RUNS, FR-5.4, AC-5.1; SERVICE-TABS-POSTGRES): the console's restore run, limited to
+# one host. Into a new database beside the original by default: createdb refuses a name that exists. pgBackRest restores
 # its repository into a scratch server, to the newest backup or a chosen time, and the database is copied from there;
 # pg_dump restores the dump the worker fetched and decrypted (OP_WORKS_RESTORE_DUMPS). The new database belongs to the
 # app's user. The scratch server and every copy are removed whatever happened. Takes restore_database, restore_into and
 # restore_time (UTC, pgBackRest only) as environment variables, which the worker checked.
+#
+# Replace (restore_mode replace, after a typed name and a fresh second factor in the console): the copy is made the same
+# way under restore_into, beside the original, while the app runs, and given the original's owner, connection limit,
+# grants and settings. Then, if a backup isn't running and the worker's deadline leaves time for the backup, the
+# original's connection limit goes to 0 (every role but superusers refused; its grants untouched) and its sessions are
+# ended (the app is down from here), a full backup of the method in use is taken, and in one transaction the original
+# is renamed restore_keep, kept refusing connections, and the copy takes its name. A failure before the swap sets the
+# original's connection limit back and keeps the copy.
 - name: Restore
   hosts: backup_agent
   remote_user: engineer
@@ -16,53 +24,95 @@
     restore_database: "{{ lookup('env', 'OP_WORKS_RESTORE_DATABASE') }}"
     restore_into: "{{ lookup('env', 'OP_WORKS_RESTORE_INTO') }}"
     restore_time: "{{ lookup('env', 'OP_WORKS_RESTORE_TIME') }}"
+    restore_mode: "{{ lookup('env', 'OP_WORKS_RESTORE_MODE') | default('new', true) }}"
+    restore_keep: "{{ lookup('env', 'OP_WORKS_RESTORE_KEEP') }}"
+    # Unix time at which the worker stops the play (Runs::RestoreJob), and what the backup and the swap need before it.
+    restore_deadline: "{{ lookup('env', 'OP_WORKS_RESTORE_DEADLINE') | default('0', true) }}"
+    restore_backup_budget: 22500
+    # Lists each backup unit that runs ("activating" while a oneshot runs) with when it started, as backup_now.yml does.
+    restore_busy_cmd: >-
+      set -euo pipefail;
+      for unit in op-works-backup.service op-works-backup-full.service op-works-backup-diff.service; do
+        state=$(systemctl show --property=ActiveState --value "$unit");
+        if [ "$state" = active ] || [ "$state" = activating ]; then
+          echo "$unit $(systemctl show --property=InactiveExitTimestamp --value --timestamp=unix "$unit" | tr -d @)";
+        fi;
+      done
+    # A Replace keeps the objects' grants; a new database beside it gets none, as before.
+    restore_privileges: "{{ '' if restore_mode == 'replace' else '--no-privileges' }}"
+    restore_psql: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet, --set=ON_ERROR_STOP=1,
+                   --dbname=postgres]
   tasks:
     - name: Check what to restore
       ansible.builtin.assert:
         that:
-          - restore_database is match('^[a-z_][a-z0-9_]{0,62}$')
-          - restore_into is match('^[a-z_][a-z0-9_]{0,62}$')
+          - restore_database is match('^[a-z_][a-z0-9_]{0,62}\Z')
+          - restore_into is match('^[a-z_][a-z0-9_]{0,62}\Z')
           - restore_into != restore_database
           - backup_agent_method in ['pg_dump', 'pgbackrest']
-          - restore_time == '' or (backup_agent_method == 'pgbackrest' and restore_time is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'))
-          - postgres_app_user is match('^[a-z_][a-z0-9_]{0,62}$')
+          - restore_time == '' or (backup_agent_method == 'pgbackrest' and restore_time is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\Z'))
+          - postgres_app_user is match('^[a-z_][a-z0-9_]{0,62}\Z')
+          - restore_mode in ['new', 'replace']
+          - restore_mode == 'new' or (restore_keep is match('^[a-z_][a-z0-9_]{0,62}\Z') and restore_keep not in [restore_database, restore_into])
+          - restore_mode == 'new' or restore_deadline is match('^[1-9][0-9]{9}\Z')
         quiet: true
+
+    # Any backup unit running: Replace takes its own full backup, and waits for none.
+    - name: Look for a backup that runs
+      ansible.builtin.shell:
+        cmd: "{{ restore_busy_cmd }}"
+        executable: /bin/bash
+      register: restore_busy
+      changed_when: false
+      when: restore_mode == 'replace'
+
+    - name: Refuse to replace while a backup runs
+      when: restore_mode == 'replace' and restore_busy.stdout | length > 0
+      block:
+        - name: Report the backup that runs
+          ansible.builtin.debug:
+            msg: "OP_WORKS_RESTORE_BUSY {{ restore_busy.stdout_lines[0].split() | to_json }}"
+        - name: Stop
+          ansible.builtin.fail:
+            msg: A backup is running. Nothing was made or changed.
 
     - name: Look for a database of that name
       ansible.builtin.command:
-        argv: [docker, exec, --user, postgres, postgres, psql, --no-align, --tuples-only, --command,
-               "SELECT count(*) FROM pg_database WHERE datname = '{{ restore_into }}'"]
+        argv: "{{ restore_psql + ['--set=into=' ~ restore_into, '--set=keep=' ~ (restore_keep if restore_mode == 'replace' else restore_into)] }}"
+        stdin: SELECT count(*) FROM pg_database WHERE datname IN (:'into', :'keep');
       register: restore_exists
       changed_when: false
 
     # The worker reads this line to say why, and that nothing was made or dropped (review R160-1).
     - name: Refuse a name that exists
-      when: restore_exists.stdout != '0'
+      when: restore_exists.stdout | trim != '0'
       block:
         - name: Report the name exists
           ansible.builtin.debug:
             msg: OP_WORKS_RESTORE_EXISTS
         - name: Stop
           ansible.builtin.fail:
-            msg: A database named {{ restore_into }} exists. Nothing was made or changed.
+            msg: A database named {{ restore_into }}{{ ' or ' ~ restore_keep if restore_mode == 'replace' else '' }} exists. Nothing was made or changed.
 
     # Room for the scratch copy of the cluster (pgBackRest) or the dump, and for the new database where production keeps
     # its data, with 10% and 5 GB to spare on each filesystem: twice over when they're the same one (review R160-10).
-    - name: Read the sizes and the room
-      ansible.builtin.shell:
-        cmd: >-
-          set -euo pipefail;
-          docker exec --user postgres postgres psql --no-align --tuples-only
-          --command "SELECT sum(pg_database_size(datname)), (SELECT pg_database_size('{{ restore_database }}')) FROM pg_database";
-          df -B1 --output=target,avail /var/lib/op-works-backup /opt/postgres/data | tail -n 2
-        executable: /bin/bash
+    - name: Read the sizes
+      ansible.builtin.command:
+        argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
+        stdin: SELECT sum(pg_database_size(datname)), (SELECT pg_database_size(:'db')) FROM pg_database;
+      register: restore_sizes
+      changed_when: false
+
+    - name: Read the room
+      ansible.builtin.command:
+        argv: [df, -B1, '--output=target,avail', /var/lib/op-works-backup, /opt/postgres/data]
       register: restore_room
       changed_when: false
 
     - name: Check there is room
       vars:
-        restore_cluster: "{{ restore_room.stdout_lines[0].split('|')[0] | int }}"
-        restore_one: "{{ restore_room.stdout_lines[0].split('|')[1] | int }}"
+        restore_cluster: "{{ restore_sizes.stdout | trim | split('|') | first | int }}"
+        restore_one: "{{ restore_sizes.stdout | trim | split('|') | last | int }}"
         restore_scratch: "{{ restore_room.stdout_lines[1].split() }}"
         restore_data: "{{ restore_room.stdout_lines[2].split() }}"
         restore_copy: "{{ ((restore_cluster if backup_agent_method == 'pgbackrest' else restore_one) | float) * 1.1 + 5368709120 }}"
@@ -182,7 +232,7 @@
             cmd: >-
               set -euo pipefail;
               docker exec --user postgres {{ restore_container }} pg_dump --format=custom {{ restore_database }} |
-              docker exec --interactive --user postgres postgres pg_restore --no-owner --no-privileges --exit-on-error
+              docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
               --role={{ postgres_app_user }} --dbname={{ restore_into }}
             executable: /bin/bash
           changed_when: true
@@ -192,7 +242,7 @@
           ansible.builtin.shell:
             cmd: >-
               set -euo pipefail;
-              docker exec --interactive --user postgres postgres pg_restore --no-owner --no-privileges --exit-on-error
+              docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
               --role={{ postgres_app_user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
             executable: /bin/bash
           changed_when: true
@@ -221,3 +271,122 @@
           ansible.builtin.file:
             path: "{{ restore_dir }}"
             state: absent
+
+    - name: Replace the original with the copy
+      when: restore_mode == 'replace'
+      block:
+        # Restored as the app's user, the copy's objects keep their grants; the database's own owner, grants and
+        # settings (ALTER DATABASE ... SET, ALTER ROLE ... IN DATABASE ... SET) are copied from the original here.
+        - name: Give the copy the original's owner, grants and settings
+          ansible.builtin.command:
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database, '--set=into=' ~ restore_into] }}"
+            stdin: "{{ lookup('ansible.builtin.file', 'sql/restore_copy_database_settings.sql') }}"
+          changed_when: true
+
+        # What the cut-off below changes, to set back if the replace stops before the swap.
+        - name: Note the original's connection limit
+          ansible.builtin.command:
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
+            stdin: SELECT datconnlimit FROM pg_database WHERE datname = :'db';
+          register: restore_connlimit
+          changed_when: false
+
+        - name: Report the connection limit to set back
+          ansible.builtin.debug:
+            msg: "OP_WORKS_RESTORE_CONNLIMIT {{ restore_connlimit.stdout | trim | int }}"
+
+        # Again, now the copy is made: a backup that started meanwhile would race the one below.
+        - name: Look for a backup that runs, again
+          ansible.builtin.shell:
+            cmd: "{{ restore_busy_cmd }}"
+            executable: /bin/bash
+          register: restore_busy_late
+          changed_when: false
+
+        - name: Report the backup that runs
+          ansible.builtin.debug:
+            msg: "OP_WORKS_RESTORE_BUSY {{ restore_busy_late.stdout_lines[0].split() | to_json }}"
+          when: restore_busy_late.stdout | length > 0
+
+        - name: Stop before anything is cut off
+          ansible.builtin.fail:
+            msg: A backup is running; the original was left alone.
+          when: restore_busy_late.stdout | length > 0
+
+        # The worker stops this play at its deadline (Runs::RestoreJob): the full backup (up to 6 hours) and the swap must
+        # fit before it, or the app would be left cut off. The worker's clock, as the deadline is.
+        - name: Check there is time left for the backup and the swap
+          ansible.builtin.assert:
+            that:
+              - (restore_deadline | int) - (lookup('ansible.builtin.pipe', 'date +%s') | int) >= restore_backup_budget
+            fail_msg: OP_WORKS_RESTORE_NO_TIME The restore took too long to leave time for the full backup; the original was left alone.
+            quiet: true
+
+        # From here the app can't reach its database: the full backup below sees no more writes. CONNECTION LIMIT 0 refuses
+        # every role but superusers, so the backup still connects, and the database's grants are left as they are.
+        - name: Refuse connections to the original and end its sessions
+          ansible.builtin.command:
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
+            stdin: |-
+              SELECT format('ALTER DATABASE %I CONNECTION LIMIT 0', :'db') \gexec
+              SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = :'db' AND pid <> pg_backend_pid();
+          changed_when: true
+
+        - name: Report the app is cut off
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_STOPPED
+
+        # The method's own unit, so its keys and scripts are the timer's; systemctl start returns when it ends. Up to 6
+        # hours, which the check above made sure the worker's deadline allows.
+        - name: Take a full backup of the original first
+          ansible.builtin.command:
+            argv: [systemctl, start, "{{ 'op-works-backup-full.service' if backup_agent_method == 'pgbackrest' else 'op-works-backup.service' }}"]
+          async: 21600
+          poll: 30
+          changed_when: true
+
+        - name: Report the backup was taken
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_BACKED_UP
+
+        # Sessions take a moment to end, and a rename waits for none: tried again until both renames pass, in one
+        # transaction, so either both happen or neither.
+        - name: Rename the original and give the copy its name
+          ansible.builtin.command:
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database, '--set=into=' ~ restore_into, '--set=keep=' ~ restore_keep] }}"
+            stdin: |-
+              SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN (:'db', :'into') AND pid <> pg_backend_pid();
+              SELECT pg_sleep(1);
+              BEGIN;
+              SELECT format('ALTER DATABASE %I RENAME TO %I', :'db', :'keep') \gexec
+              SELECT format('ALTER DATABASE %I RENAME TO %I', :'into', :'db') \gexec
+              COMMIT;
+          register: restore_swap
+          until: restore_swap.rc == 0
+          retries: 10
+          delay: 3
+          changed_when: true
+
+        - name: Report the swap
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_REPLACED
+      rescue:
+        # The connection limit it had before the cut-off; its grants were never changed.
+        - name: Give the original its connections back
+          ansible.builtin.command:
+            argv: "{{ restore_psql + ['--set=db=' ~ restore_database, '--set=limit=' ~ (restore_connlimit.stdout | trim | int)] }}"
+            stdin: SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'db', :'limit'::int) \gexec
+          changed_when: true
+          # Only a limit the noting task read: one that failed or read nothing changed nothing to set back, and '' would
+          # read as 0, cutting the app off.
+          when: restore_connlimit is succeeded and (restore_connlimit.stdout | default('') | trim) is match('^-?[0-9]+\Z')
+
+        - name: Report nothing was replaced
+          ansible.builtin.debug:
+            msg: OP_WORKS_RESTORE_NOT_REPLACED
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: >-
+              Nothing was replaced: {{ restore_database }} takes connections as before, and the restored copy is kept as
+              {{ restore_into }}. The task above says why.

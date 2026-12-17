@@ -1,0 +1,20 @@
+---
+# Before a requested VM's first services install (SERVICES-MARKETPLACE): the worker's service_install run plays this
+# first, limited to the new host, so Ansible waits for SSH and for cloud-init (which installs packages too) to finish
+# before playbook.yml installs the services its services file names. It changes nothing.
+- name: Wait for the VM's first boot
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 900
+
+    # 2: finished with recoverable errors, which the services install doesn't depend on.
+    - name: Wait for cloud-init to finish
+      ansible.builtin.command:
+        argv: [cloud-init, status, --wait]
+      register: first_boot_cloud_init
+      changed_when: false
+      failed_when: first_boot_cloud_init.rc not in [0, 2]

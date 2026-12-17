@@ -4,6 +4,10 @@ module Runs
   # Read-only on infrastructure. The change then waits for approval with this run's plan: of each root it applies, for a
   # tenant's first change (the host root and the network project, ADR 0021). For a change merged but not
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
+  # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
+  # request's head again, as it was pushed (CHANGE-PR-CLEANUP).
+  # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!) has its
+  # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
   class ProposeJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -16,6 +20,9 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
+        next propose_joined(change, run, log) if change.joined_from && !change.merged?
+
         recover_merge(change) if !change.merged? && change.pr_number
         next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
@@ -40,7 +47,7 @@ module Runs
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
 
-          plan = plan_change(log, workspace, change)
+          plan = replannable(change, head) { plan_change(log, workspace, change) }
           run.update_columns(summary: plan.summary)
           change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
@@ -51,22 +58,129 @@ module Runs
     private
 
     # Plan again for a change whose apply stopped around the merge: GitHub says whether it was merged at the approved head
-    # (review R88-2). If it wasn't, there is nothing to plan again: a new request is needed.
+    # (review R88-2). If it wasn't, there is nothing to plan again: the change fails for good, its pull request is closed
+    # by a worker run, and a new request is needed (CHANGE-PR-CLEANUP).
     def recover_merge(change)
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
       unless merge
         RootHold.release!(change) # a move whose merge's answer was lost kept its holds until now (Runs::MoveWork#merge_move!)
-        raise Runs::Failure.new("refused", "pull request ##{change.pr_number} wasn't merged: close it on GitHub and make a new request")
+        raise Runs::Final.new("refused", "pull request ##{change.pr_number} wasn't merged: the console closes it; make a new request")
       end
 
       change.merged!(merge)
+    end
+
+    # A plan refused for something outside the change (Runs::Failure#plan_again?, main's network project not applied):
+    # the pushed head is kept, so Plan again plans it again rather than the owner making a new request.
+    def replannable(change, head)
+      yield
+    rescue Runs::Failure => e
+      change.update_columns(replan_head_sha: head) if e.plan_again? && !e.is_a?(Runs::Final)
+      raise
+    end
+
+    PULL_GONE = { merged: "was merged outside the console, so main now holds its file: check main, then", closed: "was closed on GitHub:", conflicted: "conflicts with main, so it can never merge:" }.freeze
+
+    # Plan again for a change whose first plan was refused (ChangeRequest#replan?): its pull request must still be open
+    # and mergeable, and its branch's head the one pushed, then that head is planned again in a clone of main with the
+    # branch fetched. The plan binds to that head and its parent, the main it was made from, as the first plan did: if
+    # main moved since, the apply finds it so after the merge and asks again (Runs::ApplyJob#moved). Anything else ends
+    # the change for good, and its pull request is closed.
+    def replan_head(change, run, log)
+      status = github.pull_status(change.pr_number, branch: change.branch)
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
+
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        repo = workspace.join("repo")
+        git(log).run([ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "checkout", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        unless head == change.replan_head_sha
+          raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{change.replan_head_sha.first(7)} the console pushed: nothing was changed; make a new request")
+        end
+
+        # The main the change's first commit stands on: a joined branch's head (ACCESS-V3) has the change's own earlier
+        # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
+        base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
+        run.update_columns(commit_sha: head)
+        plan = replannable(change, head) { plan_change(log, workspace, change) }
+        run.update_columns(summary: plan.summary)
+        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+        log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
+      end
+    end
+
+    # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!; marked
+    # by joined_from, what it was before): the new file as a commit on its branch, its pull request's title and body
+    # brought up to date, and its head planned again. The branch still stands on the main its first commit was made from,
+    # so its base stays: the apply plans again if main moved since.
+    #
+    # If it fails before the push, nothing changed on GitHub: the change goes back to waiting for approval as it was,
+    # saying why the operation wasn't taken. After the push, the branch holds the new file: the change keeps it and fails
+    # with the pushed head kept for Plan again (replan_head).
+    def propose_joined(change, run, log)
+      pushed = nil
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        repo = workspace.join("repo")
+        checkout_branch!(change, workspace, log)
+        write_files(change, repo, log)
+        git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "commit", "-m", change.joined_from["operation_title"].to_s.presence || change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ],
+                     env: committer_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        pushed = head
+        run.update_columns(commit_sha: head)
+        pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
+        plan = plan_change(log, workspace, change)
+        run.update_columns(summary: plan.summary)
+        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: change.base_sha)
+        change.update_columns(joined_from: nil)
+        log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
+      end
+    rescue Runs::Failure, StandardError => e # a propose run never parks
+      pushed ? kept_join(change, pushed, e) : undo_join(change, e, log)
+      raise
+    end
+
+    # Nothing was pushed: the change as it was before the join, waiting for approval with its plan, saying why.
+    def undo_join(change, error, log)
+      before = change.joined_from
+      said = error.is_a?(Runs::Failure) ? error.message : "the worker hit an error (#{error.class.name.demodulize})"
+      ChangeRequest.where(id: change.id, state: "proposing").update_all(
+        files: before.fetch("files"), title: before.fetch("title"), plan_run_id: before["plan_run_id"], plan_hash: before["plan_hash"], head_sha: before["head_sha"],
+        needs_power_off: before["needs_power_off"] == true, state: "waiting_for_approval", joined_from: nil, updated_at: Time.current,
+        failure: "#{before['operation_title'].to_s.upcase_first} wasn't added: #{said}. The change waits for approval as it was.".first(1000)
+      )
+      log.console("Nothing was pushed: change ##{change.id} waits for approval as it was.")
+    end
+
+    # The branch holds the new file: kept, with its head as the one Plan again plans (replan_head_sha, ChangeRequest#replan?),
+    # unless the failure ends the change for good (Runs::Final, whose failure clears it).
+    def kept_join(change, pushed, error)
+      change.update_columns(head_sha: pushed, replan_head_sha: (pushed unless error.is_a?(Runs::Final)), joined_from: nil)
+    end
+
+    # A joined change's branch, as its last plan had it: fetched and checked out, so the new commit follows it. Anything
+    # pushed to it since that plan, by hand or otherwise, refuses the run, with nothing pushed.
+    def checkout_branch!(change, workspace, log)
+      repo = workspace.join("repo").to_s
+      git(log).run([ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo)
+      head = rev_parse(log, workspace, "FETCH_HEAD")
+      unless head == change.head_sha
+        raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit its last plan was made from (#{change.head_sha.to_s.first(7)}): nothing was pushed")
+      end
+
+      git(log).run([ "git", "checkout", "-B", change.branch, head ], env: base_env(workspace), chdir: repo)
     end
 
     def plan_main(change, run, log)
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
-        plan = plan_change(log, workspace, change)
+        plan = on_main { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
         log.console("#{plan.summary} Main, with the change merged, waits for approval.")
@@ -160,7 +274,7 @@ module Runs
       vm = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "vsphere_virtual_machine" }
       record = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "cloudflare_record" }
       if vm.nil? || record.nil?
-        raise Runs::Failure.new("refused", "#{change.source_label}'s state has no #{vm ? 'DNS record' : 'VM'} at module.#{name}: refresh, and move a VM the console sees in its state")
+        raise Runs::Failure.new("refused", "#{change.source_label}'s state has no #{vm ? 'DNS record' : 'instance'} at module.#{name}: refresh, and move an instance the console sees in its state")
       end
       if vm["name"] != "this" || record["name"] != "this" || record.dig("instances", 0, "index_key") != 0
         raise Runs::Failure.new("refused", "Apply #{change.source_label} once to record VM-ONE-SHAPE's moves first: its state still has module.#{name}'s old addresses")
@@ -224,7 +338,8 @@ module Runs
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
+                 "tenant" => [ :updated ] }.freeze
 
     # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
@@ -251,6 +366,7 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
+        "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
     end
@@ -274,8 +390,8 @@ module Runs
       case change.kind
       when "move"
         "Moves `#{change.instance_name}` from #{paths[1]} into #{paths[0]} across Terraform states (TENANT-MOVE, ADR 0023 point 5): planned in #{paths.join(', ')} " \
-          "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the VM and its DNS record and moves its " \
-          "network card, the source's only forgets it, the network project's moves its egress rules; then the VM restarts for its new address and its record follows.\n\n"
+          "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the instance and its DNS record and moves its " \
+          "network card, the source's only forgets it, the network project's moves its egress rules; then the instance restarts for its new address and its record follows.\n\n"
       when "tidy"
         whose = change.move_change_request_id ? "move ##{change.move_change_request_id}'s" : "the console's move by hand's (CONSOLE-MOVE-RUNBOOK)"
         "Deletes #{whose} import and removed files (TENANT-MOVE). Both plans show no changes.\n\n"

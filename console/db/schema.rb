@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -107,16 +107,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.datetime "move_checked_at"
     t.jsonb "move_restore"
     t.bigint "move_change_request_id"
+    t.bigint "superseded_by_id"
+    t.string "replan_head_sha", limit: 40
+    t.jsonb "joined_from"
+    t.string "services_plan_hash", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
     t.index ["plan_run_id"], name: "index_change_requests_on_plan_run_id"
     t.index ["state"], name: "index_change_requests_on_state"
+    t.index ["superseded_by_id"], name: "index_change_requests_on_superseded_by_id"
     t.index ["target_path", "merged_at"], name: "index_change_requests_on_target_path_and_merged_at"
     t.index ["target_path"], name: "index_change_requests_pending_per_file", unique: true, where: "(((state)::text = ANY (ARRAY[('proposing'::character varying)::text, ('waiting_for_approval'::character varying)::text, ('applying'::character varying)::text])) OR (((state)::text = 'failed'::text) AND (merge_sha IS NOT NULL)))"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -269,6 +274,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'github'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying, 'opnsense'::character varying, 'vm_access'::character varying, 'backup_bucket'::character varying, 'vsphere_network'::character varying]::text[])", name: "integrations_provider_known"
   end
 
+  create_table "network_settings", force: :cascade do |t|
+    t.jsonb "management", default: {}, null: false
+    t.jsonb "baseline", default: {}, null: false
+    t.datetime "read_at", null: false
+    t.bigint "run_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.check_constraint "jsonb_typeof(management) = 'object'::text AND jsonb_typeof(baseline) = 'object'::text", name: "network_settings_maps"
+  end
+
   create_table "operator_allowlist_entries", force: :cascade do |t|
     t.string "email", limit: 254, null: false
     t.datetime "created_at", null: false
@@ -315,6 +330,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.index ["name"], name: "index_opnsense_aliases_on_name", unique: true
   end
 
+  create_table "port_exposures", force: :cascade do |t|
+    t.bigint "instance_id", null: false
+    t.string "name", limit: 31, null: false
+    t.string "ports", default: [], null: false, array: true
+    t.string "protocol", limit: 7, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["instance_id", "name"], name: "index_port_exposures_on_instance_id_and_name", unique: true
+    t.check_constraint "cardinality(ports) >= 1 AND cardinality(ports) <= 16", name: "port_exposures_ports_given"
+    t.check_constraint "protocol::text = ANY (ARRAY['TCP'::character varying, 'UDP'::character varying, 'TCP/UDP'::character varying]::text[])", name: "port_exposures_protocol_known"
+  end
+
+  create_table "postgres_reads", force: :cascade do |t|
+    t.string "tenant", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.bigint "run_id"
+    t.datetime "read_at", null: false
+    t.jsonb "data", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["run_id"], name: "index_postgres_reads_on_run_id"
+    t.index ["tenant", "name"], name: "index_postgres_reads_on_tenant_and_name", unique: true
+    t.check_constraint "jsonb_typeof(data) = 'object'::text", name: "postgres_reads_data_is_object"
+  end
+
   create_table "root_holds", force: :cascade do |t|
     t.string "root", limit: 255, null: false
     t.bigint "change_request_id", null: false
@@ -332,6 +372,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.datetime "created_at", default: -> { "clock_timestamp()" }, null: false
     t.index ["run_id", "position"], name: "index_run_log_lines_on_run_id_and_position", unique: true
     t.check_constraint "stream::text = ANY (ARRAY['out'::character varying::text, 'console'::character varying::text])", name: "run_log_lines_stream_valid"
+  end
+
+  create_table "runner_reads", force: :cascade do |t|
+    t.string "tenant", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.bigint "run_id"
+    t.string "state", limit: 16, null: false
+    t.datetime "read_at", null: false
+    t.jsonb "vm", default: {}, null: false
+    t.jsonb "jobs", default: [], null: false
+    t.jsonb "scanned_runs", default: [], null: false
+    t.datetime "jobs_read_at"
+    t.string "jobs_note", limit: 300
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["run_id"], name: "index_runner_reads_on_run_id"
+    t.index ["tenant", "name"], name: "index_runner_reads_on_tenant_and_name", unique: true
+    t.check_constraint "jsonb_typeof(jobs) = 'array'::text AND jsonb_typeof(scanned_runs) = 'array'::text AND jsonb_typeof(vm) = 'object'::text", name: "runner_reads_json_shapes"
+    t.check_constraint "state::text = ANY (ARRAY['online'::character varying, 'busy'::character varying, 'offline'::character varying, 'unreachable'::character varying, 'failed'::character varying]::text[])", name: "runner_reads_state_known"
   end
 
   create_table "runs", force: :cascade do |t|
@@ -355,14 +414,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "agent_version", limit: 14
+    t.datetime "parked_until"
+    t.jsonb "ci_wait"
     t.index ["job_type", "id"], name: "index_runs_failed_by_job_type", where: "((state)::text = 'failed'::text)"
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
     t.index ["root", "created_at"], name: "index_runs_on_root_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
-    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text]))", name: "runs_failure_reason_known"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -490,6 +551,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
 
   add_foreign_key "backup_checks", "runs", on_delete: :nullify
   add_foreign_key "change_requests", "change_requests", column: "move_change_request_id", on_delete: :nullify
+  add_foreign_key "change_requests", "change_requests", column: "superseded_by_id", on_delete: :nullify
   add_foreign_key "change_requests", "runs", column: "apply_run_id"
   add_foreign_key "change_requests", "runs", column: "fleet_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"
@@ -497,8 +559,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
   add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "operator_sessions", "operators"
+  add_foreign_key "port_exposures", "instances", on_delete: :cascade
+  add_foreign_key "postgres_reads", "runs", on_delete: :nullify
   add_foreign_key "root_holds", "change_requests", on_delete: :cascade
   add_foreign_key "run_log_lines", "runs", on_delete: :cascade
+  add_foreign_key "runner_reads", "runs", on_delete: :nullify
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"

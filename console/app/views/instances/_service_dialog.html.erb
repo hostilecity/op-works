@@ -1,0 +1,70 @@
+<%# Install or Edit a service (SERVICES-MARKETPLACE; mockup services-v3-install.html): what is added with it, its
+    settings, and, for PostgreSQL's install, its backups (pg_dump weekly at 03:00 unless chosen otherwise). Open change
+    opens the change of the VM's services file; its diff is seen only in the pull request. A dialog drawn open by the
+    server, which the drawer controller makes modal; without script, Close and Cancel are links back to the tab. %>
+<%# locals: (instance:, marketplace:, entry:, operation:) %>
+<% refused = @services_request if @services_request&.operation == operation && @services_request.service == entry.name %>
+<% form = refused || (operation == "install" ? ServicesRequest.install(instance:, service: entry.name) : ServicesRequest.new(instance:)) %>
+<% catalog = marketplace.catalog %>
+<% added = operation == "install" ? ServicesRequest.dependencies(catalog, [ entry.name ]) - marketplace.current.keys : [] %>
+<% backups = operation == "install" && catalog.parts_of(entry.name).any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
+<% choice = form.backups || ServicesRequest::BACKUP_DEFAULTS %>
+<% back = operation == "install" ? instance_path(instance, tab: "services", q: params[:q].presence, show: params[:show].presence, category: params[:category].presence) : instance_path(instance, tab: entry.name) %>
+<% refusal = form.refusal %>
+<% title = operation == "install" ? "Install #{entry.title} on #{instance.name}" : "#{entry.title}'s settings on #{instance.name}" %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= operation == 'install' ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false } do %>
+    <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
+    <div class="svc-dh">
+      <%= service_icon(entry, size: 16, small: true) %>
+      <h2 id="service_dialog_title"><%= title %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if refused&.errors&.any? %>
+        <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+      <% elsif refusal %>
+        <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+      <% end %>
+      <% added.each do |name| %>
+        <% needed = catalog.fetch(name) %>
+        <div class="svc-dep">
+          <%= service_icon(needed, size: 16, small: true) %>
+          <div class="t"><b><%= needed.title %></b> is needed and isn't on <%= instance.name %>.<br><span class="text-[12.5px] text-muted">It is added in the same change and installed first.</span></div>
+          <span class="svc-pill info">Added</span>
+        </div>
+      <% end %>
+      <% with_inputs = [ *added.map { catalog.fetch(_1) }, entry ].select { _1.inputs.any? } %>
+      <% if with_inputs.empty? %>
+        <p>No settings.</p>
+      <% else %>
+        <h3>Settings</h3>
+        <% with_inputs.each do |shown| %>
+          <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
+          <%= render "service_inputs", entry: shown, values: form.services[shown.name].to_h %>
+        <% end %>
+      <% end %>
+      <% if backups %>
+        <h3>Backups</h3>
+        <fieldset class="flex flex-col gap-2">
+          <legend class="sr-only">Backups</legend>
+          <% [ [ "pg_dump", "pg_dump", "For small databases: a dump on a schedule, encrypted with age before it leaves the instance." ],
+               [ "pgbackrest", "pgBackRest", "For large databases: restores to any moment. Encrypted (AES-256)." ],
+               [ "none", "None", "Not recommended for data you keep." ] ].each do |value, label, words| %>
+            <label class="svc-opt"><%= radio_button_tag "services_request[backups][method]", value, choice["method"] == value, id: "services_request_backups_method_#{value}" %><b><%= label %></b><span><%= words %></span></label>
+          <% end %>
+        </fieldset>
+        <div class="svc-grid2">
+          <div class="svc-f"><label for="services_request_backups_at">At (UTC)</label><%= text_field_tag "services_request[backups][at]", choice["at"], id: "services_request_backups_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+          <div class="svc-f"><label for="services_request_backups_interval">How often (pg_dump)</label><%= select_tag "services_request[backups][interval]", options_for_select(BackupPolicy::INTERVALS.map { [ _1.capitalize, _1 ] }, choice["interval"]), id: "services_request_backups_interval", class: "fld" %></div>
+        </div>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+    </div>
+  <% end %>
+</dialog>

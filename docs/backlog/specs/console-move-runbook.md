@@ -7,12 +7,12 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.7,
 Rewrite `docs/runbooks/move-console-to-tenant.md`, which today describes ADR 0021's in-place move (one root: the instance file changed, an apply, restart, DNS), for ADR 0023's move from `legacy/platform` into a new tenant (`platform` or another, created first from the console):
 
 - **Before.** These stay from today's runbook, reworded for tenants:
-  - the egress the worker needs from the target tenant, added on another VM of that tenant first;
+  - the egress the worker needs from the target tenant, as the tenant's outbound rules on its Access tab (ACCESS-PORTS), every one explicit for a protected tenant (ADR 0024);
   - the `images` tenant, or a grant to the preseed port;
   - `tenant_management` pointed at the new tenant afterwards.
 
   Add: the target tenant exists and is ready; no other change or move holds `legacy/platform` or the target root; take backups of both states.
-- **The pull request,** made with the console's generator from a shell on the console (`bin/rails tenants:move_files[console,<target>]`, which this item adds: `ConsoleMove` runs MoveRequest's checks and writes its files with the generator a move's propose run uses, into a checkout). It holds the same files as a console move: the target's `instance_console.tf` (the one VM shape, VM-ONE-SHAPE) and `import_console.tf`, its services file, the source's `removed_console.tf`, and `access_console.tf` for the target. It's reviewed and merged by hand, not through the console's approval, since the console can't apply it. The console's worker is paused for it (`Deploy pause`), so no run starts on these roots meanwhile.
+- **The pull request,** made with the console's generator from a shell on the console (`bin/rails tenants:move_files[console,<target>]`, which this item adds: `ConsoleMove` runs MoveRequest's checks and writes its files with the generator a move's propose run uses, into a checkout). It holds the same files as a console move: the target's `instance_console.tf` (the one VM shape, VM-ONE-SHAPE) and `import_console.tf`, its services file, the source's `removed_console.tf`, and `access_console.tf` for the target if the console has one (it has none on main). It's reviewed and merged by hand, not through the console's approval, since the console can't apply it. The console's worker is paused for it (`Deploy pause`), so no run starts on these roots meanwhile.
 - **From a machine other than the console**, with `tf-config/bin/tf`, in the console move's order:
   1. apply the target root's plan (it imports the VM and its record, and moves the card);
   2. apply the source root (forget only);

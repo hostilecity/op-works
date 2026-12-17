@@ -4,10 +4,10 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 
 | ADR | Decision | Issue |
 |---|---|---|
-| [0001](0001-git-is-the-source-of-truth.md) | Git is the source of truth; changes only through pull requests (proposed) | DEC-01 |
+| [0001](0001-git-is-the-source-of-truth.md) | Git is the source of truth; changes only through pull requests (proposed; exceptions in 0023, and for exposed ports by ACCESS-PORTS, proposed) | DEC-01 |
 | [0002](0002-console-stack.md) | Console stack: Rails 8.1, PostgreSQL, Solid*, Hotwire, Tailwind (proposed) | DEC-02 |
 | [0003](0003-web-and-worker-split.md) | Web and worker split; catalog-only jobs (proposed) | DEC-03 |
-| [0004](0004-generated-terraform-and-vm-module.md) | A vm module and generated per-instance files (proposed) | DEC-04 |
+| [0004](0004-generated-terraform-and-vm-module.md) | A vm module and generated per-instance files (proposed; amended by 0023, and by ACCESS-PORTS for tenants' access files, proposed) | DEC-04 |
 | [0005](0005-weekly-image-from-iso.md) | A weekly image rebuilt from the Debian 13 ISO (proposed) | DEC-05 |
 | [0006](0006-operator-authentication.md) | Operator authentication: Google allowlist, TOTP for approvals (proposed) | DEC-06 |
 | [0007](0007-backups-with-restic.md) | Backups with restic and write-only VM keys (proposed) | DEC-07 |
@@ -19,11 +19,12 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0013](0013-console-owned-settings-file.md) | The console may write one generated settings file: the fleet agent version (proposed) | #104 |
 | [0014](0014-image-test-boot.md) | The image test boot is a throwaway VM the worker makes with Terraform, outside git (proposed) | #36 |
 | [0015](0015-console-uses-fleet-cmdb-operator-api.md) | The console pre-registers and retires fleet-cmdb hosts through its operator API; the credential stays in the worker (proposed; amends 0008) | #15 |
-| [0016](0016-access-policies-in-opnsense.md) | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own (proposed) | ACCESS-PROVIDER |
+| [0016](0016-access-policies-in-opnsense.md) | Access policies are OPNsense rules the console writes through Terraform, in a network project of its own (proposed; one file per tenant since ACCESS-PORTS, proposed) | ACCESS-PROVIDER |
 | [0017](0017-persistent-volumes.md) | Persistent volumes are virtual disks an instance owns, kept across rebuilds (proposed) | VOLUMES-SPIKE |
 | [0018](0018-database-backups.md) | Database backups per instance: pg_dump or pgBackRest, to one Google Cloud Storage bucket; supersedes 0007 (proposed) | P5-AGENT |
 | [0019](0019-sentry-error-reporting.md) | The console's errors go to Sentry when `SENTRY_DSN` is set, without personal data or exception messages, capped per kind (decided by the owner 2026-12-06) | #112 |
 | [0020](0020-image-families-ubuntu-2604.md) | Images come in families; Ubuntu 26.04 LTS is the second, built to fleet-cmdb's op-works baseline (proposed; amends 0005 and 0014) | UBI-SPIKE |
-| [0021](0021-tenants-one-vlan-each.md) | Tenants: each project is one VLAN with one /28, filtered only by OPNsense (proposed; amends 0016; partly superseded by 0023) | ACCESS-SEGMENTS-SPIKE |
+| [0021](0021-tenants-one-vlan-each.md) | Tenants: each project is one VLAN with one /28, filtered only by OPNsense (proposed; amends 0016; partly superseded by 0023; section 2 amended by 0024) | ACCESS-SEGMENTS-SPIKE |
 | [0022](0022-ubuntu-pro-per-vm.md) | Ubuntu Pro per VM, ESM only, attached after first boot (proposed; amends 0020) | UBI-PRO |
 | [0023](0023-tenants-own-roots-cross-state-moves.md) | Tenants replace projects: each with its own root; legacy tenants emptied by cross-state moves; DNS zone per VM (proposed; owner's decisions of 2026-12-13; partly supersedes 0021 and 0010, amends 0003 and 0004, one exception to 0001) | TENANT-RENAME |
+| [0024](0024-tenant-postures-explicit-egress.md) | Tenant postures: HTTP/HTTPS egress built in for public only; private takes grants only from protected tenants; only public takes the internet (proposed; owner's decisions of 2026-12-15; amends 0021 section 2) | ACCESS-V3 |

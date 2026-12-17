@@ -27,8 +27,11 @@ module Runs
     RECAP = /\A(?<host>\S+)\s+:\s+ok=(?<ok>\d+)\s+changed=(?<changed>\d+)\s+unreachable=(?<unreachable>\d+)\s+failed=(?<failed>\d+)/
     ENV_LOOKUP = /lookup\('env',\s*'(?<name>[A-Z][A-Z0-9_]{0,62})'\)/
 
-    Recap = Data.define(:ok, :changed, :unreachable, :failed) do
-      def finished? = unreachable.zero? && failed.zero?
+    # status: ansible-playbook's exit status, which is not 0 when a host failed or was unreachable, or the play stopped.
+    Recap = Data.define(:ok, :changed, :unreachable, :failed, :status) do
+      def initialize(status: 0, **rest) = super
+
+      def finished? = unreachable.zero? && failed.zero? && status.zero?
     end
 
     def secrets_for(run)
@@ -107,11 +110,17 @@ module Runs
 
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
-    # Returns the host's recap from the log, or nil when the log has none (cut, or Ansible stopped before it).
-    def playbook(log, workspace, host, env, check:, file: "playbook.yml")
-      argv = [ "ansible-playbook", file, "--limit", host, "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
-      ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
-      recap(host)
+    # Returns the host's recap from this command's own lines in the log, with its exit status, or nil when they have none
+    # (cut, or Ansible stopped before it): an earlier playbook's recap in the same run is never taken for it.
+    #
+    # tags: only these roles' plays. extra_vars: role variables this run alone sets (a minor upgrade's postgres_pull),
+    # given before the connection, which still beats them.
+    def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
+      argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
+               "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
+      after = @run.log_lines.maximum(:position) || 0
+      status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
+      recap(host, after:, status:)
     end
 
     # The connection, as extra variables (the highest precedence): user, key, port and SSH options.
@@ -138,6 +147,15 @@ module Runs
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
     end
 
+    # A play's refusal for disk room ("Not enough free disk ..."), its assertion's own words, which say what to free:
+    # raised as the run's refusal instead of a bare recap (restore test, restore, reindex; SERVICE-TABS-POSTGRES).
+    ROOM = "Not enough free disk".freeze
+
+    def refuse_for_room!(run)
+      room = play_messages(run, ROOM).last
+      raise Runs::Failure.new("refused", room.squish) if room
+    end
+
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?
@@ -148,23 +166,17 @@ module Runs
       end
     end
 
-    def recap(host)
-      lines = @run.log_lines.where(stream: "out").order(position: :desc).limit(50).pluck(:text)
+    # The latest recap for host among the lines after position after: the log's last 50, since log_lines is in order.
+    def recap(host, after: 0, status: 0)
+      lines = @run.log_lines.where(stream: "out").where("position > ?", after).reorder(position: :desc).limit(50).pluck(:text)
       found = lines.lazy.filter_map { RECAP.match(_1.strip) }.find { _1[:host] == host }
-      found && Recap.new(ok: found[:ok].to_i, changed: found[:changed].to_i, unreachable: found[:unreachable].to_i, failed: found[:failed].to_i)
+      found && Recap.new(ok: found[:ok].to_i, changed: found[:changed].to_i, unreachable: found[:unreachable].to_i, failed: found[:failed].to_i, status: status.to_i)
     end
 
-    def ansible(log) = command(log, timeout: self.class::ANSIBLE_TIMEOUT)
+    def ansible(log) = command(log, timeout: ansible_timeout)
 
-    # The clone's ansible/ tree, by its git object id: what a services change's approval binds to beside its file.
-    def ansible_tree(log, workspace)
-      out = workspace.join("ansible-tree")
-      git(log).run([ "git", "rev-parse", "--verify", "HEAD:ansible" ], env: base_env(workspace), chdir: workspace.join("repo").to_s, stdout_to: out.to_s)
-      tree = out.read.strip
-      raise Runs::Failure.new("error", "git gave no tree for ansible/") unless tree.match?(TerraformWork::SHA)
-
-      tree
-    end
+    # How long ansible-playbook may run: the job type's, unless a run needs longer (a Replace, Runs::RestoreJob).
+    def ansible_timeout = self.class::ANSIBLE_TIMEOUT
 
     def ansible_env(workspace)
       ssh = workspace.join("ssh")

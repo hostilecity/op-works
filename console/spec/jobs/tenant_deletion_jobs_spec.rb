@@ -29,11 +29,7 @@ RSpec.describe "Tenant deletion jobs" do
 
   def ok(path, answer = { result: "saved" }) = stub_request(:post, "#{opnsense}/api/#{path}").to_return(status: 200, body: answer.to_json)
 
-  def check_runs(change)
-    runs = [ { status: "completed", conclusion: "success", head_sha: "b" * 40, event: "pull_request", head_branch: change.branch, head_repository: { full_name: "hostilecity/op-works" } } ]
-    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/actions/workflows/infra-ci.yml/runs?head_sha=#{'b' * 40}&branch=#{CGI.escape(change.branch)}&event=pull_request&per_page=100")
-      .to_return(status: 200, body: { total_count: 1, workflow_runs: runs }.to_json)
-  end
+  def check_runs(change, *answers) = stub_ci(*(answers.presence || [ ci_passed ]), branch: change.branch)
 
   before do
     Integration.transaction do
@@ -177,7 +173,7 @@ RSpec.describe "Tenant deletion jobs" do
       fake.join("files/tf-config/projects/fleet/providers.tf").write(%(  tenant_port_group = try(var.tenants["fleet"].interface, null)\n))
       tenant.update!(delete_change_request: nil)
       remove = propose(Tenant.transaction { tenant.advance_deletion!(actor: operator) })
-      expect(remove.failure).to eq(%(tf-config/projects/fleet/providers.tf still passes tenant fleet's port group (var.tenants["fleet"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted))
+      expect(remove.failure).to eq(%(tf-config/projects/fleet/providers.tf still passes tenant fleet's port group (var.tenants["fleet"]): move its instances out, then remove the lines by hand in a reviewed pull request; nothing was deleted))
     end
 
     it "says when its root isn't on main, and refuses a state it can't read" do

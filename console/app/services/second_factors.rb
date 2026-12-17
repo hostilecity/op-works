@@ -23,7 +23,9 @@ module SecondFactors
     "promote_image" => "promoting an image",
     "change_service_secret" => "changing a service secret",
     "resume_move" => "resuming a move",
-    "abandon_move" => "abandoning a move's import"
+    "abandon_move" => "abandoning a move's import",
+    "upgrade_postgres" => "upgrading PostgreSQL",
+    "replace_database" => "replacing a database"
   }.freeze
 
   class NotEnrolled < StandardError; end
@@ -165,7 +167,7 @@ module SecondFactors
       factor.destroy!
       operator.operator_sessions.update_all(CLEARED_SESSION_STATE)
       Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SECOND_FACTOR_RESET, target: operator,
-                   changes: { "second_factor" => [ METHOD, nil ], "source" => "bin/rails second_factor:reset on the console VM" })
+                   changes: { "second_factor" => [ METHOD, nil ], "source" => "bin/rails second_factor:reset on the console instance" })
     end
     operator
   end

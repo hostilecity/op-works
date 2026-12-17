@@ -88,16 +88,18 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(rows).to include("Subnet | Legacy public /24 | VLAN 2701, 10.27.192.0/28 (protected)", "Address | 10.28.0.22 | The next free from ci's DHCP, in 10.27.192.2–10.27.192.14",
                               "Terraform root | tf-config/projects/fleet | tf-config/tenants/ci",
                               "DNS name | sandbox-vm.hostilecity.net | sandbox-vm.hostilecity.net, unchanged: only its address changes",
-                              "tf-config/tenants/ci/import_sandbox.tf | Imports the VM and its DNS record into ci's state, in the same apply that moves its card",
+                              "tf-config/tenants/ci/import_sandbox.tf | Imports the instance and its DNS record into ci's state, in the same apply that moves its card",
                               "tf-config/tenants/ci/instance_sandbox.services.yml | Its services and inputs, moved unchanged",
                               "tf-config/projects/fleet/instance_sandbox.tf | Deleted, with its services file",
-                              "tf-config/projects/fleet/removed_sandbox.tf | Takes the VM out of fleet (Legacy)'s state without destroying it (destroy = false)",
+                              "tf-config/projects/fleet/removed_sandbox.tf | Takes the instance out of fleet (Legacy)'s state without destroying it (destroy = false)",
                               "tf-config/projects/network/access_sandbox.tf | Its egress becomes tenant ci's: a new rule for github_web on 443/tcp; none for smtp_relay on 587/tcp, which ci already allows.")
-      expect(text).to include("The VM sandbox is in legacy tenant fleet (Legacy) Legacy, on the legacy public /24, where OPNsense can't filter traffic between it and its neighbours.",
-                              "Apply tenant ci's root: import the VM and its record, and move its card to t_ci.",
+      expect(text).to include("The instance sandbox is in legacy tenant fleet (Legacy) Legacy, on the legacy public /24, where OPNsense can't filter traffic between it and its neighbours.",
+                              "Apply tenant ci's root: import the instance and its record, and move its card to t_ci.",
                               "Its address changes from 10.28.0.22.", "fleet-cmdb's host record", "TRUSTED_PROXIES",
-                              "Tenant ci's VMs gain sandbox's egress: fleet-db.", "every VM in tenant ci may reach github_web on 443/tcp",
+                              "Tenant ci's instances gain sandbox's egress: fleet-db.", "every instance in tenant ci may reach github_web on 443/tcp",
                               "Sharing the legacy public /24 with it today, and reaching it directly: security. After the move that traffic crosses OPNsense and needs a grant.")
+      # Into a protected tenant from a legacy /24: no HTTP/HTTPS out any more (ADR 0024), a warning, not a refusal.
+      expect(card.at_css("#move_web_warning").text.squish).to eq("ci is protected: no HTTP/HTTPS out; add its outbound rules first.")
       form = card.css("form").last
       expect(form["action"]).to eq(move_instance_path(sandbox))
       expect(form.at_css("input[name=move_target]")["value"]).to eq("ci")
@@ -122,7 +124,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
     it "shows why the target picked can't take it, and refuses a post to it" do
       get instance_path(sandbox, tab: "settings", move_target: "legacy/fleet")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into fleet (Legacy): it's a legacy tenant, which takes no VMs.")
+      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into fleet (Legacy): it's a legacy tenant, which takes no instances.")
       get instance_path(sandbox, tab: "settings", move_target: "nope")
       expect(card.at_css("#move_refused").text).to eq("sandbox can't move into nope: there's no such tenant.")
       ci.update!(state: "awaiting_assignment")
@@ -137,11 +139,11 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       ci.update!(root_written: true)
       13.times { |i| vm!("vm#{i}", tenant: "ci", network: "tenant") }
       get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into ci: its tenant is full (13 VMs).")
+      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into ci: its tenant is full (13 instances).")
       Instance.where(tenant: "ci").delete_all
       Instance.create!(tenant: "ci", name: "sandbox", address: "module.sandbox", removed_at: 1.day.ago)
       get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("A VM named sandbox is already in tenant ci's records: a move keeps its name, so it can't go there.")
+      expect(card.at_css("#move_refused").text).to eq("An instance named sandbox is already in tenant ci's records: a move keeps its name, so it can't go there.")
       Instance.where(tenant: "ci").delete_all
       access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } },
                            "grants" => [ { "id" => "g000001", "exposure" => "web", "from" => "internet", "wan_port" => 8443 } ], "egress" => [] })
@@ -151,6 +153,12 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbox")
       expect(response).to have_http_status(:unprocessable_content)
       expect(ChangeRequest.where(kind: "move")).to be_empty
+      # A private tenant takes grants only from protected tenants (ADR 0024): a legacy /24's isn't one.
+      ci.update!(posture: "private")
+      access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } },
+                           "grants" => [ { "id" => "g000002", "exposure" => "web", "from" => "network", "source" => "protected" } ], "egress" => [] })
+      get instance_path(sandbox, tab: "settings", move_target: "ci")
+      expect(card.at_css("#move_refused").text).to eq("Tenant ci is private, which takes grants only from protected tenants: revoke web from network protected on the Access tab first.")
     end
 
     it "refuses the console's own VM, a VM powered off or with volumes, an open change or a hold on its roots, and grants from it" do
@@ -213,8 +221,15 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(card.css("select#move_target option").map(&:text)).to eq([ "web: public, #{Tenant.find_by(key: 'web').cidr}, 13 addresses left" ])
       expect(rows).to include("Subnet | Tenant ci's /28 | VLAN #{Tenant.find_by(key: 'web').vlan_id}, #{Tenant.find_by(key: 'web').cidr} (public)", "Address | unknown | The next free from web's DHCP, in #{Tenant.find_by(key: 'web').pool_range.join('–')}",
                               "tf-config/projects/network/access_app.tf | Its egress becomes tenant web's: a new rule for github_web on 443/tcp.")
-      expect(text).to include("The VM app is in tenant ci, on its network.", "Tenant ci loses egress to github_web on 443/tcp, which only app's access file holds.",
+      expect(text).to include("The instance app is in tenant ci, on its network.", "Tenant ci loses egress to github_web on 443/tcp, which only app's access file holds.",
                               "Sharing its tenant with it today, and reaching it directly: peer.", "Grants from tenant ci on peer no longer cover app once it moves.")
+      expect(card.at_css("#move_web_warning")).to be_nil # into a public tenant: web out built in
+      Tenant.find_by!(key: "web").update!(posture: "private")
+      get instance_path(app, tab: "settings")
+      expect(card.at_css("#move_web_warning")).to be_nil # from a protected tenant: it had no web out to lose
+      ci2.update!(posture: "public")
+      get instance_path(app, tab: "settings")
+      expect(card.at_css("#move_web_warning").text.squish).to eq("web is private: no HTTP/HTTPS out; add its outbound rules first.")
       expect(ci2.key).to eq("ci")
     end
   end
@@ -257,8 +272,10 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       dump("move-run-failed-step-4")
       expect(page.text.squish).to include("Failed at step 4", "terraform exited with status 1", "4. Restart, address, DNS · failed", "✓ Restarted, unless already on its /28",
                                           "· An address in 10.27.192.0/28", "Resume from step 4", "Waits up to 15 minutes for sandbox's address, applies its DNS record, then goes on to the last step.",
-                                          "Revert and Abandon aren't offered", "A legacy tenant takes no VMs back, so to take sandbox out of tenant ci afterwards, move it on")
+                                          "Revert and Abandon aren't offered", "A legacy tenant takes no instances back, so to take sandbox out of tenant ci afterwards, move it on")
       expect(page.at_css("label[for=resume_code]").text).to eq("Code to resume")
+      get run_path(change.apply_run) # the failed step's run names the move's ways on, and links back to them
+      expect(page.at_css("#run_change").text.squish).to include("Failed at step 4", "terraform exited with status 1", "Resume, revert or abandon on change ##{change.id} →")
 
       post resume_change_request_path(change), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
@@ -266,6 +283,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(flash[:notice]).to eq("Resuming from step 4. The worker re-plans what's left and applies it.")
       expect(change.reload).to have_attributes(state: "applying", failure: nil)
       expect(change.apply_run.parameters).to eq("root" => "ci", "change_request" => change.id, "resume" => "move")
+      expect(response).to redirect_to(run_path(change.apply_run)) # its log, live, with the way back to the move
       post resume_change_request_path(change), params: { second_factor_code: totp_code(totp_secret, offset: 1) }
       expect(flash[:notice]).to eq("Only a merged move that stopped can be resumed.")
 
@@ -286,10 +304,10 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
       post revert_change_request_path(change)
       revert = change.revert_change
-      expect(response).to redirect_to(change_request_path(revert))
+      expect(response).to redirect_to(run_path(revert.latest_run)) # its propose run, which links back to the revert
       expect(revert).to have_attributes(kind: "revert", state: "proposing", move_change_request: change)
       post revert_change_request_path(change)
-      expect(flash[:alert]).to eq("Revert is offered only after a failed step 1 whose target state holds nothing of the VM.")
+      expect(flash[:alert]).to eq("Revert is offered only after a failed step 1 whose target state holds nothing of the instance.")
       get change_request_path(change)
       expect(page.at_css("#move_open_revert").text.squish).to eq("Change ##{revert.id} reverts this move and is still open: apply it, or close it to resume.")
       expect(page.at_css("#resume_code")).to be_nil
@@ -347,7 +365,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(ResizeRequest.new(instance: moved).refusal).to eq("sandbox's move (##{change.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.")
       post tidy_change_request_path(change)
       tidy = change.tidy_change
-      expect(response).to redirect_to(change_request_path(tidy))
+      expect(response).to redirect_to(run_path(tidy.latest_run)) # its propose run, which links back to the tidy change
       post tidy_change_request_path(change)
       expect(flash[:alert]).to eq("Only a move that's done and has no tidy change takes one.")
 

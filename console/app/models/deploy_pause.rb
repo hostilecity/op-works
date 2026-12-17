@@ -19,7 +19,9 @@ class DeployPause < ApplicationRecord
   def self.pause!(revision:, now: Time.current)
     transaction do
       take_lock(shared: false)
-      busy = Run.where(state: "running").where.not(job_type: READ_ONLY_JOB_TYPES).order(:id).to_a
+      # A parked run (an apply waiting for CI before its merge) has changed nothing yet, and its job, back, unparks only
+      # once the pause is lifted (Run#unpark!): a deploy may go ahead while it waits.
+      busy = Run.where(state: "running", parked_until: nil).where.not(job_type: READ_ONLY_JOB_TYPES).order(:id).to_a
       next Result.new(paused: false, busy:) if busy.any?
 
       upsert({ id: 1, paused_at: now, revision: }, unique_by: :id)

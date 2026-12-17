@@ -1,5 +1,6 @@
 # The console's OPNsense rules and aliases (ADR 0016, FR-6.1): one root and state of its own (ADR 0010), as OPNsense is
-# one firewall for every project. The console writes access_<name>.tf files here through change requests; nothing else.
+# one firewall for every project. The console writes access_<name>.tf files (a legacy VM's) and access_tenant_<name>.tf files
+# (a tenant's rules, ACCESS-PORTS) here through change requests; nothing else.
 terraform {
   backend "gcs" {
     bucket = "tf-state-hostilecity"

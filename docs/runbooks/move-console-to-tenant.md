@@ -1,23 +1,32 @@
-# Move the console's VM into a tenant (CONSOLE-MOVE-RUNBOOK)
+# Move the console's instance into a tenant (CONSOLE-MOVE-RUNBOOK)
 
-The console moves every other VM into a tenant from the VM's Settings tab (TENANT-MOVE, [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 5). Its own VM is different: the worker that would run the move runs on it. Step 1 of a move switches the VM's network card, which cuts the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of its own run, and the restart ends it. So the owner decided (2026-12-12, ADR 0021 section 4; again 2026-12-13, ADR 0023 point 5) that it moves **by hand, last, with this runbook**. The console's Settings tab refuses the move and links here.
+The console moves every other instance into a tenant from the instance's **Settings** tab (**Move to another tenant**; TENANT-MOVE, [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 5). Its own instance is different: the worker that would run the move runs on it. Step 1 of a move switches the VM's network card, which cuts the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of its own run, and the restart ends it. So the owner decided (2026-12-12, ADR 0021 section 4; again 2026-12-13, ADR 0023 point 5) that it moves **by hand, with this runbook**. The console's Settings tab says "Can't move now" and links here ("Read the runbook").
 
-It's the move the console runs for any other VM, across Terraform states, done from your laptop with `tf-config/bin/tf`:
+It's the move the console runs for any other instance, across Terraform states, done from your laptop with `tf-config/bin/tf`:
 
-- `console` leaves legacy tenant `legacy/platform` (root `tf-config/projects/platform`, state `projects/platform`) for a new tenant. This runbook calls it `platform` (root `tf-config/tenants/platform`, state `tenants/platform`). If yours has another name, use it wherever this says `platform` without `projects/`.
+- `console` leaves legacy tenant `legacy/platform` (root `tf-config/projects/platform`, state `projects/platform`) for a new tenant. This runbook calls it `platform` (root `tf-config/tenants/platform`, state `tenants/platform`). A new tenant may share a legacy tenant's name. If yours has another name, use it wherever this says `platform` without `projects/`.
 - **The same files,** written by the console's own generator (`bin/rails tenants:move_files`), so nothing is typed by hand:
   - `tf-config/tenants/platform/instance_console.tf`: the VM in the one VM shape (VM-ONE-SHAPE), on the tenant's port group, with `disk_label = "Hard disk 1"` and its `dns_zone`;
   - `tf-config/tenants/platform/import_console.tf`: the import of the VM and of its DNS record;
   - `tf-config/tenants/platform/instance_console.services.yml`, moved unchanged;
-  - `tf-config/projects/platform/removed_console.tf`: forget `module.console`, destroying nothing;
-  - `tf-config/projects/network/access_console.tf`, rewritten as the tenant's, if the console has one.
-- **The same applies, in the same order,** each from a saved plan you read first: the target (the import and the card), the source (the forget), the network project (the console's egress), then the restart, the address and the DNS record.
-- **The same records.** `bin/rails tenants:move_records` moves the console's instance row, services, backup policy and history to the tenant, as a move's step 5 does, records its access file as the move wrote it, and proposes the tidy change.
-- **A tenant of its own.** `platform` holds the console alone. lb, which faces the internet, sits in a tenant of its own with a grant to the console's HTTPS (step 2), so it doesn't share the worker's reach.
+  - `tf-config/projects/platform/removed_console.tf`: forget `module.console`, destroying nothing.
+
+  The console has no access file of its own (the only access file on main is `access_tenant_shadetree.tf`), so the move writes none, and the network project's plan shows "No changes." Its outbound rules are `platform`'s, made on the tenant's **Access** tab before the move (step 1), since outbound rules are tenant-wide (ACCESS-PORTS).
+- **The same applies, in the same order,** each from a saved plan you read first: the target (the import and the card), the source (the forget), the network project (nothing to do), then the restart, the address and the DNS record.
+- **The same records.** `bin/rails tenants:move_records` moves the console's instance row (its exposed ports with it), services, backup policy and history, service checks, sizes and PostgreSQL reads to the tenant, as a move's step 5 does, and proposes the tidy change.
+- **A tenant of its own.** `platform` holds the console alone, so the worker's outbound reach (ESXi, OPNsense's API, SSH into every network) is nobody else's. A tenant's outbound rules are one set for all its instances.
 
 The VM keeps its disk, its image and its CIS-aligned settings: only its network card, its address and the roots that hold it change.
 
-**Timing:** about two hours, most of it preparation. The console is down for 10–15 minutes, from the target's apply to the DNS check.
+**Timing:** about two hours, most of it preparation, plus the time step 1's change takes beforehand. The console is down for 15–20 minutes, from the target's apply to the Docker check after the restart.
+
+## Two facts about today's network that shape this runbook
+
+- **The legacy protected /24 (`10.27.0.0/24`, OPNsense's `lan`) still has OPNsense's default "allow LAN to any" rule.** It passes anything that starts on that /24, to every tenant, whatever the console's rules say: the console's rules live in **Firewall → Automation → Filter** and never remove an interface tab's own rules ([console-setup.md](console-setup.md)). So:
+  - **Before the move,** the console, on that /24, reaches everything through that rule. None of `platform`'s outbound rules is exercised until the console has its address in `platform`: a missing one shows only after the move (step 11), or in step 1's optional test.
+  - **After the move,** lb's tunnel (cloudflared), the deploy runner's SSH and Kamal, image builds' preseed fetch, and you on any host of that /24 still reach the console, through that rule rather than any rule of `platform`'s. That's why this runbook adds no inbound rule to `platform`.
+  - **Traffic from `platform` is the other way round:** it starts on `platform`'s interface, so the console reaches ESXi, OPNsense, fleet-cmdb and the legacy /24s only through `platform`'s outbound rules.
+- **`platform` is protected: no web egress (ADR 0024).** Protected and private tenants have no built-in HTTP/HTTPS to the internet and no private-range block, only their explicit outbound rules, DNS to their gateway, time, the baseline and SSH from management. Every host the console reaches, on the internet or in the homelab, needs an outbound rule to an OPNsense alias (step 1).
 
 ## The stopping points
 
@@ -31,30 +40,36 @@ Each step ends at a point you can roll back from. [Rollback](#rollback) has the 
 | **D.** The target's apply finished (step 8.1) | In both states, its card on `t_platform`, cut off | Card back, `state rm` of the import addresses, then revert. Or go on |
 | **E.** The source's apply finished (step 8.2) | In `platform`'s state alone | Go on. Or reverse it with a second pull request |
 
+## How you keep access during the move
+
+The console's pages come through the Cloudflare tunnel (cloudflared on lb). They're gone from the target's apply (step 8.1) until the DNS record, Unbound and cloudflared have the new address (step 9). Have these ready before step 6:
+
+- **ESXi's host client,** over the VPN: the restart, the VM's console window (log in there if SSH fails), and its network adapter for a rollback. The move doesn't change ESXi's management address.
+- **OPNsense's GUI,** for Kea's leases, Unbound and the rules. The move doesn't change it.
+- **SSH to the console VM.** Before the move, as you do today (`C` below). After the restart, at its new address in `platform`'s /28:
+  - from a host on the legacy protected /24, which reaches every tenant through the LAN rule above: `ssh -J <lb or the runner> <new address>`;
+  - from the VPN directly only if your VPN interface's rules in OPNsense pass traffic to `platform`'s /28. The console never writes rules on the VPN interface; if you're not sure, use the jump.
+- **Your laptop** for every Terraform step. Never the console VM or a shell in its containers.
+
 ## Before you start
 
 ### What must be true
 
-- **The console is last out of `legacy/platform`.** Every other VM has left it, lb included, into a tenant of its own (for example `edge`), not `platform`. VMs of other legacy tenants (fleet, sandbox, security, shadetree, stg-shadetree on the legacy public /24) may still be there: step 1 gives the worker SSH to them.
-- **The target tenant holds the console alone (recommended).** Make it from **Tenants → Create tenant** (protected), and **Write its root** if its page offers it. Its page must show it ready, with its VLAN, its /28 and its interface (`optN`), no VMs, and `tf-config/tenants/platform/` must be on main with its four files.
-
-  Why alone: a tenant's egress and its `tenant_management` entry are one rule per tenant, since OPNsense can't tell one VM of a VLAN from another. Every VM in `platform` gets 443 to ESXi's management address and OPNsense's API, SMTP, fleet-cmdb, and SSH into every tenant and the legacy /24s. The owner keeps ESXi's management behind the VPN; lb runs the internet-facing tunnel connector.
-
-  **The alternative, not recommended:** lb in `platform` with the console. Then lb and the console share a VLAN and need no grant between them, but lb gets all of the worker's reach above. A compromise of lb would then reach ESXi's management, OPNsense's API and SSH into every tenant. Take it only if you accept that, and say so on the move's pull request.
+- **lb, and the deploy runner if it's a VM of its own, are still on the legacy protected /24** (on main today: `tf-config/projects/platform/instance_lb.tf`, `network_id = module.placement.network_ids.protected`). The tunnel then reaches the console in `platform` through the LAN rule, with no rule of `platform`'s. **If lb has already left that /24, stop:** lb's tunnel would need an inbound rule into `platform` that targets the console's HTTPS, which can only be added once the console is in `platform`, through the console's pages, which come through that tunnel. This runbook doesn't cover that order.
+- **Instances still on legacy /24s** (fleet, sandbox and security on the legacy public /24 today, and `legacy/platform`'s `spike` VM) stay where they are. Step 1 gives the worker SSH to them.
+- **The target tenant exists and holds nothing.** Make it from **Tenants → Create tenant**, posture **Protected** (below), and press **Write its root** on its page once it offers it. Its page must show it ready, with its VLAN, its /28 and its OPNsense interface (`optN`), and no instances; `tf-config/tenants/platform/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
 - **The console's instance file is in the generated form and the one VM shape:** `tf-config/projects/platform/instance_console.tf` has the generated header, `source = "../../modules/vm"`, `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"`. `legacy/platform`'s state holds the VM at `module.console.vsphere_virtual_machine.this` and its record at `module.console.cloudflare_record.this[0]` (step 5.1 checks).
-- **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. A Kea reservation for it on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCPv4 → Reservations**.
+- **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. Its Kea reservation on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations.
 - **Nothing else is in flight.** On the console:
-  - **Changes** lists no open change on `legacy/platform`, `platform` or the network project, and no move holds any of them. Step 5 refuses otherwise.
-  - **Runs** shows nothing queued or running.
+  - **Overview → Waiting for you** lists nothing on `legacy/platform`, `platform` or the network project, and no move holds any of them. Step 5's task refuses otherwise.
+  - **Activity → Runs** shows nothing queued or running.
   - No console change is merged and not deployed: the last **Deploy** on main succeeded at main's head. A Deploy in the window would start the worker you stopped, and deploy to the old address.
+- **The network project is applied:** a plan of it from main shows "No changes." (step 3 runs one).
 - **A maintenance window** of two hours, with no other work on the console. Merge nothing else to main from step 5 to step 10.
 - **Your laptop** has:
   - a checkout of op-works, Terraform 1.17.3, `jq` and `dig`;
   - the credentials `tf-config/bin/tf` uses: `tf-config/terraform.tfvars` (vSphere, Cloudflare, OPNsense) and the state bucket's;
-  - the VPN to ESXi, OPNsense and the console, and SSH to the console VM.
-
-  Don't use the console VM, or a shell in its containers, for any Terraform step.
-- **ESXi's host client,** for the restart and the VM's console window. The console's own pages are gone for part of the move.
+  - the VPN to ESXi and OPNsense, and SSH to the console VM.
 
 Set these in the shell you'll use throughout, from the checkout's top. Keep the laptop on power, with sleep turned off, from step 7 to step 9: a laptop that sleeps mid-apply leaves the state locked and the apply's result in a local file (step 8, "If an apply is cut off").
 
@@ -62,51 +77,91 @@ Set these in the shell you'll use throughout, from the checkout's top. Keep the 
 M=~/console-move; mkdir -p "$M"; chmod 700 "$M"   # saved plans, state backups and the patch: never in the checkout, they hold credentials
 C=console-vm.hostilecity.net                      # how you SSH to the console VM now
 WEB='$(docker ps -qf label=role=web | head -1)'   # the console's web container, worked out on the VM
+WRK='$(docker ps -qf label=role=worker | head -1)'
 ```
 
-### 1. Let the worker reach what it needs from the tenant
+### The tenant's posture: protected
 
-From a tenant, OPNsense blocks every private range except what grants and egress allow, and passes only HTTP and HTTPS to the internet (ADR 0021 section 5). The tenant's baseline covers DNS to OPNsense on the tenant's gateway, and time. Everything else the worker reaches on a private address needs egress. A tenant's egress is one rule for the whole tenant: with the console alone in `platform`, only the console gets it.
+Pick **Protected** in Create tenant. The console needs inbound from lb's tunnel and the deploy runner: on the legacy protected /24 today, and in a public tenant of lb's own once that's done (ADR 0024 section 5). A protected tenant takes grants from any tenant and from the legacy /24s, never from the internet. A private tenant takes grants only from protected tenants, so it would refuse anything on a legacy /24 and lb in a public tenant. A public tenant would add HTTP and HTTPS to anywhere on the internet, and could take port forwards, for the instance that holds the ESXi, OPNsense and Cloudflare credentials. Protected's cost is step 1's explicit outbound list.
 
-| What the worker (or the VM) reaches | Where | Port | Needs |
+If you'd rather have public's built-in web egress than step 1's internet rows, that's your call: the rest of this runbook is the same, and step 1's homelab rows still apply.
+
+### 1. The outbound rules the console needs from `platform`
+
+Each row is an outbound rule on `platform`'s **Access** tab, to an OPNsense alias: an outbound rule's destination is an alias or another instance's exposed port, and it takes one port or range. The aliases marked "exists" are already in OPNsense, made for tenant `shadetree` (its rules are in `tf-config/projects/network/access_tenant_shadetree.tf`): reuse them. DNS to `platform`'s gateway and time are built in.
+
+**On the internet (443/TCP unless it says otherwise):**
+
+| Destination | What uses it | Alias |
+|---|---|---|
+| Google: `storage.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com` | **Every plan and apply** (Terraform's state bucket is GCS); the Backup bucket's checks, backups and restores; **operator sign-in** (the web role exchanges Google's code and reads the user, server side); the console VM's own backups, if it has a backup policy | `Google_IPv4_Ranges` (exists): URL Table in JSON format of `https://www.gstatic.com/ipranges/goog.json`, path `.prefixes[].ipv4Prefix` |
+| GitHub's API and git: `api.github.com`, `github.com` | Every run's clone, the console's pushes and pull requests, the GitHub integration's test | New, for example `GitHub_api` and `GitHub_git`: URL Table in JSON format of `https://api.github.com/meta`, paths `.api[]` and `.git[]` |
+| GHCR: `ghcr.io` | Every Deploy: Kamal on the console VM pulls the console's image | `GHCR` (exists): `https://api.github.com/meta`, path `.packages[]` |
+| GitHub's content hosts: `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`, release downloads | GHCR's image layers, a separate range from GHCR's API; the fleet agent version check (**Settings → Fleet agent**); Packer's vsphere plugin, if it isn't in the worker's cache yet | `GitHub_content` (exists): `185.199.108.0/22` |
+| Cloudflare's API: `api.cloudflare.com` | Every tenant root's plan (the DNS records); the Cloudflare integration's test | `Cloudflare` (exists), if it holds Cloudflare's IP ranges: check its content in **Firewall → Aliases** |
+| Debian: `deb.debian.org`, **80/TCP** | The console VM's apt and unattended-upgrades, and the docker and postgres roles' packages | `Debian` (exists). The console VM was imported, not built from the image: check its sources (below) and add any other host they name, such as `security.debian.org` |
+| Docker's apt: `download.docker.com` | docker-ce updates on the console VM (the docker role) | `Docker_apt` (exists) |
+| Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | Only when an image isn't on the VM yet: `postgres:17` (the postgres role), `busybox` (the preseed accessory), kamal-proxy's | `Docker_Hub` (exists) |
+| Debian's ISOs: `cdimage.debian.org` | Image builds: the worker reads `SHA256SUMS` and downloads the netinst ISO | New host alias |
+| HashiCorp: `registry.terraform.io`, `releases.hashicorp.com` | Only when `terraform init` needs a provider version that isn't in the worker's plugin cache (`storage/terraform-plugins`) | New host alias, if you want a new provider version to install without a rule change |
+| Sentry's ingest host | Error reports, only if `SENTRY_DSN` is set (below) | `Sentry` (exists), if it's the same host |
+| `SMTP_ADDRESS`, on `SMTP_PORT` (587 by default) | Alert mail (the worker) | The relay's alias. `AWS_SES_SMTP_USE2` (exists, 587) only if `SMTP_ADDRESS` is that relay |
+
+**In the homelab:**
+
+| Destination | Port | What uses it | Alias |
 |---|---|---|---|
-| ESXi's API: Terraform, guest restarts, image builds | ESXi's management address | 443/TCP | egress |
-| OPNsense's API: the network project, aliases, assignments | the address the OPNsense integration uses | 443/TCP | egress |
-| fleet-cmdb's operator API, by its private name: pre-registering and retiring hosts, the integration's Test | fleet-cmdb's address | 443/TCP | egress |
-| fleet-cmdb's agent API, for the console VM's own fleet agent | the same, unless `tenant_baseline` has `fleet_agent` | 443/TCP | egress (often the same rule) |
-| Alert mail | `SMTP_ADDRESS` | its port, often 587/TCP | egress |
-| Image builds: Packer's SSH into each build VM (`images/*.pkr.hcl`, `communicator = "ssh"`) | the protected /24, where build VMs boot | 22/TCP | egress, or an `images` tenant |
-| Services, service checks and backups on VMs still on the legacy public /24 (fleet, sandbox, security, shadetree, stg-shadetree today) | `10.28.0.0/24` | 22/TCP | egress |
-| The same on the legacy private /24, if it still holds a VM | `10.29.0.0/24` | 22/TCP | egress |
-| SSH into VMs in tenants | every tenant's /28 | 22/TCP | `tenant_management` (step 3) |
-| GitHub, the state bucket, the backup bucket, Cloudflare's API, ghcr.io, Debian's mirrors | the internet | 443/TCP | nothing |
-| DNS and time | OPNsense on the tenant's gateway | 53, 123 | nothing: the baseline |
+| ESXi's management address | 443/TCP | Terraform, guest restarts and addresses, OVA uploads for new instances, Packer's builds, test boots | New, for example `homelab_mgmt`, with OPNsense's address |
+| OPNsense's API: the address the OPNsense integration uses | 443/TCP, or the GUI's port | The network project's plans and applies, alias sync, interface assignments | The same `homelab_mgmt` |
+| fleet-cmdb: the address of its private name (the fleet-cmdb integration's URL), on the legacy public /24 | 443/TCP | Its operator API: pre-registering and retiring hosts, its test, release manifests; and the console VM's own fleet agent (`fleet_agent = true`; `tenant_baseline` has no fleet entry today) | New, for example `fleet_cmdb` |
+| The legacy public /24, `10.28.0.0/24` | 22/TCP | Services, **Check now**, PostgreSQL reads and backups, sizes on the instances still there (fleet, sandbox, security, spike) | New network alias, for example `legacy_public` |
+| The legacy protected /24, `10.27.0.0/24` | 22/TCP | Packer's SSH into each build VM and the test boot's checks (both boot on Protected Network: `images/debian13.pkr.hcl`, `tf-config/test-boot`); services and checks on lb and the runner | New network alias, for example `legacy_protected` |
+| The legacy private /24, `10.29.0.0/24` | 22/TCP | The same, only if an instance is still on it | New network alias, if needed |
+| Every tenant's /28 | 22/TCP | Ansible and checks on instances in tenants | Not an outbound rule: `tenant_management` (step 3) |
 
-Image builds: either make an `images` tenant first and point builds at it (ADR 0021 section 4, proposed), or give `platform` egress to the protected /24 on 22, as above, and the build VMs a grant to the preseed port (step 2).
+Read the values you need from the console VM before you make the aliases:
 
-Legacy /24s: one egress per legacy /24 that still holds a VM, rather than moving every legacy VM first. The app VMs can move into their tenants at their own pace; until they do, the worker still runs their services, checks and backups over SSH. Drop each once its /24 is empty.
+```sh
+ssh "$C" "docker exec $WRK printenv SMTP_ADDRESS SMTP_PORT"
+ssh "$C" "docker exec $WEB sh -c 'printenv SENTRY_DSN | sed -E \"s|^[a-z]+://[^@]*@||; s|/.*||\"'"   # the ingest host only, never the key
+ssh "$C" "grep -rhE '^(deb|URIs:)' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null"
+```
 
-1. In OPNsense (**Firewall → Aliases**), make aliases for these, for example `homelab_mgmt` (ESXi and OPNsense), `fleet_cmdb_api`, `smtp_relay`, `legacy_public` (`10.28.0.0/24`), `legacy_private` (`10.29.0.0/24`, if needed) and, for builds, `legacy_protected` (`10.27.0.0/24`). Don't start their names with `opw_`. Check that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since it's now reached across interfaces.
-2. In the console, press **Sync now** on any instance's Access card.
-3. Open **the console's Access tab**. Under **Allow egress to**, add each alias with its port and TCP, with a reason such as "the console's worker, from tenant platform". Approve and apply each.
+ESXi's address is the **ESXi host** integration's server (**Settings → Integrations**), OPNsense's the **OPNsense** integration's URL, fleet-cmdb's the **fleet-cmdb** integration's URL (`dig +short` its name).
 
-   They go in the console's own access file. While it's on the protected /24 they change nothing it can reach. The move rewrites the file as `platform`'s, and the network project's apply (step 8.3) makes them `platform`'s rules before the console has an address there. If another VM of `platform` already holds one, the move leaves it out of the console's file: the tenant has it already.
+1. **Make the aliases** in OPNsense (**Firewall → Aliases**). Don't start their names with `opw_`. A URL Table alias fills only once OPNsense has fetched it: check each lists addresses (**Firewall → Diagnostics → Aliases**). Check also that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since the console now reaches it across interfaces.
+2. On `platform`'s page, open the **Access** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
+3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker". The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw platform egress …` filter rules.
+4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw platform egress <id> to <alias>` rule per row, on `platform`'s interface, sequence 5000. `tf-config/projects/network/access_tenant_platform.tf` is on main.
 
-   With the alternative (lb in `platform`), don't add them on lb's Access tab: keep them in the console's file, so they leave `platform` with the console if it ever moves on.
+They change nothing anyone reaches today: `platform` holds no instance yet.
 
-### 2. Let the right things reach the console in the tenant
+**Optional, to test the rules before the window:** request a throwaway instance into `platform` (**Request instance** on its page), SSH to it with `ssh -J <lb or the runner> <its address>`, run the loop below with your values, then **Retire** it from its Settings tab. Every line must print `ok`. The same loop runs on the console VM after the move (step 11).
 
-On the console's Access tab, while it still answers:
+```sh
+for t in storage.googleapis.com:443 oauth2.googleapis.com:443 www.googleapis.com:443 api.github.com:443 github.com:443 ghcr.io:443 \
+         pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443 api.cloudflare.com:443 deb.debian.org:80 download.docker.com:443 \
+         registry-1.docker.io:443 cdimage.debian.org:443 <SMTP_ADDRESS>:<SMTP_PORT> <ESXi address>:443 <OPNsense address>:443 <fleet-cmdb name>:443 \
+         <an instance on the legacy public /24>:22 <lb's address>:22; do
+  timeout 5 bash -c "</dev/tcp/${t%:*}/${t##*:}" 2>/dev/null && echo "ok   $t" || echo "FAIL $t"
+done
+```
 
-- **lb's tunnel:** expose the console's HTTPS (kamal-proxy, 443) and grant it from lb's tenant (`edge` in the example). With the alternative, lb in `platform`, nothing.
-- **Image builds' preseed fetch,** unless an `images` tenant exists: expose the preseed port (`IMAGE_BUILD_HTTP`'s) and grant it from network `protected`.
-- **The deploy runner's SSH** needs nothing: `tenant_management`'s `legacy_protected` already lets the protected /24 SSH into every tenant.
+A `FAIL` names the rule or alias that's missing. Name resolution goes to the tenant's gateway, which is built in.
 
-A protected tenant takes grants from tenants, legacy networks and VMs, not from the internet. Step 5 refuses a grant `platform`'s posture doesn't take.
+### 2. Inbound: nothing to add
+
+While lb, the runner and image builds' VMs are on the legacy protected /24, they reach the console in `platform` through that /24's allow-all rule:
+
+- **lb's tunnel** to the console's HTTPS (kamal-proxy, 443);
+- **the deploy runner's** SSH and Kamal;
+- **image builds' preseed fetch,** from the build VM to `IMAGE_BUILD_HTTP`'s port.
+
+So `platform`'s **Access** tab needs no inbound rule for the move, and the console needs no exposed port on its **Network** card.
 
 ### 3. Let the worker SSH into tenants from its new place
 
-`tenant_management` in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into every tenant comes from. Add `platform` beside `legacy_protected`, with its interface and /28 from its tenant page:
+`tenant_management` in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into every tenant comes from. It's hand-written: the console doesn't change it. Add `platform` beside `legacy_protected`, with its interface and /28 from its tenant page:
 
 ```
 tenant_management = {
@@ -124,11 +179,18 @@ touched tf-config/projects/network "$M/mgmt.tfplan"; changed tf-config/projects/
 terraform -chdir=tf-config/projects/network apply "$M/mgmt.tfplan"
 ```
 
-The plan must only add the SSH rules of the new entry: on its own interface (`platform`'s `optN`), one rule per tenant it may reach, nothing else, and `changed` prints nothing. Keep `legacy_protected`: the deploy runner, and you through it, reach tenants from there. Drop it once the runner has moved too.
+The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from_management["platform"]`, one per tenant, on `platform`'s `optN`, and `changed` prints nothing. Anything else means main's network project wasn't applied: stop and find out why. Keep `legacy_protected`: the deploy runner, and you through it, reach tenants from there.
+
+**Check:** **Firewall → Automation → Filter** lists `opw t_<tenant> ssh from platform` for each tenant.
 
 ### 4. Back up
 
-- **The database:** dump it with `pg_dump` in the console's PostgreSQL container, and copy the file off the VM. If `console` has a backup policy, **Check backups now** on its Backups tab should also show a recent backup.
+- **The database,** on the console VM. Its PostgreSQL container is named `postgres`:
+  ```sh
+  ssh "$C" "docker exec postgres pg_dumpall -U postgres | gzip" > "$M/console-db.sql.gz"
+  gunzip -t "$M/console-db.sql.gz" && ls -l "$M/console-db.sql.gz"
+  ```
+  If `console` has a backup policy, **Back up now** on its **PostgreSQL** tab takes one to the Backup bucket too; **Check backups now** shows it.
 - **The VM:** take a snapshot of `console` in the host client (**Actions → Snapshots → Take snapshot**). Leave "Snapshot the virtual machine's memory" off.
 - **The three states,** from your laptop on main:
   ```sh
@@ -139,7 +201,7 @@ The plan must only add the SSH rules of the new entry: on its own interface (`pl
   tf-config/bin/tf network init -input=false
   tf-config/bin/tf network state pull > "$M/projects-network.tfstate"
   ```
-  The second is the empty state `platform`'s creation wrote.
+  The second is the empty state `platform`'s root wrote.
 
 ## Write the files (the console still up)
 
@@ -151,7 +213,7 @@ The window starts here. Pause runs first, as a deploy does, so no run changes th
 ssh "$C" "docker exec $WEB bin/rails runner 'r = DeployPause.pause!(revision: %q(console-move)); puts r.paused ? %q(Paused.) : %q(Busy: runs ) + r.busy.map(&:id).join(%q(, ))'"
 ```
 
-Queued runs wait while it holds. It lifts itself after the worker's stop timeout plus 30 minutes (3 hours 30 by default), so if the review takes longer, run it again.
+It prints `Paused.` Queued runs wait while it holds. It lifts itself after the worker's stop timeout plus 30 minutes (3 hours 30 by default), so if the review takes longer, run it again.
 
 1. **The DNS record's import ID,** from `legacy/platform`'s state:
    ```sh
@@ -164,7 +226,7 @@ Queued runs wait while it holds. It lifts itself after the worker's stop timeout
    git fetch origin
    git archive origin/main tf-config | ssh "$C" "docker exec -i $WEB sh -c 'rm -rf /tmp/move && mkdir /tmp/move && tar -C /tmp/move -xf - && cd /tmp/move && git init -q && git add -A && git -c user.name=move -c user.email=move@localhost commit -qm main'"
    ```
-3. **The files.** The task checks everything a move from the Settings tab checks, but the console's own refusal: `platform` ready with room, nothing open or held on the three roots, the instance file in the one shape, one disk, its services file as the console wrote it, grants the tenant's posture takes, no tidy change open for `console`. Then it writes the files with the generator a move's propose run uses, into `/tmp/move`:
+3. **The files.** The task checks everything a move from the Settings tab checks, but the console's own refusal: `platform` ready with its root written and room, nothing open or held on the three roots, the instance file in the one shape, one disk, its services file as the console wrote it, no rule of its tenant targeting it and no rule anywhere from it, no tidy change open for `console`. Then it writes the files with the generator a move's propose run uses, into `/tmp/move`:
    ```sh
    ssh "$C" "docker exec -e ROOT=/tmp/move -e RECORD_ID=$RECORD_ID $WEB bin/rails 'tenants:move_files[console,platform]'"
    ```
@@ -176,9 +238,8 @@ Queued runs wait while it holds. It lifts itself after the worker's stop timeout
    Deleted tf-config/projects/platform/instance_console.tf
    Deleted tf-config/projects/platform/instance_console.services.yml
    Created tf-config/projects/platform/removed_console.tf
-   Updated tf-config/projects/network/access_console.tf
    ```
-   The last line only if the console has an access file (steps 1 and 2). `Refused: ...` means the task stopped before writing, or partway on a file it won't overwrite: fix what it says, then run 2 and 3 again. Step 2 starts `/tmp/move` afresh from main, so nothing from the refused run is kept.
+   No access file: the console has none. `Refused: ...` means the task stopped before writing, or partway on a file it won't overwrite: fix what it says, then run 2 and 3 again. Step 2 starts `/tmp/move` afresh from main, so nothing from the refused run is kept.
 4. **Bring them back** as a patch, and apply it on a new branch:
    ```sh
    ssh "$C" "docker exec $WEB sh -c 'cd /tmp/move && git add -A && git diff --cached --binary'" > "$M/files.patch"
@@ -187,16 +248,17 @@ Queued runs wait while it holds. It lifts itself after the worker's stop timeout
    git status --short
    ```
 5. **Read the diff.** `git diff --cached -M` must show:
-   - `instance_console.tf` renamed into `tf-config/tenants/platform/`, its module changing in one line only: `network_id` from `module.placement.network_ids.protected` to `module.placement.tenant_network_id`. `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"` are as they were. Its checksum line changes too.
+   - `instance_console.tf` renamed into `tf-config/tenants/platform/`, its module changing in one line only: `network_id` from `module.placement.network_ids.protected` to `module.placement.tenant_network_id`. `disk_label = "Hard disk 1"`, `dns_zone = "hostilecity.net"` and `fleet_agent = true` are as they were. Its checksum line changes too.
    - `instance_console.services.yml` renamed, unchanged.
    - `import_console.tf`, new: `module.console.vsphere_virtual_machine.this` from `"/ha-datacenter/vm/console"`, and `module.console.cloudflare_record.this[0]` from `$RECORD_ID`.
    - `removed_console.tf`, new: `from = module.console`, with `destroy = false`.
-   - `access_console.tf`, if there: `network = "tenant"`, `tenant = "platform"`, and its egress on `platform`'s side. Its exposures and grants as they were.
+   - Nothing under `tf-config/projects/network/`.
 6. **Save the reverse move's files** for stopping point E, while the console is easy to reach. They're the same two files the other way round, from the same generator:
    ```sh
    mkdir -p "$M/reverse"
    ssh "$C" "docker exec -e RECORD_ID=$RECORD_ID $WEB bin/rails runner 'print Generated::MoveFiles::ImportFile.new(tenant: %q(legacy/platform), name: %q(console), record_id: ENV.fetch(%q(RECORD_ID))).content'" > "$M/reverse/import_console.tf"
    ssh "$C" "docker exec $WEB bin/rails runner 'print Generated::MoveFiles::RemovedFile.new(tenant: %q(platform), name: %q(console)).content'" > "$M/reverse/removed_console.tf"
+   head -3 "$M/reverse/"*.tf   # each starts with the generated header
    ```
 7. **Commit, push and open a pull request,** for example "Move console into tenant platform, by hand (CONSOLE-MOVE-RUNBOOK)", and wait for Infra CI. It's reviewed and merged by hand, not through the console's approval, since the console can't apply it. **Don't merge it yet.**
 
@@ -206,12 +268,14 @@ Stopping point **A**.
 
 ### 6. Stop the worker
 
-Runs are paused since step 5. Check the console's **Runs** page shows nothing running: a run that started before the pause must finish first, since stopping the worker would cut it off. Then, on the console VM (`ssh "$C"`), note the worker container's name for step 10, and stop it:
+Runs are paused since step 5. Check **Activity → Runs** shows nothing running: a run that started before the pause must finish first, since stopping the worker would cut it off. Then, on the console VM (`ssh "$C"`), note the worker container's name for step 10, and stop it:
 
 ```sh
 docker ps --filter label=role=worker --format '{{.Names}}'
 docker stop $(docker ps -qf label=role=worker)
 ```
+
+**Check:** `docker ps --filter label=role=worker` lists nothing. A container you stopped stays stopped through the guest's restart and a Docker restart (step 9; Kamal's `unless-stopped` policy) until you start it in step 10.
 
 Make no change from the console's pages from here to step 13, an agent-version change included: they would queue behind the pause and run against roots the console's records don't match yet.
 
@@ -237,17 +301,17 @@ The web role keeps answering until the target's apply.
    disks() { terraform -chdir="$1" show -json "$2" | jq '[.resource_changes[] | select(.type == "vsphere_virtual_machine" and .change.before != null and .change.before.disk != .change.after.disk)] | length'; }
    touched tf-config/tenants/platform "$M/target.tfplan";  changed tf-config/tenants/platform "$M/target.tfplan";  disks tf-config/tenants/platform "$M/target.tfplan"
    touched tf-config/projects/platform "$M/source.tfplan"; disks tf-config/projects/platform "$M/source.tfplan"
-   touched tf-config/projects/network "$M/network.tfplan"; changed tf-config/projects/network "$M/network.tfplan"
+   touched tf-config/projects/network "$M/network.tfplan"
    ```
    Never post `show -json`'s output or a saved plan anywhere: they hold the credentials.
 
    | Root | Must show, and nothing else | Its summary |
    |---|---|---|
-   | Target, `tenants/platform` | `update (import /ha-datacenter/vm/console) module.console.vsphere_virtual_machine.this`, whose `changed` line has `k` `["network_interface"]`: in words, only `network_interface[0].network_id`, from Protected Network's to `t_platform`'s. `update (import <RECORD_ID>) module.console.cloudflare_record.this[0]`, whose `k` is `["allow_overwrite","content"]`: `content` the same address, and `allow_overwrite`, which the import doesn't read back (VM-ONE-SHAPE's spike step 7, #239). Under "Changes to Outputs", `console-ipv4` is added: expected. | 2 to import, 0 to add, 2 to change, 0 to destroy |
+   | Target, `tenants/platform` | `update (import /ha-datacenter/vm/console) module.console.vsphere_virtual_machine.this`, whose `changed` line has `k` `["network_interface"]`: in words, only `network_interface[0].network_id`, from Protected Network's to `t_platform`'s. `update (import <RECORD_ID>) module.console.cloudflare_record.this[0]`, whose `k` is `["allow_overwrite","content"]`: `content` the console's current address, never a `172.x` Docker bridge (`modules/vm` skips those, #287), and `allow_overwrite`, which the import doesn't read back (VM-ONE-SHAPE's spike step 7, #239). Under "Changes to Outputs", `console-ipv4` is added: expected. | 2 to import, 0 to add, 2 to change, 0 to destroy |
    | Source, `platform` | `forget module.console.vsphere_virtual_machine.this` and `forget module.console.cloudflare_record.this[0]`. Nothing of lb or the spike. Under "Changes to Outputs", `console-ipv4` is removed: expected. | 0 to add, 0 to change, 0 to destroy, 2 to forget |
-   | Network | Only the console's egress rules, `module.access_console.opnsense_firewall_filter.egress["<id>"]`: each moving onto `platform`'s interface (`optN`), from `platform`'s alias in place of the console's host alias, as an update or a replacement; deleted for one the tenant already held. With no egress of its own, "No changes." | Only those |
+   | Network | Nothing: the console has no access file, and `platform`'s rules were applied in steps 1 and 3. `touched` prints nothing. | "No changes." |
 
-   **Any other change means stop:** a create, a destroy or a replace of the VM or its record, another address, an interface, an alias, Kea, or another VM's rules. Don't apply; roll back from stopping point **B**. **Any `disk` change means stop,** whatever else the plan shows: both `disks` lines must print `0`. `disks` is stricter than the console's own disk check (`disk_refusals`): it counts any difference in `disk` at all, so a `0` here passes that check too.
+   **Any other change means stop:** a create, a destroy or a replace of the VM or its record, another address, an interface, an alias, Kea, or anything in the network project. Don't apply; roll back from stopping point **B**. **Any `disk` change means stop,** whatever else the plan shows: both `disks` lines must print `0`. `disks` is stricter than the console's own disk check (`disk_refusals`): it counts any difference in `disk` at all, so a `0` here passes that check too.
 
 ### 8. Apply, in order
 
@@ -281,54 +345,61 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    **Check:** `terraform -chdir=tf-config/projects/platform state list | grep '^module.console\.'` prints nothing, and the host client still lists `console`, powered on. **If it fails:** the VM is in both states, its card on `t_platform`. Plan the source again, read it as in step 7 (forget only), and apply it.
 
    Stopping point **E**.
-3. **The network project.** The console's egress rules become `platform`'s, before it has an address there:
-   ```sh
-   terraform -chdir=tf-config/projects/network apply -lock-timeout=5m "$M/network.tfplan"
-   ```
-   **Check:** OPNsense's **Firewall → Rules → `t_platform`** lists the console's egress rules. **If it fails:** plan the network project again, read it as in step 7, and apply it.
+3. **The network project.** Its plan was "No changes.": there's nothing to apply. **Check:** `tf-config/bin/tf network plan` still ends "No changes."
 
-### 9. Restart, its address, its DNS record
+### 9. Restart, its address, Docker, its DNS record
 
 1. **Restart.** In the host client, open `console` and choose **Actions → Guest OS → Restart**. Use **Power → Reset** only if guest tools don't answer.
-2. **Its address.** Wait for the summary to show an IP address in `platform`'s DHCP range: the block's address plus 2 to plus 14 (for `10.27.192.0/28`, `10.27.192.2` to `10.27.192.14`). OPNsense's **Services → Kea DHCPv4 → Leases** lists it too. No address after a few minutes means one of these:
+2. **Its address.** Wait for an IP address in `platform`'s DHCP range: the /28's address plus 2 to plus 14 (for `10.27.192.16/28`, `10.27.192.18` to `10.27.192.30`). The console runs Docker, so the summary may show a Docker bridge's address (`172.16.0.0/12`, such as `172.18.0.1`) first: look at the VM's full address list (**Networking**), not only the first. OPNsense's Kea leases (**Services → Kea DHCP → Leases DHCPv4**) list it too. No address after a few minutes means one of these:
    - the guest has a static address: fix it in the VM's console window;
    - the uplink doesn't carry `platform`'s VLAN: switch2's trunk to the ESXi host;
-   - Kea doesn't serve `t_platform`.
-3. **Its record,** with a plan targeted at it:
+   - Kea doesn't serve `t_platform`: its subnet should be under **Services → Kea DHCP → Kea DHCPv4**, made by the network project.
+3. **Docker, by hand.** MOVE-RESTARTS-SERVICES (#275) isn't built: nothing restarts Docker after a move. Docker fixes each container's upstream resolvers when it starts, and the console VM's Docker may have started before its DHCP lease, as stg-shadetree's did (2026-12-15). From a host on the legacy protected /24, or in the VM's console window:
+   ```sh
+   ssh -J <lb or the runner> <new address>
+   grep nameserver /etc/resolv.conf     # platform's gateway: the /28's address plus 1
+   for c in $(docker ps -q); do printf '%s: ' "$(docker inspect -f '{{.Name}}' "$c")"; sudo grep -hE '^nameserver|ExtServers' "$(docker inspect -f '{{.ResolvConfPath}}' "$c")" | tr '\n' ' '; echo; done
+   ```
+   Each container must list the gateway: `nameserver <gateway>`, or `nameserver 127.0.0.11` with `# ExtServers: [host(<gateway>)]` on the kamal network. If the host's `resolv.conf` has no gateway, renew its lease first (`sudo ifdown <nic> && sudo ifup <nic>` in the VM's console window, or restart again). If any container lists `127.0.0.1`, `::1` or nothing, restart Docker itself:
+   ```sh
+   sudo systemctl restart docker
+   systemctl is-active docker && docker info --format '{{.ServerVersion}}'   # "active", then a version
+   docker ps --format '{{.Names}}\t{{.Status}}'
+   ```
+   `postgres`, the web container, `kamal-proxy` and the preseed accessory (if `IMAGE_BUILD_HTTP` is set) must be `Up`; the worker stays stopped. Start any other that isn't, in this order: `docker start postgres`, then the web container, then `docker start kamal-proxy`. Run the resolver loop again. Then check the web role answers locally:
+   ```sh
+   curl -sk -o /dev/null -w '%{http_code}\n' --resolve <APP_HOST>:443:127.0.0.1 https://<APP_HOST>/up   # 200
+   ```
+4. **Its record,** with a plan targeted at it, from your laptop:
    ```sh
    tf-config/bin/tf tenants/platform plan -target=module.console.cloudflare_record.this -out="$M/dns.tfplan"
    touched tf-config/tenants/platform "$M/dns.tfplan"; changed tf-config/tenants/platform "$M/dns.tfplan"
    terraform -chdir=tf-config/tenants/platform apply -lock-timeout=5m "$M/dns.tfplan"
    ```
-   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["content"]`, from the old address to the new one. Anything else means stop: don't apply it.
-4. **Flush the old answer** from OPNsense's resolver, which lb and the tenants use. On OPNsense's shell:
+   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["content"]`, from the old address to the new one in `platform`'s /28. Anything else means stop: don't apply it. "guest tools report no address that can be its own" means VMware Tools reports only Docker bridges so far: wait a minute and plan again.
+5. **Flush the old answer** from OPNsense's resolver, which lb and the tenants use. On OPNsense's shell:
    ```sh
    unbound-control -c /var/unbound/unbound.conf flush console-vm.hostilecity.net
    ```
-   or restart Unbound in **Services → Unbound DNS → General**. Then refresh the aliases, so the console's host alias, which the grants on it use, follows now rather than within the hour:
-   ```sh
-   configctl filter refresh_aliases
-   ```
-5. **Check the name,** from OPNsense's resolver and from lb (reached through a host on the protected /24). Both must give the new address:
+   or restart Unbound in **Services → Unbound DNS → General**.
+6. **Check the name,** from OPNsense's resolver and from lb. Both must give the new address:
    ```sh
    dig +short console-vm.hostilecity.net @<OPNsense's address>
-   ssh -J <the deploy runner> lb 'dig +short console-vm.hostilecity.net'
+   ssh lb 'dig +short console-vm.hostilecity.net'   # or with -J through the runner
    ```
-6. **The tunnel.** Open the console's URL. If the tunnel can't reach it, restart cloudflared on lb (`sudo systemctl restart cloudflared`, or its container), since it may still hold the old address.
+7. **The tunnel.** Open the console's URL. If the tunnel can't reach it, restart cloudflared on lb (`sudo systemctl restart cloudflared`, or its container), since it may still hold the old address. lb reaches the console's 443 through the protected /24's allow-all rule.
 
-Don't wait out the record's hour (owner, 2026-12-12): the flush and the alias refresh above bring OPNsense up to date.
+Don't wait out the record's hour (owner, 2026-12-12): the flush brings OPNsense up to date.
 
 ### 10. Tell the console's database, then start the worker
 
-The worker is still stopped, so no plan has seen the move. Move the records first, so the next plans find the console where it is.
-
-From here on, reach the console VM at its new address through a host on the protected /24, since `tenant_management` lets only that /24 and `platform` SSH into a tenant (for example `ssh -J <the deploy runner> <new address>`), or use its console window in the host client.
+The worker is still stopped, so no plan has seen the move. Move the records first, so the next plans find the console where it is. On the console VM, at its new address (step 9.3's `ssh -J`):
 
 1. Move its records, naming yourself for the audit log and the move's merge commit (from step 7):
    ```sh
    docker exec -e ACTOR=<your operator email> -e MERGE_SHA=<the merge commit> $(docker ps -qf label=role=web | head -1) bin/rails 'tenants:move_records[console,platform]'
    ```
-   It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection with it), its services and backup policy, and its backup, service and size history to `platform`. If the move rewrote the console's access file, it records that file as main has it now, as an applied change, so the Access tab and the egress the console holds read what's on main. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `platform` (step 12), that audit entry is what makes the console still refuse a move of its own VM. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
+   It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection and exposed ports with it), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `platform`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `platform` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
    ```
    console's instance, services, backup policy and history, service checks and sizes are tenant platform's.
    Change #N deletes import_console.tf and removed_console.tf: its plans run once the worker is back.
@@ -338,12 +409,15 @@ From here on, reach the console VM at its new address through a host on the prot
    docker start <the container from step 6>
    docker exec $(docker ps -qf label=role=web | head -1) bin/rails runner 'p DeployPause.resume!'
    ```
+   **Check:** `docker ps --filter label=role=worker` lists it `Up`, and its resolvers are the gateway's (step 9.3's loop).
 
 ## Check (the console back)
 
 ### 11. The worker's reach, and the integrations
 
-1. In **Settings → Integrations**, press **Test** on each. Each must pass from the new address:
+1. **Outbound,** on the console VM: step 1's loop. Every line `ok`. A `FAIL` is a missing outbound rule or alias: add it on `platform`'s **Access** tab (step 1) and approve its change, which needs the worker to reach GitHub, OPNsense and the state bucket. If it can't reach those, roll back from stopping point **E**, or add the missing rule by hand on `t_platform`'s tab in OPNsense (**Firewall → Rules**) as a stopgap, then through the console, and delete the hand rule once the console's is applied.
+2. **Sign in** to the console again, in a private window: it proves the web role reaches Google.
+3. In **Settings → Integrations**, open each and press **Test the saved settings**. Each must pass from the new address:
    - **ESXi host** and **ESXi host networking**
    - **OPNsense**
    - **GitHub**
@@ -351,17 +425,17 @@ From here on, reach the console VM at its new address through a host on the prot
    - **Backup bucket**, if set up
    - **Cloudflare**
    - **fleet-cmdb**: its operator API, by its private name
-   - **VM access (SSH)**
-2. Press **Refresh** on Instances. `platform`'s plan and `legacy/platform`'s must both end "No changes." That shows the worker cloned from GitHub, read both states from the bucket, and refreshed ESXi and Cloudflare. `console` is listed in `platform` with its new address.
-3. Press **Check now** on an instance with services in another tenant, and on one still on the legacy public /24 (shadetree, for example): the worker reaches both over SSH.
-4. **Alert mail.** The worker alone holds the SMTP password. Check `ALERT_EMAIL` is set on the worker (`docker exec $(docker ps -qf label=role=worker | head -1) printenv ALERT_EMAIL` prints your address), then send a test, and check it arrives:
+   - **Instance access (SSH)**
+4. Press **Refresh** on **Instances**. `platform`'s plan and `legacy/platform`'s must both end "No changes." That shows the worker cloned from GitHub, read both states from the bucket, and refreshed ESXi and Cloudflare. `console` is listed in `platform` with its new address.
+5. On an instance's **Services** tab, press **Check now**: on one in another tenant (shadetree, through `tenant_management`), and on one still on the legacy public /24 (fleet, for example). The worker reaches both over SSH.
+6. **Alert mail.** The worker alone holds the SMTP password. Check `ALERT_EMAIL` is set on the worker (`docker exec $(docker ps -qf label=role=worker | head -1) printenv ALERT_EMAIL` prints your address), then send a test, and check it arrives:
    ```sh
    docker exec $(docker ps -qf label=role=worker | head -1) bin/rails runner 'p Alerts.deliver(subject: "Test after the console moved", body: "SMTP works from tenant platform.")'
    ```
    It prints `true` once the mail is sent.
-5. **The tidy change** (step 13) has its two plans and its pull request: a push to GitHub from the new address.
+7. **The tidy change** (step 13) has its two plans and its pull request: a push to GitHub from the new address.
 
-**If any check fails** and adding the egress it lacks (step 1) doesn't fix it within the window, roll back from stopping point **E**.
+**If any check fails** and adding the outbound rule it lacks (step 1) doesn't fix it within the window, roll back from stopping point **E**.
 
 ### 12. Update what still holds the old address
 
@@ -369,23 +443,23 @@ The console can't change these (`MoveRequest::HOLDERS`):
 
 - The GitHub `console` environment's variables:
   - `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS`, if they name the address rather than `console-vm.hostilecity.net`;
-  - `IMAGE_BUILD_HTTP`: the new address, the same port. It must be an IP address, so give the console a Kea reservation in `platform`'s /28 (**Services → Kea DHCPv4 → Reservations**, its MAC from the host client) to keep it. The preseed accessory stays down until the Deploy below starts it on the new address;
+  - `IMAGE_BUILD_HTTP`: the new address, the same port. It must be an IP address, so give the console a Kea reservation in `platform`'s /28 (**Services → Kea DHCP → Kea DHCPv4**, Reservations, its MAC from the host client) to keep it. The preseed accessory still listens on the old address until the Deploy below starts it on the new one;
   - `DB_HOST`, if it names the address;
   - `TRUSTED_PROXIES` needs nothing: it names lb, not the console.
 - The tunnel's origin (`ORIGIN_HOST`), if it names the address rather than a name.
 - `known_hosts` on any machine that reaches the console by address.
-- **`console_vm` in `console/config/console.yml`:** `{ tenant: platform, name: console }`. Until this is deployed, the console knows its own VM only by the "Move by hand recorded" audit entry (`MoveRequest.console_vm?`), and new VMs get its protection only by name in `legacy/platform`. Open a pull request with this line and merge it once Console CI passes, **before you approve the tidy change**. Its Deploy goes to the new `DEPLOY_HOST`, and starts the preseed accessory on the new `IMAGE_BUILD_HTTP`.
+- **`console_vm` in `console/config/console.yml`:** `{ tenant: platform, name: console }`. Until this is deployed, the console knows its own instance only by the "Move by hand recorded" audit entry (`MoveRequest.console_vm?`). Open a pull request with this line and merge it once Console CI passes, **before you approve the tidy change**. Its Deploy goes to the new `DEPLOY_HOST`: the console VM pulls the image from GHCR and its layers from `pkg-containers.githubusercontent.com` (step 1's `GHCR` and `GitHub_content` rules), and the Deploy starts the preseed accessory on the new `IMAGE_BUILD_HTTP`.
 
 Once that Deploy has finished:
 
-- **An image build.** Press **Build now** on **Images**. Its run must reach the build VM over SSH and serve the preseed, and its test boot must pass.
-- **fleet-cmdb:** **Test** on its integration again, and the console's host there shows the new address after the agent's next report.
+- **An image build.** Press **Build now** on **Images**. Its run downloads the ISO (`cdimage.debian.org`), reaches the build VM over SSH on the protected /24, serves the preseed, and its test boot must pass.
+- **fleet-cmdb:** **Test the saved settings** on its integration again, and the console's host there shows the new address after the agent's next report.
 
 Delete the step 4 snapshot once everything has run normally for a day.
 
 ### 13. The tidy change
 
-`tenants:move_records` proposed it, as the console does after a move: it deletes `tf-config/tenants/platform/import_console.tf` and `tf-config/projects/platform/removed_console.tf`. Until it's applied, no VM named `console` is requested or moved into either root, and `console` isn't resized.
+`tenants:move_records` proposed it, as the console does after a move: it deletes `tf-config/tenants/platform/import_console.tf` and `tf-config/projects/platform/removed_console.tf`. Until it's applied, no instance named `console` is requested or moved into either root, and `console` isn't resized.
 
 Approve it on its page once step 12's Deploy has finished and both plans show "No changes." It needs no second factor (owner, 2026-12-13), and its apply changes nothing. Anything in either plan means the move isn't finished: find out why first.
 
@@ -395,7 +469,19 @@ If it was closed without being applied, propose it again (once `console_vm` name
 docker exec $(docker ps -qf label=role=web | head -1) bin/rails runner 'p ConsoleMove.new(name: "console", target: "platform").propose_tidy!(actor: ConsoleMove.actor(ENV["ACTOR"])).id'
 ```
 
-Then move the console's notes from `tf-config/projects/platform/README.md` to `platform`'s tenant page. `legacy/platform` is empty, and LEGACY-TENANT-DELETE can delete it.
+Then move the console's notes from `tf-config/projects/platform/README.md` to `platform`'s tenant page. `legacy/platform` still holds lb and the spike, so it stays.
+
+## What's manual today
+
+The console runs none of these for its own instance, and some for no instance yet:
+
+- **Every Terraform step** (7 to 9, and rollback), from your laptop: the console can't apply a move that cuts off its own worker.
+- **Restarting Docker after the move** (step 9.3): MOVE-RESTARTS-SERVICES (#275) is specified, not built. No move, the console's or another's, restarts the Docker daemon or containers or checks their resolvers, and the Services tab has no **Restart services** yet.
+- **The aliases** (step 1): the console never creates or edits OPNsense aliases (ADR 0016). You make them, then **Sync now**.
+- **`tenant_management`** (step 3): a hand-written file, applied from your laptop.
+- **Pausing runs, and stopping and starting the worker** (steps 5, 6, 10).
+- **Flushing Unbound and restarting cloudflared** (step 9).
+- **What holds the old address** (step 12): the GitHub variables, the Kea reservation for `IMAGE_BUILD_HTTP`, `known_hosts`, and the `console_vm` pull request.
 
 ## Rollback
 
@@ -407,9 +493,11 @@ From your laptop, at the stopping point you reached. Afterwards, start the worke
 ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 ```
 
+`platform`'s outbound rules and `tenant_management`'s entry can stay: they serve nobody until an instance is in `platform`.
+
 **B. Merged, and the target's state holds nothing of `console`.** That includes a target apply that failed before importing anything: `terraform -chdir=tf-config/tenants/platform state list | grep '^module.console\.'` prints nothing.
 
-1. Revert the merge on GitHub (**Revert** on the pull request), and merge the revert once Infra CI passes. Every file is back as it was, the access file included.
+1. Revert the merge on GitHub (**Revert** on the pull request), and merge the revert once Infra CI passes. Every file is back as it was.
 2. On main, plan all three roots with `tf-config/bin/tf`. Each must show "No changes."
 
 **C. The target's apply failed part way, the card still on Protected Network** (the host client shows Network adapter 1 on Protected Network). The target's state may hold the import, which `legacy/platform`'s state also holds. This is the console's Abandon (owner, 2026-12-13), by hand, since the console can't run it on itself: `terraform state rm` of exactly the import addresses the target's state holds, and nothing else.
@@ -429,7 +517,7 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 
 **D. The target's apply finished, the source's not.** The VM is in both states, its card on `t_platform`. Going on with step 8.2 is usually simpler. To go back:
 
-1. Put the card back. In the host client, `console` → **Edit settings** → **Network adapter 1** → **Protected Network** → **Save**. Then **Actions → Guest OS → Restart**, and check it has its old address again (Kea's reservation), and `dig +short console-vm.hostilecity.net` gives it: the record hasn't changed yet.
+1. Put the card back. In the host client, `console` → **Edit settings** → **Network adapter 1** → **Protected Network** → **Save**. Then **Actions → Guest OS → Restart**, and check it has its old address again (Kea's reservation), and `dig +short console-vm.hostilecity.net` gives it: the record hasn't changed yet. Check its containers' resolvers as in step 9.3, and restart Docker if they need it.
 2. Then C, steps 1 to 3.
 
 **E. The source forgot it** (step 8.2 ran). The VM is in `platform`'s state alone, so neither a revert nor `state rm` takes it back. Going on is the way, and step 11's failures should be fixed toward it. To go back anyway, reverse the move by hand with a second pull request:
@@ -439,19 +527,28 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
    ```sh
    docker exec -e ACTOR=<your operator email> $(docker ps -qf label=role=web | head -1) bin/rails 'tenants:move_records_back[console,platform]'
    ```
-   It moves the instance row, services, backup policy and history back to `legacy/platform`, records the console's access file as it was before the move (the revert below puts it back on main), and audits it as "Move by hand recorded", from `platform` to `legacy/platform`.
+   It moves the instance row, services, backup policy and history back to `legacy/platform`, and audits it as "Move by hand recorded", from `platform` to `legacy/platform`.
 3. On a new branch from main, revert the move's merge commit (`git revert -m 1 <merge sha>`), then add the reverse move's files from step 5.6:
    ```sh
    cp "$M/reverse/import_console.tf" tf-config/projects/platform/
    cp "$M/reverse/removed_console.tf" tf-config/tenants/platform/
    ```
    Open the pull request, and merge it once Infra CI passes. If they aren't already, pause runs and stop the worker, as in steps 5 and 6.
-4. Pull main and init the three roots, as in step 7.2. Save and read the three plans as in step 7, the other way round: `legacy/platform` imports both (its card already on Protected Network, so only the record's `content` and `allow_overwrite` change), `platform` forgets both, the network project moves the egress rules back. No `disk` change. Apply them in that order, as in step 8.
-5. Plan `legacy/platform`'s record alone, as in step 9.3 with `platform` in place of `tenants/platform`: it must show "No changes." now. Flush Unbound and check with `dig`, as in step 9.
+4. Pull main and init the three roots, as in step 7.2. Save and read the three plans as in step 7, the other way round: `legacy/platform` imports both (its card already on Protected Network, so only the record's `content` and `allow_overwrite` change), `platform` forgets both, the network project shows "No changes." No `disk` change. Apply them in that order, as in step 8.
+5. Plan `legacy/platform`'s record alone, as in step 9.4 with `platform` in place of `tenants/platform`: it must show "No changes." now. Flush Unbound and check with `dig`, as in step 9.
 6. A third pull request deletes `tf-config/projects/platform/import_console.tf` and `tf-config/tenants/platform/removed_console.tf`. Both plans must show "No changes." Then start the worker and lift the pause.
 
 **If the VM itself is broken,** revert to the step 4 snapshot in the host client. Then do whichever of B to E you reached, so Terraform's states and the DNS record match the VM again. A snapshot taken before the move also predates any database writes since; the step 4 dump is the record of those.
 
 ## Dry run
 
-Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. The owner reviews this runbook and the log before the window.
+Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. The owner reviews this runbook and the log before the window. stg-shadetree's and shadetree's moves into tenant `shadetree` (2026-12-15 and 16) ran the same files and applies through the console.
+
+## Notes: gaps this runbook works around
+
+Not decided here; listed so they're seen:
+
+- **The legacy protected /24's allow-all rule** is what lets lb, the runner and build VMs reach the console after the move. If it's removed, the console needs exposed ports (HTTPS 443, the preseed port, SSH) and inbound rules into `platform` from wherever lb, the runner and build VMs are then. It also means any VM on that /24 reaches every tenant today, whatever the tenants' rules.
+- **lb leaving the protected /24 before the console** (ADR 0024 section 5's public tenant for lb) isn't covered: the inbound rule its tunnel would need can only target the console once the console is in `platform`.
+- **`RunnerRead` rows** (the GitHub runner tab's reads) are keyed by tenant and aren't moved by a move's step 5 or by `tenants:move_records`. The console VM runs no GitHub runner, so nothing is lost here.
+- **`docs/runbooks/console-setup.md` step 6** still says "Sync now on any instance's Access card"; since ACCESS-PORTS it's on a tenant's **Access** tab.

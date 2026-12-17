@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Context
 
-[ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). Screen: [Services](../../mockups/console/services.html).
+[ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). Screen: [Services](../../mockups/console/services.html) (its /services page is removed: services are managed on each instance's page, owner, 2026-12-17).
 
 ## Scope
 

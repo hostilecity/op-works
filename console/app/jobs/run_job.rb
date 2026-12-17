@@ -36,9 +36,12 @@ class RunJob < ApplicationJob
   # value (review R71-3).
   def perform(run_id)
     @run = Run.find(run_id)
+    worker = "#{Socket.gethostname}:#{Process.pid}"
     begin
-      return unless @run.claim!(worker: "#{Socket.gethostname}:#{Process.pid}")
+      # A parked run's job, back (Runs::Parked): it goes on from the start of execute, which picks up where it waited.
+      return unless @run.parked? ? @run.unpark!(worker:) : @run.claim!(worker:)
     rescue Runs::Paused
+      @run.park!(PAUSED_RETRY) if @run.parked? # still parked, its heartbeat fresh until it's tried again
       return retry_job(wait: PAUSED_RETRY) # a deploy is running: the run stays queued and is tried again
     end
 
@@ -49,6 +52,8 @@ class RunJob < ApplicationJob
       @run.finish!("succeeded")
     rescue Runs::Ended
       nil # ended elsewhere (recovered or cancelled); that is already recorded
+    rescue Runs::Parked => e
+      retry_job(wait: e.wait) if @run.park!(e.wait) # back after wait, off any worker thread meanwhile
     rescue Runs::Failure => e
       (log || RunLog.new(@run)).console("Failed: #{e.message}")
       @run.finish!("failed", reason: e.reason, exit_status: e.exit_status)

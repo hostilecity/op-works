@@ -6,14 +6,20 @@
     <p><%= status(:warn, "Can't retire here") %></p>
     <p class="hint"><%= refusal %></p>
   <% else %>
-    <p>Opens a pull request that removes <span class="font-mono text-xs break-all"><%= instance.instance_file %></span>: the apply destroys the VM and its disk.</p>
+    <p>Opens a pull request that removes <span class="font-mono text-xs break-all"><%= instance.instance_file %></span>: the apply destroys the instance and its disk.</p>
     <p class="hint">
       Once applied, the console retires its host in fleet-cmdb too, if the console pre-registered it (ADR 0015). A host enrolled
       by hand is yours to retire in fleet-cmdb<% if (url = fleet_cmdb_host_url(instance)) %> (<%= fleet_cmdb_link("find #{instance.name} in fleet-cmdb", url) %>)<% end %>;
       the change's page says which.
     </p>
     <% if (lost = retire.tenant_egress).any? %>
-      <div class="notice-alert" role="note"><p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its VMs once the removal is applied.</p></div>
+      <div class="notice-alert" role="note"><p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its instances once the removal is applied.</p></div>
+    <% end %>
+    <% if (losing = retire.rules_losing).any? %>
+      <%# ACCESS-PORTS: its tenant's rules lose it in a change opened beside the retire; a rule left with no target goes. %>
+      <% name = ->(rule) { "#{TenantAccessRequest.source_label(rule).upcase_first}'s rule" } %>
+      <% removed = retire.rules_removed %>
+      <p id="retire_rules">Retiring removes it from <%= html_sentence(losing.map { link_to(name.(_1), tenant_access_url(retire.rules_tenant, anchor: "rule-#{_1['id']}"), class: "text-primary") }) %><% if removed.any? %> (<%= removed.map { name.(_1) }.to_sentence %> <%= removed.one? ? "goes" : "go" %>: no target left)<% end %>.</p>
     <% end %>
     <% if retire.errors[:base].any? %>
       <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>

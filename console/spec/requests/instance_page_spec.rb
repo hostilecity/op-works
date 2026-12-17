@@ -26,17 +26,17 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.text).to include("Running", "Protected")
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
       .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
-    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(fleet, tab: "services", anchor: "change_services_heading") ] ])
-    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Backups", nil ], [ "Settings", nil ] ])
+    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ] ])
+    # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
+    # tab (ACCESS-PORTS): its exposed ports are on the Overview's Network card.
+    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
     expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "access" => %w[access_heading], "backups" => %w[backups_heading],
-      "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
+    { "services" => %w[services_heading sizes_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }
@@ -44,64 +44,131 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     end
     get instance_path(fleet, tab: "nope")
     expect(tabs.to_h.key("page")).to eq("Overview")
+    # The Backups tab's old address lands on PostgreSQL's Backups card.
+    get instance_path(fleet, tab: "backups")
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres", anchor: "backups"))
   end
 
-  it "says what it doesn't know yet on the rail, linking each signal to its tab" do
+  def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
+
+  def backup_check(state, at: 2.hours.ago) = BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state:, summary: "#{state}.", checked_at: at)
+
+  def service_check(state, at: 1.hour.ago) = ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state:, changed_tasks: state == "drifted" ? 3 : 0, checked_at: at)
+
+  it "says what it doesn't know yet on the rail, linking each signal to its tab: no Backups or Fleet agent signals (owner, 2026-12-17)" do
     get instance_path(fleet)
-    expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Backups | No policy | Not backed up" ],
-                         [ "none", "Services | Not recorded | The next plan records them" ], [ "ok", "Fleet agent | Provisioned | Liveness is in fleet-cmdb" ],
+    expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Services | Not recorded | The next plan records them" ],
                          [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview backups services overview services])
-    expect(page.at_css(".signal-rail").text).not_to include("needs attention")
+    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview services services])
+    expect(page.at_css(".signal-rail").text).not_to include("needs attention", "Backups", "Fleet agent")
   end
 
-  it "marks drift, a failed check, a drifted service and a filling disk, and says so in words" do
+  it "marks drift, a drifted service and a filling disk, and says so in words" do
     fleet.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
-    services("docker" => {}, "backup_agent" => { "databases" => [ "fleet" ] })
-    BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "problem", summary: "No dump today.", checked_at: 2.hours.ago)
-    ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "drifted", changed_tasks: 3, checked_at: 1.hour.ago)
+    services("docker" => {})
+    service_check("drifted")
     disk(20.gigabytes, 40.gigabytes, days_ago: 60)
     disk(36.gigabytes, 40.gigabytes)
     get instance_path(fleet)
-    expect(rail).to eq([ [ "warn", "Configuration | 1 difference (needs attention) | Checked 4 Dec 14:02 UTC" ], [ "fail", "Backups | Problem (needs attention) | Checked about 2 hours ago" ],
-                         [ "warn", "Services | 3 tasks would change (needs attention) | Checked about 1 hour ago" ], [ "ok", "Fleet agent | Provisioned | Liveness is in fleet-cmdb" ],
+    expect(rail).to eq([ [ "warn", "Configuration | 1 difference (needs attention) | Checked 4 Dec 14:02 UTC" ],
+                         [ "warn", "Services | 3 tasks would change (needs attention) | Checked about 1 hour ago" ],
                          [ "fail", "Disk | 90% used (needs attention) | Fills by #{SizeSample.series_for('legacy/fleet', 'fleet').first.full_at.utc.to_date.to_fs(:long)}" ] ])
   end
 
-  it "shows healthy backups, services in sync, a disk past 80% and other states of each signal" do
-    services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] })
-    BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "ok", summary: "Fine.", checked_at: 1.day.ago)
-    ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: 1.day.ago)
-    disk(33.gigabytes, 40.gigabytes)
-    fleet.update!(fleet_agent: false)
-    get instance_path(fleet)
-    expect(rail.map(&:last)).to eq([ "Configuration | In step | Checked 4 Dec 14:02 UTC", "Backups | Up to date | Checked 1 day ago",
-                                     "Services | 3 services, in sync | Checked 1 day ago", "Fleet agent | No agent | Provisioned without it",
-                                     "Disk | 83% used (needs attention) | 33 GB of 40 GB" ])
-    expect(rail.map(&:first)).to eq(%w[ok ok ok none warn])
+  describe "the Services signal, which sums up the services, PostgreSQL's backups and the fleet agent" do
+    def signal = rail[1]
 
-    ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "failed", checked_at: Time.current)
-    BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "waiting", summary: "First dump tonight.", checked_at: Time.current)
-    fleet.update!(fleet_agent: nil, in_state: false)
-    get instance_path(fleet)
-    expect(rail.map(&:last).first(4)).to eq([ "Configuration | Not created yet (needs attention) | In git, created at the next apply", "Backups | Waiting (needs attention) | Checked less than a minute ago",
-                                              "Services | Check failed (needs attention) | Checked less than a minute ago", "Fleet agent | Unknown | Not declared in its file" ])
+    def href = page.css(".signal-rail a")[1]["href"]
+
+    before { services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }) }
+
+    it "says in sync when nothing needs attention" do
+      service_check("in_sync", at: 1.day.ago)
+      backup_check("ok")
+      disk(10.gigabytes, 40.gigabytes)
+      get instance_path(fleet)
+      dump("rail-ok")
+      expect(signal).to eq([ "ok", "Services | 3 services, in sync | Checked 1 day ago" ])
+      expect(href).to eq(instance_path(fleet, tab: "services"))
+    end
+
+    it "shows a backup waiting, a backup problem, or a failed backup check, on the PostgreSQL tab's Backups card" do
+      service_check("in_sync")
+      backup_check("waiting", at: 3.hours.ago)
+      get instance_path(fleet)
+      expect(signal).to eq([ "warn", "Services | Backup waiting (needs attention) | Checked about 3 hours ago" ])
+      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
+      backup_check("problem")
+      get instance_path(fleet)
+      dump("rail-backups-problem")
+      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago" ])
+      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
+      backup_check("failed", at: Time.current)
+      get instance_path(fleet)
+      expect(signal).to eq([ "fail", "Services | Backup check failed (needs attention) | Checked less than a minute ago" ])
+    end
+
+    it "puts a failure before a warning, and a check before backups at the same level, counting what waits behind it" do
+      service_check("drifted")
+      backup_check("problem")
+      get instance_path(fleet)
+      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago; 1 more" ])
+      service_check("failed", at: Time.current)
+      get instance_path(fleet)
+      expect(signal).to eq([ "fail", "Services | Check failed (needs attention) | Checked less than a minute ago; 1 more" ])
+      expect(href).to eq(instance_path(fleet, tab: "services"))
+    end
+
+    it "shows a backup problem before the services are checked" do
+      backup_check("problem")
+      get instance_path(fleet)
+      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago" ])
+    end
+
+    it "shows an installed fleet agent offline or stale in fleet-cmdb, on its card, once the console reads its liveness" do
+      service_check("in_sync")
+      liveness = "offline"
+      allow_any_instance_of(InstancesHelper).to receive(:instance_fleet_liveness) { liveness }
+      get instance_path(fleet)
+      dump("rail-agent-offline")
+      expect(signal).to eq([ "fail", "Services | Agent offline (needs attention) | As fleet-cmdb reports" ])
+      expect(href).to eq(instance_path(fleet, tab: "overview", anchor: "agent_heading"))
+      liveness = "stale"
+      get instance_path(fleet)
+      expect(signal).to eq([ "warn", "Services | Agent stale (needs attention) | As fleet-cmdb reports" ])
+      liveness = "online"
+      get instance_path(fleet)
+      expect(signal).to eq([ "ok", "Services | 3 services, in sync | Checked about 1 hour ago" ])
+      liveness = "offline"
+      fleet.update!(fleet_agent: false)
+      get instance_path(fleet)
+      expect(signal.first).to eq("ok")
+    end
+
+    it "says nothing of a backup check without a backup policy on main" do
+      service_check("in_sync")
+      backup_check("problem")
+      InstanceService.for(fleet).update!(services: { "docker" => {}, "postgres" => {} })
+      get instance_path(fleet)
+      expect(signal).to eq([ "ok", "Services | 2 services, in sync | Checked about 1 hour ago" ])
+    end
   end
 
   it "covers the remaining rail states: gone from git, no checks yet, a hand-edited or empty services file" do
     fleet.update!(in_git: false)
     services("backup_agent" => { "databases" => [ "fleet" ] })
     get instance_path(fleet)
-    expect(rail.map(&:last).first(3)).to eq([ "Configuration | No longer in git (needs attention) | Protected: never destroyed",
-                                              "Backups | Not checked yet | Checked daily", "Services | 1 service | Not checked yet" ])
-    fleet.update!(protected: false)
+    expect(rail.map(&:last).first(2)).to eq([ "Configuration | No longer in git (needs attention) | Protected: never destroyed", "Services | 1 service | Not checked yet" ])
+    fleet.update!(protected: false, in_git: true, in_state: false)
     InstanceService.for(fleet).update!(state: "edited", problem: "edited by hand")
+    backup_check("problem")
     get instance_path(fleet)
-    expect(rail.map(&:last).values_at(0, 2)).to eq([ "Configuration | No longer in git (needs attention) | Applying main would destroy it",
-                                                     "Services | Edited by hand (needs attention) | Not the console's file" ])
+    expect(rail.map(&:last).first(2)).to eq([ "Configuration | Not created yet (needs attention) | In git, created at the next apply",
+                                              "Services | Edited by hand (needs attention) | Not the console's file" ])
+    fleet.update!(in_git: false, in_state: true)
     InstanceService.for(fleet).update!(state: "generated", services: {})
     get instance_path(fleet)
-    expect(rail.map(&:last)[2]).to eq("Services | None | No services on main")
+    expect(rail.map(&:last).first(2)).to eq([ "Configuration | No longer in git (needs attention) | Applying main would destroy it", "Services | None | No services on main" ])
   end
 
   it "warns of whichever filesystem fills first, not only the root, and doesn't call a stale reading current" do
@@ -125,30 +192,41 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   end
 
   it "says when a plan is running, and Refresh keeps the tab" do
-    Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
-    get instance_path(fleet, tab: "backups")
+    get instance_path(fleet)
+    expect(page.at_css("#updating")).to be_nil
+    expect(page.css("turbo-cable-stream-source").size).to eq(1) # instances only
+    plan = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40) # a service's tab is a role's name
+    get instance_path(fleet, tab: "settings")
     expect(rail.first.last).to eq("Configuration | In step | Planning now")
-    expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=backups']")).to be_present
-    post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "backups")
-    expect(response).to redirect_to(instance_path(fleet, tab: "backups"))
+    # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
+    expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere: Plan ##{plan.id} is reading fleet again. This page updates when it ends.")
+    expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))
+    File.write(File.join(ENV["RUN_DUMPS"], "instance-updating.html"), response.body) if ENV["RUN_DUMPS"]
+    expect(page.css("turbo-cable-stream-source").size).to eq(2) # instances and runs
+    expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=settings']")).to be_present
+    post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "postgres")
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres"))
     post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "bogus")
     expect(response).to redirect_to(instance_path(fleet))
   end
 
   it "answers a refused form on its own tab, and sends redirects back to the tab they came from" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     post retire_instance_path(fleet), params: { confirm_name: "wrong" }
     expect(tabs.to_h.key("page")).to eq("Settings")
     post resize_instance_path(fleet), params: { check: "1", resize: { size: "custom" } }
     expect(tabs.to_h.key("page")).to eq("Settings")
-    post change_services_instance_path(fleet), params: { services_request: { selected: { "nope" => "1" } } }
+    post install_service_instance_path(fleet), params: { services_request: { service: "nope" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(tabs.to_h.key("page")).to eq("Services")
+    # PostgreSQL isn't applied on fleet, so a refused backups form shows the Services tab, where it can be installed.
     post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "none" } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(tabs.to_h.key("page")).to eq("Backups")
+    expect(tabs.to_h.key("page")).to eq("Services")
     post check_services_instance_path(fleet)
     expect(response).to redirect_to(instance_path(fleet, tab: "services"))
     post check_backups_instance_path(fleet)
-    expect(response).to redirect_to(instance_path(fleet, tab: "backups"))
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres", anchor: "backups"))
   end
 end

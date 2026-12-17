@@ -1028,3 +1028,235 @@
   - "The runbook is dry-run on a stand-in VM in tf-config/test-moves/ and the log is attached to the issue."
   - "The console's Settings tab links to the rewritten runbook, and the owner has reviewed it."
   blocked_by: [TENANT-MOVE]
+
+- key: ACCESS-V3
+  title: "FR-6.2, FR-6.3, FR-6.5, FR-6.7: Access tabs as inbound and outbound rule lists, one change per rule"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
+  spec: specs/access-v3.md
+  goal: "An instance's and a tenant's Access tabs list inbound and outbound rules like a cloud firewall, and one Add inbound rule exposes a port and allows its source in a single change, offering only the sources the tenant's posture takes."
+  done:
+  - "The owner has approved the access-v3*.html mockups and the built pages match them at 1400 and 390 px; request specs cover each posture's sources, the built-in rows and each warning's fix."
+  - "Allowing lb on 443/tcp, which stg-shadetree doesn't expose yet, opens one change that exposes it and allows lb, and a refused grant leaves no exposure in the change; approved and applied, lb reaches stg-shadetree on 443 on the homelab."
+  - "An ADR amending ADR 0021 section 2 is merged; requirements are updated; protected and private tenants have no 8910 web rule in the plan."
+  blocked_by: [ACCESS-SEGMENTS]
+
+- key: ACCESS-PORTS
+  title: "FR-6.2, FR-6.3, FR-6.5, FR-6.7: VMs expose ports, tenants own the inbound rules"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
+  spec: specs/access-ports.md
+  goal: "A VM only exposes named ports, saved at once without approval, and a tenant's Access tab holds its inbound rules: a source to explicitly picked VM ports, in one tenant access file."
+  done:
+  - "The owner has approved the access-v4*.html mockups and decided the spec's open points; the built VM Network card and tenant Access tab match them at 1400 and 390 px, and VMs have no Access tab."
+  - "Exposing or removing a port needs no approval and changes no firewall rule; removing one a rule targets is refused, naming the rule; adding, editing or removing a rule opens or joins a change; request specs cover each case."
+  - "Every grant on main is migrated into tenant rules by one change per tenant whose plan only moves and updates in place, creating or destroying no filter, NAT or alias; the ADR 0004, 0016 and 0021 amendments (and ADR 0001's, if exposures leave git) are merged."
+  blocked_by: [ACCESS-V3]
+
+- key: MOVE-RESTARTS-SERVICES
+  title: "FR-6.7, FR-4.2: restart a VM's managed services after a move"
+  milestone: 8
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "area:network"
+  covers: [FR-6.7, FR-4.2]
+  spec: specs/move-restarts-services.md
+  goal: "When a move of a VM with docker is done, a follow-up run restarts its Docker daemon and long-lived containers so they take the VM's new network settings, and the same run can be started by hand from the Services tab."
+  done:
+  - "A done move of a VM with docker starts a run that restarts the Docker daemon, checks dockerd is active, then starts its long-lived containers (kamal-proxy last, runner jobs skipped) and checks their resolvers; a failure has a Retry and leaves the move done."
+  - "The Services tab of a VM with docker offers Restart services, audited as run.started and run.finished; a VM without docker shows no such action and its move proposes no restart run."
+  - "The docker role and the image set auto for the VM's NIC and enable ifupdown-wait-online.service; a reboot whose lease comes within the wait-online timeout starts containers that resolve names."
+  blocked_by: [TENANT-MOVE]
+
+- key: FIREWALL-CLEANUP-SPIKE
+  title: "FR-6.7: inventory OPNsense's rules and aliases and list what can go"
+  milestone: 8
+  labels:
+  - "area:network"
+  - "security"
+  covers: [FR-6.7]
+  spec: specs/firewall-cleanup-spike.md
+  goal: "A read-only inventory of every OPNsense firewall rule, NAT rule and alias says which the console manages, which hand-made ones tenants and part 2's postures replace, and which are stale, as a cleanup list the owner approves."
+  done:
+  - "The issue has the inventory, each hand-made rule marked keep, replace or remove with its reason and what depends on it, made by a script the owner runs that changes nothing and prints no secrets."
+  - "The owner has approved the cleanup list and the spec's window plan (backup, order, the named checks after each group, rollback); the removals themselves are FIREWALL-CLEANUP."
+  blocked_by: [ACCESS-V3]
+
+- key: FIREWALL-CLEANUP
+  title: "FR-6.7: remove the hand-made OPNsense rules and aliases the cleanup list marks"
+  milestone: 8
+  labels:
+  - "area:network"
+  - "security"
+  - "risk:high"
+  covers: [FR-6.7]
+  spec: specs/firewall-cleanup.md
+  goal: "In one window the owner removes the hand-made rules and aliases FIREWALL-CLEANUP-SPIKE's approved list marks replace or remove, with a backup first and the spec's checks after each group."
+  done:
+  - "A config backup is taken before the window and its restore is the rollback; the removals follow the list's order."
+  - "After each group the spec's named checks pass: the apps through the tunnel, SSH from the worker, a Kamal deploy dry run, a backup, DNS from a tenant VM; the issue records the result."
+  blocked_by: [FIREWALL-CLEANUP-SPIKE]
+
+- key: CHANGE-PR-CLEANUP
+  title: "FR-S.2: never leave a change's pull request open once the change can't go on"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-S.2, FR-S.1]
+  spec: specs/change-pr-cleanup.md
+  goal: "Every change that ends unmerged, of any kind, has its pull request closed by the worker with a comment saying why, a later change of the same file supersedes a failed one, and an hourly sweep closes any console pull request whose change can't go on."
+  done:
+  - "Rejecting, failing for good or superseding a change of any kind starts a pull_close run; a pull request that conflicts with main fails its change for good instead of waiting for an approval that can't help."
+  - "A plan refused because main's network project wasn't applied offers Plan again on the same change, which plans its pull request's head again, and Reject, which closes it."
+  - "The hourly pull_reconcile run closes #264 and #267 on its first run, never a live change's pull request or one from another branch or repository, and deletes no branch; specs cover each case."
+  blocked_by: []
+
+- key: SERVICES-MARKETPLACE
+  title: "FR-4.1, FR-4.2: a VM's Services tab as a marketplace, with a tab per installed service"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/services-marketplace.md
+  goal: "A VM's Services tab shows the catalog as cards (installed, available, set at request) with search, filter and categories, Install and Remove open the existing services change, and each applied service adds its own tab."
+  done:
+  - "The owner has approved the services-v3*.html mockups and the spec's open points; the built tab, dialogs and Request VM's Services step match them at 1400 and 390 px."
+  - "Install, on the tab or at request, adds missing dependencies to the same change, and services chosen at request install on first apply; Remove is refused while another service needs it; specs cover each."
+  - "The Backups tab is gone and its links land on the PostgreSQL tab; the ADR 0009 amendment (category, icon, part_of) is merged and every role's meta/console.yml has them."
+  blocked_by: []
+
+- key: SERVICE-TABS-POSTGRES
+  title: "FR-4.2, FR-5.1, FR-5.4: a PostgreSQL tab with health, hygiene, maintenance and its backups"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:backups"
+  - "security"
+  covers: [FR-4.2, FR-5.1, FR-5.4, FR-5.5]
+  spec: specs/service-tabs-postgres.md
+  goal: "A VM with postgres has a PostgreSQL tab showing a cached read of the server, its databases, largest tables and hygiene, and its backups' state, settings and actions, with every action a confirmed, audited worker run."
+  done:
+  - "One read-only postgres_read run fills the tab with its time and a Refresh; specs prove it prints no password, key or query value."
+  - "VACUUM ANALYZE, reindex concurrently, end session and minor upgrade run as confirmed worker runs in Activity; replacing a database needs its typed name and a fresh second factor, and backs it up first."
+  - "Backup settings, Check backups now, Test restore, Restore and the size chart move from the Backups tab; Back up now starts only its method's unit; the FR-5.1, FR-5.5, AC-5.4 and ADR 0018 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-RUNNER
+  title: "FR-4.2: a GitHub runner tab with status, current job and last jobs"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-4.2]
+  spec: specs/service-tabs-runner.md
+  goal: "A VM with github_runner has a tab showing the runner's labels, status (online, offline or busy), current job and last jobs, and a Restart runner run that waits for the current job."
+  done:
+  - "Status and current job come from the VM, last jobs from GitHub's jobs API with the token's Actions read; no new token permission is needed."
+  - "Restart runner is a confirmed worker run in Activity that never cuts a running job; request specs cover each status."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-DOCKER
+  title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "security"
+  covers: [FR-4.2, FR-6.7]
+  spec: specs/service-tabs-docker.md
+  goal: "A VM with docker has a Docker tab listing its containers with health, uptime, restart policy, ports, DNS check and image hints, with redacted logs, restarts, and removing unused images as audited worker runs."
+  done:
+  - "One read-only docker_read run fills the tab with its time and a Refresh; Restart all is MOVE-RESTARTS-SERVICES's run, and restarting one container uses the same order rules and check."
+  - "Logs are redacted on the worker (best effort) and sent on a stream that writes no RunLogLine; a spec proves run_log_lines holds no container line and no known secret reaches the browser or Activity."
+  - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
+  blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
+
+- key: FLEET-AGENT-SERVICE
+  title: "FR-1.3, FR-4.1: the fleet agent as a service that can be added and removed after creation"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "area:worker"
+  - "area:fleet-cmdb"
+  - "security"
+  covers: [FR-1.3, FR-1.5, FR-4.1]
+  spec: specs/fleet-agent-service.md
+  goal: "The fleet agent is a marketplace service: installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned, signature-checked release and enrolls, and removing it uninstalls the agent and retires the host."
+  done:
+  - "The fleet_agent role installs the pinned release with its signature checked and enrolls with a token from the worker that never reaches git, a log or a command line; a rerun changes nothing."
+  - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls the agent and retires its host in fleet-cmdb after a typed-name confirm; a family with no agent release isn't offered."
+  - "The host id is stored on the instance by the services apply and used by VM retire and Remove; cloud-init enrollment and the request's token are removed; the ADR 0008, 0009 and 0015 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICES-CHECK-APPROVE
+  title: "FR-4.2, FR-S.2: Check and approve a VM's services when a refused first install has no other way on"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.2, FR-S.2]
+  spec: specs/services-check-approve.md
+  goal: "A first install refused because main's services file or ansible/ tree changed after its request's approval, or a VM that drifted, offers Check and approve: a services change that checks main as it is, approved and applied like any other."
+  done:
+  - "The failed card and the refusal text offer Check and approve when Retry can't run, Docker included; it opens a services change with no pull request whose check of main waits on its page."
+  - "Approval needs a fresh second factor and binds to the checked fingerprint; service_apply merges nothing and applies main only while that fingerprint holds, else checks again; each step is audited."
+  - "Specs cover refused install, check, approve and apply, main moving after the check, a failed apply, drift, and the refusals (open change, no services, no VM access)."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: RUNNER-DOCKER-OPTIONAL
+  title: "FR-4.1, FR-4.2: the GitHub runner without a Docker dependency"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/runner-docker-optional.md
+  goal: "The github_runner role no longer depends on docker: it joins the docker group and installs the Docker clean-up only when the VM's services include docker, so a runner without Docker is the default."
+  done:
+  - "github_runner's catalog entry has no depends_on; a runner installed alone has no Docker, no docker group membership and no Docker clean-up, shown by a check run."
+  - "The runner VM's services file (runner-vms.md step 3) keeps docker and its check shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
+  blocked_by: [OPS-RUNNER-VM]
+
+- key: LEGACY-REMOVAL
+  title: "FR-6.7, FR-S.7: remove every legacy reference once the last legacy tenant is deleted"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:terraform"
+  - "area:network"
+  covers: [FR-6.7, FR-S.7]
+  spec: specs/legacy-removal.md
+  goal: "Start when the last legacy root is deleted: the console, tf-config, Ansible, CI and docs lose the legacy tenants, legacy networks and legacy-only code paths, leaving new tenants and the system roots network and host."
+  done:
+  - "Tenant::LEGACY_NAMES, legacy keys, deleted_legacy_tenants, the legacy networks and port groups, the read-only legacy screens and the move flow's legacy source are gone, with a migration for the legacy rows."
+  - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
+  - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
+  blocked_by: []
+
+- key: CLOUDFLARE-TUNNEL-SERVICE
+  title: "FR-6.8, FR-4.1: Cloudflare Tunnel as a marketplace app, with routes configured in the console"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2, FR-6.8]
+  spec: specs/cloudflare-tunnel-service.md
+  goal: "Cloudflare Tunnel installs on a VM from the marketplace, one tunnel per install, with routes kept in git and rendered into cloudflared's config, and the tunnel and its DNS records as generated Terraform."
+  done:
+  - "The owner has approved the services-v3-tunnel* mockups; the built tab and dialogs match them at 1400 and 390 px."
+  - "Terraform creates the tunnel from a generated file in the tenant root; the role installs cloudflared from Cloudflare's apt repository, key and version pinned; the credential stays in state and reaches the VM only through env and no_log."
+  - "A route change writes the services file and the generated record file, never access rules, through plan, approval and apply; a hostname with a record outside the root is refused; the ADR 0003 amendment is merged."
+  blocked_by: [SERVICES-MARKETPLACE]

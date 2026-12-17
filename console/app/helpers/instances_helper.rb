@@ -139,13 +139,29 @@ module InstancesHelper
 
   # The instance page's tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). A refused form renders the page again on
   # the tab it came from, and a redirect names its tab.
-  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "access" => "Access", "backups" => "Backups", "settings" => "Settings" }.freeze
-  ACTION_TABS = { "change_services" => "services", "change_access" => "access", "change_backups" => "backups", "resize" => "settings",
-                  "retire" => "settings", "move" => "settings" }.freeze
+  # Between Services and Settings, a tab per service that is on main and applied (SERVICES-MARKETPLACE), keyed by its
+  # role; the Backups tab is PostgreSQL's now. No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's
+  # Network card, its rules its tenant's.
+  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "settings" => "Settings" }.freeze
+  ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
+                  "resize" => "settings", "retire" => "settings", "move" => "settings" }.freeze
 
-  def instance_tab = INSTANCE_TABS.key?(params[:tab]) ? params[:tab] : ACTION_TABS.fetch(action_name, "overview")
+  # The page's marketplace, read once per request.
+  def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))
 
-  def instance_tabs = INSTANCE_TABS.keys
+  # The service tabs this VM has: [catalog entries].
+  def instance_service_tabs = instance_marketplace.tab_entries
+
+  # The tab shown: the one asked for, else the action's; a service tab the VM hasn't got shows Services.
+  def instance_tab
+    wanted = params[:tab].presence || ACTION_TABS.fetch(action_name, "overview")
+    return wanted if INSTANCE_TABS.key?(wanted) || instance_service_tabs.any? { _1.name == wanted }
+
+    ServiceCatalog::NAME.match?(wanted.to_s) && StoredCatalog.latest&.entries&.key?(wanted) ? "services" : "overview"
+  end
+
+  # Every tab a Refresh may return to: the fixed ones, and any role's.
+  def instance_tabs = INSTANCE_TABS.keys + StoredCatalog.latest&.entries.to_h.keys
 
   # Where the VM's network card is, as main has it: a tenant's network (ACCESS-SEGMENTS), a legacy /24 its generated
   # file names or the last plan read from main's file, or unknown before a plan has read it.
@@ -158,10 +174,16 @@ module InstancesHelper
   end
 
   # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
-  # Disk signal also names the filesystem it read (subject).
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject) do
-    def initialize(anchor: nil, subject: nil, **rest) = super
+  # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
+  # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
+  # Backups group lists already and still show the rest (service_summary).
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons) do
+    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], **rest) = super
   end
+
+  # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
+  BACKUP_REASONS = { "waiting" => [ "Backup waiting", :warn ], "problem" => [ "Backup problem", :fail ], "failed" => [ "Backup check failed", :fail ] }.freeze
+  AGENT_REASONS = { "offline" => [ "Agent offline", :fail ], "stale" => [ "Agent stale", :warn ] }.freeze
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
   # (INSTANCES-TABLE), keyed by [tenant, name].
@@ -181,9 +203,13 @@ module InstancesHelper
   def instance_signals(instance, planning: false, sources: instance_signal_sources([ instance ]))
     key = [ instance.tenant, instance.name ]
     row = sources.services[key]
-    [ configuration_signal(instance, planning), backups_signal(row, sources.backup_checks[key]), services_signal(row, sources.service_checks[key]),
-      agent_signal(instance), disk_signal(sources.sizes.fetch(key, [])) ]
+    [ configuration_signal(instance, planning), services_signal(instance, row, sources.service_checks[key], sources.backup_checks[key]),
+      disk_signal(sources.sizes.fetch(key, [])) ]
   end
+
+  # The fleet agent's liveness in fleet-cmdb ("online", "stale" or "offline"), or nil while the console doesn't read it:
+  # FLEET-AGENT-SERVICE (#313) reads it, and the Services signal shows an agent offline or stale from here.
+  def instance_fleet_liveness(_instance) = nil
 
   private
 
@@ -201,38 +227,68 @@ module InstancesHelper
     InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
   end
 
-  def backups_signal(row, check)
-    return InstanceSignal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "backups") unless row&.backup_policy?
-    return InstanceSignal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "backups") unless check
-
-    value = { "ok" => "Up to date", "waiting" => "Waiting", "problem" => "Problem", "failed" => "Check failed" }.fetch(check.state)
-    InstanceSignal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "backups")
-  end
-
-  def services_signal(row, check)
+  # Services: one signal for what is installed on the VM, since the Backups and Fleet agent signals were removed and
+  # consolidated into it (owner, 2026-12-17). Precedence, as built, the first that applies:
+  #   1. the services file: not recorded (none), edited by hand (warn) or no services (none);
+  #   2. the worst of these reasons, failure before warning, ties in this order:
+  #      a. the services check: tasks would change (warn) or the check failed (fail);
+  #      b. PostgreSQL's backups: the latest backup check waiting (warn), a problem or failed (fail), on the PostgreSQL
+  #         tab's Backups card;
+  #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
+  #      the detail adds how many more reasons wait behind it;
+  #   3. no check yet (none), else "N services, in sync" (ok).
+  def services_signal(instance, row, check, backup_check)
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
+    summary = service_summary(service_reasons(instance, row, check, backup_check))
+    return summary if summary
+
     count = pluralize(row.services.size, "service")
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
-    value, level = case check.state
-    when "in_sync" then [ "#{count}, in sync", :ok ]
-    when "drifted" then [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn ]
-    else [ "Check failed", :fail ]
-    end
-    InstanceSignal.new(label: "Services", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level:, tab: "services")
+    InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services")
   end
 
-  def agent_signal(instance)
-    value, level, detail = case instance.fleet_agent
-    when true then [ "Provisioned", :ok, "Liveness is in fleet-cmdb" ]
-    when false then [ "No agent", :none, "Provisioned without it" ]
-    else [ "Unknown", :none, "Not declared in its file" ]
-    end
-    InstanceSignal.new(label: "Fleet agent", value:, detail:, level:, tab: "overview", anchor: "agent_heading")
+  # The worst of a Services signal's reasons, failure before warning, else the first; it keeps them all (reasons), and its
+  # detail says how many more there are. nil with none.
+  def service_summary(reasons)
+    worst = reasons.find { _1.level == :fail } || reasons.first
+    return unless worst
+
+    more = reasons.size - 1
+    worst.with(detail: more.positive? ? "#{worst.detail}; #{more} more" : worst.detail, reasons:)
   end
+
+  # The Services signal's reasons at warning or failure, in its tie order. Each is a whole signal, so a new reason is one
+  # more method here.
+  def service_reasons(instance, row, check, backup_check)
+    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance) ].compact
+  end
+
+  def service_check_reason(check)
+    return if check.nil? || check.state == "in_sync"
+
+    value, level = check.state == "drifted" ? [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn ] : [ "Check failed", :fail ]
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check)
+  end
+
+  def backup_reason(row, check)
+    value, level = BACKUP_REASONS[check&.state]
+    return unless value && row.backup_policy?
+
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups)
+  end
+
+  def agent_reason(instance)
+    value, level = AGENT_REASONS[instance_fleet_liveness(instance)]
+    return unless value && instance.fleet_agent
+
+    InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent)
+  end
+
+  def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
 
   # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
   def disk_signal(series)

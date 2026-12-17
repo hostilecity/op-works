@@ -96,11 +96,37 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "a" => input.merge("choices" => [ "a" ]) }) => "x.a: only a choice has choices",
       entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
       entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
-      entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog"
+      entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog",
+      entry("x", "category" => "games") => "x: category must be one of runtime, databases, ci, networking, monitoring, storage, mail, agents",
+      entry("x", "icon" => "logo") => "x: icon must be one of container, database, runner, agent, network, monitor, storage, mail, box",
+      entry("x", "part_of" => "x") => "x: part_of must name another role",
+      entry("x", "part_of" => "y") => "x is part of y, not in the catalog"
     }.each do |data, message|
       FileUtils.rm_rf(root.join(described_class::ROLES))
       role("x", data)
       expect { described_class.new(root) }.to raise_error(described_class::Invalid, message)
     end
+  end
+
+  # SERVICES-MARKETPLACE (ADR 0009 amendment): each role's category and icon, and backups as part of PostgreSQL.
+  it "gives every role a category and an icon, and makes the backup agent part of PostgreSQL, with no card of its own" do
+    expect(catalog.entries.values.map { [ _1.name, _1.category, _1.icon, _1.part_of ] }).to eq([
+      %w[backup_agent databases database postgres], [ "docker", "runtime", "container", nil ], [ "fleet_agent", "agents", "agent", nil ],
+      [ "github_runner", "ci", "runner", nil ], [ "postgres", "databases", "database", nil ]
+    ])
+    expect(catalog.cards.map(&:name)).to eq(%w[docker fleet_agent github_runner postgres])
+    expect(catalog.parts_of("postgres").map(&:name)).to eq(%w[backup_agent])
+    expect(catalog.fetch("github_runner").category_label).to eq("CI/CD")
+  end
+
+  it "refuses a part that isn't a dependency, or a part of a part, and defaults the icon" do
+    role("a", entry("a"))
+    role("b", entry("b", "part_of" => "a"))
+    expect { described_class.new(root) }.to raise_error(described_class::Invalid, "b is part of a, so it depends on it")
+    role("b", entry("b", "part_of" => "a", "depends_on" => [ "a" ]))
+    role("c", entry("c", "part_of" => "b", "depends_on" => [ "b" ]))
+    expect { described_class.new(root) }.to raise_error(described_class::Invalid, "c is part of b, which is itself part of another")
+    FileUtils.rm_rf(root.join(described_class::ROLES, "c"))
+    expect(described_class.new(root).fetch("a")).to have_attributes(icon: "box", category: nil, category_label: nil, card?: true)
   end
 end

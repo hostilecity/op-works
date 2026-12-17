@@ -91,7 +91,14 @@ class MoveRequest
       return "The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first."
     end
 
-    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal
+    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal || rules_refusal
+  end
+
+  # ACCESS-PORTS: its tenant's rules that target it, on main or in an open change. The move doesn't rewrite its tenant's
+  # file yet, so they go first (the spec's Move card lists and removes them: a later step). Its exposed ports go with it.
+  def rules_on_it
+    tenant = placed? ? Tenant.by_key(instance.tenant)&.network_tenant : nil
+    tenant ? TenantAccessRequest.held(tenant.key).then { [ _1.main, _1.after ] }.compact.flat_map { _1["rules"] }.uniq { _1["id"] }.select { |r| r["targets"].any? { _1["vm"] == instance.name } } : []
   end
 
   # Why it can't move into the target picked, or nil.
@@ -100,17 +107,17 @@ class MoveRequest
 
     name = instance.name
     tenant = Tenant.by_key(target_key)
-    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no VMs." if tenant&.legacy?
+    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no instances." if tenant&.legacy?
     return "#{name} can't move into #{target_key}: there's no such tenant." unless target
     return "#{name} can't move into #{target.name}: it's already its tenant." if target.key == instance.tenant
     return "#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}." unless target.ready?
     return "#{name} can't move into #{target.name}: its root isn't written yet." unless target.root_written?
-    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} VMs)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} instances)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
     if Instance.exists?(tenant: target.key, name:) || ChangeRequest.pending.where.not(id: @change&.id).exists?(target_path: Generated::Writer.path_for(target.key, name))
-      return "A VM named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
+      return "An instance named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
     end
 
-    open_refusal([ target.key ]) || posture_refusal
+    open_refusal([ target.key ]) || posture_refusal || rules_target_refusal
   end
 
   # Its own egress (its access file's), which becomes the target tenant's.
@@ -144,8 +151,12 @@ class MoveRequest
 
   # Grants from its current tenant on other VMs, which no longer cover it once it moves (a new tenant's VM only).
   def grants_from_source
-    ChangeRequest.access_states.filter_map do |name, states|
+    files = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
+    end
+    # And other tenants' rules from it (ACCESS-PORTS).
+    files.sort + ChangeRequest.tenant_access_states.filter_map do |key, states|
+      "tenant #{key}'s rules" if key != instance.tenant && states.any? { |state| state["rules"].any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
     end.sort
   end
 
@@ -157,8 +168,25 @@ class MoveRequest
   def target_egress
     return [ [], [] ] unless target
 
-    held = AccessRequest.tenant_egress_of(target, except: instance).map(&:last)
+    held = self.class.tenant_egress_of(target, except: instance).map(&:last)
     egress.partition { |e| held.none? { _1.values_at("alias", "ports", "protocol") == e.values_at("alias", "ports", "protocol") } }
+  end
+
+  # The egress of a tenant's VMs' own access files (before its migration, ACCESS-PORTS) but except's, on main or in
+  # their open changes: [[vm, egress]]. A tenant whose rules are in its own file holds its egress there.
+  def self.tenant_egress_of(tenant, except:)
+    states = ChangeRequest.access_states
+    Tenant.placed_among(Instance.current.where(tenant: tenant&.placement_keys.to_a).where.not(id: except.id).order(:name))
+          .flat_map { |vm| states[vm.name].flat_map { Array(_1["egress"]) }.uniq { _1.values_at("alias", "ports", "protocol") }.map { [ vm, _1 ] } }
+  end
+
+  # Whether it loses HTTP and HTTPS out by moving (ADR 0024): the target is protected or private, which reach out by rule
+  # only, and it isn't in such a tenant already. A warning, not a refusal: its outbound rules go first.
+  def web_egress_warning
+    return nil if target.nil? || AccessPosture.web_egress?(target.posture)
+    return nil if placed? && !AccessPosture.web_egress?(Tenant.by_key(instance.tenant)&.network_tenant&.posture)
+
+    "#{target.name} is #{target.posture}: no HTTP/HTTPS out; add its outbound rules first."
   end
 
   # The VMs already in the target, which gain its egress.
@@ -225,22 +253,40 @@ class MoveRequest
     granting = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end
+    # And tenants' rules from it (ACCESS-PORTS).
+    granting += ChangeRequest.tenant_access_states.filter_map do |key, states|
+      "tenant #{key}'s rules" if states.any? { |state| state["rules"].any? { _1["from"] == "instance" && _1["source"] == instance.name } }
+    end
     return nil if granting.empty?
 
     "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its current address and would stop once it moves: " \
       "grant from its new tenant on each, revoke these, then move it."
   end
 
-  # Grants on it the target's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
-  # private one none at all).
+  # Rules of its tenant that target it (rules_on_it), which would follow its old address.
+  def rules_refusal
+    rules = rules_on_it
+    return nil if rules.empty?
+
+    "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it."
+  end
+
+  # A VM with its own access file moving into a tenant whose rules are in the tenant's file (ACCESS-PORTS): the move
+  # would write an access file of its own there. Its rules go into the tenant's by hand first (a later step converts them).
+  def rules_target_refusal
+    return nil unless access_before && (ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
+
+    "#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet."
+  end
+
+  # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
+  # a private one only grants from protected tenants).
   def posture_refusal
-    accepted = AccessRequest.accepted_by(target.posture)
-    refused = access_before&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    refused = AccessPosture.refused(target.posture, access_before&.fetch("grants", nil).to_a)
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    "Tenant #{target.name} is #{target.posture}, which takes no #{target.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
-      "revoke #{named.to_sentence} on the Access tab first."
+    "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
   end
 
   def reset_checks

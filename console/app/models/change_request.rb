@@ -39,7 +39,9 @@ class ChangeRequest < ApplicationRecord
   class Held < StandardError; end
 
   # superseded: a tenant change merged but stuck (failed after its merge), replaced by its tenant's deletion, which
-  # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending.
+  # writes the tenants file again (ACCESS-SEGMENTS part 5). Its file stays on main; it's no longer pending. Since
+  # CHANGE-PR-CLEANUP also a change that failed unmerged and was replaced by a later change of the same file
+  # (superseded_by): nothing of it is on main, and its pull request is closed.
   STATES = %w[proposing waiting_for_approval applying applied rejected failed superseded].freeze
   OPEN = %w[proposing waiting_for_approval applying].freeze
 
@@ -47,10 +49,16 @@ class ChangeRequest < ApplicationRecord
   belongs_to :apply_run, class_name: "Run", optional: true
   # The latest fleet-cmdb run for this change (ADR 0015): a request's pre-registration, a retire's host retirement.
   belongs_to :fleet_run, class_name: "Run", optional: true
+  # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
+  belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant move tidy revert tenant_root].freeze
+  KINDS = %w[request resize retire agent_version services access access_migrate tenant move tidy revert tenant_root].freeze
   # The kinds that change the network project's file, never a tenant's root.
-  NETWORK_KINDS = %w[access tenant].freeze
+  NETWORK_KINDS = %w[access access_migrate tenant].freeze
+  # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
+  # file, or the version file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
+  # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
+  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access access_migrate].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -125,6 +133,9 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
+      elsif file.key?("tenant_access")
+        values = file.fetch("tenant_access")
+        [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
@@ -193,6 +204,17 @@ class ChangeRequest < ApplicationRecord
   # The instance this change is for, by its file's name: also the VM's hostname.
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access|import|removed)_/, "")
 
+  # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
+  def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
+
+  # A services change that writes nothing (SERVICES-CHECK-APPROVE): Check and approve, on a VM's Services tab, checks
+  # main's services file and ansible/ tree as they are now, and once that check is approved applies them. It has no pull
+  # request and merges nothing: its file is main's already, as a merged change's is.
+  def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
+
+  # The changes checks_main? is true of, in SQL.
+  scope :checking_main, -> { where(kind: "services").where("files #> '{0,services,main}' = 'true'::jsonb") }
+
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
@@ -208,7 +230,7 @@ class ChangeRequest < ApplicationRecord
   def token_variable
     return nil unless kind == "request"
 
-    file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+    file_operations.filter_map { |operation, file| file.token_variable if operation == :write && file.is_a?(Generated::InstanceFile) }.first
   end
 
   # The worker got the host's token from fleet-cmdb (Runs::FleetPreregisterJob): sealed here (CredentialBox), so it is
@@ -339,6 +361,7 @@ class ChangeRequest < ApplicationRecord
       change.save!
       change.update!(branch: "console/change-#{change.id}")
       Audit.record(actor:, action: Audit::Actions::CHANGE_PROPOSED, target: change, changes: { "files" => change.paths }.merge(audit))
+      change.supersede_earlier!(actor:)
       if change.token_variable
         change.start_preregistration!(actor:)
       else
@@ -388,17 +411,41 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Whether its apply waits before the merge (Runs::ApplyJob#await_checks!): for CI, or for an earlier apply on its root
+  # ("behind"). The run's ci_wait says which; nil when it doesn't wait.
+  def apply_wait = (applying? && !merged? && apply_run&.running? && apply_run.ci_wait&.fetch("state")) || nil
+
+  def waiting_for_ci? = apply_wait.present?
+
+  # Approved, its apply parked while it waits before the merge (Runs::ApplyJob#await_checks!): nothing is merged, so it
+  # may still be rejected (review of #253).
+  def rejectable_while_waiting? = applying? && !merged? && apply_run&.parked?
+
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false unless waiting_for_approval?
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false unless waiting_for_approval? || replan? || stop_waiting_apply!(actor)
 
-      update!(state: "rejected", ended_by_label: actor.email, token_box: nil, token_saved_at: nil, token_expires_at: nil)
+      update!(state: "rejected", ended_by_label: actor.email, failure: nil, token_box: nil, token_saved_at: nil, token_expires_at: nil, replan_head_sha: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
+      close_pull!(actor:)
       true
     end
+  end
+
+  # Ends the parked apply run, under its row lock: its job, back, then finds it ended and stops (Run#unpark!). False when
+  # the run isn't parked now (its job is looking at CI this moment, or it has moved on to the merge).
+  def stop_waiting_apply!(actor)
+    return false unless applying? && !merged? && apply_run
+
+    run = Run.lock.find(apply_run_id)
+    return false unless run.parked?
+
+    RunLog.new(run).console("Stopped: #{actor.email} rejected the change while the apply waited. Nothing was merged.")
+    run.update_columns(parked_until: nil, ci_wait: nil, summary: nil)
+    run.finish!("cancelled", reason: "rejected", actor:)
   end
 
   # The values the console generated an instance's file with, as main has it: the last change merged for that file, by
@@ -450,8 +497,70 @@ class ChangeRequest < ApplicationRecord
   # deleted its access file left, or nil when there is none or that change deleted the file. A change of any kind
   # counts: an access change, a move or its revert (TENANT-MOVE), or the console's move by hand (ConsoleMove), each
   # with an "access" entry for the name. A pending one is the change open now.
+  #
+  # A migration into its tenant's file (ACCESS-PORTS, AccessMigration) deletes it: merged after that last change, there's
+  # nothing on main.
   def self.access_state(instance)
-    merged_newest_first.touching_access_of(instance.name).first&.access_state_for(instance.name)
+    last = merged_newest_first.touching_access_of(instance.name).first
+    return nil if last.nil? || migrated_after?(migrated_paths, instance.name, last.merged_at)
+
+    last.access_state_for(instance.name)
+  end
+
+  # The VMs' access files merged migrations deleted (ACCESS-PORTS), with when: { path => merged_at }.
+  def self.migrated_paths
+    where(kind: "access_migrate").where.not(merged_at: nil).each_with_object({}) do |change, paths|
+      change.files.drop(1).each { |file| paths[file["delete"]] = [ paths[file["delete"]], change.merged_at ].compact.max }
+    end
+  end
+
+  # Whether a merged migration deleted name's access file after at.
+  def self.migrated_after?(migrated, name, at) = migrated[Generated::AccessFile.path_for(name)]&.then { _1 > at } || false
+
+  # Each VM's access file as main has it, newest first: [name, state, merged_at] per name, a change of any kind counting
+  # as for access_state, and a file a merged migration deleted since left out.
+  def self.merged_access_entries
+    migrated = migrated_paths
+    merged_newest_first.touching_access.flat_map { |change| change.access_entries.map { [ *_1, change.merged_at ] } }.uniq(&:first)
+                       .reject { |name, _state, at| migrated_after?(migrated, name, at) }
+  end
+
+  # Every VM's own access file as main has it, by VM name: a file deleted since, by its last change or a merged
+  # migration (ACCESS-PORTS), has none.
+  def self.access_states_on_main
+    merged_access_entries.each_with_object({}) { |(name, state, _at), held| held[name] = state if state }
+  end
+
+  # Per-VM access changes (ACCESS-POLICIES), not a tenant's file's (ACCESS-PORTS).
+  def self.vm_access = where(kind: "access").where.not("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
+
+  # A tenant's access file (ACCESS-PORTS) as main has it: its last merged change's state (a migration's or an access
+  # change's), or nil when it has none or the last one deleted it.
+  def self.tenant_access_state(key)
+    last = tenant_access.merged_newest_first.find_by(target_path: Generated::TenantAccessFile.path_for(key))
+    last && last.files.first["tenant_access"]&.fetch("state")
+  end
+
+  # Its open change, or one merged and not applied.
+  def self.pending_tenant_access(key) = pending.find_by(target_path: Generated::TenantAccessFile.path_for(key))
+
+  # Changes of tenants' access files (ACCESS-PORTS).
+  def self.tenant_access = where(kind: %w[access access_migrate]).where("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
+
+  # Every tenant's access file as main has it: { tenant => state }, one query.
+  def self.tenant_access_states_on_main
+    tenant_access.merged_newest_first.to_a.uniq(&:target_path).each_with_object({}) do |change, states|
+      state = change.files.first["tenant_access"]&.fetch("state")
+      states[state["tenant"]] = state if state
+    end
+  end
+
+  # Every tenant's access file as main has it, and as its open change would leave it: { tenant => [states] }.
+  def self.tenant_access_states
+    (tenant_access.merged_newest_first.to_a.uniq(&:target_path) + tenant_access.pending.to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
+      state = change.files.first["tenant_access"]&.fetch("state")
+      states[state["tenant"]] << state if state
+    end
   end
 
   # Changes that write or delete a VM's access file: an access change of the file, or any change whose files hold an
@@ -460,8 +569,8 @@ class ChangeRequest < ApplicationRecord
     where(kind: "access", target_path: Generated::AccessFile.path_for(name)).or(where("files @> ?", [ { "access" => { "name" => name } } ].to_json))
   end
 
-  # Every change that writes or deletes an access file.
-  def self.touching_access = where(kind: "access").or(where("files @> ?", [ { "access" => {} } ].to_json))
+  # Every change that writes or deletes a VM's own access file (not a tenant's, ACCESS-PORTS).
+  def self.touching_access = vm_access.or(where("files @> ?", [ { "access" => {} } ].to_json))
 
   # The VM names whose access file this change writes or deletes, with the state it leaves (nil: deleted).
   def access_entries
@@ -477,43 +586,122 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
+                   .or(where(kind: %w[access access_migrate], target_path: Generated::TenantAccessFile.path_for(key)))
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
+  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one waiting for approval, not merged,
+  # with its pull request open and planned (its branch's head known). Any other pending change is refused.
+  def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
+
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
-  # A change of any kind counts, as for access_state.
+  # A change of any kind counts, as for access_state; a file a merged migration deleted since is left out of main's.
   def self.access_states
-    merged = merged_newest_first.touching_access.flat_map(&:access_entries).uniq(&:first)
+    merged = merged_access_entries.map { _1.first(2) }
     (merged + pending.touching_access.flat_map(&:access_entries)).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(name, state), states|
       states[name] << state if state
     end
   end
 
   # A change merged but not applied plans main again, then waits for a new approval. So does one whose apply stopped
-  # around the merge: its propose run asks GitHub whether the merge happened (review R88-2).
+  # around the merge: its propose run asks GitHub whether the merge happened (review R88-2). And one whose first plan was
+  # refused for something outside it, main's network project not applied (replan?): its pull request's head is planned
+  # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
-  def plan_again? = failed? && (merged? || (approved_at.present? && pr_number.present?)) && !(kind == "move" && merged?)
+  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?))) && !(kind == "move" && merged?)
+
+  # Plan again plans its pull request's head again: nothing merged or approved, and its plan refused for something
+  # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
+  def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
+
+  # Whether the change can still go on with its pull request (CHANGE-PR-CLEANUP): open, merged and pending, or offering
+  # Plan again, Resume or a new token. Its pull request is never closed while it can.
+  def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume? || new_token?
 
   # A tidy change's plans, each root's "No changes." (owner, 2026-12-13): approved without a second factor, and never
   # with anything to apply.
   def tidy_plans_empty? = plan_run&.summary == roots.map { "#{_1}: No changes." }.join(" ")
 
-  # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged: only the worker
-  # holds GitHub's token. Nothing for a change with no pull request, merged, or still open. Returns the run, or nil.
+  # A worker run closes its pull request on GitHub (Runs::PullCloseJob), for a change closed unmerged, of any kind: only
+  # the worker holds GitHub's token. Nothing for a change with no pull request, merged, or still able to go on
+  # (pull_live?). Returns the run, or nil.
   def close_pull!(actor:)
-    return nil unless pr_number && !merged? && !pending? && !OPEN.include?(state)
+    return nil unless pr_number && !merged? && !pull_live?
 
     Runs.start!(job_type: "pull_close", parameters: { change_request: id }, actor:)
   end
 
+  # What the console says on a pull request it closes (CHANGE-PR-CLEANUP): why the change can't go on, and for a
+  # superseded one the change that took its place, with its pull request when it has one by then.
+  def pull_close_note
+    why = if superseded? && (later = superseded_by)
+      "superseded by #{later.pr_number ? "##{later.pr_number} (change ##{later.id})" : "change ##{later.id}"}"
+    elsif rejected? then "rejected in the console"
+    else "#{state} and can't go on"
+    end
+    "#{Integrations::Github::CLOSE_MARK}: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
+  end
+
+  # Earlier changes of the same file that failed unmerged, of a kind a later change supersedes (SUPERSEDABLE_KINDS): this
+  # change takes their place (CHANGE-PR-CLEANUP). Each is marked superseded, audited, and its pull request closed by a
+  # worker run. A new change of the file is only made once no earlier one is pending (the database's one pending change
+  # per file), so these can't go on as they are: one whose Plan again was still offered had its pull request built on an
+  # older main. Not an approved one (review of #273): its apply stopped around the merge, so whether it merged is
+  # unknown until Plan again asks GitHub, or the sweep finds its pull request still open (supersede_passed!). Check and
+  # approve's change (checks_main?) has nothing to merge, so it is superseded approved or not. Returns them.
+  def supersede_earlier!(actor:)
+    return [] unless SUPERSEDABLE_KINDS.include?(kind)
+
+    failed = self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil)
+    failed.where(approved_at: nil).or(failed.checking_main).where(id: ...id).order(:id).lock.map do |earlier|
+      earlier.superseded!(by: self, actor:)
+      earlier
+    end
+  end
+
+  # Marks this failed, unmerged change superseded by a later change of its file, and closes its pull request, unless the
+  # caller closes it (close: false, the sweep).
+  def superseded!(by:, actor:, close: true)
+    said = failure.to_s.strip
+    said += "." unless said.empty? || said.end_with?(".")
+    update!(state: "superseded", superseded_by: by, replan_head_sha: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
+    forget_token!
+    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
+    close_pull!(actor:) if close
+  end
+
+  # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
+  # superseding was recorded, such as changes #13 and #15 on stg-shadetree's access file. Each is superseded by the first
+  # change after it. An approved one, whose merge is otherwise unknown, only when GitHub has just listed its pull request
+  # open (open: the open pull requests' numbers), so not merged (review of #273), or Check and approve's, which has nothing
+  # to merge (SERVICES-CHECK-APPROVE). The sweep closes their pull requests
+  # itself, so no pull_close run is started. Returns them.
+  def self.supersede_passed!(actor:, open:)
+    where(kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).order(:id).filter_map do |earlier|
+      next if earlier.approved_at && !earlier.checks_main? && !open.include?(earlier.pr_number)
+
+      later = where(target_path: earlier.target_path).where("id > ?", earlier.id).order(:id).first or next
+      transaction do
+        earlier.lock!
+        next unless earlier.failed? && !earlier.merged?
+
+        earlier.superseded!(by: later, actor:, close: false)
+        earlier
+      end
+    end
+  end
+
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (approved_at IS NOT NULL AND pr_number IS NOT NULL)") }
+  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL))") }
 
   def plan_again!(actor:)
     self.class.transaction do
       lock!
       next false unless plan_again?
+      # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
+      # superseded by it): that one goes first.
+      next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
 
       update!(state: "proposing", failure: nil)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
@@ -524,17 +712,24 @@ class ChangeRequest < ApplicationRecord
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
   def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
     update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:, needs_power_off: plan.power_off?,
-            approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil)
+            approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil)
   end
 
+  APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze
+
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
-  # Its token goes too, unless Plan again could still use it (review R89-5).
-  def failed!(from:, message:)
-    failed = self.class.where(id:, state: from).update_all(state: "failed", failure: message.to_s.first(1000), updated_at: Time.current).positive?
+  # Its token goes too, unless Plan again could still use it (review R89-5). final: it can never go on (Runs::Final), so
+  # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
+  # worker run, whatever its kind (CHANGE-PR-CLEANUP).
+  def failed!(from:, message:, final: false)
+    values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
+    values.merge!(APPROVAL_CLEARED) if final && !merged?
+    failed = self.class.where(id:, state: from).update_all(values).positive?
     if failed && !reload.plan_again?
       forget_token!
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
+      close_pull!(actor: Audit::SYSTEM)
     end
     failed
   end
@@ -548,7 +743,7 @@ class ChangeRequest < ApplicationRecord
   # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
   # content given is replaced, so the bytes are always the catalog's rendering of the services.
   def render_services_files
-    return unless kind == "services" && files_shaped?
+    return unless %w[services request].include?(kind) && files_shaped?
 
     self.files = files.map do |file|
       next file unless file["services"].is_a?(Hash)
@@ -560,6 +755,9 @@ class ChangeRequest < ApplicationRecord
   rescue ServiceCatalog::Invalid, ArgumentError, NoMethodError, TypeError => e
     @services_error = e
   end
+
+  # A request's services file names the VM it creates.
+  def request_services_match = files.last["services"].is_a?(Hash) && files.last["services"]["name"] == files.first["write"].to_h["name"]
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
@@ -574,14 +772,18 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     shape = files.map(&:keys)
+    # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
+    return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
+    shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
-    return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must write a tenant's access file, then delete its instances' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)
     return root_deletion_matches(shape) if kind == "tenant_root"
 
-    errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+    errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
   end
 
@@ -598,17 +800,17 @@ class ChangeRequest < ApplicationRecord
   def move_files_match
     shapes = MOVE_SHAPES.fetch(kind)
     return errors.add(:files, "aren't a #{kind}'s files") unless files.all? { shapes.include?(_1.keys) }
-    return errors.add(:files, "must all be for one VM") unless paths.map { File.basename(_1)[/\A(?:instance|import|removed|access)_([a-z0-9-]+)\./, 1] }.uniq.size == 1
+    return errors.add(:files, "must all be for one instance") unless paths.map { File.basename(_1)[/\A(?:instance|import|removed|access)_([a-z0-9-]+)\./, 1] }.uniq.size == 1
 
     case kind
     when "move"
       write = files.first["write"].to_h
-      errors.add(:files, "must start with the VM's file") unless files.first.keys == [ "write" ]
-      errors.add(:files, "must put the VM on its tenant's port group for a move") unless write["network"] == Generated::InstanceFile::TENANT
+      errors.add(:files, "must start with the instance's file") unless files.first.keys == [ "write" ]
+      errors.add(:files, "must put the instance on its tenant's port group for a move") unless write["network"] == Generated::InstanceFile::TENANT
       errors.add(:files, "must write the imported shape for a move: no image, disk label Hard disk 1") unless write["image_ovf"].nil? && write["disk_label"] == "Hard disk 1"
-      errors.add(:files, "must import the VM and remove it from its source") unless files.count { _1.key?("import") } == 1 && files.count { _1.key?("removed") } == 1
+      errors.add(:files, "must import the instance and remove it from its source") unless files.count { _1.key?("import") } == 1 && files.count { _1.key?("removed") } == 1
     when "tidy" then errors.add(:files, "must delete the move's import and removed files") unless paths.sort == [ Generated::MoveFiles::ImportFile.path_for(root, instance_name), Generated::MoveFiles::RemovedFile.path_for(source_root, instance_name) ].sort
-    else errors.add(:files, "must write the VM's file back in its source first") unless files.first["tenant"] == source_root
+    else errors.add(:files, "must write the instance's file back in its source first") unless files.first["tenant"] == source_root
     end
   end
 
@@ -689,7 +891,11 @@ class ChangeRequest < ApplicationRecord
       next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
 
       if kind == "access"
-        errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s)
+        errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s) || Generated::TenantAccessFile::PATH.match?(target.to_s)
+        next
+      end
+      if kind == "access_migrate"
+        errors.add(:files, "can delete only instances' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
         next
       end
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)

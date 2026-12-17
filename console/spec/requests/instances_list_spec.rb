@@ -50,10 +50,12 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     vm = troubled("zulu")
     instance("calm")
     get instances_path
-    expect(chips("zulu").map { _1.text.squish }).to eq([ "Warning: Backups: Waiting", "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
-    expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Warning: ", "Failure: ", "Warning: " ])
-    expect(chips("zulu").map { _1["class"] }).to eq(%w[warn fail warn].map { "attention-chip attention-#{_1}" })
-    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "backups"), instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
+    # Backups have no chip of their own: they are in the Services signal (owner, 2026-12-17), whose failed check outranks
+    # the waiting backup.
+    expect(chips("zulu").map { _1.text.squish }).to eq([ "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
+    expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Failure: ", "Warning: " ])
+    expect(chips("zulu").map { _1["class"] }).to eq(%w[fail warn].map { "attention-chip attention-#{_1}" })
+    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
     expect(chips("calm")).to be_empty
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end
@@ -174,9 +176,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     new_tenant!("fleet")
     get instances_path
     expect(page.css("select#instance_tenant option").map(&:text).first(3)).to eq([ "All tenants", "fleet", "fleet (Legacy)" ])
-    expect(page.at_css("a.btn[href='#{new_vm_request_path}']").text).to eq("Request VM")
+    expect(page.at_css("a.btn[href='#{new_vm_request_path}']").text).to eq("Request instance")
     get instances_path(tenant: "fleet")
-    expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request VM")
+    expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request instance")
   end
 
   it "sorts by name, status or size when a header is chosen, saying so with aria-sort on that header only" do
@@ -239,10 +241,10 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(button.attributes.transform_values(&:value)).to include("aria-expanded" => "false", "aria-label" => "Actions for web", "aria-controls" => "actions_#{vm.id}")
     expect(menu.("web").at_css("ul##{button['aria-controls']}")["hidden"]).not_to be_nil
     expect(menu.("web").css("li a").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Resize", instance_path(vm, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(vm, tab: "services", anchor: "change_services_heading") ],
+      .to eq([ [ "Resize", instance_path(vm, tab: "settings", anchor: "resize_heading") ], [ "Services", instance_path(vm, tab: "services") ],
                [ "Retire", instance_path(vm, tab: "settings", anchor: "retire_heading") ] ])
-    expect(menu.("lb").css("li a").map(&:text)).to eq([ "Resize (grow only)", "Change services" ])
+    expect(menu.("lb").css("li a").map(&:text)).to eq([ "Resize (grow only)", "Services" ])
     expect(menu.("lb").at_css("a")["href"]).to eq(instance_path(lb, tab: "settings", anchor: "resize_heading"))
-    expect(menu.("orphan").css("li a").map(&:text)).to eq([ "Resize", "Change services" ])
+    expect(menu.("orphan").css("li a").map(&:text)).to eq([ "Resize", "Services" ])
   end
 end
