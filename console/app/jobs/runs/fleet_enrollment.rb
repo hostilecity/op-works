@@ -18,10 +18,11 @@ module Runs
   module FleetEnrollment
     AGENT = ServiceCatalog::FLEET_AGENT
     NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations (with fleet_cmdb_dashboard_url in config/console.yml)".freeze
-    # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says this when
-    # it finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID); the worker says it first when fleet-cmdb has the
-    # host offline.
-    OFFLINE = "fleet-cmdb has host #%<id>d enrolled but offline, so no agent may be installed: retire #%<id>d in fleet-cmdb, then apply".freeze
+    # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says so when it
+    # finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID). An offline host is only a warning here: an agent that
+    # is installed but down (crashed, the VM was off) is left as it is, and the apply must go on.
+    OFFLINE = "fleet-cmdb has host #%<id>d offline: if its agent is installed, it is left as it is; if not, the play says to retire " \
+              "#%<id>d in fleet-cmdb first".freeze
 
     private
 
@@ -88,10 +89,9 @@ module Runs
       preregister(log, instance)
     end
 
-    # The stored host is enrolled: no token. Offline, its agent may be gone, and enrolling again needs it retired first.
+    # The stored host is enrolled: no token. Offline, a warning: the role decides by what is on the VM.
     def enrolled(log, instance, host)
-      raise Runs::Failure.new("refused", format(OFFLINE, id: host.id)) if host.liveness == "offline"
-
+      log.console("Warning: #{format(OFFLINE, id: host.id)}.") if host.liveness == "offline"
       log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled: no token is needed, and an agent that runs is left as it is.")
       [ nil, host.id ]
     end
@@ -132,8 +132,7 @@ module Runs
 
       host = @fleet.read_host(id)
       if host.enrollment_state == "active"
-        raise Runs::Failure.new("refused", format(OFFLINE, id:)) if host.liveness == "offline"
-
+        log.console("Warning: #{format(OFFLINE, id:)}.") if host.liveness == "offline"
         log.console("fleet-cmdb has an enrolled host named #{instance.name} (##{id}) that the console didn't record for this VM: no token is asked. If its agent runs here, " \
                     "nothing changes, and Remove can't retire it (retire it in fleet-cmdb by hand); if not, retire host ##{id} in fleet-cmdb and apply again.")
         return [ nil, id ]

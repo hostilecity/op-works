@@ -113,8 +113,10 @@ RSpec.describe "The fleet agent as a service" do
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245") # which host to retire, if the agent isn't there
     expect(lines(@run)).to include("fleet-cmdb has stg-shadetree's host #245 enrolled: no token is needed, and an agent that runs is left as it is.")
 
+    # Offline is a warning, never a refusal: an agent installed but down is left as it is, and the apply goes on.
     reads(245, state: "active", liveness: "offline")
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb has host #245 enrolled but offline, so no agent may be installed: retire #245 in fleet-cmdb, then apply")
+    expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
+    expect(lines(@run)).to include("Warning: fleet-cmdb has host #245 offline: if its agent is installed, it is left as it is; if not, the play says to retire #245 in fleet-cmdb first.")
 
     reads(245, state: "pending")
     renewal = stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(issued(245))
@@ -143,7 +145,8 @@ RSpec.describe "The fleet agent as a service" do
 
     exists.(246)
     reads(246, state: "active", liveness: "offline")
-    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb has host #246 enrolled but offline, so no agent may be installed: retire #246 in fleet-cmdb, then apply")
+    expect(env_for).to include("OP_WORKS_FLEET_HOST_ID" => "246")
+    expect(lines(@run).join).to include("Warning: fleet-cmdb has host #246 offline")
     reads(246, state: "active")
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "246")
     expect(lines(@run).join).to include("fleet-cmdb has an enrolled host named stg-shadetree (#246) that the console didn't record for this VM")
