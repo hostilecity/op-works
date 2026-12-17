@@ -44,8 +44,8 @@ variable "fleet_agent_version" {
 }
 
 # Tenants (ACCESS-SEGMENTS, ADR 0021): the generated file's map, where SSH into tenants comes from, and what every
-# tenant may reach besides DNS, time and the web, which the owner keeps in networks.auto.tfvars
-# (docs/runbooks/console-setup.md).
+# tenant may reach besides DNS and time (and a public tenant's web, ADR 0024), which the owner keeps in
+# networks.auto.tfvars (docs/runbooks/console-setup.md).
 
 variable "tenants" {
   description = "Tenants by project, from tf-config/generated/tenants.tfvars."
@@ -73,7 +73,7 @@ variable "tenant_management" {
 }
 
 variable "tenant_baseline" {
-  description = "Destinations every tenant reaches besides DNS, time and the web, such as the fleet agent's API."
+  description = "Destinations every tenant reaches besides DNS and time, whatever its posture, such as the fleet agent's API."
   type = map(object({
     net      = string
     port     = string

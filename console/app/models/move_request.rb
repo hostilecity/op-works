@@ -155,6 +155,15 @@ class MoveRequest
     egress.partition { |e| held.none? { _1.values_at("alias", "ports", "protocol") == e.values_at("alias", "ports", "protocol") } }
   end
 
+  # Whether it loses HTTP and HTTPS out by moving (ADR 0024): the target is protected or private, which reach out by rule
+  # only, and it isn't in such a tenant already. A warning, not a refusal: its outbound rules go first.
+  def web_egress_warning
+    return nil if target.nil? || AccessPosture.web_egress?(target.posture)
+    return nil if placed? && !AccessPosture.web_egress?(Tenant.by_key(instance.tenant)&.network_tenant&.posture)
+
+    "#{target.name} is #{target.posture}: no HTTP/HTTPS out; add its outbound rules first."
+  end
+
   # The VMs already in the target, which gain its egress.
   def target_vms = target ? Tenant.placed_among(Instance.current.where(tenant: target.placement_keys).where.not(id: instance.id).order(:name)).map(&:name) : []
 
@@ -225,16 +234,14 @@ class MoveRequest
       "grant from its new tenant on each, revoke these, then move it."
   end
 
-  # Grants on it the target's posture doesn't take (ADR 0021 section 2: a protected tenant none from the internet, a
-  # private one none at all).
+  # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
+  # a private one only grants from protected tenants).
   def posture_refusal
-    accepted = AccessRequest.accepted_by(target.posture)
-    refused = access_before&.fetch("grants", nil).to_a.reject { accepted.include?(_1["from"]) }
+    refused = AccessPosture.refused(target.posture, access_before&.fetch("grants", nil).to_a)
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    "Tenant #{target.name} is #{target.posture}, which takes no #{target.posture == 'private' ? 'grants' : 'grants from the internet'}: " \
-      "revoke #{named.to_sentence} on the Access tab first."
+    "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
   end
 
   def reset_checks

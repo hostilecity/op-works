@@ -16,6 +16,15 @@ variable "alias" {
   }
 }
 
+variable "posture" {
+  description = "The tenant's posture: public, protected or private. Only public has HTTP and HTTPS out built in (ADR 0024)."
+  type        = string
+  validation {
+    condition     = contains(["public", "protected", "private"], var.posture)
+    error_message = "A tenant's posture is public, protected or private."
+  }
+}
+
 variable "parent" {
   description = "OPNsense's device the VLAN is tagged on, the posture's (igb1, igb2, igb3)."
   type        = string
@@ -80,7 +89,7 @@ variable "management" {
 }
 
 variable "baseline" {
-  description = "Destinations every tenant reaches besides DNS, time and the web: by name, a net (address, CIDR or alias), port and protocol."
+  description = "Destinations every tenant reaches besides DNS and time (and a public tenant's web), whatever its posture: by name, a net (address, CIDR or alias), port and protocol."
   type = map(object({
     net      = string
     port     = string

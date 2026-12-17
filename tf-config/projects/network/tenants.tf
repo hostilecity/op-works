@@ -1,13 +1,14 @@
 # Tenants' OPNsense side (ACCESS-SEGMENTS, ADR 0021 section 5): each tenant in the generated tenants file
 # (tf-config/generated/tenants.tfvars) gets its VLAN device, and once the worker has assigned its interface (the file's
-# interface, optN), Kea DHCP for its /28, its alias, the baseline and a block rule last (modules/tenant). The legacy
-# /24s and their interfaces are never made or changed here.
+# interface, optN), Kea DHCP for its /28, its alias, the baseline, HTTP and HTTPS out for a public tenant only
+# (ADR 0024) and a block rule last (modules/tenant). The legacy /24s and their interfaces are never made or changed here.
 module "tenant" {
   source   = "../../modules/tenant"
   for_each = var.tenants
 
   name       = each.value.name
   alias      = "opw_${each.value.name}"
+  posture    = each.value.posture
   parent     = each.value.parent
   vlan       = each.value.vlan
   subnet     = each.value.subnet

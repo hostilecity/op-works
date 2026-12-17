@@ -21,5 +21,5 @@
 <% end %>
 <%= render "access/panel", rules:, page:, subject: instance.name, inbound_sub: "Who can reach #{instance.name}",
                            outbound_sub: scope ? "What every VM in #{scope} can reach · kept in #{holder.name}'s access file" : "What #{instance.name} can reach",
-                           add_refusal: refusal || rules.posture.rules_refusal, outbound_refusal: holder_form.refusal, drawer_shown: drawer.present? %>
+                           add_refusal: refusal, outbound_refusal: holder_form.refusal, drawer_shown: drawer.present? %>
 <%= drawer %>

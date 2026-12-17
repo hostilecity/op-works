@@ -8,9 +8,10 @@
 <% end %>
 <% errors = @request.errors %>
 <% refusal = TenantRequest.refusal %>
-<% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access.",
-                    "protected" => "Other tenants and legacy networks can be granted access; never the internet.",
-                    "private" => "Nothing inbound from other tenants; outbound as granted." } %>
+<%# The posture rules (ADR 0024, AccessPosture) in one line each. %>
+<% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access. HTTP and HTTPS out built in.",
+                    "protected" => "Other tenants and legacy networks can be granted access; never the internet. Outbound by rule only.",
+                    "private" => "Only protected tenants can be granted access. Outbound by rule only." } %>
 <p class="hint">A new tenant gets its own VLAN and /28 and its own Terraform root, through one change request that plans the new root, the host root and the network project. The VLAN and subnet are the posture's next free ones, held when the pull request opens and released if it's closed unmerged. Tenants are rows in the console's database, so nothing restarts. Legacy tenants are never converted.</p>
   <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "flex flex-col gap-4", data: { turbo: false, controller: "posture-preview" } do |f| %>
     <% if refusal %>

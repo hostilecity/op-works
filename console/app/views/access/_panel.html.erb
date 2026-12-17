@@ -40,11 +40,12 @@
     <% if rules.outbound.empty? %>
       <div class="rules-empty">
         <h3>No outbound rules</h3>
-        <p><%= rules.posture.legacy? ? "#{subject} reaches what OPNsense's own rules allow." : "Every VM in #{rules.posture.tenant.name} reaches DNS, time and the web today. Anything else needs a rule." %></p>
+        <p><%= rules.posture.outbound_summary || "#{subject} reaches what OPNsense's own rules allow." %></p>
         <% unless outbound_refusal %><div class="rules-quick"><%= link_to access_url(page, add: "outbound"), id: "add_outbound", class: "btn btn-sm gap-2" do %><%= icon(:plus, size: 16) %>Add outbound rule<% end %></div><% end %>
       </div>
     <% else %>
       <%= render "access/table", rules: rules.outbound, builtins: rules.outbound_builtins, page:, column: "Destination" %>
+      <% if (line = rules.posture.outbound_line) %><p class="mt-2 text-sm text-muted" id="outbound_by_rule"><%= line %>.</p><% end %>
     <% end %>
     <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
       <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %> ·</span>

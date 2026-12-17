@@ -4,8 +4,8 @@
 # the network project and applied after approval. A file with nothing left in it is deleted.
 #
 # With tenants (ACCESS-SEGMENTS, ADR 0021 section 3): a VM on a tenant's network takes grants from a tenant, a legacy
-# network or a VM still on one, and the internet as its tenant's posture allows (public all three, protected no
-# internet, private nothing). A grant from its own tenant isn't needed: they share a VLAN. A VM in a tenant is never a
+# network or a VM still on one, and the internet as its tenant's posture allows (AccessPosture, ADR 0024: public all of
+# them, protected no internet, private only protected tenants). A grant from its own tenant isn't needed: they share a VLAN. A VM in a tenant is never a
 # source itself, since OPNsense can't tell one VM of a VLAN from another, and its egress is its tenant's.
 #
 # ACCESS-V3 (owner, 2026-12-15): add_inbound exposes a port (unless the VM exposes it already) and grants its source in
@@ -119,19 +119,13 @@ class AccessRequest
   # Tenants a grant can come from: every ready one, this VM's own among them (the form says it needs no rule).
   def source_tenants = Tenant.current.networked.where(state: "ready").order(:key)
 
-  # The sources this VM's tenant takes, by its posture (ADR 0021 section 2, proposed): nil for a VM on a legacy network,
-  # which takes every source as before.
+  # The kinds of source this VM's tenant takes, by its posture (AccessPosture, ADR 0024): nil for a VM on a legacy
+  # network, which takes every source as before.
   def accepted_sources
     return nil unless in_tenant? && tenant
 
-    self.class.accepted_by(tenant.posture)
+    AccessPosture.accepted_by(tenant.posture)
   end
-
-  ACCEPTED = { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => [] }.freeze
-
-  # The sources a tenant of this posture takes grants from (ADR 0021 section 2); a move into it, the access file and
-  # modules/access check the same.
-  def self.accepted_by(posture) = ACCEPTED.fetch(posture.to_s, [])
 
   # A grant from this VM's own tenant, made before it moved there: its tenant needs no rule, so it's dead weight.
   def own_tenant_grant?(grant) = in_tenant? && grant["from"] == "tenant" && grant["source"] == tenant&.key
@@ -223,22 +217,19 @@ class AccessRequest
 
   def parsed_ports = params["ports"].to_s.split(/[\s,]+/).reject(&:empty?).map { _1.tr("-", ":") }
 
-  # The posture's limits, a tenant's own VMs, and no VM in a tenant as a source (ADR 0021 sections 2 and 3).
+  # The posture's limits, a tenant's own VMs, and no VM in a tenant as a source (ADR 0021 sections 2 and 3, ADR 0024).
   def check_tenant_source(grant)
-    accepted = accepted_sources
-    if accepted && !posture.accepts?(grant["from"])
-      raise ArgumentError, "#{instance.name} is in a private tenant: it takes no grants, apart from the baseline's management flows" if accepted.empty?
-
-      raise ArgumentError, "#{instance.name} is in a #{tenant.posture} tenant, which takes no grants from the internet" if grant["from"] == "internet"
-
-      raise ArgumentError, "#{grant['from']} isn't a source #{instance.name}'s #{tenant.posture} tenant takes"
+    if grant["from"] == "tenant"
+      source = source_tenants.find_by(key: grant["source"].to_s) or raise ArgumentError, "#{grant['source'].presence || 'that'} isn't a ready tenant"
+      if in_tenant? && source.key == tenant&.key
+        raise ArgumentError, "already allowed inside this tenant: #{instance.name} and tenant #{source.name}'s other VMs reach each other freely, so no rule is needed"
+      end
     end
-    return unless grant["from"] == "tenant"
+    return if accepted_sources.nil? || posture.accepts?(grant["from"], source_tenant: source)
+    limited = grant["from"] == "internet" || AccessPosture::TENANT_SOURCES.key?(tenant.posture)
+    raise ArgumentError, "#{instance.name} is in a #{tenant.posture} tenant, which #{AccessPosture.limit(tenant.posture)}" if limited
 
-    source = source_tenants.find_by(key: grant["source"].to_s) or raise ArgumentError, "#{grant['source'].presence || 'that'} isn't a ready tenant"
-    return unless in_tenant? && source.key == tenant&.key
-
-    raise ArgumentError, "already allowed inside this tenant: #{instance.name} and tenant #{source.name}'s other VMs reach each other freely, so no rule is needed"
+    raise ArgumentError, "#{grant['from']} isn't a source #{instance.name}'s #{tenant.posture} tenant takes"
   end
 
   def changeable

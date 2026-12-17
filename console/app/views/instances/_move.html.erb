@@ -84,6 +84,9 @@
         </ol>
         <p class="hint text-sm">If a step fails, the move stops there and you resume it from that step. Nothing else can open or apply on the three roots meanwhile, so one move runs at a time.</p>
       </section>
+      <% if (web_warning = move.web_egress_warning) %>
+        <div class="callout-warn text-sm" role="note" id="move_web_warning"><%= tag.svg(status_mark(:warn), width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true", class: "mt-0.5 shrink-0") %><p class="min-w-0"><%= web_warning %></p></div>
+      <% end %>
       <div class="notice-info" role="note"><div class="flex flex-col gap-1 text-sm">
         <p><strong>Its address changes<% if move.old_address %> from <span class="font-mono"><%= move.old_address %></span><% end %>.</strong> Update anything that holds the old one once it's done:</p>
         <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
