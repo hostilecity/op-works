@@ -49,10 +49,11 @@
       when: runner_service | length > 0
 
     # A job runs in its own Runner.Worker process, the listener's child, for as long as the job lasts; its age is the
-    # job's. files/runner_job.sh finds it under the service's own processes only, so a job can't pose as another.
+    # job's. runner_job.sh (roles/github_runner/files) finds it under the service's own processes only, so a job can't
+    # pose as another without replacing the runner's own programs.
     - name: Look for a running job
       ansible.builtin.script:
-        cmd: files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
+        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
       register: runner_worker
       changed_when: false
       failed_when: false

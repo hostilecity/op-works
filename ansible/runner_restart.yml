@@ -2,10 +2,10 @@
 # Restart a GitHub runner's service, waiting for its job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
 # run, confirmed on the runner's tab and limited to one host. It waits for the current job's Runner.Worker process to
 # end (up to 30 minutes), then restarts the service, checking again in the same command right before it
-# (files/runner_job.sh). A job still running, or one seen starting in between, leaves the service alone; a job the
-# runner accepts in the instant between that check and the restart, before its Worker starts, could still be cut (the
-# window is narrowed, not closed). The service's name comes from systemd's unit files, never from the runner's own
-# folder, which a job can write. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
+# (roles/github_runner/files/runner_job.sh). A job still running, or one seen starting in between, leaves the service
+# alone; a job the runner accepts in the instant between that check and the restart, before its Worker starts, could
+# still be cut (the window is narrowed, not closed). The service's name comes from systemd's unit files, never from the
+# runner's own folder, which a job can write. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
 - name: Restart the GitHub runner
   hosts: github_runner
   remote_user: engineer
@@ -42,11 +42,11 @@
       ansible.builtin.meta: end_host
       when: runner_service | length == 0
 
-    # files/runner_job.sh finds the job under the service's own processes (its listener's Worker), so a job can't keep
-    # the restart waiting, nor hide from it, by naming a process.
+    # runner_job.sh (roles/github_runner/files) finds the job under the service's own processes (its listener's
+    # Worker), so a job can't keep the restart waiting, nor hide from it, by naming a process.
     - name: Wait for the current job to end
       ansible.builtin.script:
-        cmd: files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
+        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
       register: runner_worker
       until: runner_worker.rc != 0
       retries: 180
@@ -56,7 +56,7 @@
 
     - name: Restart the service unless a job runs
       ansible.builtin.script:
-        cmd: files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }} restart
+        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }} restart
       register: runner_restart
       changed_when: runner_restart.rc == 0
       failed_when: runner_restart.rc not in [0, 3]
