@@ -1,0 +1,56 @@
+<%# Add inbound rule (ACCESS-PORTS; mockup access-v4-add-inbound.html): a source, then one or more VM ports it may
+    reach, each an exposed port of one of the tenant's VMs, picked by hand; from the internet (a public tenant only),
+    each with its own WAN port. A source that has a rule points to its Edit (one rule per source). %>
+<%# locals: (rules:, attempt:) %>
+<% tenant = rules.tenant %>
+<% form = attempt.is_a?(TenantAccessRequest) && attempt.operation == "add_rule" ? attempt : rules.form %>
+<% close_url = tenant_access_url(tenant) %>
+<% picked = access_value("source") %>
+<% ticked = Array(access_value("targets", [])) %>
+<% wan = form.params["wan_ports"].is_a?(Hash) ? form.params["wan_ports"] : {} %>
+<% groups = inbound_source_groups(rules) %>
+<%= render layout: "access/drawer", locals: { id: "add_inbound_drawer", title: "Add inbound rule", sub: "Into tenant #{tenant.name}", close_url:, opener: "add_inbound" } do %>
+  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false, controller: "tenant-rule" } do |f| %>
+    <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "inbound", id: nil %><%= f.hidden_field :operation, value: "add_rule" %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: (attempt if form == attempt) %>
+      <fieldset data-controller="pick-filter">
+        <legend><span class="stepn">1</span>Source</legend>
+        <label class="fld-label"><span class="sr-only">Search sources</span>
+          <input type="search" class="fld w-full" placeholder="Search tenants, networks and VMs" aria-controls="inbound_sources" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+        <div id="inbound_sources">
+          <% first = true %>
+          <% groups.each_with_index do |(heading, choices), g| %>
+            <div class="pick-grp" role="group" aria-labelledby="inbound_grp_<%= g %>" data-pick-filter-target="group">
+              <h3 id="inbound_grp_<%= g %>"><%= heading %></h3>
+              <ul class="pick">
+                <% choices.each_with_index do |choice, i| %>
+                  <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small ].compact.join(' ').downcase %>">
+                    <label class="pick-opt<%= ' off' if choice.refusal %>">
+                      <%= f.radio_button :source, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, required: first && choice.refusal.nil?,
+                                         id: "inbound_source_#{g}_#{i}", "aria-describedby": "inbound_source_#{g}_#{i}_why",
+                                         data: { action: "tenant-rule#source", tenant_rule_target: "source", **choice.data } %>
+                      <% first = false if choice.refusal.nil? %>
+                      <%= icon(choice.icon, size: 16) %>
+                      <span class="nm"><%= choice.label %> <small id="inbound_source_<%= g %>_<%= i %>_why"><% if choice.edit %>has a rule: <%= link_to "edit it", choice.edit %><% else %><%= choice.refusal || choice.small %><% end %></small></span>
+                      <span class="meta"><%= choice.meta %></span>
+                    </label>
+                  </li>
+                <% end %>
+              </ul>
+            </div>
+          <% end %>
+        </div>
+      </fieldset>
+      <%= render "access/targets", targets: rules.exposed, ticked:, wan:, internet: picked == "internet:", step: 2, adding: [] %>
+      <div class="fld-label text-ink"><label for="tenant_access_request_reason" class="lbl"><span class="stepn">3</span>Note <span class="opt-t">(optional)</span></label>
+        <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
+      <div>
+        <span class="lbl"><span class="stepn">4</span>What changes</span>
+        <%= render "access/plan", form:, lines: [ tag.li(tag.span("+", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(groups.flat_map(&:last).find { _1.value == picked }&.label || "the source you choose", data: { tenant_rule_target: "sourceName" }),
+                                                                                                         " → ", tag.span(ticked.any? ? ticked.join(", ").tr("/", " ") : "the ports you tick", data: { tenant_rule_target: "targetNames" }) ]))) ] %>
+      </div>
+    </div>
+    <%= render "access/foot", form:, close_url: %>
+  <% end %>
+<% end %>

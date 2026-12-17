@@ -35,19 +35,8 @@ class TenantAccess
 
   def own = tenant.legacy? ? nil : tenant_files[tenant.key]
 
-  # Each VM's access file as main has it, by VM name (one query; a file a merged migration deleted since has none).
-  def states
-    @states ||= begin
-      migrated = ChangeRequest.migrated_paths
-      latest = ChangeRequest.vm_access.select("DISTINCT ON (target_path) change_requests.*").where.not(merged_at: nil).order(:target_path, merged_at: :desc, id: :desc)
-      latest.each_with_object({}) do |change, held|
-        next if migrated[change.target_path]&.then { _1 > change.merged_at }
-
-        state = change.files.first["access"]&.fetch("state")
-        held[change.instance_name] = state if state
-      end
-    end
-  end
+  # Each VM's access file as main has it, by VM name.
+  def states = (@states ||= ChangeRequest.access_states_on_main)
 
   # Each tenant's file as main has it, by tenant.
   def tenant_files

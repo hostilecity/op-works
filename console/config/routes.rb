@@ -55,7 +55,8 @@ Rails.application.routes.draw do
     post :test_restore, on: :member
     post :restore, on: :member
     get :sizes, on: :member
-    post :change_access, on: :member
+    post :expose, on: :member
+    post :unexpose, on: :member
   end
   # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
   # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy
@@ -80,6 +81,11 @@ Rails.application.routes.draw do
     post "delete", action: :destroy, as: :delete_tenant
     post "root", action: :root, as: :write_tenant_root
     post "unassigned", action: :unassigned, as: :unassigned_tenant
+  end
+  # A tenant's rules (ACCESS-PORTS): one change of its access file, and the move of its VMs' own files into it.
+  scope "tenants/:name", constraints: { name: /#{tenant_name}/ }, controller: "tenant_access" do
+    post "access", action: :change, as: :change_tenant_access
+    post "access/migrate", action: :migrate, as: :migrate_tenant_access
   end
   # The old project paths (TENANT-RENAME), for bookmarks: each redirects (301) to its tenant's, keeping its query string.
   # Every old project was legacy, so a project's page is its legacy tenant's; its old tenant paths go to the tenant the

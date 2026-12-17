@@ -409,7 +409,8 @@ RSpec.describe "Move jobs" do
       runner = Instance.find_by(name: "runner")
       expect { ChangeRequest.propose!(root: "network", kind: "access", title: "x", actor: operator, files: [ { "delete" => Generated::AccessFile.path_for("runner") } ]) }
         .to raise_error(ChangeRequest::Held, "The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
-      expect(AccessRequest.new(instance: runner).refusal).to eq("The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
+      expect(runner).to be_present
+      expect(ChangeRequest.hold_refusal([ "network" ])).to eq("The network project is held by move ##{change.id} (sandbox): resume or finish it first.")
       form = Class.new { include ActiveModel::Model }.new.tap { |f| f.define_singleton_method(:reset_checks) { nil } }
       expect(RequestLock.hold(form) { raise ChangeRequest::Held, "held" }).to be_nil
       expect(form.errors[:base]).to eq([ "held" ])

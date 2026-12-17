@@ -42,7 +42,10 @@ module ApplicationHelper
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     branch: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5L10.5 6 13 8.5"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-    nobody: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'
+    nobody: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    # ACCESS-PORTS: a refusal's line, and a rule's source to its targets.
+    warning: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
   }.freeze
 
   def icon(name, size: 20)

@@ -41,14 +41,14 @@ RSpec.describe Generated::TenantAccessFile do
         }
 
         rules = [
-          { id = "r000001", from = "instance", source = "lb", source_host = "lb.hostilecity.net", source_network = "protected", targets = [{ id = "g7554d1", vm = "stg-shadetree", port = "https", source_alias = "opw_stg_shadetree_g7554d_03713f" }, { id = "t000002", vm = "prod-shadetree", port = "https", source_alias = "opw_prod_shadetree_t0000_5ec25f" }] },
+          { id = "r000001", from = "instance", note = "Cloudflare tunnel", source = "lb", source_host = "lb.hostilecity.net", source_network = "protected", targets = [{ id = "g7554d1", vm = "stg-shadetree", port = "https", source_alias = "opw_stg_shadetree_g7554d_03713f" }, { id = "t000002", vm = "prod-shadetree", port = "https", source_alias = "opw_prod_shadetree_t0000_5ec25f" }] },
           { id = "r000002", from = "tenant", source = "fleet", targets = [{ id = "t000003", vm = "stg-shadetree", port = "postgres" }] },
           { id = "r000003", from = "network", source = "public", targets = [{ id = "t000004", vm = "prod-shadetree", port = "https" }] },
           { id = "r000004", from = "internet", targets = [{ id = "t000005", vm = "stg-shadetree", port = "https", wan_port = 8443 }] },
         ]
 
         egress = [
-          { id = "e28b23c", alias = "Sentry", ports = "443", protocol = "TCP" },
+          { id = "e28b23c", alias = "Sentry", ports = "443", protocol = "TCP", note = "Errors" },
         ]
       }
 
@@ -66,6 +66,17 @@ RSpec.describe Generated::TenantAccessFile do
     empty = file("vms" => {}, "rules" => [], "egress" => [], "moved" => [])
     expect([ empty.empty?, empty.body.include?("vms = {}"), empty.body.include?("rules = []"), empty.body.include?("egress = []"), empty.body.include?("moved") ]).to eq([ true, true, true, true, false ])
     expect(file("vms" => { "lb" => { "host" => "lb.hostilecity.net" } }, "rules" => []).body).to include(%("lb" = { host = "lb.hostilecity.net", host_alias = "opw_lb_852575", ports = {} }))
+  end
+
+  it "writes a note into the file, so a note's edit changes the file, and never as a template" do
+    noted = file("rules" => [ state["rules"].first.merge("reason" => %(say "${var.x}" and %{if}\\)) ], "egress" => [], "moved" => [])
+    expect(noted.body).to include(%(note = "say \\"$${var.x}\\" and %%{if}\\\\"))
+    expect(file.content).not_to eq(file("rules" => state["rules"].map { _1.merge("reason" => "other") }).content)
+    # JSON's \b and \f aren't HCL escapes: a note holding them (from before notes were cleaned) is written as \u0008, \u000c.
+    raw = file("rules" => [ state["rules"].first.merge("reason" => "a\bb\fc\\b") ], "egress" => [], "moved" => []).body[/note = "[^\n]*?", source/]
+    expect(raw).to eq(%(note = "a\\u0008b\\u000cc\\\\b", source))
+    expect(raw).not_to match(/(?<!\\)\\[bf]/)
+    expect(described_class.note(" a\bb\fc\n\td\u0000e#{'x' * 300}")).to eq("abc de#{'x' * 194}")
   end
 
   it "keeps the same alias names the VMs' own files had (AccessFile.alias_name), so a migrated object keeps its name" do

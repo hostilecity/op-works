@@ -63,7 +63,7 @@ class TenantAccessRequest
 
   def pending_change = held.change
 
-  def joining? = pending_change&.kind == "access" && AccessRequest.joinable?(pending_change)
+  def joining? = pending_change&.kind == "access" && ChangeRequest.joinable?(pending_change)
 
   # What the operation applies to: the joined change's file, or main's, or a fresh one.
   def base
@@ -76,7 +76,13 @@ class TenantAccessRequest
   def vms = (@vms ||= Tenant.placed_among(Instance.current.where(tenant: tenant.placement_keys).order(:name)))
 
   # Its VMs whose own access file is still on main or open (ACCESS-POLICIES): their rules move first (AccessMigration).
-  def unmigrated = (@unmigrated ||= vms.select { ChangeRequest.access_state(_1) || ChangeRequest.pending_access(_1) }.map(&:name))
+  def unmigrated
+    @unmigrated ||= begin
+      names = vms.map(&:name)
+      open = ChangeRequest.vm_access.pending.where(target_path: names.map { Generated::AccessFile.path_for(_1) }).map(&:instance_name)
+      names & (ChangeRequest.access_states_on_main.keys | open)
+    end
+  end
 
   # Why its rules can't be changed here at all, or nil.
   def refusal
@@ -122,11 +128,11 @@ class TenantAccessRequest
 
   private
 
-  # As AccessRequest#join!: the open change takes the new file, pushed as a new commit on its branch and planned again.
+  # The open change takes the new file, pushed as a new commit on its branch and planned again.
   def join!(files, actor)
     change = pending_change
     change.lock!
-    unless AccessRequest.joinable?(change)
+    unless ChangeRequest.joinable?(change)
       errors.add(:base, "Change ##{change.id} moved on just now: try again.")
       raise ActiveRecord::Rollback
     end
@@ -191,7 +197,7 @@ class TenantAccessRequest
     rule["targets"] = picked_targets(rule, [])
     raise ArgumentError, "choose at least one target" if rule["targets"].empty?
 
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON)
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"])
     state["rules"] << rule
     state
   end
@@ -201,7 +207,7 @@ class TenantAccessRequest
     rule["targets"] = picked_targets(rule, rule["targets"])
     return after_remove_rule(state) if rule["targets"].empty? # unticking every target removes the rule
 
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON) if params.key?("reason")
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"]) if params.key?("reason")
     state
   end
 
@@ -215,7 +221,7 @@ class TenantAccessRequest
     source = "tenant:#{params['source_tenant']}"
     rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == params["source_tenant"].to_s }
     unless rule
-      rule = source_rule(source).merge("targets" => [], "reason" => params["reason"].to_s.strip.first(Generated::AccessFile::REASON))
+      rule = source_rule(source).merge("targets" => [], "reason" => Generated::TenantAccessFile.note(params["reason"]))
       state["rules"] << rule
     end
     key = params["target"].to_s
@@ -227,7 +233,7 @@ class TenantAccessRequest
 
   def after_note(state)
     rule = (state["rules"] + state["egress"]).find { _1["id"] == params["id"].to_s } or raise ArgumentError, "that rule isn't there any more"
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON)
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"])
     state
   end
 
@@ -238,7 +244,7 @@ class TenantAccessRequest
     end
 
     egress = { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
-               "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(Generated::AccessFile::REASON) }
+               "protocol" => params["protocol"].to_s, "reason" => Generated::TenantAccessFile.note(params["reason"]) }
     if state["egress"].any? { _1.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
       raise ArgumentError, "tenant #{tenant.name} already reaches #{egress['alias']} on #{egress['ports'].tr(':', '-')}/#{egress['protocol'].downcase}"
     end

@@ -56,6 +56,13 @@ RSpec.describe "Tenants' access files elsewhere" do
     end
   end
 
+  it "still deletes a legacy VM's own access file beside its retire" do
+    lb = legacy_vm!("lb")
+    vm_file!("lb", { "network" => "protected", "host" => "lb.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] })
+    RetireRequest.new(instance: lb).tap { allow(_1).to receive(:generated?).and_return(true) }.submit!(actor: operator)
+    expect(ChangeRequest.where(kind: "access").last).to have_attributes(files: [ { "delete" => "tf-config/projects/network/access_lb.tf" } ], title: "Remove lb's access (retired)")
+  end
+
   it "removes a retired VM's exposed ports once its retire is applied" do
     exposed!(stg, "https")
     change = ChangeRequest.create!(root: "shadetree", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => "tf-config/tenants/shadetree/instance_stg-shadetree.tf" } ],
@@ -128,14 +135,5 @@ RSpec.describe "Tenants' access files elsewhere" do
     expect([ access.grants_in, access.grants_out ]).to eq([ 2, 2 ])
     legacy = TenantAccess.new(tenant: Tenant.find_by!(key: "legacy/fleet"), instances: [])
     expect([ legacy.grants_in, legacy.grants_out ]).to eq([ 0, 0 ])
-  end
-
-  it "knows a WAN port a tenant's internet rule forwards, for a VM's own access file" do
-    vm = Instance.create!(tenant: "legacy/platform", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "web-vm.hostilecity.net", network: "public")
-    tenant_file!("fleet", { "vms" => { "fleet-api" => { "host" => "fleet-api-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
-                            "rules" => [ { "id" => "r000003", "from" => "internet", "targets" => [ { "id" => "t000003", "vm" => "fleet-api", "port" => "https", "wan_port" => 8443 } ] } ] })
-    form = AccessRequest.new(instance: vm)
-    expect(form.send(:wan_port_holder, 8443, { "grants" => [] })).to eq("tenant fleet's rules")
-    expect(form.send(:wan_port_holder, 9443, { "grants" => [] })).to be_nil
   end
 end

@@ -15,6 +15,12 @@
     <% if (lost = retire.tenant_egress).any? %>
       <div class="notice-alert" role="note"><p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its VMs once the removal is applied.</p></div>
     <% end %>
+    <% if (losing = retire.rules_losing).any? %>
+      <%# ACCESS-PORTS: its tenant's rules lose it in a change opened beside the retire; a rule left with no target goes. %>
+      <% name = ->(rule) { "#{TenantAccessRequest.source_label(rule).upcase_first}'s rule" } %>
+      <% removed = retire.rules_removed %>
+      <p id="retire_rules">Retiring removes it from <%= html_sentence(losing.map { link_to(name.(_1), tenant_access_url(retire.rules_tenant, anchor: "rule-#{_1['id']}"), class: "text-primary") }) %><% if removed.any? %> (<%= removed.map { name.(_1) }.to_sentence %> <%= removed.one? ? "goes" : "go" %>: no target left)<% end %>.</p>
+    <% end %>
     <% if retire.errors[:base].any? %>
       <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
