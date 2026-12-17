@@ -1,6 +1,6 @@
 # ADR 0018: Database backups per instance, by pg_dump or pgBackRest, to one Google Cloud Storage bucket
 
-- Status: Proposed (owner decisions of 2026-12-06)
+- Status: Proposed (owner decisions of 2026-12-06); amended by SERVICE-TABS-POSTGRES (2026-12-16, below, for the owner's approval): backups are set and run on the PostgreSQL tab, Back up now, and Replace from the console
 - Decision issue: DEC-18 (P5-AGENT)
 - Requirements: `FR-5.1`, `FR-5.2`, `FR-5.3`, `FR-5.4`, `FR-5.5`, `AC-5.1` to `AC-5.4`, `NFR-2`
 - Supersedes: [ADR 0007](0007-backups-with-restic.md)
@@ -29,3 +29,11 @@ Rejected:
 - 3-2-1 is no longer the shape: one offsite copy, plus the live database. The bucket's soft delete and the create-only key are what protect it.
 - The `age` private key and pgBackRest passphrases must also be kept offline by the owner, or a lost console means unrestorable backups.
 - pgBackRest backups restore only to the same major version; a Postgres upgrade takes a dump or `pg_upgrade` and a new full backup.
+
+## Amendment: backups on the PostgreSQL tab (SERVICE-TABS-POSTGRES, 2026-12-16; for the owner's approval)
+
+- **Where:** a policy is set, and its backups checked, tested and restored, on the instance's PostgreSQL tab, in its Backups section; there is no Backups tab (SERVICES-MARKETPLACE removed it, and its address lands on the PostgreSQL tab). Edit settings opens the same services change of the `backup_agent` inputs as before; its diff is seen only in the pull request. Encryption is shown as a read-only fact, "Encrypted (AES-256, pgBackRest)" or "Encrypted (age)": there are no encryption settings (owner, 2026-12-16).
+- **Back up now** (`backup_now`, ADR 0003's amendment): one backup outside the schedule, by the method's own unit, so its keys and scripts are the timer's: a pg_dump of every database the policy names, or a pgBackRest differential. Refused while any backup unit runs. The unit reports no progress; the run waits for it to end and starts the usual backup check, from which the tab's last backup, size and duration come.
+- **Durations:** the backup check also reads when each of pgBackRest's last backups began, so the tab shows how long each took. pg_dump's objects carry only their time.
+- **Replace** (FR-5.4): from the console, in two steps, with the database's name typed and a fresh second factor. Refused while any backup unit runs, before anything is made and again before the app is cut off. The copy is restored beside the original first, while the app runs, with its objects' grants (no `--no-privileges`), and given the original's owner, database grants and settings (`ALTER DATABASE ... SET`, `ALTER ROLE ... IN DATABASE ... SET`, each value quoted as a literal); then the original refuses connections (`REVOKE CONNECT` from everyone who had it) and its sessions are ended, which takes the app off its database without touching its containers (Kamal owns them); a full backup of the method in use is taken; and the original is renamed `<database>_before_<time>`, kept with connections refused until the owner drops it, as the copy takes its name. A failure before the swap gives back exactly the CONNECT grants taken. What a replace doesn't carry: every object belongs to the app's user (restored with `--no-owner` as it), and comments and security labels on the database itself are not copied. The runbook's manual replace stays for a replace stopped part-way.
+

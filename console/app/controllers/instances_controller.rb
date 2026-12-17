@@ -8,7 +8,11 @@ class InstancesController < ApplicationController
 
   before_action -> { refuse_unknown_tenant(instances_path) }
   before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
+  # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
+  # spend one, then a fresh second factor.
+  before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
+  require_second_factor "replace_database", fresh: true, only: :restore, if: :replace_confirmed?
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -114,11 +118,14 @@ class InstancesController < ApplicationController
 
   def test_restore = start_backup_run(:test_restore!, "Testing a restore of #{@instance.name}'s newest backup.", "A restore test of #{@instance.name} is already on its way.")
 
-  # Restore (P5-RUNS, FR-5.4): a database into a new one beside it, never over one that exists.
+  # Restore (P5-RUNS, FR-5.4; SERVICE-TABS-POSTGRES, mockup services-v3-postgres-restore.html): a database into a new
+  # one beside it, never over one that exists, in one step. Replace is two: step 1 posts here and gets step 2, which asks
+  # for the database's name and a fresh authenticator code, then starts the run.
   def restore
-    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time).to_h : {}
+    form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
-                   time: form["time"].to_s.strip.presence }.compact
+                   time: form["time"].to_s.strip.presence, mode: ("replace" if form["mode"] == "replace") }.compact
+    parameters.delete(:into) if parameters[:mode]
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
     row = InstanceService.for(@instance)
@@ -128,8 +135,15 @@ class InstancesController < ApplicationController
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
     end
 
+    if parameters[:mode] && !replace_confirmed?
+      _, errors = Runs::RestoreJob.parameter_schema.validate(parameters)
+      raise Runs::Refused, errors if errors.any?
+
+      return show_restore_step(form)
+    end
+
     run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
-    redirect_to run_path(run), notice: "Restoring #{parameters[:database]} into #{parameters[:into]} on #{@instance.name}."
+    redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
   rescue Runs::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
@@ -251,6 +265,32 @@ class InstancesController < ApplicationController
     key = SORTS.fetch(@filters[:sort])
     sign = @filters[:dir] == "desc" ? -1 : 1
     rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.tenant ] <=> [ b.instance.name, b.instance.tenant ]) }
+  end
+
+  # The restore dialog's fields; "from latest" leaves out a time typed before it was chosen.
+  def restore_form
+    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time, :mode, :step, :from).to_h : {}
+    form["from"] == "latest" ? form.except("time") : form
+  end
+
+  def replace_confirmed? = restore_form["mode"] == "replace" && restore_form["step"] == "confirm"
+
+  # Step 2 of Replace: the page again with its confirm dialog.
+  def show_restore_step(form)
+    @restore = form
+    params[:tab] = "postgres"
+    params[:dialog] = "restore_confirm"
+    render(:show)
+  end
+
+  def confirm_replaced_name
+    database = restore_form["database"].to_s.strip
+    return if name_confirmed?(database)
+
+    @restore = restore_form
+    params[:tab] = "postgres"
+    params[:dialog] = "restore_confirm"
+    refuse_unconfirmed_name(database.presence || "the database's name", action: :show)
   end
 
   def start_backup_run(starter, started, busy)

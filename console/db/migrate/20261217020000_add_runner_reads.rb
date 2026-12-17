@@ -3,7 +3,8 @@
 # runner_restart (restarts the runner's service once its current job has ended). ADR 0003 amendment, for the owner.
 class AddRunnerReads < ActiveRecord::Migration[8.1]
   JOBS_BEFORE = %w[plan apply image_build service_check service_apply backup_apply restore_test integration_check propose fleet_preregister fleet_retire service_propose alias_sync
-                   size_check backup_check restore tenant_assign tenant_unassign pull_close abandon pull_reconcile service_install].freeze
+                   size_check backup_check restore tenant_assign tenant_unassign pull_close abandon pull_reconcile service_install
+                   postgres_read postgres_maintenance postgres_upgrade backup_now].freeze
   JOBS_AFTER = [ *JOBS_BEFORE, "runner_read", "runner_restart" ].freeze
 
   def up

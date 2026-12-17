@@ -307,6 +307,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/tenants/<tenant>/instance_<name>.services.yml`, or a legacy tenant's `tf-config/projects/<name>/`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
+- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a fresh second factor, applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
 
 ### FR-4.3 Inventory and inputs
 
@@ -322,13 +323,14 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-5.1 Policies
 
-- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its Backups tab (DEC-18):
+- Each instance with the postgres service has one database backup policy (owner, 2026-12-06), set on its PostgreSQL tab (DEC-18; SERVICE-TABS-POSTGRES, for the owner's approval):
   - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, for small databases, kept as long as the bucket's lifecycle rule for that period says (set by the owner; the console holds no key that can change the bucket). Restores into any Postgres version.
   - **pgBackRest**: a full physical backup weekly (Sundays at a set time), differentials on the other days, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
   - **None.**
 - Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
 - Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.
 - Applying a policy applies the backup-agent service with Ansible (FR-4.2); it is not a Terraform change. pgBackRest switches the postgres service to an image with pgBackRest in it.
+- **Back up now** takes one backup outside the schedule by the method's own unit (a pg_dump of each database, or a pgBackRest differential), refused while one runs, and the tab reports it from the backup check that follows (SERVICE-TABS-POSTGRES).
 
 ### FR-5.2 Agents and keys
 
@@ -347,12 +349,12 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Each backup reports to the console: time, size, result; for pgBackRest also the last archived WAL and the window it can restore to.
 - A restore test restores the latest backup into a scratch Postgres and checks row counts of chosen tables, on the policy's schedule (by default weekly).
-- A restore goes into a new database beside the original by default. Replacing the original asks for a fresh second factor, stops the app's services and backs up the current database first. pgBackRest restores to a chosen point in time.
+- A restore goes into a new database beside the original by default. Replacing the original asks for the database's name and a fresh second factor, is refused while a backup runs, takes the app off the database (connections refused and ended; its containers are Kamal's and are left alone) and backs up the current database first, then keeps the original under another name. The copy keeps its objects' grants and gets the original's owner, database grants and settings; its objects belong to the app's user (SERVICE-TABS-POSTGRES, for the owner's approval). pgBackRest restores to a chosen point in time.
 - An overdue or failed backup, WAL archiving that falls behind, or a failed restore test raises an alert and shows on the overview and the instance's page.
 
 ### FR-5.5 Database and volume sizes
 
-- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's Backups tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
+- The worker samples every day each database's size (`pg_database_size`) and each volume's filesystem usage, and keeps the samples. The instance's PostgreSQL tab charts a database's size over time with its volume's size as a limit, shows the growth over 90 days, and estimates when the volume will be full. Samples download as CSV.
 - A volume expected to be full within 30 days at its 90-day rate raises an alert.
 
 ### Phase 5 acceptance criteria
@@ -360,7 +362,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - [ ] **AC-5.1** shadetree on pgBackRest restores into a new database to a point in time ten minutes ago, and a VM on pg_dump has its dump in the bucket after its scheduled time, with a passing restore test.
 - [ ] **AC-5.2** A VM's pg_dump key is refused by Google Cloud Storage when it tries to read or delete a dump.
 - [ ] **AC-5.3** Stopping a VM's backup timer, or pgBackRest's WAL archiving, raises an alert within one day.
-- [ ] **AC-5.4** The Backups tab shows a database's daily size for the last 90 days and when its volume will be full.
+- [ ] **AC-5.4** The PostgreSQL tab shows a database's daily size for the last 90 days and when its volume will be full.
 
 ## 10a. Network access policies
 

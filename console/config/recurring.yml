@@ -35,6 +35,10 @@ production:
   check_sizes:
     class: SizeChecksJob
     schedule: "55 5 * * * Etc/UTC"
+  # The PostgreSQL tab's read of each instance with postgres (SERVICE-TABS-POSTGRES), refreshed hourly.
+  read_postgres:
+    class: PostgresReadsJob
+    schedule: every hour at minute 47
   # Each GitHub runner's status, current job and last jobs (SERVICE-TABS-RUNNER): its tab says how old they are.
   read_runners:
     class: RunnerReadsJob

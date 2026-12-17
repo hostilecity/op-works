@@ -1,0 +1,41 @@
+<%# A service's About card (SERVICES-MARKETPLACE): what main has (inputs, version, what it needs, the latest Ansible
+    check), with Edit and Remove. PostgreSQL's adds its image and password auth (SERVICE-TABS-POSTGRES). %>
+<%# locals: (instance:, marketplace:, entry:, read: nil, edit_label: "Edit settings") %>
+<% inputs = marketplace.current[entry.name].to_h %>
+<% check = ServiceCheck.latest_for(instance) %>
+<% refusal = marketplace.request.refusal %>
+<section class="card flex max-w-3xl min-w-0 flex-col gap-3" aria-labelledby="about_heading">
+  <h2 id="about_heading" class="text-base font-medium">About</h2>
+  <p class="text-[13px] text-ink-soft"><%= entry.description %></p>
+  <dl class="svc-dl">
+    <dt>Service</dt><dd><span class="font-mono text-xs"><%= entry.name %></span>, version <%= entry.version %></dd>
+    <% if entry.name == "postgres" %>
+      <dt>Image</dt><dd class="font-mono text-xs"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>
+    <% end %>
+    <% entry.inputs.each do |input, spec| %>
+      <% next unless inputs.key?(input) %>
+      <dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd>
+    <% end %>
+    <% if entry.name == "postgres" %>
+      <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
+    <% end %>
+    <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
+    <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary" %></span><% end %></dd>
+  </dl>
+  <p class="text-[12.5px] hint"><%= entry.check %></p>
+  <% if entry.name == "postgres" %>
+    <p class="text-[12.5px] hint">Data files aren't encrypted by PostgreSQL; disk encryption would be a VM setting.</p>
+  <% end %>
+  <% if refusal %>
+    <p class="hint text-[12.5px]"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
+  <% end %>
+  <div class="flex flex-wrap gap-2">
+    <% if entry.inputs.any? %>
+      <%= link_to edit_label, instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "btn-outline btn-sm2" %>
+    <% end %>
+    <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
+  </div>
+  <% if entry.name == "github_runner" %>
+    <p class="hint text-[12.5px]">Changing labels or the repository means removing the registration in GitHub and installing again with a new token.</p>
+  <% end %>
+</section>

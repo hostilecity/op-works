@@ -1,0 +1,74 @@
+---
+# Back up now (SERVICE-TABS-POSTGRES, FR-5.1): the console's backup_now run, limited to one host. Starts the backup
+# unit of the method in use once, outside its timer: op-works-backup.service for pg_dump (every database the policy
+# names), op-works-backup-diff.service for pgBackRest (a differential). Refused while any backup unit is running (a
+# oneshot unit is "activating" while it runs), saying which and since when: OP_WORKS_BACKUP_NOW_BUSY ["<unit>", <unix
+# time>]. Then waits for the unit to end, up to 6 hours, and reports how it ended: OP_WORKS_BACKUP_NOW {"unit",
+# "result", "started", "ended"}. The worker then starts the usual backup check.
+- name: Back up now
+  hosts: backup_agent
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  vars:
+    backup_now_unit: "{{ 'op-works-backup-diff.service' if backup_agent_method == 'pgbackrest' else 'op-works-backup.service' }}"
+  tasks:
+    - name: Check the method
+      ansible.builtin.assert:
+        that:
+          - backup_agent_method in ['pg_dump', 'pgbackrest']
+        quiet: true
+
+    - name: Look for a backup that runs
+      ansible.builtin.shell:
+        cmd: >-
+          set -euo pipefail;
+          for unit in op-works-backup.service op-works-backup-full.service op-works-backup-diff.service; do
+            state=$(systemctl show --property=ActiveState --value "$unit");
+            if [ "$state" = active ] || [ "$state" = activating ]; then
+              echo "$unit $(systemctl show --property=InactiveExitTimestamp --value --timestamp=unix "$unit" | tr -d @)";
+            fi;
+          done
+        executable: /bin/bash
+      register: backup_now_running
+      changed_when: false
+
+    - name: Refuse while a backup runs
+      when: backup_now_running.stdout | length > 0
+      block:
+        - name: Report the backup that runs
+          ansible.builtin.debug:
+            msg: >-
+              OP_WORKS_BACKUP_NOW_BUSY {{ [backup_now_running.stdout_lines[0].split()[0],
+              (backup_now_running.stdout_lines[0].split() + ['0'])[1] | int] | to_json }}
+
+        - name: Stop
+          ansible.builtin.fail:
+            msg: A backup is already running; nothing was started.
+
+    # systemctl start returns when the oneshot unit ends (it has no start timeout); asynchronously, so no SSH connection
+    # is held open for hours. A failed backup is reported below, from the unit's Result.
+    - name: Run the backup unit and wait for it to end
+      ansible.builtin.command:
+        argv: [systemctl, start, "{{ backup_now_unit }}"]
+      async: 21600
+      poll: 30
+      register: backup_now_started
+      changed_when: true
+      failed_when: false
+
+    - name: Read how it ended
+      ansible.builtin.command:
+        argv: [systemctl, show, --property=Result, --property=InactiveExitTimestamp, --property=InactiveEnterTimestamp, --timestamp=unix,
+               "{{ backup_now_unit }}"]
+      register: backup_now_end
+      changed_when: false
+
+    - name: Report the backup
+      vars:
+        backup_now_props: "{{ dict(backup_now_end.stdout_lines | map('split', '=', 1) | map('list') | list) }}"
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_BACKUP_NOW {{ {'unit': backup_now_unit, 'result': backup_now_props.Result | default(''),
+          'started': backup_now_props.InactiveExitTimestamp | default('') | replace('@', '') | int,
+          'ended': backup_now_props.InactiveEnterTimestamp | default('') | replace('@', '') | int} | to_json }}

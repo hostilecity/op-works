@@ -264,7 +264,7 @@ module Runs
 
     # Step 5: the console's records keyed by tenant move to the target, the holds go and the change is applied, all or
     # none. Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the VM's name.
-    RECORDS = [ InstanceService, BackupCheck, ServiceCheck, SizeSample ].freeze
+    RECORDS = [ InstanceService, BackupCheck, ServiceCheck, SizeSample, PostgresRead ].freeze
 
     def records(change, log, _resume)
       name, from, to = change.instance_name, change.source_root, change.root

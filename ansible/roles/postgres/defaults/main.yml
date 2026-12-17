@@ -1,0 +1,5 @@
+---
+# Set only by the console's postgres_upgrade run (SERVICE-TABS-POSTGRES), never by a services file: pull postgres:17
+# again before the deploy, so the container is recreated on a newer minor version if the tag moved. A plain apply or
+# check never pulls: the compose file's floating tag stays on whatever the host first pulled.
+postgres_pull: false

@@ -1,49 +1,16 @@
 <%# A service's own tab (SERVICES-MARKETPLACE; mockups services-v3-*.html): shown once the service is on main and applied.
-    Its About card says what main has (inputs, version, what it needs, the latest Ansible check) and holds Edit and Remove;
-    PostgreSQL's tab holds its backups, which are part of it. What else each tab shows is its own issue
-    (SERVICE-TABS-DOCKER, SERVICE-TABS-POSTGRES, SERVICE-TABS-RUNNER). %>
+    Its About card says what main has and holds Edit and Remove. PostgreSQL's tab is its own (SERVICE-TABS-POSTGRES):
+    a read of the server, its backups, hygiene, databases and largest tables. What else the other tabs show is their own
+    issue (SERVICE-TABS-DOCKER, SERVICE-TABS-RUNNER). %>
 <%# locals: (instance:, marketplace:, entry:) %>
-<% inputs = marketplace.current[entry.name].to_h %>
-<% check = ServiceCheck.latest_for(instance) %>
-<% refusal = marketplace.request.refusal %>
-<% parts = marketplace.catalog.parts_of(entry.name) %>
-<%# The GitHub runner's status, jobs and Runner card (SERVICE-TABS-RUNNER) around its About card. %>
 <% runner = entry.name == "github_runner" %>
-<% read = RunnerRead.for(instance) if runner %>
-<% if runner %><div class="flex flex-col gap-4"><%= render "runner_status", instance:, read: %></div><% end %>
-<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 <%= 'lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]' if parts.any? || runner %>">
-  <% if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
-    <div id="backups" class="flex min-w-0 flex-col gap-4"><%= render "backups", instance: %></div>
-  <% end %>
-  <% if runner %><div class="flex min-w-0 flex-col gap-4"><%= render "runner_jobs", instance:, read: %></div><% end %>
-  <div class="flex min-w-0 flex-col gap-4">
-  <% if runner %><%= render "runner_card", instance:, read: %><% end %>
-  <section class="card flex max-w-3xl min-w-0 flex-col gap-3" aria-labelledby="about_heading">
-    <h2 id="about_heading" class="text-base font-medium">About</h2>
-    <p class="text-[13px] text-ink-soft"><%= entry.description %></p>
-    <dl class="svc-dl">
-      <dt>Service</dt><dd><span class="font-mono text-xs"><%= entry.name %></span>, version <%= entry.version %></dd>
-      <% entry.inputs.each do |input, spec| %>
-        <% next unless inputs.key?(input) %>
-        <dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd>
-      <% end %>
-      <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
-      <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary" %></span><% end %></dd>
-    </dl>
-    <p class="text-[12.5px] hint"><%= entry.check %></p>
-    <% if refusal %>
-      <p class="hint text-[12.5px]"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
-    <% end %>
-    <div class="flex flex-wrap gap-2">
-      <% if entry.inputs.any? %>
-        <%= link_to "Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "btn-outline btn-sm2" %>
-      <% end %>
-      <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
-    </div>
-    <% if runner %><p class="hint text-[12.5px]">Changing labels or the repository means removing the registration in GitHub and installing again with a new token.</p><% end %>
-  </section>
-  </div>
-</div>
+<% if entry.name == "postgres" %>
+  <%= render "postgres_tab", instance:, marketplace:, entry: %>
+<% elsif runner %>
+  <%= render "runner_tab", instance:, marketplace:, entry:, read: (read = RunnerRead.for(instance)) %>
+<% else %>
+  <%= render "service_about", instance:, marketplace:, entry: %>
+<% end %>
 <% if params[:edit] == entry.name && entry.inputs.any? %>
   <%= render "service_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:remove] == entry.name %>

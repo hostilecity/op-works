@@ -121,8 +121,11 @@ RSpec.describe "Services", :signed_in, type: :request do
       get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text).to include("No backup policy on main", "Backups need the Backup bucket")
-      expect(card.at_css("#backup_policy_backup_method_none")["checked"]).to eq("checked")
-      expect(card.at_css("#backup_policy_databases")["value"]).to eq("cmdb_production")
+      # Edit settings opens its dialog on the PostgreSQL tab (SERVICE-TABS-POSTGRES).
+      get card.at_css("#pg_backup_settings")["href"]
+      dialog = page.at_css("dialog#pg_dialog form[action$='/change_backups']")
+      expect(dialog.at_css("#backup_policy_backup_method_none")["checked"]).to eq("checked")
+      expect(dialog.at_css("#backup_policy_databases")["value"]).to eq("cmdb_production")
 
       bucket!
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production", interval: "weekly", at: "01:45" } }
@@ -138,8 +141,9 @@ RSpec.describe "Services", :signed_in, type: :request do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "interval" => "daily", "at" => "02:00", "restore_tables" => %w[jobs] } })
       get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
-      expect(card.text).to include("Not checked yet", "Restore test: no restore test yet")
-      expect(card.at_css("#backup_policy_restore_tables")["value"]).to eq("jobs")
+      expect(card.text.squish).to include("Not checked yet", "Restore test None yet: one runs weekly")
+      get instance_path(fleet, tab: "postgres", dialog: "backup_settings")
+      expect(page.at_css("dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
 
       post check_backups_instance_path(fleet)
       expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
@@ -160,15 +164,18 @@ RSpec.describe "Services", :signed_in, type: :request do
       BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "restore_test", state: "ok", summary: "Restored 1 database (pg_dump).", checked_at: Time.current, run: restore_run)
       get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
-      expect(card.text).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Can restore to any moment since", "Restore test: Restored 1 database")
+      expect(card.text.squish).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Restore test Passed")
+      get instance_path(fleet, tab: "postgres", dialog: "restore_test")
+      expect(page.at_css("dialog#pg_dialog").text.squish).to include("Test restore passed", "Restored the newest backup into a scratch server on fleet")
     end
 
     it "offers a restore into a new database, with a time for pgBackRest, and starts it or says why not (P5-RUNS)" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "02:00" } })
       get instance_path(fleet, tab: "postgres")
-      form = page.at_css("section[aria-labelledby=backups_heading] form[action$='/restore']")
+      get page.at_css("section[aria-labelledby=backups_heading] #pg_restore")["href"]
+      form = page.at_css("dialog#pg_dialog form[action$='/restore']")
       expect(form.css("#restore_database option").map(&:text)).to eq(%w[cmdb_production])
-      expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "<database>_restored", "YYYY-MM-DD HH:MM:SS" ])
+      expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "cmdb_production_restored", "YYYY-MM-DD HH:MM:SS" ])
 
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy" } }
       expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
@@ -193,12 +200,12 @@ RSpec.describe "Services", :signed_in, type: :request do
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
       get instance_path(fleet, tab: "postgres")
-      expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("pgBackRest: full on Sundays, differential other days, at 03:00 UTC", "cmdb_production")
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text.squish).to include("pgBackRestFull on Sundays, differential other days, WAL continuously", "At03:00 UTC", "cmdb_production")
 
       bucket!
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production, cmdb_other", interval: "daily", at: "9am" } }
       expect(response).to have_http_status(:unprocessable_content)
-      card = page.at_css("section[aria-labelledby=backups_heading]")
+      card = page.at_css("dialog#pg_dialog")
       expect(card.at_css("[role=alert]").text).to include("At isn't valid")
       expect([ card.at_css("#backup_policy_backup_method_pg_dump")["checked"], card.at_css("#backup_policy_databases")["value"] ]).to eq([ "checked", "cmdb_production, cmdb_other" ]) # as typed
       post change_backups_instance_path(fleet), params: { backup_policy: "x" }

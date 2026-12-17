@@ -71,6 +71,8 @@ module Runs
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
       "tenant_assign" => Runs::TenantAssignJob, "tenant_unassign" => Runs::TenantUnassignJob, "pull_close" => Runs::PullCloseJob,
       "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob,
+      "postgres_read" => Runs::PostgresReadJob, "postgres_maintenance" => Runs::PostgresMaintenanceJob, "postgres_upgrade" => Runs::PostgresUpgradeJob,
+      "backup_now" => Runs::BackupNowJob,
       "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob
     }
   end
@@ -157,6 +159,11 @@ module Runs
   def read_runner!(tenant:, name:, actor:) = start_once!("runner_read", tenant:, name:, actor:)
 
   def restart_runner!(tenant:, name:, actor:) = start_once!("runner_restart", tenant:, name:, actor:)
+
+  # The PostgreSQL tab's read, and Back up now (SERVICE-TABS-POSTGRES), of one instance, unless one is queued or running.
+  def read_postgres!(tenant:, name:, actor:) = start_once!("postgres_read", tenant:, name:, actor:)
+
+  def back_up_now!(tenant:, name:, actor:) = start_once!("backup_now", tenant:, name:, actor:)
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
   def start_once!(job_type, tenant:, name:, actor:)
