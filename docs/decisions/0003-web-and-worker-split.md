@@ -34,3 +34,9 @@ The PostgreSQL tab (mockups `docs/mockups/console/services-v3-postgres*.html`, a
 
 The runs table's `job_type` check lists the four new types (migration `20261217010000_add_postgres_tab`).
 
+## Amendment proposed: the GitHub runner's job types (SERVICE-TABS-RUNNER, 2026-12-17; for the owner's approval)
+
+Two job types for a VM's GitHub runner tab, each taking a tenant and an instance name and nothing else, both Ansible limited to that host (as `size_check` and `backup_check`):
+
+- `runner_read`: read-only. `ansible/runner_read.yml` reads the runner's service state, whether a job runs (its `Runner.Worker` process), the runner's own "Running job" lines, its registration, version and work folder; then the GitHub integration's token reads the repository's workflow runs and their jobs (Actions: Read-only, which the integration already needs; no Administration permission). Every 5 minutes for each VM with the runner, and from the tab's Refresh.
+- `runner_restart`: confirmed on the tab. `ansible/runner_restart.yml` waits up to 30 minutes for the current job to end, then restarts the runner's service, checking for a job again in the same command, so it doesn't cut a job it can see (one the runner accepts in that instant could still be). A job still running fails the run with nothing restarted. It reads no file in the runner's folder: the service is the one actions.runner.* unit systemd has.

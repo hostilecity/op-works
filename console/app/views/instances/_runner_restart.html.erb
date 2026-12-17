@@ -1,0 +1,25 @@
+<%# Restart runner's confirmation (SERVICE-TABS-RUNNER): a worker run that waits for the current job to end first. %>
+<%# locals: (instance:, read:) %>
+<% back = instance_path(instance, tab: "github_runner") %>
+<% current = read&.current_job %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="restart_runner" data-action="cancel->drawer#cancel">
+  <%= form_with url: restart_runner_instance_path(instance), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="service_dialog_title">Restart the runner on <%= instance.name %>?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if current %>
+        <p class="svc-callout info">A job is running now: <%= [ current.dig("github", "workflow"), current["name"] ].compact.join(" / ").presence || "a job" %>. The restart waits for it.</p>
+      <% end %>
+      <p>The worker waits for the current job to end, up to 30 minutes, then restarts the runner's service. If a job still runs then, nothing is restarted and you can retry.</p>
+      <p class="text-[12.5px] text-muted">It shows in Activity as a run.</p>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn">Restart runner</button>
+    </div>
+  <% end %>
+</dialog>
