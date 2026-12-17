@@ -8,8 +8,6 @@ RSpec.describe "Console pages", :signed_in do
     "/instances" => "Instances",
     "/tenants" => "Tenants",
     "/images" => "Images",
-    "/services" => "Services",
-    "/backups" => "Backups",
     "/activity" => "Activity"
   }
 
@@ -23,9 +21,9 @@ RSpec.describe "Console pages", :signed_in do
       nav = response.body[/<nav[^>]*aria-label="Main".*?<\/nav>/m]
       expect(nav.scan('aria-current="page"').size).to eq(1)
       expect(nav).to match(%r{aria-current="page"[^>]*>.*?#{title}\s*</a>}m)
-      # Overview and Activity have data from Phase 1 (P1-OVERVIEW), Images from Phase 3 (P3-BUILD), Services from Phase 4
-      # (P4-INSTALL); the others wait.
-      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /services /tenants].exclude?(path))
+      # Overview and Activity have data from Phase 1 (P1-OVERVIEW), Images from Phase 3 (P3-BUILD); Instances waits for
+      # its first plan.
+      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /tenants].exclude?(path))
     end
   end
 
@@ -38,11 +36,19 @@ RSpec.describe "Console pages", :signed_in do
     expect(header.at_css("a")["href"]).to eq("/")
     expect(header.at_css("details.bell")).to be_present
     nav = page.at_css("nav[aria-label=Main]")
-    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Tenants Images Services Backups Activity Settings])
+    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Tenants Images Activity Settings])
     expect(nav.css("a").pluck("href")).to all(satisfy { !_1.include?("tenant=") })
     expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Images") # the query string doesn't lose the mark
     # No page outside the lists reads tenant: Images ignores it, and no link carries it on.
     expect(response.body).not_to include("tenant=")
+  end
+
+  it "has no Backups or Services page: both are on each instance's page (owner, 2026-12-17)" do
+    %w[backups services].each do |area|
+      expect(Rails.application.routes.url_helpers).not_to respond_to(:"#{area}_path")
+      get "/#{area}"
+      expect(response).to have_http_status(:not_found)
+    end
   end
 
   it "marks Tenants in the navigation on a tenant's page and on Create tenant" do

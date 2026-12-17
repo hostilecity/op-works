@@ -1,7 +1,7 @@
 # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenants.html, tenant.html, tenant-legacy.html
 # and tenant-*.html). The list: every tenant, new ones first, then the legacy tenants tagged Legacy, the VMs still to move
 # off the legacy /24s, and the room left in each posture. A tenant's page: its header, a rail and tabs (VMs, Access,
-# Activity, Backups); a new tenant's is where a VM request starts, a legacy one's offers only Move VMs out. Read-only:
+# Activity); a new tenant's is where a VM request starts, a legacy one's offers only Move VMs out. Read-only:
 # every change starts from a page of its own.
 class TenantsController < ApplicationController
   include ShowsTenantPage
