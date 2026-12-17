@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 ## What it shows, and where it comes from
 
-- **From the VM** (`runner_read`, over SSH, every 5 minutes and by Refresh): the service's state (`systemctl is-active`), whether a `Runner.Worker` process runs (busy), the current job's workflow and job name from the newest `_diag/Worker_*.log` header (no step output), the runner's version and labels from `.runner`, and the work folder's size against the role's disk limit.
+- **From the VM** (`runner_read`, over SSH, every 5 minutes and by Refresh): the service's state (the one `actions.runner.*` unit systemd has), whether a job runs (a `Runner.Worker` under the service's own `Runner.Listener`, `ansible/files/runner_job.sh`) and for how long, the current job's name from the runner's own `Running job:` journal lines (only the service's main process's, `_PID`), whether `.runner` is a regular file (registered), the version, and the work folder's size against the role's disk limit. No file's content is read from the runner's folder, which jobs can write; the repository and labels shown are main's.
 - **From GitHub** (the GitHub integration's existing Actions read; no Administration permission): the repository's recent workflow runs and their jobs, kept where `runner_name` matches. Each links to GitHub.
 - Status: Online (service active, idle), Busy (a job runs), Offline (service not active, or the VM unreachable, saying which).
 

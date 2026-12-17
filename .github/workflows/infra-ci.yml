@@ -161,6 +161,9 @@ jobs:
         working-directory: ansible
         run: |
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
+          # The scripts the playbooks copy to a VM and run (ansible/files): POSIX sh, checked as such.
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
+          shellcheck --shell=sh files/*.sh
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile production
           python -m unittest discover -s tests -v

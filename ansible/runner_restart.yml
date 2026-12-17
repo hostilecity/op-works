@@ -2,10 +2,10 @@
 # Restart a GitHub runner's service, waiting for its job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
 # run, confirmed on the runner's tab and limited to one host. It waits for the current job's Runner.Worker process to
 # end (up to 30 minutes), then restarts the service, checking again in the same command right before it
-# (files/runner_job.sh). A job still running, or one seen starting in between, leaves the service alone; a job the runner accepts in the instant between
-# that check and the restart, before its Worker starts, could still be cut (the window is narrowed, not closed). The
-# service's name comes from systemd's unit files, never from the runner's own folder, which a job can write. Prints one
-# line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
+# (files/runner_job.sh). A job still running, or one seen starting in between, leaves the service alone; a job the
+# runner accepts in the instant between that check and the restart, before its Worker starts, could still be cut (the
+# window is narrowed, not closed). The service's name comes from systemd's unit files, never from the runner's own
+# folder, which a job can write. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
 - name: Restart the GitHub runner
   hosts: github_runner
   remote_user: engineer
@@ -16,17 +16,18 @@
   tasks:
     - name: Find the runner's service
       ansible.builtin.command:
-        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
       register: runner_units
       changed_when: false
       check_mode: false
 
     - name: Name the runner's service
       vars:
+        runner_any: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
         runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
       ansible.builtin.set_fact:
-        runner_service: "{{ runner_names[0] if runner_names | length == 1 else '' }}"
-        runner_service_count: "{{ runner_names | length }}"
+        runner_service: "{{ runner_names[0] if runner_names | length == 1 and runner_any | length == 1 else '' }}"
+        runner_service_count: "{{ runner_any | length }}"
 
     # Said in the report, so the run's summary names it, and the play ends here with nothing restarted.
     - name: Report there isn't one runner service

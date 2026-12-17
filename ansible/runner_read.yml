@@ -17,7 +17,7 @@
   tasks:
     - name: Find the runner's service
       ansible.builtin.command:
-        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
       register: runner_units
       changed_when: false
       failed_when: false
@@ -26,9 +26,10 @@
     # Exactly one unit of svc.sh's naming, or none: two would make the read ambiguous, so it reads as not installed.
     - name: Name the runner's service
       vars:
+        runner_any: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
         runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
       ansible.builtin.set_fact:
-        runner_service: "{{ runner_names[0] if runner_names | length == 1 else '' }}"
+        runner_service: "{{ runner_names[0] if runner_names | length == 1 and runner_any | length == 1 else '' }}"
 
     - name: Look for the runner's registration
       ansible.builtin.stat:
@@ -60,7 +61,9 @@
 
     # Only what the service's main process logged (_PID, which journald sets from the kernel's credentials): the
     # listener's lines reach the journal through the stream systemd opened for that process. A job in the service's
-    # cgroup can log too (logger, systemd-cat), and can set any identifier, but never another process's _PID.
+    # cgroup can log too (logger, systemd-cat), and can set any identifier, but never another process's _PID. Lines
+    # from before the service's last restart or the VM's last boot had another main process, so they are left out: the
+    # current job is always the one started since.
     - name: Read the runner's lines about its jobs
       vars:
         runner_main_pid: "{{ (runner_unit.stdout | default('')) | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | default(['0'], true) | first }}"
