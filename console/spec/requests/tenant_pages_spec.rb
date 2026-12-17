@@ -201,7 +201,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(rows.("inbound_heading").map(&:first)).to eq([ "443/tcphttps · on fleet", *[ "5432/tcppostgres · on sandbox" ] * 4 ])
       expect(rows.("inbound_heading").map { _1[1].split.first(2).join(" ") }).to eq([ "Nobody yet", "Legacy protected", "shadetree public", "lb retired", "Internet port" ])
       expect(rows.("inbound_heading").map(&:last)).to eq([ "Active", "Not enforced", "Active", "Stale", "Active" ])
-      expect(rows.("outbound_heading").map { _1[1].split(" wasn't").first }).to eq([ "github OPNsense alias · from fleet github", "smtp_relay OPNsense alias · from sandbox smtp_relay" ])
+      expect(rows.("outbound_heading").map { _1[1].split(" wasn't").first }).to eq([ "github alias from fleet github", "smtp_relay alias from sandbox smtp_relay" ])
       expect(rows.("others_heading")).to eq([ [ "80/tcphttp · on web", "web a VM's exposed port · from sandbox", "", "Active" ] ]) # a grant from tenant fleet names the new tenant, not this one
       expect(page.at_css(".posture-strip")).to be_nil
 

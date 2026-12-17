@@ -3,7 +3,8 @@
 # coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
 # (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
 # homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
-# runner. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
+# runner, pulled through Google's Docker Hub mirror (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's
+# runners on 2026-12-16. No job here is given a secret; see spec/config/workflows_spec.rb and issue #50.
 #
 # Actions are pinned to commit SHAs; Dependabot proposes updates (.github/dependabot.yml).
 #
@@ -72,13 +73,13 @@ jobs:
     timeout-minutes: 30
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
-      image: ruby:3.4.13
+      image: mirror.gcr.io/library/ruby:3.4.13
     defaults:
       run:
         working-directory: console
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -133,13 +134,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: ruby:3.4.13
+      image: mirror.gcr.io/library/ruby:3.4.13
     defaults:
       run:
         working-directory: console
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -192,7 +193,7 @@ jobs:
       - name: Install the gems, in Ruby's image
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle -v "$PWD:/console" -w /console \
-            "ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
+            "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" bundle install --jobs 4
 
       # Dummy settings for config/deploy.yml, used by every step below.
       - name: Set the deploy settings Kamal renders
@@ -211,7 +212,7 @@ jobs:
           cat > "$RUNNER_TEMP/ruby" <<SH
           #!/bin/sh
           exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp -e BUNDLE_PATH=vendor/bundle \\
-            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
+            --env-file "$RUNNER_TEMP/deploy.env" -v "$PWD:/console" -w /console "mirror.gcr.io/library/ruby:$(sed 's/^ruby-//' .ruby-version)" "\$@"
           SH
           chmod +x "$RUNNER_TEMP/ruby"
 
@@ -219,14 +220,14 @@ jobs:
         run: '"$RUNNER_TEMP/ruby" bundle exec kamal config --version "$GITHUB_SHA" > /dev/null'
 
       - name: Build the image
-        run: docker build --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
+        run: docker build --build-arg BASE_REGISTRY=mirror.gcr.io --label service=console --label op-works-ci="$CI_NAME" -t "console:$CI_NAME" .
 
       # PostgreSQL on a network of this run's own, never published on the host (R117-8).
       - name: Start PostgreSQL
         run: |
           docker network create --label op-works-ci="$CI_NAME" "$CI_NAME" > /dev/null
           docker run -d --name "$CI_NAME-postgres" --label op-works-ci="$CI_NAME" --network "$CI_NAME" --network-alias postgres \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s postgres:17 > /dev/null
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres --health-cmd "pg_isready -U postgres" --health-interval 2s mirror.gcr.io/library/postgres:17 > /dev/null
           for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$CI_NAME-postgres")" = healthy ] && exit 0; sleep 1; done
           echo "::error::PostgreSQL never became healthy"; exit 1
 

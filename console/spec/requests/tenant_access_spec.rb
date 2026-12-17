@@ -42,7 +42,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
                                             [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
                                             [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])
-    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
+    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public alias", "rubygems", "Active" ])
     expect(rows("others_heading")).to eq([ [ "443/tcphttps · on lb", "lb a VM's exposed port", "health", "Active" ] ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp fastly_public on stg-shadetree", "Actions for 443/tcp lb on lb" ])
 
@@ -92,7 +92,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     access("shadetree", { "network" => "public", "host" => "shadetree-vm.hostilecity.net", "exposures" => {}, "grants" => [],
                           "egress" => [ { "id" => "e000002", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP" } ] })
     get legacy_tenant_path("shadetree", tab: "access")
-    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "fastly_public OPNsense alias · URL table · from shadetree", "", "Active" ] ])
+    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "fastly_public alias from shadetree", "", "Active" ] ])
     expect(page.at_css("#add_outbound_refused").text).to eq("Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab.")
     expect(page.at_css(".rules-empty").text.squish).to start_with("No inbound rules Nothing reaches shadetree's VMs through OPNsense.")
 

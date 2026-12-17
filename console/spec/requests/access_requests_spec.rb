@@ -55,7 +55,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
                                             [ "22/tcpssh", "Legacy protected /24 10.27.0.0/24", "Management network: SSH for services, backups and deploys", "Built in" ] ])
     expect(rows("outbound_heading").map(&:first)).to eq([ "443/tcphttps", "53, 123, 4460dns, ntp, nts-ke", "Anyall ports", "80, 443http, https", "Anyall ports" ])
     expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("What every VM in tenant shadetree can reach · kept in stg-shadetree's access file")
-    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Active" ])
+    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public alias", "rubygems", "Active" ])
     expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp lb", "Actions for 443/tcp fastly_public" ])
     expect(page.css("button.row-menu-button").map { _1["id"] }.uniq.size).to eq(2)
     expect(page.at_css("#add_inbound")).to have_attributes(name: "a", text: "Add inbound rule")
@@ -73,7 +73,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
                                                      [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ] ])
     expect(page.css("section[aria-labelledby=inbound_heading] tr.removing")).to be_one
     expect(page.at_css("tr.removing .row-menu-button")).to be_nil # nothing to do on a rule leaving
-    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public OPNsense alias · URL table", "rubygems", "Removing ##{change.id}" ])
+    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public alias", "rubygems", "Removing ##{change.id}" ])
   end
 
   it "shows empty lists with quick buttons, and the drawer filled in for each" do
@@ -190,7 +190,7 @@ RSpec.describe "Instance access", :signed_in, type: :request do
     get instance_path(lb, tab: "access")
     expect(rows("inbound_heading")).to eq([ [ "9100/tcpmetrics", "old-runner retired old-runner was retired. Remove this rule", "", "Stale" ],
                                             [ "5432/tcppg", "Legacy protected /24 10.27.0.0/24 Legacy protected /24 is on lb's own /24, so OPNsense never sees this traffic. It works until one of them moves.", "Health check", "Not enforced" ] ])
-    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "gone_meta OPNsense alias gone_meta wasn't in OPNsense at the last sync, so the next plan fails. Recreate it in OPNsense, or remove this rule", "", "Alias missing" ] ])
+    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "gone_meta alias gone_meta wasn't in OPNsense at the last sync, so the next plan fails. Recreate it in OPNsense, or remove this rule", "", "Alias missing" ] ])
     expect(page.css("tr.warnrow").size).to eq(2)
     post change_access_instance_path(lb), params: { origin: "instance:#{lb.id}", access_request: { operation: "remove_inbound", id: "g000011" } }
     removal = ChangeRequest.last
