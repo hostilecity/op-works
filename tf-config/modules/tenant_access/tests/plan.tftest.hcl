@@ -14,7 +14,7 @@ variables {
       host_alias = "opw_stg_shadetree_2bca4a"
       ports = {
         https    = { alias = "opw_stg_shadetree_https_f41029", ports = ["443"], protocol = "TCP" }
-        postgres = { alias = "opw_stg_shadetree_postgres_1a2b3c", ports = ["5432"], protocol = "TCP" }
+        postgres = { alias = "opw_stg_shadetree_postgr_c611de", ports = ["5432"], protocol = "TCP" }
       }
     }
     "prod-shadetree" = {
