@@ -11,7 +11,8 @@ module ServicesHelper
     "monitor" => '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 12l3-3 2 2 4-4M9 20h6M12 16v4"/>',
     "storage" => '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/>',
     "mail" => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
-    "box" => '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
+    "box" => '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    "shield" => '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>'
   }.freeze
 
   # A service's glyph in its coloured tile, or bare (tile: false) for a tab.
@@ -40,7 +41,7 @@ module ServicesHelper
   # A card's pill and its words: [pill class, pill, note].
   def service_card_state(card, marketplace)
     case card.state
-    when :installed then [ "", "Installed", card.entry.agent? ? fleet_liveness_words(marketplace.instance) : service_card_check(marketplace) ]
+    when :installed then [ "", "Installed", if card.entry.agent? then fleet_liveness_words(marketplace.instance) elsif card.entry.terraform? then "Applied by Terraform" else service_card_check(marketplace) end ]
     when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
     when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
     when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]

@@ -29,6 +29,13 @@
 # LegacyTenantDeletion): its one file entry is [{ "tenant_root" => { "tenant" => "legacy/<name>", "step" => "delete" } }],
 # its root that tenant's, its target_path the folder; its plan is the root's on the commit's parent, which must show no
 # changes, and on merge it has nothing to apply.
+# Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): an access_control change writes or deletes instances'
+# access_control_<vm>.tf ([{ "access_control" => { "tenant", "name", "hostnames" } }] or [{ "delete" => path }]), with
+# the root's variables.tf as well when it is the first or the last there ({ "tenant_root" => { ..., "access" => } }), and
+# the list it empties when the last address of a list is removed ({ "access_list" => { "name", "addresses" => [] } });
+# its roots are its files' tenants'. An access_list change saves a list's addresses with no file and no pull request
+# ([{ "access_list" => { "name", "addresses", "roots" } }]): its plans are of main as it is, with the new addresses
+# passed in, and its apply plans main again and applies those plans (of_main?).
 # target_path
 # is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
 # (review R91-1).
@@ -53,13 +60,13 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire agent_version services access access_migrate tenant move tidy revert tenant_root].freeze
+  KINDS = %w[request resize retire agent_version services access access_migrate tenant move tidy revert tenant_root access_control access_list].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access access_migrate tenant].freeze
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, or the version file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access access_migrate].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access access_migrate access_control].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -117,7 +124,7 @@ class ChangeRequest < ApplicationRecord
   def file_operations
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
-    files.map do |file|
+    files.reject { _1.key?("access_list") }.map do |file|
       if file.key?("write")
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root)) ]
       elsif file.key?("import")
@@ -130,7 +137,10 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("tenant_root")
-        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket").symbolize_keys) ]
+        [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
+      elsif file.key?("access_control")
+        values = file.fetch("access_control")
+        [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames")) ]
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
@@ -179,6 +189,8 @@ class ChangeRequest < ApplicationRecord
   # its tidy change the target and the source.
   def roots
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
+    return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
+    return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
     return [ root, source_root ] if kind == "tidy"
     return [ root ] unless kind == "tenant"
 
@@ -203,7 +215,7 @@ class ChangeRequest < ApplicationRecord
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access|import|removed)_/, "")
+  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
 
   # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
   def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
@@ -212,6 +224,12 @@ class ChangeRequest < ApplicationRecord
   # main's services file and ansible/ tree as they are now, and once that check is approved applies them. It has no pull
   # request and merges nothing: its file is main's already, as a merged change's is.
   def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
+
+  # A change of main as it is, with nothing to merge: Check and approve's, or an allow list's save (ADR 0025).
+  def of_main? = checks_main? || kind == "access_list"
+
+  # The list an access_list change saves, or an access_control change empties: { "name", "addresses" }, or nil.
+  def access_list = files.find { _1.is_a?(Hash) && _1.key?("access_list") }&.fetch("access_list")
 
   # The changes checks_main? is true of, in SQL.
   scope :checking_main, -> { where(kind: "services").where("files #> '{0,services,main}' = 'true'::jsonb") }
@@ -687,6 +705,8 @@ class ChangeRequest < ApplicationRecord
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
+    return self.target_path = (files_shaped? ? "access_list/#{access_list.to_h['name']}" : nil) if kind == "access_list"
+
     self.target_path = files_shaped? ? paths.first : nil
   rescue ArgumentError, KeyError, NoMethodError, TypeError, ServiceCatalog::Invalid
     self.target_path = nil
@@ -708,10 +728,36 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must write a tenant's access file, then delete its instances' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)
     return root_deletion_matches(shape) if kind == "tenant_root"
+    return access_list_matches(shape) if kind == "access_list"
+    return access_control_matches(shape) if kind == "access_control"
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
   end
+
+  # An allow list's save (ADR 0025): one list, its new addresses, and the roots whose files use it.
+  def access_list_matches(shape)
+    values = access_list
+    return errors.add(:files, "must be one allow list for an access_list change") unless shape == [ [ "access_list" ] ] && values.is_a?(Hash)
+    return errors.add(:files, "must name an allow list") unless AccessAllowList::NAME.match?(values["name"].to_s)
+    return errors.add(:files, "must list the addresses as the console takes them") unless addresses?(values["addresses"]) && values["addresses"].any?
+
+    errors.add(:files, "must name the tenant roots that use the list") unless values["roots"].is_a?(Array) && values["roots"].any? && (values["roots"] - Tenants::Roots.vm).empty? && values["roots"].first == root
+  end
+
+  # Instances' access-control files, written or deleted, then the variables.tf of roots it adds or takes Access out of,
+  # and at most one list it empties.
+  def access_control_matches(shape)
+    allowed = [ [ "access_control" ], [ "delete" ], [ "tenant_root" ], [ "access_list" ] ]
+    return errors.add(:files, "aren't an access_control change's files") unless (shape - allowed).empty? && shape.count([ "access_list" ]) <= 1
+    return errors.add(:files, "must write or delete an instance's access-control file first") unless [ [ "access_control" ], [ "delete" ] ].include?(shape.first)
+
+    variables = files.filter_map { _1["tenant_root"] }
+    errors.add(:files, "can write only a root's variables.tf, with or without Access") unless variables.all? { _1.is_a?(Hash) && _1["file"] == "variables.tf" && roots.include?(_1["tenant"]) }
+    errors.add(:files, "can empty a list only of its addresses") unless access_list.nil? || (AccessAllowList::NAME.match?(access_list["name"].to_s) && access_list["addresses"] == [])
+  end
+
+  def addresses?(value) = value.is_a?(Array) && value.all? { _1.is_a?(String) && AccessAllowList.valid_address?(_1) } && value.uniq.size == value.size
 
   # A move's files (MoveChange): the VM's file first, in the one shape on the target's port group, imported (no image,
   # vSphere's own disk label); its import file; its services file moved, if it has one; its source files deleted; its
@@ -822,6 +868,11 @@ class ChangeRequest < ApplicationRecord
       end
       if kind == "access_migrate"
         errors.add(:files, "can delete only instances' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
+        next
+      end
+      if kind == "access_control"
+        match = Generated::AccessControlFile::PATH.match(target.to_s)
+        errors.add(:files, "can delete only instances' access-control files in a new tenant's root") unless match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))
         next
       end
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)

@@ -14,6 +14,10 @@
 #
 # The fleet agent (FLEET-AGENT-SERVICE) is a card like the others, without a tab: installed, it says whether fleet-cmdb
 # has the host online and links to it; Remove is on the card.
+#
+# Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025) is a card too, though no Ansible role: generated Terraform in
+# the instance's tenant root, installed when its access-control file is on main (AccessControl), with an Access Control
+# tab. It is offered only in a new tenant's root.
 class ServiceMarketplace
   Card = Data.define(:entry, :state, :change, :run, :task, :message) do
     def initialize(change: nil, run: nil, task: nil, message: nil, **rest) = super
@@ -44,11 +48,17 @@ class ServiceMarketplace
   def current = request.current
 
   def cards
-    @cards ||= (catalog ? catalog.cards : []).map { card_for(_1) }
+    @cards ||= (catalog ? catalog.cards + [ AccessControl::ENTRY ] : []).map { card_for(_1) }
                                              .sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.entry.category) || 99, _1.entry.title ] }
   end
 
   def card(name) = cards.find { _1.entry.name == name }
+
+  # The instance's Cloudflare Access, read once.
+  def access = @access ||= AccessControl.new(instance)
+
+  # The entry a tab is for: a catalog role's, or Cloudflare Access's.
+  def entry(name) = name == AccessControl::SERVICE ? AccessControl::ENTRY : catalog.fetch(name)
 
   # The services with a tab of their own: on main and installed by Ansible (the fleet agent has none), applied or whose
   # install failed, so its settings can be edited and it can be removed there.
@@ -120,6 +130,7 @@ class ServiceMarketplace
   private
 
   def card_for(entry)
+    return Card.new(entry:, state: access.card_state, change: access.pending_change, message: access.refusal) if entry.terraform?
     return Card.new(entry:, state: :not_offered) unless entry.ansible?
 
     name = entry.name

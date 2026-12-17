@@ -92,12 +92,29 @@ RSpec.describe Integrations::Check do
     let(:credential) { "cf-token-#{'b' * 32}" }
     let(:api) { "https://api.cloudflare.com/client/v4" }
 
-    def zones(*names, pages: 1, page: 1) = stub_request(:get, "#{api}/zones?per_page=50&page=#{page}").to_return(json({ result: names.map { { name: _1, id: "id-#{_1}" } }, result_info: { total_pages: pages } }))
+    let(:account) { "0123456789abcdef0123456789abcdef" }
+    let(:access) { "#{api}/accounts/#{account}/access" }
+
+    def zones(*names, pages: 1, page: 1)
+      stub_request(:get, "#{api}/zones?per_page=50&page=#{page}")
+        .to_return(json({ result: names.map { { name: _1, id: "id-#{_1}", account: { id: account, name: "hostilecity" } } }, result_info: { total_pages: pages } }))
+    end
+
+    # The two Access reads (CLOUDFLARE-ACCESS-SERVICE): applications, over pages, and identity providers.
+    def access_ok
+      stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json({ result: [ { domain: "status.example.com" } ], result_info: { total_pages: 2 } }))
+      stub_request(:get, "#{access}/apps?per_page=50&page=2").to_return(json({ result: [ { domain: "Wiki.Example.com" }, { domain: nil } ], result_info: { total_pages: 2 } }))
+      stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json({ result: [ { id: "idp-gh", type: "github" }, { id: "idp-otp", type: "onetimepin" } ] }))
+    end
+
+    ACCESS_PASSED = [ [ true, "The zones are in account hostilecity" ], [ true, "Lists Access applications (Access: Apps and Policies › Edit)" ],
+                      [ true, "Lists identity providers (Access: Identity Providers › Read): One-time PIN is set up" ] ].freeze
 
     before do
       stub_request(:get, "#{api}/user/tokens/verify").with(headers: { "Authorization" => "Bearer #{credential}" })
         .to_return(json({ success: true, result: { status: "active", expires_on: "2027-06-30T00:00:00Z" } }))
       stub_request(:get, %r{/dns_records}).to_return(json({ result: [] }))
+      access_ok
       # Looked up by name, as modules/vm's cloudflare_zone data source does (VM-DNS-ZONE).
       stub_request(:get, %r{/zones\?name=}).to_return { |request| json({ result: [ { name: (name = request.uri.query_values["name"]), id: "id-#{name}" } ] }) }
     end
@@ -106,8 +123,11 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", pages: 2)
       zones("hostilecity.com", pages: 2, page: 2)
       expect(results).to eq([ [ true, "The token is active, until 2027-06-30" ], [ true, "Reads DNS in homealert.app" ], [ true, "Reads DNS in hostilecity.com" ],
-                              [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
+                              [ true, "Sees no zone outside homealert.app, hostilecity.com" ], *ACCESS_PASSED ])
       expect(outcome.expires_at).to eq(Time.utc(2027, 6, 30))
+      expect(outcome.results.filter_map { _1["account"] }).to eq([ { "id" => account, "name" => "hostilecity" } ])
+      expect(outcome.results.filter_map { _1["access_apps"] }).to eq([ { "domains" => "status.example.com,wiki.example.com" } ])
+      expect(outcome.results.filter_map { _1["access_login"] }).to eq([ { "onetimepin" => "yes" } ])
       expect(outcome.results.filter_map { _1["zone"] }).to eq([ { "name" => "homealert.app", "id" => "id-homealert.app" }, { "name" => "hostilecity.com", "id" => "id-hostilecity.com" } ])
       expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
     end
@@ -118,7 +138,7 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "#{api}/zones?name=hostilecity.com").to_return(json({ result: [] }))
       expect(results.drop(1)).to eq([ [ false, "Can't look zone homealert.app up by name: give the token Zone Read" ],
                                       [ false, "Can't look zone hostilecity.com up by name: give the token Zone Read" ],
-                                      [ true, "Sees no zone outside homealert.app, hostilecity.com" ] ])
+                                      [ true, "Sees no zone outside homealert.app, hostilecity.com" ], *ACCESS_PASSED ])
       expect(outcome.results.filter_map { _1["zone"] }).to be_empty
     end
 
@@ -126,7 +146,25 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", "example.org")
       stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
-                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ] ])
+                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED ])
+    end
+
+    it "fails each Access read the token lacks, naming the permission, and records no One-time PIN as a fact, not a failure" do
+      zones("homealert.app", "hostilecity.com")
+      stub_request(:get, %r{/access/apps}).to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      stub_request(:get, %r{/access/identity_providers}).to_return(status: 403, body: "<html>no</html>")
+      expect(results.last(2)).to eq([ [ false, "Can't list Access applications (HTTP 403: Authentication error): give the token Access: Apps and Policies › Edit" ],
+                                      [ false, "Can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read (or, if Cloudflare refuses that for this list, " \
+                                                 "Access: Organizations, Identity Providers, and Groups › Read)" ] ])
+      stub_request(:get, %r{/access/apps}).to_return(json({ result: [] }))
+      stub_request(:get, %r{/access/identity_providers}).to_return(json({ result: [ { id: "idp-gh", type: "github" } ] }))
+      expect(results.last).to eq([ true, "Lists identity providers (Access: Identity Providers › Read): no One-time PIN login method" ])
+      expect(outcome.results.filter_map { _1["access_login"] }).to eq([ { "onetimepin" => "no" } ])
+    end
+
+    it "can't tell the account when no zone was found" do
+      stub_request(:get, "#{api}/zones?per_page=50&page=1").to_return(json({ result: [ { name: "homealert.app", id: "id-homealert.app" } ] }))
+      expect(results.last).to eq([ false, "Can't tell the Cloudflare account: none of the zones was found" ])
     end
 
     it "stops at an inactive token, and at zones it can't list" do

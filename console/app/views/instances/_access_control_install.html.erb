@@ -1,0 +1,70 @@
+<%# Install Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE; mockup services-v3-cf-access-install.html): the token check is
+    the dependency line, then the first allow list while the console has none. The One-time PIN login method is looked
+    up by the worker, never asked; with none, or a permission missing, install is refused. %>
+<%# locals: (instance:, form:) %>
+<% form ||= AccessControlRequest.new(instance:, operation: "install") %>
+<% check = form.check %>
+<% refusal = form.refusal %>
+<% back = instance_path(instance, tab: "services") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="install_<%= AccessControl::SERVICE %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: install_access_control_instance_path(instance), method: :post, scope: :access_control, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
+      <h2 id="service_dialog_title">Install Cloudflare Access on <%= instance.name %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if form.errors.any? %>
+        <div class="notice-alert" role="alert"><div>Nothing was opened. <%= form.errors.full_messages.to_sentence %></div></div>
+      <% end %>
+      <% if check.nil? || check.missing.any? %>
+        <div class="svc-dep" id="access_token_check">
+          <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
+          <div class="t">
+            <% if check %>
+              <b>Cloudflare</b> integration's token lacks <span class="font-mono"><%= check.missing.to_sentence %></span>.<br>
+              <span class="text-[12.5px] text-muted">Checked <%= clock(check.checked_at) %>. Add <%= check.missing.one? ? "that permission" : "them" %> to the token in Cloudflare, then check again.</span>
+            <% else %>
+              <b>Cloudflare</b> integration's token isn't checked for Cloudflare Access yet.<br>
+              <span class="text-[12.5px] text-muted">Test it in Settings, Integrations.</span>
+            <% end %>
+          </div>
+          <span class="svc-pill bad">Missing</span>
+        </div>
+        <p class="text-[12.5px] text-muted">Nothing else is asked until the token has it.</p>
+      <% elsif !check.one_time_pin %>
+        <p id="access_no_otp">The Cloudflare account has no One-time PIN login method. Add One-time PIN under Zero Trust › Settings › Authentication, then try again.</p>
+      <% else %>
+        <div class="svc-dep" id="access_token_check">
+          <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
+          <div class="t"><b>Cloudflare</b> integration's token has <span class="font-mono"><%= Integrations::CloudflareAccess::APPS_PERMISSION %></span> and <span class="font-mono"><%= Integrations::CloudflareAccess::IDP_PERMISSION %></span>.<br>
+            <span class="text-[12.5px] text-muted">Checked <%= clock(check.checked_at) %> by the worker. Terraform gets it from the worker; the web app never sees it.</span></div>
+          <span class="svc-pill">Checked</span>
+        </div>
+        <% if refusal %>
+          <p class="svc-callout"><%= refusal %></p>
+        <% elsif form.first_list? %>
+          <h3>First allow list</h3>
+          <div class="svc-grid2">
+            <div class="svc-f"><label for="access_control_list_name">Name</label>
+              <%= text_field_tag "access_control[list_name]", form.list_name || "owner-only", id: "access_control_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true %>
+              <span>Git names the list, never its addresses.</span></div>
+            <div class="svc-f"><label for="access_control_email">Email address</label>
+              <%= email_field_tag "access_control[email]", form.email, id: "access_control_email", class: "fld font-mono", autocomplete: "off", required: true, placeholder: "name@example.com" %>
+              <span>Kept in the console, not in git. Add more on the tab.</span></div>
+          </div>
+        <% else %>
+          <p class="text-[13px]">Allow lists are shared by every instance with Cloudflare Access: <%= AccessAllowList.order(:name).pluck(:name).to_sentence %>. Pick one when you protect a hostname, or make another on the tab.</p>
+        <% end %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"><%= icon(:activity, size: 14) %> Opens a change for you to approve</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% if check.nil? || check.missing.any? %><%= link_to "Check again", edit_integration_path("cloudflare"), class: "btn-outline" %><% end %>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+    </div>
+  <% end %>
+</dialog>

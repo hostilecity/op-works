@@ -16,9 +16,22 @@ The owner protects hosted applications in the Cloudflare Zero Trust dashboard: a
 
 **How it is built** (owner, 2026-12-17): "Terraform with the emails passed in at plan time. TF is the pattern we are building on."
 
-## For the owner to decide
+## Decided
 
-1. **Approve ADR 0025's exception to ADR 0001.** An allow list's addresses live only in the console's database. They are passed to Terraform as a sensitive variable at plan and apply, and are therefore in Terraform state.
+1. **ADR 0025's exception to ADR 0001: approved by the owner on 2026-12-17** (mockup pull request #317). An allow list's addresses live only in the console's database. They are passed to Terraform as a sensitive variable at plan and apply, and are therefore in Terraform state.
+
+## Built (2026-12-17)
+
+The build's two confirmations and its simplest readings, recorded in ADR 0025's "Built":
+
+- **Reusable policies:** the pinned provider, 4.52.8, supports them (`application_id` optional on the policy, `policies` on the application). One reusable policy per list per instance's module call.
+- **The identity-provider list's permission:** not confirmed live. Cloudflare's reference for the list names only Access: Organizations, Identity Providers, and Groups › Read; the token is given the granular Access: Identity Providers › Read, and the integration's check, which calls the list, names that fallback if it fails.
+- **Offered** on an instance in a new tenant's root only: the first install in a root writes its generated `variables.tf` with the three variables, the last removal writes it back without them.
+- **The account ID** is `cloudflare_account_id` in `tf-config/shared.tfvars`, set by the owner; plans of a root with Access are refused until it is.
+- **Install** asks for the first allow list only while the console has none; lists are shared, so later installs ask for none.
+- **A list no hostname uses** is saved at once (New list, Edit, or its last address), audited as `access_list.saved`: no plan can show it. A list in use is saved by an `access_list` change, as above.
+- **Outside applications** are refused in the dialog against the hostnames the Cloudflare integration's last check listed, and at the plan against a fresh list.
+- **New allow list…** in the policy dialogs is a link to the New list dialog.
 
 ## Defaults (change them in review if wanted)
 

@@ -1,0 +1,141 @@
+<%# The Access Control tab's dialogs (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access-policy.html, -bypass.html
+    and -remove.html), by ?dialog=. Each change opens through AccessControlController; a refused one shows its dialog again
+    with the reason. Removing protection, and a list's last address, need the name typed and a fresh authenticator code. %>
+<%# locals: (instance:, control:) %>
+<% form = @access_form %>
+<% hostname = params[:hostname].to_s %>
+<% host = control.host(hostname) %>
+<% field = ->(name, fallback = nil) { form.respond_to?(name) ? form.public_send(name) : fallback } %>
+<% shown = false %>
+<% case params[:dialog] %>
+<% when "protect" %>
+  <% check_form = form.is_a?(AccessControlRequest) ? form : AccessControlRequest.new(instance:, operation: "protect") %>
+  <% refusal = check_form.refusal %>
+  <% shown = true %><%= render layout: "access_dialog", locals: { title: "Protect a hostname on #{instance.name}", back: access_tab_path(instance), url: protect_access_control_instance_path(instance), button: "Open change", disabled: refusal.present? } do %>
+    <% if refusal %><p class="svc-callout"><%= refusal %></p><% end %>
+    <div class="svc-f"><label for="access_hostname">Hostname</label>
+      <%= text_field_tag "access_control[hostname]", field.(:hostname), id: "access_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, placeholder: "app.example.com" %>
+      <span>A name served by this instance's app.</span></div>
+    <div class="svc-f"><label for="access_allow">Allow</label>
+      <%= select_tag "access_control[allow]", access_list_options(field.(:allow)), id: "access_allow", class: "fld font-mono" %>
+      <span><%= link_to "New allow list…", access_tab_path(instance, dialog: "new_list"), class: "text-primary" %></span></div>
+    <dl class="svc-dl"><dt>Login method</dt><dd>One-time PIN to email</dd></dl>
+    <div class="svc-f"><label for="access_session">Session</label>
+      <%= select_tag "access_control[session]", access_session_options(field.(:session)), id: "access_session", class: "fld max-w-[220px]" %>
+      <span>How long a sign-in lasts before the PIN is asked again.</span></div>
+    <p class="text-[12.5px] text-muted">Add bypass paths once it is protected.</p>
+  <% end %>
+<% when "policy" %>
+  <% if host %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Edit policy: #{host.hostname}", back: access_tab_path(instance, hostname: host.hostname), url: access_control_policy_instance_path(instance), button: "Open change" } do %>
+      <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
+      <div class="svc-f"><label for="access_allow">Allow</label>
+        <%= select_tag "access_control[allow]", access_list_options(field.(:allow, host.allow)), id: "access_allow", class: "fld font-mono" %>
+        <span><%= link_to "New allow list…", access_tab_path(instance, dialog: "new_list"), class: "text-primary" %></span></div>
+      <dl class="svc-dl"><dt>Login method</dt><dd>One-time PIN to email</dd></dl>
+      <div class="svc-f"><label for="access_session">Session</label>
+        <%= select_tag "access_control[session]", access_session_options(field.(:session, host.session)), id: "access_session", class: "fld max-w-[220px]" %></div>
+    <% end %>
+  <% end %>
+<% when "bypass" %>
+  <% if host %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Add a bypass path: #{host.hostname}", back: access_tab_path(instance, hostname: host.hostname), url: add_access_bypass_instance_path(instance), button: "Open change" } do %>
+      <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
+      <div class="svc-f"><label for="access_path">Path</label>
+        <%= text_field_tag "access_control[path]", field.(:path), id: "access_path", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, placeholder: "/webhooks/*" %>
+        <span>Starts with /. A * matches the rest of the path. Never /, /* or *: that would open the whole site.</span></div>
+      <dl class="svc-dl"><dt>Who</dt><dd>Everyone, with no sign-in</dd><dt>Checked</dt><dd>Before the allow list, with the other bypass paths, longest first</dd></dl>
+      <p class="text-[12.5px] text-muted">Use it for what can't sign in, like webhooks or a health check. The app must check those requests itself, a webhook's signature for example.</p>
+    <% end %>
+  <% end %>
+<% when "unbypass" %>
+  <% path = params[:path].to_s %>
+  <% if host&.bypass&.include?(path) %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove bypass path #{path}?", back: access_tab_path(instance, hostname: host.hostname), url: remove_access_bypass_instance_path(instance), button: "Open change" } do %>
+      <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
+      <%= hidden_field_tag "access_control[path]", path, id: nil %>
+      <p>Requests to <span class="font-mono"><%= path %></span> on <%= host.hostname %> will need a sign-in again. A health check or webhook that calls it will start failing.</p>
+    <% end %>
+  <% end %>
+<% when "unprotect" %>
+  <% if host %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove protection from #{host.hostname}?", back: access_tab_path(instance, hostname: host.hostname), url: unprotect_access_control_instance_path(instance),
+                                                  button: "Remove protection", danger: true, confirm: host.hostname } do %>
+      <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
+      <p>Anyone on the internet will reach <%= host.hostname %> with no sign-in.<%= " Its #{pluralize(host.bypass.size, 'bypass path')} go too." if host.bypass.any? %></p>
+      <%= render "access_confirm", name: host.hostname %>
+      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code" %>
+    <% end %>
+  <% end %>
+<% when "remove" %>
+  <% if control.removable? %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove Cloudflare Access from #{instance.name}?", back: access_tab_path(instance), url: remove_access_control_instance_path(instance),
+                                                  button: "Open change", danger: true, confirm: instance.name } do %>
+      <p>No hostname on <%= instance.name %> is protected any more. Removing deletes <span class="font-mono"><%= File.basename(control.path) %></span>; list policies other instances still use stay.</p>
+      <%= render "access_confirm", name: instance.name %>
+    <% end %>
+  <% end %>
+<% when "new_list" %>
+  <% shown = true %><%= render layout: "access_dialog", locals: { title: "New allow list", back: access_tab_path(instance), url: access_list_instance_path(instance), button: "Save", opens_change: false } do %>
+    <%= hidden_field_tag :op, "new", id: nil %>
+    <div class="svc-f"><label for="access_list_name">Name</label>
+      <%= text_field_tag "access_list[name]", (form.name if form.is_a?(AccessListRequest)), id: "access_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true %>
+      <span>Letters, digits and dashes. Git sees only this name.</span></div>
+    <div class="svc-f"><label for="access_list_email">Email address</label>
+      <%= email_field_tag "access_list[new_email]", nil, id: "access_list_email", class: "fld font-mono", autocomplete: "off", required: true, placeholder: "name@example.com" %></div>
+    <p class="text-[12.5px] text-muted">A list is used once a hostname's policy picks it; until then nothing in Cloudflare changes.</p>
+  <% end %>
+<% when "list" %>
+  <% list = AccessAllowList.find_by(name: params[:list].to_s) %>
+  <% if list %>
+    <% emails = @list_emails || list.addresses %>
+    <% uses = AccessControl.uses(list.name) %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Allow list #{list.name}", back: access_tab_path(instance), url: access_list_instance_path(instance), button: uses.any? ? "Plan change" : "Save", opens_change: uses.any? } do %>
+      <%# Enter in the address field adds it: the form's first button. %>
+      <button type="submit" name="op" value="add" class="sr-only" tabindex="-1" aria-hidden="true" formnovalidate>Add</button>
+      <%= hidden_field_tag "access_list[name]", list.name, id: nil %>
+      <% emails.each do |email| %><%= hidden_field_tag "access_list[emails][]", email, id: nil %><% end %>
+      <p class="text-[12.5px] text-muted">Used by <%= pluralize(uses.size, "hostname") %>. Kept in the console, not in git.
+        <%= uses.any? ? "Saving opens a change with no pull request: a plan of main as it is with the new addresses, which you approve with a fresh code." : "No hostname uses it, so saving changes nothing in Cloudflare." %></p>
+      <% if @list_error %><div class="notice-alert" role="alert"><div><%= @list_error %></div></div><% end %>
+      <table class="data-table">
+        <thead><tr><th scope="col">Email address</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          <% emails.each do |email| %>
+            <tr><td class="font-mono text-xs break-all"><%= email %></td>
+              <td class="text-right"><% if list.addresses.include?(email) %><button type="submit" name="op" value="remove:<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% else %><span class="hint text-[12.5px]">Added, not saved</span> <button type="submit" name="op" value="remove:<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% end %></td></tr>
+          <% end %>
+          <% (list.addresses - emails).each do |email| %>
+            <tr><td class="font-mono text-xs break-all text-muted line-through"><%= email %></td>
+              <td class="text-right"><span class="hint text-[12.5px]">Removed, not saved</span></td></tr>
+          <% end %>
+        </tbody>
+      </table>
+      <div class="flex items-end gap-2">
+        <div class="svc-f flex-1"><label for="access_list_email">Add an address</label>
+          <%= email_field_tag "access_list[new_email]", nil, id: "access_list_email", class: "fld font-mono", autocomplete: "off", placeholder: "name@example.com" %></div>
+        <button type="submit" name="op" value="add" class="btn-outline" formnovalidate>Add</button>
+      </div>
+    <% end %>
+  <% end %>
+<% when "last" %>
+  <% list = AccessAllowList.find_by(name: params[:list].to_s) %>
+  <% if list %>
+    <% uses = AccessControl.uses(list.name) %>
+    <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove the last address from #{list.name}?", back: access_tab_path(instance, dialog: "list", list: list.name), url: empty_access_list_instance_path(instance),
+                                                  button: uses.any? ? "Remove and unprotect #{uses.size}" : "Remove", danger: true, confirm: list.name, opens_change: uses.any? } do %>
+      <%= hidden_field_tag "access_list[name]", list.name, id: nil %>
+      <p><span class="font-mono"><%= list.addresses.first %></span> is <%= list.name %>'s last address. An empty list lets no one in, so this removes protection from the hostnames that use it, and anyone on the internet will reach them:</p>
+      <ul class="list-disc pl-5 text-[13.5px]">
+        <% uses.each do |_path, used| %><li class="break-all"><%= used %></li><% end %>
+        <% if uses.empty? %><li>None: no hostname uses it.</li><% end %>
+      </ul>
+      <%= render "access_confirm", name: list.name %>
+      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code" %>
+    <% end %>
+  <% end %>
+<% end %>
+<%# A refusal whose dialog can't be drawn again (its hostname or list is gone): said on the tab instead. %>
+<% if !shown && form&.errors&.any? %>
+  <div class="notice-alert" role="alert" id="access_refused"><div>Nothing was opened. <%= form.errors.full_messages.to_sentence %></div></div>
+<% end %>

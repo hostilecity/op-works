@@ -1,0 +1,199 @@
+require "rails_helper"
+
+# Cloudflare Access on the worker (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): a root with access-control files is planned with
+# the lists it names as one sensitive variable and the One-time PIN login method's ID, looked up, never asked; every
+# address is masked in the log; a hostname with an Access application made outside op-works is refused; an allow list's
+# save plans main as it is with the new addresses, and its apply saves them only once applied; the hourly plan's drift
+# of the Access resources is the instance's. Addresses are example.com ones; Cloudflare's API is stubbed.
+RSpec.describe "Cloudflare Access runs" do
+  include_context "terraform stand-ins"
+
+  let(:account) { "0123456789abcdef0123456789abcdef" }
+  let(:access) { "https://api.cloudflare.com/client/v4/accounts/#{account}/access" }
+  let(:root) { fake.join("files/tf-config/tenants/shadetree") }
+  let(:app_address) { %(module.access_control_shadetree.cloudflare_zero_trust_access_application.host["shadetree.example.com"]) }
+  let!(:tenant) { new_tenant!("shadetree", posture: "public", state: "ready", interface_identifier: "opt9", root_written: true) }
+  let!(:vm) { Instance.create!(tenant: "shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true, power_state: "on") }
+  let!(:list) { AccessAllowList.create!(name: "owner-only").tap { _1.members.create!(email: "owner@example.com") } }
+  let!(:apps) { stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([ { domain: "status.example.com" } ])) }
+  let!(:idps) { stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([ { id: "idp-otp-1", type: "onetimepin" } ])) }
+
+  def json(result, status: 200) = { status:, body: { result:, result_info: { total_pages: 1 } }.to_json, headers: { "Content-Type" => "application/json" } }
+
+  def host(name, allow: "owner-only") = { "hostname" => name, "allow" => allow, "session" => "24h", "bypass" => [] }
+
+  # main's files: the root's variables.tf with Access, shared.tfvars with the account, and the instance's file.
+  def main!(hostnames, account_line: %(cloudflare_account_id = "#{account}"\n))
+    FileUtils.mkdir_p(root)
+    fake.join("files/tf-config/shared.tfvars").write(account_line)
+    root.join("variables.tf").write(Generated::TenantRoot::File.new(tenant: "shadetree", file: "variables.tf", bucket: "tf-state-example", access: true).content)
+    root.join("access_control_shadetree.tf").write(Generated::AccessControlFile.new(tenant: "shadetree", name: "shadetree", hostnames:).content)
+  end
+
+  # A plan of the root: the instance, and its Access resources as actions say.
+  def access_plan(actions = %w[create], drift: [])
+    { "format_version" => "1.2",
+      "configuration" => { "root_module" => { "module_calls" => { "shadetree" => { "source" => "../../modules/vm" }, "access_control_shadetree" => { "source" => "../../modules/access_control" } } } },
+      "prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "address" => "module.shadetree", "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "num_cpus" => 2 } } ] } ] } } },
+      "resource_drift" => drift,
+      "resource_changes" => [ { "address" => app_address, "module_address" => "module.access_control_shadetree", "mode" => "managed", "type" => "cloudflare_zero_trust_access_application",
+                                "name" => "host", "change" => { "actions" => actions, "before" => nil, "after" => { "domain" => "shadetree.example.com" }, "after_unknown" => {}, "after_sensitive" => {} } } ] }
+  end
+
+  def protect!(hostname = "shadetree.example.com")
+    ChangeRequest.propose!(root: "shadetree", kind: "access_control", title: "Protect #{hostname}", actor: operator,
+                           files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => [ host(hostname) ] } } ])
+  end
+
+  before do
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
+      .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
+    # The plan prints the lists, as a careless provider error might: the log must show none of the addresses.
+    fake.join("terraform").write(fake.join("terraform").read.sub('plan) echo "Plan: 2 to add', 'plan) echo "lists: ${TF_VAR_access_allow_lists:-}"; echo "Plan: 2 to add'))
+    plan_json(access_plan)
+    main!([])
+  end
+
+  it "plans the change's head with the lists its files name, as a sensitive variable, and the One-time PIN ID looked up, masking every address" do
+    change = protect!
+    run = Run.find_by!(job_type: "propose")
+    Runs::ProposeJob.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", pr_number: 42)
+    plan = tool_calls("terraform", "plan").sole
+    expect(JSON.parse(plan["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => [ "owner@example.com" ])
+    expect(plan["env"]["TF_VAR_access_otp_idp_id"]).to eq("idp-otp-1")
+    expect(plan["env"]["TF_VAR_cloudflare_api_token"]).to start_with("cf-token-")
+    expect(lines(run).join("\n")).to include("[allow list address]")
+    expect(lines(run).join("\n")).not_to include("owner@example.com")
+    expect(idps.with(headers: { "Authorization" => "Bearer cf-token-#{'c' * 30}" })).to have_been_made.once
+    expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/tenants/shadetree/access_control_shadetree.tf" ])
+    expect(fake.join("calls").read).not_to include("owner@example.com\"]") # only in the variable's value, which the stand-in records with its environment
+  end
+
+  it "refuses a hostname that has an Access application made outside op-works, at the plan" do
+    change = protect!("status.example.com")
+    json = access_plan
+    json["resource_changes"].first["change"]["after"]["domain"] = "status.example.com"
+    plan_json(json)
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload).to have_attributes(state: "failed", failure: "Cloudflare already has an Access application for status.example.com, made outside op-works. Remove it in Cloudflare first: nothing was changed")
+    expect(apps).to have_been_made
+  end
+
+  it "refuses before Terraform runs: no One-time PIN, no account, an empty list, or a read Cloudflare refuses" do
+    remove_request_stub(idps)
+    stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([ { id: "idp-gh", type: "github" } ]))
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload.failure).to eq("Add One-time PIN under Zero Trust › Settings › Authentication first: the Cloudflare account has no One-time PIN login method")
+    expect(tool_calls("terraform", "plan")).to be_empty
+
+    main!([], account_line: "# no account yet\n")
+    change.update!(state: "rejected")
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("Set cloudflare_account_id in tf-config/shared.tfvars (the account the Cloudflare integration's test names) first")
+
+    main!([])
+    stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([], status: 403))
+    change.update!(state: "rejected")
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("Cloudflare refused an Access read (HTTP 403): test the Cloudflare integration in Settings, Integrations")
+
+    list.members.delete_all
+    change.update!(state: "rejected")
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("shadetree uses allow list owner-only, which has no addresses in the console: an empty list lets no one in. Nothing was planned")
+  end
+
+  describe "an allow list's save" do
+    let(:change) do
+      ChangeRequest.propose!(root: "shadetree", kind: "access_list", title: "Save allow list owner-only", actor: operator,
+                             files: [ { "access_list" => { "name" => "owner-only", "addresses" => %w[owner@example.com helper@example.com], "roots" => [ "shadetree" ] } } ])
+    end
+
+    before do
+      main!([ host("shadetree.example.com") ])
+      plan_json(access_plan(%w[update]))
+    end
+
+    it "plans main as it is with the new addresses, pushing nothing, then applies those plans and saves the list only then" do
+      change
+      propose = Run.where(job_type: "propose").last
+      Runs::ProposeJob.perform_now(propose.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: main_sha, base_sha: nil, pr_number: nil)
+      expect(JSON.parse(tool_calls("terraform", "plan").sole["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => %w[owner@example.com helper@example.com])
+      expect(tool_calls("git").map { _1["args"].first }).to eq(%w[clone rev-parse])
+      expect(lines(propose).last).to include("Main as it is, with allow list owner-only's new addresses, waits for approval.")
+      expect(list.reload.addresses).to eq([ "owner@example.com" ])
+
+      FileUtils.rm(fake.join("calls"))
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      apply = change.reload.apply_run
+      Runs::ApplyJob.perform_now(apply.id)
+      expect(apply.reload.state).to eq("succeeded")
+      expect(change.reload).to have_attributes(state: "applied", merge_sha: nil)
+      expect(tool_calls("terraform").map { _1["args"].first }).to eq(%w[init plan show apply])
+      expect(list.reload.addresses).to eq(%w[helper@example.com owner@example.com])
+      expect(AuditEvent.where(action: "access_list.saved").sole.changeset).to eq("addresses" => [ [ "owner@example.com" ], %w[owner@example.com helper@example.com] ], "change_request" => change.id)
+      expect(lines(apply).join("\n")).to include("Allow list owner-only now has 2 addresses.")
+      expect(lines(apply).join("\n")).not_to include("helper@example.com")
+      expect(Run.where(job_type: "plan", root: "shadetree")).to exist
+      expect(a_request(:put, %r{/merge})).not_to have_been_made
+    end
+
+    it "waits for a new approval when main's plan with the new addresses is no longer the approved one, and says so when the list is gone" do
+      change
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(change.reload.state).to eq("waiting_for_approval"), change.failure.to_s
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      plan_json(access_plan(%w[update]).tap { _1["resource_changes"].first["change"]["after"]["session_duration"] = "6h" })
+      apply = change.reload.apply_run
+      Runs::ApplyJob.perform_now(apply.id)
+      expect(change.reload.state).to eq("waiting_for_approval")
+      expect(apply.reload).to have_attributes(failure_reason: "needs_approval")
+      expect(lines(apply).join("\n")).to include("the merged commit's plan isn't the approved one")
+
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      list.destroy!
+      AccessAllowList.create!(name: "owner-only-other")
+      apply = change.reload.apply_run
+      Runs::ApplyJob.perform_now(apply.id)
+      expect(change.reload.state).to eq("applied") # its plans had the new addresses: only the console's list is gone
+      expect(lines(apply)).to include("Allow list owner-only is gone: nothing to save.")
+    end
+  end
+
+  it "saves an emptied list once the change removing its hostnames' protection is applied" do
+    change = ChangeRequest.create!(root: "shadetree", kind: "access_control", title: "Remove the last address", state: "applied", **ChangeRequest.requested_by(operator),
+                                   files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => [] } }, { "access_list" => { "name" => "owner-only", "addresses" => [] } } ])
+    job = Runs::ApplyJob.new
+    run = Run.create!(job_type: "apply", parameters: { "root" => "shadetree", "change_request" => change.id }, root: "shadetree", state: "running", **Run.starter_columns(operator))
+    log = RunLog.new(run)
+    job.send(:list_saved, change, run, log)
+    expect(list.reload.addresses).to be_empty
+  end
+
+  it "plans a root's Access hourly with the console's lists, and records its drift on the instance's Configuration" do
+    main!([ host("shadetree.example.com") ])
+    drifted = { "address" => app_address, "module_address" => "module.access_control_shadetree", "mode" => "managed", "type" => "cloudflare_zero_trust_access_application",
+                "change" => { "actions" => %w[update], "before" => { "session_duration" => "24h" }, "after" => { "session_duration" => "6h" } } }
+    plan_json(access_plan(%w[no-op], drift: [ drifted ]))
+    run = Run.create!(job_type: "plan", parameters: { "root" => "shadetree" }, root: "shadetree", **Run.starter_columns(Audit::SYSTEM))
+    Runs::PlanJob.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(JSON.parse(tool_calls("terraform", "plan").sole["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => [ "owner@example.com" ])
+    expect(vm.reload.drift).to eq([ { "kind" => "outside", "resource" => app_address, "setting" => "Other settings", "names" => [ "session_duration" ] } ])
+    expect(AccessControl.new(vm).drift_for("shadetree.example.com").size).to eq(1)
+  end
+
+  it "doesn't look anything up for a root without Cloudflare Access" do
+    root.join("access_control_shadetree.tf").delete
+    run = Run.create!(job_type: "plan", parameters: { "root" => "shadetree" }, root: "shadetree", **Run.starter_columns(Audit::SYSTEM))
+    Runs::PlanJob.perform_now(run.id)
+    expect(tool_calls("terraform", "plan").sole["env"]).not_to include("TF_VAR_access_allow_lists")
+    expect(idps).not_to have_been_made
+  end
+end

@@ -64,6 +64,19 @@ Rails.application.routes.draw do
     get :sizes, on: :member
     post :expose, on: :member
     post :unexpose, on: :member
+    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE): its install from the Services tab and the Access Control tab's changes,
+    # each opening a change; the allow lists are the console's, saved at once or by a change with no pull request.
+    member do
+      post "access-control/install" => "access_control#install", as: :install_access_control
+      post "access-control/protect" => "access_control#protect", as: :protect_access_control
+      post "access-control/policy" => "access_control#policy", as: :access_control_policy
+      post "access-control/bypass" => "access_control#add_bypass", as: :add_access_bypass
+      post "access-control/unbypass" => "access_control#remove_bypass", as: :remove_access_bypass
+      post "access-control/unprotect" => "access_control#unprotect", as: :unprotect_access_control
+      post "access-control/remove" => "access_control#remove", as: :remove_access_control
+      post "access-control/lists" => "access_control#list", as: :access_list
+      post "access-control/lists/empty" => "access_control#empty_list", as: :empty_access_list
+    end
     # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
     post :refresh_runner, on: :member
     post :restart_runner, on: :member

@@ -38,6 +38,8 @@ tf-config/bin/tf tenants/web plan    # a new tenant's root, tf-config/tenants/we
 
 Variables a project does not declare are warnings, not errors.
 
+A new tenant's root with Cloudflare Access (`access_control_<vm>.tf`, ADR 0025) also needs the allow lists, which are never in git: give `access_allow_lists` (a map of list name to email addresses, as the console's Access Control tab shows them) and `access_otp_idp_id` (the account's One-time PIN identity provider's ID) in the ignored `tf-config/terraform.tfvars`. Without them the plan fails, since the lists have no default; nothing is emptied.
+
 The single state was split per project once, in #53 (`split-state.sh`, removed afterwards; it is in the git history). Keep the backups from that run in `~/op-works-state-backups/` until you no longer need to roll back.
 
 ---

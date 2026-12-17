@@ -34,6 +34,8 @@ module Runs
     # tree. The boundary is the environment plus separate directories: every root runs as the worker's one user, so code
     # on main, reviewed before the merge, is trusted not to read across them.
     def plan_change(log, workspace, change, lock: false)
+      # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
+      @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
       @root_workspaces = root_workspaces(workspace, change.roots)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
@@ -42,7 +44,27 @@ module Runs
       refuse_protected!(plan, change.root)
       refuse_disk_changes!(plan)
       refuse_unexpected_plan!(plan, change)
+      refuse_outside_access_apps!(plans, change)
       plan
+    end
+
+    # A hostname whose Access application the plan would create, when Cloudflare already has one for it that isn't in the
+    # root's state, made outside op-works (ADR 0025 point 5): refused, with no import or takeover. Read with the
+    # Cloudflare integration's token, from the account the roots' Access values came from.
+    def refuse_outside_access_apps!(plans, change)
+      return unless change.kind == "access_control"
+
+      creating = plans.values.flat_map(&:managed_changes).filter_map do |resource|
+        next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource["name"] == "host" && resource.dig("change", "actions") == %w[create]
+
+        resource.dig("change", "after", "domain").to_s.downcase
+      end.uniq
+      return if creating.empty?
+
+      found = creating & access_read { @cloudflare_access.app_domains }
+      return if found.empty?
+
+      raise Runs::Failure.new("refused", "Cloudflare already has an Access application for #{found.to_sentence}, made outside op-works. Remove it in Cloudflare first: nothing was changed")
     end
 
     # { root key => its workspace }: the run's own for one root, else workspace/roots/<key> for each, each with a copy of
@@ -96,6 +118,8 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
+      # Cloudflare Access (ADR 0025): its plans change only Access applications and policies, and outside apps are refused.
+      return if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"

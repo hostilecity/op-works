@@ -8,5 +8,10 @@ admin_ssh_public_keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICsm881UmEuQzfqYGMH66uBO7CpvxLk/85M0ltx2FEF6 op-works-admin",
 ]
 
+# The Cloudflare account Cloudflare Access's applications and policies are in (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): read
+# by the roots with an access_control_<vm>.tf, and by the console's worker for its Access reads. Not a secret. Set it to
+# the account the Cloudflare integration's test names before the first install:
+# cloudflare_account_id = "<32 hexadecimal characters>"
+
 # The fleet agent release is in tf-config/generated/fleet_agent.tfvars, which the console writes (ADR 0013): change it in
 # Settings, Fleet agent.

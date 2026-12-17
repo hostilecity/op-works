@@ -1,0 +1,147 @@
+# An instance's Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, FR-6.9, ADR 0025; mockups services-v3-cf-access*.html) as
+# the console knows it: its generated access_control_<vm>.tf on main, from the last merged change that wrote or deleted
+# it (as an access file's state is read, ChangeRequest.access_state), and the change open on it now. It is a marketplace
+# card ("Cloudflare Access") and, once on main, the instance's Access Control tab. Nothing here changes anything: the
+# changes are AccessControlRequest's and AccessListRequest's.
+#
+# A hostname's state on the tab: pending while an open change changes it; drifted when the tenant root's hourly plan has
+# differences for its resources (shown on the Configuration card like any drift, ADR 0025 point 6); else protected.
+class AccessControl
+  SERVICE = "cloudflare_access".freeze
+  TAB_TITLE = "Access Control".freeze
+  SESSIONS = Generated::AccessControlFile::SESSIONS
+  # The marketplace's card: no Ansible role, so not in the catalog. It is installed when its file is on main.
+  ENTRY = ServiceCatalog::Entry.new(name: SERVICE, title: "Cloudflare Access", version: 1, installed_by: "terraform", depends_on: [], inputs: {}, ports: [],
+                                    description: "Sign-in in front of this instance's hostnames: a one-time PIN to allowed email addresses, with paths that skip it.",
+                                    check: "The tenant root's hourly plan", uninstall: "Remove protection from every hostname, then Remove", category: "security",
+                                    icon: "shield", part_of: nil)
+
+  Host = Data.define(:hostname, :allow, :session, :bypass) do
+    def self.from(values) = new(**values.slice("hostname", "allow", "session", "bypass").transform_keys(&:to_sym))
+
+    def session_words = SESSIONS.fetch(session, session)
+
+    # As Cloudflare checks them: the most specific path first, so the longest.
+    def ordered_bypass = bypass.sort_by { [ -_1.length, _1 ] }
+
+    def to_file = { "hostname" => hostname, "allow" => allow, "session" => session, "bypass" => bypass }
+  end
+
+  # One row of the Hostnames card: the hostname, as main has it (nil while only a change adds it), its state, the change
+  # open on it and its drift rows.
+  Row = Data.define(:hostname, :host, :state, :change, :drift)
+
+  attr_reader :instance
+
+  def initialize(instance)
+    @instance = instance
+  end
+
+  # The changes that write or delete name's file in tenant's root.
+  def self.changes_for(tenant, name)
+    path = Generated::AccessControlFile.path_for(tenant, name)
+    ChangeRequest.where(kind: "access_control")
+                 .where("files @> ?::jsonb OR files @> ?::jsonb", [ { "access_control" => { "tenant" => tenant, "name" => name } } ].to_json, [ { "delete" => path } ].to_json)
+  end
+
+  # Each access-control file a change writes or deletes: [[path, hostnames, or nil for a deletion]].
+  def self.entries(change)
+    change.files.filter_map do |file|
+      if (values = file["access_control"])
+        [ Generated::AccessControlFile.path_for(values["tenant"], values["name"]), values["hostnames"] ]
+      elsif file["delete"].to_s.match?(Generated::AccessControlFile::PATH)
+        [ file["delete"], nil ]
+      end
+    end
+  end
+
+  # Every access-control file as main has it: { path => hostnames }, files deleted since left out.
+  def self.on_main
+    ChangeRequest.where(kind: "access_control").where.not(merged_at: nil).order(:merged_at, :id)
+                 .each_with_object({}) { |change, files| entries(change).each { |path, hostnames| files[path] = hostnames } }.compact
+  end
+
+  # The hostnames protected on main or in an open change: { hostname => [paths of the files that have it] }.
+  def self.claims
+    pending = ChangeRequest.pending.where(kind: "access_control").flat_map { entries(_1) }
+    (on_main.to_a + pending).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(path, hostnames), claims|
+      Array(hostnames).each { claims[_1["hostname"]] |= [ path ] }
+    end
+  end
+
+  # The hostnames that use a list on main: [[path, hostname]].
+  def self.uses(list)
+    on_main.flat_map { |path, hostnames| hostnames.select { _1["allow"] == list }.map { [ path, _1["hostname"] ] } }
+  end
+
+  # The tenant's key and the instance's name of a file's path.
+  def self.owner(path)
+    match = Generated::AccessControlFile::PATH.match(path)
+    [ Tenants::Roots.key_at(match[:root]), match[:name] ]
+  end
+
+  def path = Generated::AccessControlFile.path_for(instance.tenant, instance.name)
+
+  def changes = self.class.changes_for(instance.tenant, instance.name)
+
+  # Main's hostnames, or nil when the file isn't on main.
+  def main
+    return @main if defined?(@main)
+
+    last = changes.where.not(merged_at: nil).order(merged_at: :desc, id: :desc).first
+    @main = last && self.class.entries(last).find { _1.first == path }&.last
+  end
+
+  def installed? = !main.nil?
+
+  def pending_change = (@pending_change ||= [ changes.pending.order(:id).last ]).first
+
+  # What the open change leaves: its hostnames, or nil when it deletes the file.
+  def pending_state = pending_change && self.class.entries(pending_change).find { _1.first == path }&.last
+
+  # Why it can't be installed here, or nil: it is generated Terraform in a new tenant's root (ADR 0025).
+  def refusal
+    return nil unless Tenants::Roots.legacy?(instance.tenant)
+
+    "Cloudflare Access is generated in a new tenant's root: move #{instance.name} into a tenant first"
+  end
+
+  # The marketplace card's state (ServiceMarketplace).
+  def card_state
+    if pending_change
+      return :removing if installed? && pending_state.nil?
+      return :installing unless installed?
+    end
+    return :installed if installed?
+
+    refusal ? :not_offered : :available
+  end
+
+  def hosts = Array(main).map { Host.from(_1) }
+
+  def host(hostname) = hosts.find { _1.hostname == hostname }
+
+  def pending_hosts = Array(pending_state).map { Host.from(_1) }
+
+  def rows
+    names = (hosts + pending_hosts).map(&:hostname).uniq
+    names.map do |name|
+      on_main = host(name)
+      changed = pending_change && on_main != pending_hosts.find { _1.hostname == name }
+      drift = drift_for(name)
+      Row.new(hostname: name, host: on_main, state: changed ? :pending : (drift.any? ? :drifted : :protected), change: (pending_change if changed), drift:)
+    end
+  end
+
+  def module_address = "module.access_control_#{instance.name}"
+
+  # The instance's drift rows for its Access resources, from the tenant root's hourly plan (Runs::TerraformPlan).
+  def drift = instance.drift.select { _1["resource"].to_s.start_with?("#{module_address}.") }
+
+  # The rows for one hostname's resources: its application, keyed by the hostname, and its bypass paths', by hostname
+  # and path.
+  def drift_for(hostname) = drift.select { _1["resource"].include?("[#{hostname.to_json}]") || _1["resource"].include?("[#{hostname.to_json.delete_suffix('"')}/") }
+
+  # Whether every hostname is gone from main and no change adds one: Remove is offered.
+  def removable? = installed? && hosts.empty? && pending_change.nil?
+end

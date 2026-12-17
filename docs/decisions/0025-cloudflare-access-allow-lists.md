@@ -1,6 +1,6 @@
 # ADR 0025: Cloudflare Access as generated Terraform, allow-list addresses passed in at plan time
 
-- Status: Proposed, for the owner's approval in the CLOUDFLARE-ACCESS-SERVICE mockup pull request. The owner decided on 2026-12-17: "Terraform with the emails passed in at plan time. TF is the pattern we are building on." Makes a third exception to [ADR 0001](0001-git-is-the-source-of-truth.md), names a new generated file for [ADR 0004](0004-generated-terraform-and-vm-module.md), and adds values the worker passes for [ADR 0012](0012-terraform-values-in-git.md), as below.
+- Status: **Approved by the owner on 2026-12-17** (mockup pull request #317, merged, and the build of CLOUDFLARE-ACCESS-SERVICE). The owner decided on 2026-12-17: "Terraform with the emails passed in at plan time. TF is the pattern we are building on." Makes a third exception to [ADR 0001](0001-git-is-the-source-of-truth.md), names a new generated file for [ADR 0004](0004-generated-terraform-and-vm-module.md), and adds values the worker passes for [ADR 0012](0012-terraform-values-in-git.md), as below. Built as below, with the build's findings under "Built".
 - Decision issue: DEC-25 (CLOUDFLARE-ACCESS-SERVICE)
 - Requirements: `FR-6.9`, `FR-2.4`, `FR-S.2`, `FR-S.4`, `FR-S.5`, `NFR-1`
 
@@ -45,6 +45,15 @@ Rejected:
 - writing Access through the API from worker jobs: a second way to change infrastructure beside Terraform;
 - addresses in git: published with the repository;
 - addresses in a worker-side secret: the console couldn't show who is allowed after saving.
+
+## Built (CLOUDFLARE-ACCESS-SERVICE, 2026-12-17)
+
+- **Reusable policies on the pinned provider (4.52.8): supported.** Its `cloudflare_zero_trust_access_policy` takes `application_id` as optional (without it the policy is the account's, reusable), and `cloudflare_zero_trust_access_application` lists policies by ID (`policies`). So each list is one reusable policy, `op-works: <list>`, per instance's module call (two instances using one list each have their own, with the same addresses).
+- **The identity-provider list's permission: not confirmed live.** Cloudflare's permission list has the granular **Access: Identity Providers › Read**, but the reference page of `GET /accounts/{account_id}/access/identity_providers` names only **Access: Organizations, Identity Providers, and Groups › Read** (or Write). The build had no token to try. The token is given the granular read; the integration's check calls that very list, so a token it doesn't serve fails the check, and the check's failure names the fallback, **Access: Organizations, Identity Providers, and Groups › Read**, as point 3 says.
+- **The check can't tell Read from Edit** for Apps and Policies without writing, which it never does: it proves the token lists applications, and the first apply proves Edit.
+- **Where it is offered:** an instance in a new tenant's root (`tf-config/tenants/<tenant>/`), whose generated `variables.tf` declares the three variables. The first install in a root writes `variables.tf` with them, and the last removal writes it back without, so a root without Access needs no allow lists. A legacy root's hand-written `variables.tf` is never edited (ADR 0004), so a legacy instance isn't offered it.
+- **The account ID** is `cloudflare_account_id` in `tf-config/shared.tfvars`; the worker refuses a plan of a root with Access until it is set. The integration's check records the zones' account, which the tab names.
+- **Outside applications** are refused in the Protect dialog against the hostnames the integration's last check listed, and at the plan by a fresh list from Cloudflare, for every hostname application the plan would create.
 
 ## Consequences
 

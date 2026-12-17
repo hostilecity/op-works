@@ -431,6 +431,7 @@
   .svc-ico-network { @apply bg-[#7a4b00]; }
   .svc-ico-monitor { @apply bg-[#00677d]; }
   .svc-ico-storage { @apply bg-[#5d3a9b]; }
+  .svc-ico-shield { @apply bg-[#c2410c]; }
   .svc-pill { @apply inline-block rounded-full bg-[#e9f6ec] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ok; }
   .svc-pill.off { @apply bg-[#eef1f4] text-muted; }
   .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }

@@ -1,6 +1,6 @@
 # ADR 0012: Non-secret Terraform values live in git; credentials come from the worker
 
-- Status: Proposed
+- Status: Proposed; **amended by [ADR 0025](0025-cloudflare-access-allow-lists.md), approved by the owner on 2026-12-17 (CLOUDFLARE-ACCESS-SERVICE): the worker also passes Cloudflare Access's allow lists and One-time PIN login method, and the account is a plain value in `shared.tfvars`** (below)
 - Decision issue: #23 (P1-IMPORT)
 - Requirements: `FR-S.1`, `FR-S.5`, `FR-1.2`, `NFR-1`
 
@@ -38,4 +38,5 @@ Rejected:
 - The owner moves the plain settings out of `terraform.tfvars` into the committed files once. Until then, the console's plans fail with Terraform's "No value for required variable".
 - An OVF or OVA path is part of the VM's recorded configuration and is ForceNew: changing it replaces the VM, so it stays as it was at creation. The vSphere provider also checks that the file exists where Terraform runs, on every plan. The VMs created from laptop paths were re-imported without a source (modules/vm/imported, #102; since VM-ONE-SHAPE, `modules/vm` without `ovf_path`, as every imported or moved VM); a VM the console creates keeps its OVA path on the worker's volume, so that file must stay while the VM exists. Since VM-ONE-SHAPE the provider's check is known to follow the configuration, not state (its spike's step 6), so dropping the path would free the file; created VMs keep it until a no-change plan without it is recorded.
 - Each project's `.terraform.lock.hcl` is committed (2026-12-05: cloudflare 4.52.8, vsphere 2.12.0), so the worker and the laptop use the same provider versions. The vSphere provider has no version constraint, so the lock file is what pins it.
+- Cloudflare Access (ADR 0025, approved 2026-12-17): for a root with an `access_control_<vm>.tf`, the worker passes `TF_VAR_access_allow_lists` (sensitive: each list the root's files name, from the console's database, never git) and `TF_VAR_access_otp_idp_id` (looked up in Cloudflare, not a secret) at every plan, beside `TF_VAR_cloudflare_api_token`; a saved plan carries them to its apply. The account, `cloudflare_account_id`, is a plain value in `shared.tfvars`. By hand, the lists and the ID go in the ignored `terraform.tfvars`.
 - The plain values moved into `shared.tfvars` on 2026-12-05. The laptop's ignored `terraform.tfvars` may keep them too, since it is read last, but should keep only credentials.

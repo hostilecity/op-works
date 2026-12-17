@@ -223,7 +223,7 @@ module Runs
     # older main or hold unmerged values. Also on for every plan inside on_main.
     def terraform_plan(log, workspace, root, lock: false, target: nil, record_settings: @record_settings)
       key = root_key(workspace, root)
-      env = terraform_env(workspace, key)
+      env = terraform_env(workspace, key).merge(access_env(log, workspace, root))
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
@@ -240,6 +240,51 @@ module Runs
       end
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "terraform show gave no JSON plan")
+    end
+
+    # Cloudflare Access's values for a root with access-control files (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 points 2 and
+    # 4): the allow lists its files name, from the console (an access_list change's plans put its new addresses in
+    # place, @access_list_override), as one sensitive variable, and the One-time PIN login method's ID, looked up with
+    # the Cloudflare integration's token in the account shared.tfvars names. Every address is masked in the log too, so
+    # nothing Terraform prints can show one. Refused, before Terraform runs, for a list the console hasn't got or that
+    # is empty, an account not set, or no One-time PIN login method. Nothing for any other root.
+    def access_env(log, workspace, root)
+      files = root.glob("access_control_*.tf").select { _1.file? && !_1.symlink? }
+      return {} if files.empty?
+
+      names = files.flat_map { _1.read.scan(/\ballow\s*=\s*"([a-z][a-z0-9-]{0,39})"/).flatten }.uniq.sort
+      lists = AccessAllowList.addresses_for(names, override: @access_list_override.to_h)
+      empty = names.reject { lists[_1].present? }
+      if empty.any?
+        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(root_key(workspace, root))} uses allow #{'list'.pluralize(empty.size)} #{empty.to_sentence}, which " \
+                                           "#{empty.one? ? 'has' : 'have'} no addresses in the console: an empty list lets no one in. Nothing was planned")
+      end
+
+      lists.values.flatten.each { log.add_secret("allow list address", _1) }
+      { "TF_VAR_access_allow_lists" => lists.slice(*names).to_json, "TF_VAR_access_otp_idp_id" => access_otp_idp_id(workspace) }
+    end
+
+    # The account's One-time PIN login method's ID, looked up once per run (ADR 0025 point 4): never asked, never created.
+    def access_otp_idp_id(workspace)
+      @access_otp_idp_id ||= access_read { cloudflare_access(workspace).otp_idp_id } ||
+                             raise(Runs::Failure.new("refused", "Add One-time PIN under Zero Trust › Settings › Authentication first: the Cloudflare account has no One-time PIN login method"))
+    end
+
+    # The Access reads, in the account tf-config/shared.tfvars names (cloudflare_account_id, ADR 0012).
+    def cloudflare_access(workspace)
+      @cloudflare_access ||= begin
+        shared = workspace.join("repo/tf-config/shared.tfvars")
+        account = shared.file? ? shared.read[/^\s*cloudflare_account_id\s*=\s*"([0-9a-f]{32})"/, 1] : nil
+        raise Runs::Failure.new("refused", "Set cloudflare_account_id in tf-config/shared.tfvars (the account the Cloudflare integration's test names) first") unless account
+
+        Integrations::CloudflareAccess.new(token: @credentials["cloudflare"], account_id: account, beat: -> { @run.beat! })
+      end
+    end
+
+    def access_read
+      yield
+    rescue Integrations::CloudflareAccess::Refused, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "Cloudflare refused an Access read (#{e.message}): test the Cloudflare integration in Settings, Integrations")
     end
 
     # Plans made inside the block are of main's head: they record the network project's tenant settings.

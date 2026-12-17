@@ -170,7 +170,9 @@ module Runs
       action = action(address)
       in_git, in_state = in_git?(base, key || index, action), observed.key?(address)
       # An instance not created yet, or no longer in git, is drifted as a whole: no per-resource rows.
-      drift = in_git && in_state ? Runs::Drift.new(@plan).for(address) : []
+      # Its Cloudflare Access resources' drift too (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 6): its access-control file's
+      # module, shown on its Configuration card like any other.
+      drift = in_git && in_state ? Runs::Drift.new(@plan).then { _1.for(address) + _1.for("module.access_control_#{key || index || base}") } : []
       disks = Array(vm["disk"])
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],

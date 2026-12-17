@@ -4,7 +4,9 @@
     issue (SERVICE-TABS-DOCKER, SERVICE-TABS-RUNNER). %>
 <%# locals: (instance:, marketplace:, entry:) %>
 <% runner = entry.name == "github_runner" %>
-<% if entry.name == "postgres" %>
+<% if entry.terraform? %>
+  <%= render "access_control_tab", instance:, marketplace: %>
+<% elsif entry.name == "postgres" %>
   <%= render "postgres_tab", instance:, marketplace:, entry: %>
 <% elsif runner %>
   <%= render "runner_tab", instance:, marketplace:, entry:, read: (read = RunnerRead.for(instance)) %>
