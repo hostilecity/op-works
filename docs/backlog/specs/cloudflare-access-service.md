@@ -27,7 +27,6 @@ Inputs, in the VM's services file (no address, no secret):
 
 ```yaml
 cloudflare_access:
-  otp_login_method_id: 00000000-0000-0000-0000-000000000000
   hostnames:
     - hostname: shadetree.hostilecity.net
       allow: owner-only          # an allow list's name; its addresses are in the console
@@ -37,13 +36,15 @@ cloudflare_access:
 
 Checked by the catalog at the change's check: each hostname is a valid DNS name, protected on only one VM; each `allow` is an existing list with at least one address; each bypass path starts with `/`, is unique on its hostname, and is not `/`, `/*` or `*`.
 
-**The integration:** a new **Cloudflare Access** integration (FR-S.5) holds the account ID and a token with **Account › Access: Apps and Policies › Edit** only, sealed to the worker (ADR 0025 point 3). Its check proves the permission without writing anything. The web app never holds it.
+**The integration:** a new **Cloudflare Access** integration (FR-S.5) holds the account ID and a token with **Account › Access: Apps and Policies › Edit** and **Account › Access: Identity Providers › Read** only, sealed to the worker (ADR 0025 point 3). Its check proves both without writing anything. The build confirms that the identity-provider list endpoint accepts the granular read (Cloudflare's reference lists it); if it doesn't, the token uses **Access: Organizations, Identity Providers, and Groups › Read** instead.
+
+**The login method is fetched, not asked** (owner, 2026-12-17). On install the worker calls `GET /accounts/{account_id}/access/identity_providers` and takes the entry with type `onetimepin`; its ID is kept on the installed service in the console, not in the services file, and is read again before each apply. If there is none, install is refused: "Add One-time PIN under Zero Trust › Settings › Authentication first." The worker never creates an identity provider. The install dialog says nothing about it. The web app never holds it.
 
 ## The policy model and its order
 
 For each protected hostname the worker keeps, in Cloudflare:
 
-- one **self-hosted application** on the hostname, `allowed_idps: [otp_login_method_id]`, `session_duration` from the input, `auto_redirect_to_identity: true`, tag `op-works`, with the list's reusable policy (Allow, include those emails) at precedence 1;
+- one **self-hosted application** on the hostname, `allowed_idps: [<the One-time PIN provider's ID>]`, `session_duration` from the input, `auto_redirect_to_identity: true`, tag `op-works`, with the list's reusable policy (Allow, include those emails) at precedence 1;
 - one **application per bypass path** on `<hostname><path>`, tag `op-works`, with the shared reusable policy `op-works: bypass` (decision Bypass, include everyone).
 
 Cloudflare applies the most specific application path first, so a bypass path wins over the hostname's application. Anyone not on the list is blocked, Cloudflare's default. The hostname view shows this as **Checked in this order**: bypass paths, longest first; then the allow list by One-time PIN; then anyone else, blocked. The order is shown, never edited.
