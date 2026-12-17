@@ -34,6 +34,11 @@
           <% if entry.inputs.any? %><%= link_to "Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), class: "btn-outline btn-sm2" %><% end %>
           <% if marketplace.retry_install? %>
             <%= button_to "Retry", install_services_instance_path(instance), method: :post, class: "btn-outline btn-sm2", form: { class: "inline" } %>
+          <%# SERVICES-CHECK-APPROVE: main as it is, checked, then approved; for a service with no settings, the only way on. %>
+          <% elsif marketplace.check_and_approve? %>
+            <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "btn-outline btn-sm2", form: { class: "inline" } %>
+          <% elsif (check_change = marketplace.check_change) %>
+            <%= link_to "Open change", change_request_path(check_change), class: "btn-outline btn-sm2" %>
           <% elsif card.run.job_type == "service_apply" && (failed_change = ChangeRequest.find_by(id: card.run.parameters["change_request"])) %>
             <%= link_to "Open change", change_request_path(failed_change), class: "btn-outline btn-sm2" %>
           <% end %>

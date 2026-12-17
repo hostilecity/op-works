@@ -36,7 +36,7 @@
           <%# LEGACY-TENANT-DELETE: the folder can't be planned once it's gone, so the plan is of main before the deletion. %>
           <p class="hint" id="root_deletion_plan">terraform plan, read-only, of <span class="font-mono"><%= Tenants::Roots.path(@change.root) %></span> at commit <span class="font-mono"><%= @change.base_sha&.first(7) %></span> on main, the pull request's parent: the folder can't be planned once it's gone. Its state, read under the root's lock, holds no managed resource.</p>
         <% else %>
-          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? ? " on main" : ", the pull request's head" %>.</p>
+          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? || @change.checks_main? ? " on main" : ", the pull request's head" %>.</p>
         <% end %>
       <% else %>
         <p class="hint">The plan appears here when the worker has made it.</p>
@@ -58,7 +58,7 @@
       <ul class="flex flex-col gap-1">
         <% @change.files.zip(@change.paths).each do |file, path| %>
           <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %><%= "/" if @change.kind == "tenant_root" %></span>
-            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" else "generated" end %></span></li>
+            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif @change.checks_main? then "not written: main's file is checked" else "generated" end %></span></li>
         <% end %>
       </ul>
       <% if @change.kind == "tenant_root" && (names = Tenant.find_by(key: @change.root)&.root_files).present? %>
@@ -79,7 +79,9 @@
       <p class="hint">Approval closes an hour before the token stops working, and the VM would be created without enrolling. Reject this change and request the VM again: the console pre-registers it again, reusing its pending host in fleet-cmdb.</p>
       <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start" %>
     <% elsif @change.waiting_for_approval? %>
-      <% if @change.kind == "services" %>
+      <% if @change.checks_main? %>
+        <p class="hint" id="check_main_approve">Nothing to merge: this checks main as it is. Applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
+      <% elsif @change.kind == "services" %>
         <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
       <% elsif @change.kind == "tidy" %>
         <p class="hint">Both plans show no changes, so this needs no code (owner, 2026-12-13): it merges once Infra CI has passed, and its applies change nothing.</p>
@@ -111,6 +113,9 @@
       <% if @change.replan? %>
         <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied, and its pull request is closed." } } %>
       <% end %>
+    <% elsif @change.failed? && @change.checks_main? %>
+      <% if @change.approved_by_label %><p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p><% end %>
+      <p class="hint">Nothing was applied, and there was nothing to merge. Check and approve again from <%= @change.instance_name %>'s Services tab.</p>
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
       <% if @change.rejectable_while_waiting? %>

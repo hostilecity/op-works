@@ -1,6 +1,7 @@
 # A VM's Services tab as a marketplace (SERVICES-MARKETPLACE, FR-4.1, FR-4.2; mockups services-v3-*.html): a card per
 # catalog entry that isn't part of another, each in one state, and the tabs of the services that are on main and
-# applied. Nothing here changes anything: Install, Edit and Remove are ServicesRequest's, and open a change.
+# applied. Nothing here changes anything: Install, Edit and Remove are ServicesRequest's, and open a change; Check and
+# approve is ServicesMainCheck's (SERVICES-CHECK-APPROVE).
 #
 # A card's state:
 #   installed    on main, and its latest Ansible apply didn't fail on it (the fleet agent: provisioned with the VM)
@@ -89,6 +90,23 @@ class ServiceMarketplace
 
     !ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied").where("id > ?", request_change.id).exists?
   end
+
+  # Whether Check and approve is offered (SERVICES-CHECK-APPROVE): a check of main's services file and Ansible roles as
+  # they are now, which once approved applies them, for when nothing else goes on. The VM's first install failed and Retry
+  # can't run it (refused for a changed fingerprint, or a services change applied since), Check and approve's own apply
+  # failed, or, with no failed apply, the latest check found drift. Never while ServicesRequest refuses a change (one of
+  # the file or the VM is open, say), nor with no services on main.
+  def check_and_approve?
+    return false if current.empty? || request.refusal || retry_install?
+
+    run = failure&.run
+    return ServiceCheck.latest_for(instance)&.state == "drifted" unless run
+
+    run.job_type == "service_install" || ChangeRequest.find_by(id: run.parameters["change_request"])&.checks_main? || false
+  end
+
+  # Check and approve's change while it is open, which the failed card links to.
+  def check_change = request.pending_change&.then { _1.checks_main? ? _1 : nil }
 
   # The first install after the VM's request, while it is queued or running.
   def installing_run

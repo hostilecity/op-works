@@ -3,7 +3,8 @@ module Runs
   # services chosen at request are in the request's change, approved and merged with it, and its apply recorded what
   # that approval covers (services_plan_hash: the services file and the ansible/ tree at the merge, ServicesPlan). Once
   # the VM is created, the worker installs them with Ansible from main, limited to its host, but only while main's file
-  # and tree are the ones approved: otherwise nothing runs, and a services change (checked, then approved) installs them.
+  # and tree are the ones approved: otherwise nothing runs, and Check and approve (a check of main as it is, then an
+  # approval, SERVICES-CHECK-APPROVE) or another services change installs them.
   # first_boot.yml waits for SSH and cloud-init, then playbook.yml installs every service the file names, dependencies
   # first. A failure leaves the VM created: its Services tab shows Install failed, with Retry, which runs this again.
   class ServiceInstallJob < RunJob
@@ -31,7 +32,7 @@ module Runs
         file = workspace.join("repo", Generated::ServicesFile.path_for(change.root, name))
         if ServicesPlan.for(file.file? ? file.read : "", ansible_tree(log, workspace), nil).fingerprint != change.services_plan_hash
           raise Runs::Failure.new("needs_approval", "#{name}'s services file or Ansible roles on main aren't the ones its request approved: nothing was installed. " \
-                                                    "Open a services change from its Services tab")
+                                                    "Check and approve, on its Services tab, checks main as it is now and installs them once approved")
         end
 
         host = ansible_host(log, workspace, change.root, name)

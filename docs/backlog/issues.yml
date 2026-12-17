@@ -1198,6 +1198,22 @@
   - "The host id is stored on the instance by the services apply and used by VM retire and Remove; cloud-init enrollment and the request's token are removed; the ADR 0008, 0009 and 0015 amendments are merged."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: SERVICES-CHECK-APPROVE
+  title: "FR-4.2, FR-S.2: Check and approve a VM's services when a refused first install has no other way on"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.2, FR-S.2]
+  spec: specs/services-check-approve.md
+  goal: "A first install refused because main's services file or ansible/ tree changed after its request's approval, or a VM that drifted, offers Check and approve: a services change that checks main as it is, approved and applied like any other."
+  done:
+  - "The failed card and the refusal text offer Check and approve when Retry can't run, Docker included; it opens a services change with no pull request whose check of main waits on its page."
+  - "Approval needs a fresh second factor and binds to the checked fingerprint; service_apply merges nothing and applies main only while that fingerprint holds, else checks again; each step is audited."
+  - "Specs cover refused install, check, approve and apply, main moving after the check, a failed apply, drift, and the refusals (open change, no services, no VM access)."
+  blocked_by: [SERVICES-MARKETPLACE]
+
 - key: RUNNER-DOCKER-OPTIONAL
   title: "FR-4.1, FR-4.2: the GitHub runner without a Docker dependency"
   milestone: 7
