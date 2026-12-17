@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network card states · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="topbar.css">
+<link rel="stylesheet" href="access-v3.css">
+<link rel="stylesheet" href="access-v4.css">
+</head>
+<body>
+<div class="stage">
+<div class="pg" style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">ACCESS-PORTS: the Network card's other states, and Remove. Back to <a href="access-v4-vm.html">the VM page</a>.</p>
+<div class="grid2">
+<div class="frame"><h2 class="fl">Remove a port no rule uses: removed at once</h2><div class="drawer modal bare" role="dialog" aria-modal="true" aria-labelledby="dlg_unf">
+ <div class="dh"><div><h2 id="dlg_unf">Stop exposing postgres on stg-shadetree?</h2></div><button class="kebab x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+ <div class="df"><button type="button" class="btn2">Cancel</button><button type="button" class="btn2 danger">Stop exposing</button></div>
+</div></div>
+<div class="frame"><h2 class="fl">Remove a port a rule uses: refused</h2><div class="drawer modal" role="dialog" aria-modal="true" aria-labelledby="dlg_un">
+ <div class="dh"><div><h2 id="dlg_un">Can't stop exposing https</h2></div><button class="kebab x" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+ <div class="db"><p class="refuse"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/></svg><span><a href="access-v4-edit-rule.html">lb's rule</a> and <a href="access-v4-tenant.html#tin">fleet's rule</a> use this port. Remove it from the rules first.</span></p></div>
+ <div class="df"><button type="button" class="btn2">Close</button></div>
+</div></div>
+</div>
+<div class="frame"><h2 class="fl">Nothing exposed (prod-shadetree)</h2><div class="panel"><section class="sec net4" aria-labelledby="net0">
+  <div class="sec-h"><h2 id="net0">Network</h2><a class="btn2 sm" href="access-v4-expose.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Expose port</a></div>
+  <div class="empty"><b>No exposed ports</b>
+  <div class="quick"><a class="btn2 sm" href="#">Expose HTTPS 443</a><a class="btn2 sm" href="#">Expose SSH 22</a></div></div>
+</section></div></div>
+<div class="frame"><h2 class="fl">A VM on a legacy /24 (lb): read-only</h2><div class="panel"><section class="sec net4" aria-labelledby="netl">
+  <div class="sec-h"><h2 id="netl">Network</h2></div>
+  <p class="legacy4"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>lb is on a legacy /24: read-only.</span></p>
+  <p class="small muted" style="margin:12px 0 0">No exposed ports.</p>
+</section></div></div>
+</div>
+</main>
+</div>
+</div>
+</div>
+</body>
+</html>

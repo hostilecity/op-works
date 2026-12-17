@@ -33,10 +33,14 @@ class VsphereGuestinfo
   end
 
   # The IPv4 address the VM's guest tools report now, or nil (no VM by that name, tools not running, no address yet).
+  # Never a Docker bridge's, link-local or loopback (VM-GUEST-ADDRESS): guest.ipAddress is whichever the tools list
+  # first, which can be a bridge's, so then the first of the cards' (guest.net) that can be the VM's own.
   def ipv4(vm_name)
     session(vm_name) do |content, vm|
-      address = properties(content, vm, "guest.ipAddress").at_xpath("//vim25:propSet[vim25:name='guest.ipAddress']/vim25:val", NS)&.text.to_s
-      address if address.match?(/\A\d{1,3}(?:\.\d{1,3}){3}\z/)
+      found = properties(content, vm, "guest.ipAddress", "guest.net")
+      primary = found.at_xpath("//vim25:propSet[vim25:name='guest.ipAddress']/vim25:val", NS)&.text
+      cards = found.xpath("//vim25:propSet[vim25:name='guest.net']//vim25:ipConfig/vim25:ipAddress/vim25:ipAddress", NS).map(&:text)
+      GuestAddress.pick(primary, cards)
     end
   end
 

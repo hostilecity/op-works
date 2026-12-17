@@ -1044,6 +1044,21 @@
   - "An ADR amending ADR 0021 section 2 is merged; requirements are updated; protected and private tenants have no 8910 web rule in the plan."
   blocked_by: [ACCESS-SEGMENTS]
 
+- key: ACCESS-PORTS
+  title: "FR-6.2, FR-6.3, FR-6.5, FR-6.7: VMs expose ports, tenants own the inbound rules"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:network"
+  covers: [FR-6.2, FR-6.3, FR-6.5, FR-6.7]
+  spec: specs/access-ports.md
+  goal: "A VM only exposes named ports, saved at once without approval, and a tenant's Access tab holds its inbound rules: a source to explicitly picked VM ports, in one tenant access file."
+  done:
+  - "The owner has approved the access-v4*.html mockups and decided the spec's open points; the built VM Network card and tenant Access tab match them at 1400 and 390 px, and VMs have no Access tab."
+  - "Exposing or removing a port needs no approval and changes no firewall rule; removing one a rule targets is refused, naming the rule; adding, editing or removing a rule opens or joins a change; request specs cover each case."
+  - "Every grant on main is migrated into tenant rules by one change per tenant whose plan only moves and updates in place, creating or destroying no filter, NAT or alias; the ADR 0004, 0016 and 0021 amendments (and ADR 0001's, if exposures leave git) are merged."
+  blocked_by: [ACCESS-V3]
+
 - key: MOVE-RESTARTS-SERVICES
   title: "FR-6.7, FR-4.2: restart a VM's managed services after a move"
   milestone: 8
@@ -1103,3 +1118,96 @@
   - "A plan refused because main's network project wasn't applied offers Plan again on the same change, which plans its pull request's head again, and Reject, which closes it."
   - "The hourly pull_reconcile run closes #264 and #267 on its first run, never a live change's pull request or one from another branch or repository, and deletes no branch; specs cover each case."
   blocked_by: []
+
+- key: SERVICES-MARKETPLACE
+  title: "FR-4.1, FR-4.2: a VM's Services tab as a marketplace, with a tab per installed service"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:ansible"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/services-marketplace.md
+  goal: "A VM's Services tab shows the catalog as cards (installed, available, set at request) with search, filter and categories, Install and Remove open the existing services change, and each applied service adds its own tab."
+  done:
+  - "The owner has approved the services-v3*.html mockups and the spec's open points; the built tab, dialogs and Request VM's Services step match them at 1400 and 390 px."
+  - "Install, on the tab or at request, adds missing dependencies to the same change, and services chosen at request install on first apply; Remove is refused while another service needs it; specs cover each."
+  - "The Backups tab is gone and its links land on the PostgreSQL tab; the ADR 0009 amendment (category, icon, part_of) is merged and every role's meta/console.yml has them."
+  blocked_by: []
+
+- key: SERVICE-TABS-POSTGRES
+  title: "FR-4.2, FR-5.1, FR-5.4: a PostgreSQL tab with health, hygiene, maintenance and its backups"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:backups"
+  - "security"
+  covers: [FR-4.2, FR-5.1, FR-5.4, FR-5.5]
+  spec: specs/service-tabs-postgres.md
+  goal: "A VM with postgres has a PostgreSQL tab showing a cached read of the server, its databases, largest tables and hygiene, and its backups' state, settings and actions, with every action a confirmed, audited worker run."
+  done:
+  - "One read-only postgres_read run fills the tab with its time and a Refresh; specs prove it prints no password, key or query value."
+  - "VACUUM ANALYZE, reindex concurrently, end session and minor upgrade run as confirmed worker runs in Activity; replacing a database needs its typed name and a fresh second factor, and backs it up first."
+  - "Backup settings, Check backups now, Test restore, Restore and the size chart move from the Backups tab; Back up now starts only its method's unit; the FR-5.1, FR-5.5, AC-5.4 and ADR 0018 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-RUNNER
+  title: "FR-4.2: a GitHub runner tab with status, current job and last jobs"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-4.2]
+  spec: specs/service-tabs-runner.md
+  goal: "A VM with github_runner has a tab showing the runner's labels, status (online, offline or busy), current job and last jobs, and a Restart runner run that waits for the current job."
+  done:
+  - "Status and current job come from the VM, last jobs from GitHub's jobs API with the token's Actions read; no new token permission is needed."
+  - "Restart runner is a confirmed worker run in Activity that never cuts a running job; request specs cover each status."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: SERVICE-TABS-DOCKER
+  title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "security"
+  covers: [FR-4.2, FR-6.7]
+  spec: specs/service-tabs-docker.md
+  goal: "A VM with docker has a Docker tab listing its containers with health, uptime, restart policy, ports, DNS check and image hints, with redacted logs, restarts, and removing unused images as audited worker runs."
+  done:
+  - "One read-only docker_read run fills the tab with its time and a Refresh; Restart all is MOVE-RESTARTS-SERVICES's run, and restarting one container uses the same order rules and check."
+  - "Logs are redacted on the worker (best effort) and sent on a stream that writes no RunLogLine; a spec proves run_log_lines holds no container line and no known secret reaches the browser or Activity."
+  - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
+  blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
+
+- key: FLEET-AGENT-SERVICE
+  title: "FR-1.3, FR-4.1: the fleet agent as a service that can be added and removed after creation"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "area:worker"
+  - "area:fleet-cmdb"
+  - "security"
+  covers: [FR-1.3, FR-1.5, FR-4.1]
+  spec: specs/fleet-agent-service.md
+  goal: "The fleet agent is a marketplace service: installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned, signature-checked release and enrolls, and removing it uninstalls the agent and retires the host."
+  done:
+  - "The fleet_agent role installs the pinned release with its signature checked and enrolls with a token from the worker that never reaches git, a log or a command line; a rerun changes nothing."
+  - "A VM created without the agent gets it from its card and shows Online in fleet-cmdb; Remove uninstalls the agent and retires its host in fleet-cmdb after a typed-name confirm; a family with no agent release isn't offered."
+  - "The host id is stored on the instance by the services apply and used by VM retire and Remove; cloud-init enrollment and the request's token are removed; the ADR 0008, 0009 and 0015 amendments are merged."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: RUNNER-DOCKER-OPTIONAL
+  title: "FR-4.1, FR-4.2: the GitHub runner without a Docker dependency"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/runner-docker-optional.md
+  goal: "The github_runner role no longer depends on docker: it joins the docker group and installs the Docker clean-up only when the VM's services include docker, so a runner without Docker is the default."
+  done:
+  - "github_runner's catalog entry has no depends_on; a runner installed alone has no Docker, no docker group membership and no Docker clean-up, shown by a check run."
+  - "The runner VM's services file (runner-vms.md step 3) keeps docker and its check shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
+  blocked_by: [OPS-RUNNER-VM]

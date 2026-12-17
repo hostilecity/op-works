@@ -110,7 +110,7 @@ The VM's network card is now on the tenant's port group, but the guest still hol
 ### 7. Restart and check its address
 
 1. In ESXi's host client, open `console` and choose **Actions → Guest OS → Restart**. Use **Power → Reset** only if guest tools don't answer.
-2. Wait for the summary to show an IP address in the tenant's DHCP range: the block's address plus 2 to plus 14 (for `10.27.192.0/28`, `10.27.192.2` to `10.27.192.14`). OPNsense's **Services → Kea DHCPv4 → Leases** lists it too.
+2. Wait for the summary to show an IP address in the tenant's DHCP range. The console runs Docker, so the summary may show a Docker bridge's address (172.16.0.0/12, such as `172.18.0.1`) instead: look at the VM's full address list (**Networking**), not only the first. Step 8's plan never takes a bridge's address for the record (VM-GUEST-ADDRESS). The range: the block's address plus 2 to plus 14 (for `10.27.192.0/28`, `10.27.192.2` to `10.27.192.14`). OPNsense's **Services → Kea DHCPv4 → Leases** lists it too.
 3. No address after a few minutes means one of these:
    - The guest has a static address. Fix it in the VM's console.
    - The uplink doesn't carry the tenant's VLAN.
