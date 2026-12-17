@@ -416,9 +416,9 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-6.9 Cloudflare Access (proposed)
 
-- **Cloudflare Access** is a marketplace service on the VM that runs the Cloudflare tunnel (CLOUDFLARE-TUNNEL-SERVICE). It installs nothing on the VM: the worker writes Access applications and policies in Cloudflare for the hostnames that tunnel serves, with the tunnel integration's token extended by **Account › Access: Apps and Policies › Edit** only ([ADR 0025](decisions/0025-cloudflare-access-allow-lists.md), proposed).
-- A protected hostname has an allow list, the One-time PIN login method and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/*`) is refused. These live in the services file; allow lists name their addresses only in the console's database (ADR 0025, an exception to ADR 0001), so no email address is in git.
-- An application op-works didn't make is never overwritten; **Adopt** takes it over with a fresh second factor. The worker reads Cloudflare hourly and shows drift without correcting it. Removing protection or a list's last address names what opens to the internet and needs the name typed and a fresh second factor. Every apply is audited (CLOUDFLARE-ACCESS-SERVICE).
+- **Cloudflare Access** is a marketplace service, installed on the VM whose app the hostnames serve. It installs nothing on the VM and needs no other service: the worker writes Access applications and policies in Cloudflare for the hostnames listed in that VM's services file, with a Cloudflare Access integration of its own whose token has only **Account › Access: Apps and Policies › Edit** ([ADR 0025](decisions/0025-cloudflare-access-allow-lists.md), proposed).
+- A protected hostname has an allow list, the One-time PIN login method and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/`, `/*`) is refused. These live in the services file; an allow list's addresses live only in the console's database (ADR 0025, an exception to ADR 0001), so no email address is in git.
+- Protecting a hostname that already has an Access application made outside op-works is refused until it is removed in Cloudflare. The worker reads Cloudflare hourly and shows drift without correcting it. Removing protection or a list's last address names what opens to the internet and needs the name typed and a fresh second factor. Every apply is audited (CLOUDFLARE-ACCESS-SERVICE).
 
 ### Access policy acceptance criteria
 
@@ -613,4 +613,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-21 | Tenants: each project is one VLAN with one /28, filtered only by OPNsense | [0021](decisions/0021-tenants-one-vlan-each.md) |
 | DEC-22 | Ubuntu Pro per VM, ESM only, attached after first boot | [0022](decisions/0022-ubuntu-pro-per-vm.md) |
 | DEC-23 | Tenants replace projects, each with its own root; legacy tenants are emptied by cross-state moves; the DNS zone is per VM | [0023](decisions/0023-tenants-own-roots-cross-state-moves.md) |
-| DEC-25 | Cloudflare Access: allow lists in the console's database, applied by the worker with Access: Apps and Policies › Edit (proposed) | [0025](decisions/0025-cloudflare-access-allow-lists.md) |
+| DEC-25 | Cloudflare Access: allow lists' addresses in the console's database, applied by the worker with its own token, Access: Apps and Policies › Edit only (proposed) | [0025](decisions/0025-cloudflare-access-allow-lists.md) |

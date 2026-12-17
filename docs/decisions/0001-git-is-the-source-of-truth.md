@@ -38,4 +38,3 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md), for
 
 - The email addresses on an allow list are kept only in the console's database; the services file names the list. The repository is to be published, and an address in git would stay in its history.
 - Saving a list needs a fresh second factor, is applied at once by a worker run and audited, with no pull request. Everything else about Access (protected hostnames, sessions, bypass paths) goes through a change as above.
-- Alternatives the owner may choose instead, both in ADR 0025: a worker-side secret, or Cloudflare Access groups kept in the dashboard.

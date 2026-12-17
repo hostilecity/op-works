@@ -2,7 +2,6 @@
    No external requests, no script. */
 
 .ip .ico.za,.dlg .ico.za{background:#c2410c}
-.ip .ico.cf,.dlg .ico.cf{background:#b4530f}
 .dlg .ico.bad{background:var(--bad)}
 
 /* One hostname's view inside the tab. */
