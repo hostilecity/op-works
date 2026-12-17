@@ -8,7 +8,9 @@
 
 # Keep RUBY_VERSION in step with .ruby-version.
 ARG RUBY_VERSION=3.4.13
-FROM docker.io/library/ruby:$RUBY_VERSION-slim AS base
+# Console CI passes mirror.gcr.io (Google's Docker Hub mirror); Deploy builds from Docker Hub.
+ARG BASE_REGISTRY=docker.io
+FROM ${BASE_REGISTRY}/library/ruby:$RUBY_VERSION-slim AS base
 
 WORKDIR /rails
 

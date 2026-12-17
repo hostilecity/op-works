@@ -1,0 +1,119 @@
+/* Access v4 mockups (access-v4*.html, ACCESS-PORTS): VMs expose ports, tenants own the rules.
+   Builds on console.css, instance-page.css and access-v3.css. No external requests, no script. */
+
+/* Ports: always visible, in mono, next to the port's name. */
+.pt{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--muted)}
+
+/* A source, destination or VM: icon, then the name with its small label on its own line under it (PR #282). */
+.ip .ent{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.ip .ent > svg{flex:none;margin-top:2px;color:var(--muted)}
+.ip .et{min-width:0}
+.ip .et b{display:block;font-weight:500}
+.ip .sub{display:block;font-size:12.5px;line-height:18px;color:var(--muted)}
+.ip .atag{margin-left:6px;vertical-align:1px;font-size:11.5px;padding:1px 7px}
+
+/* Inbound rule rows: source → targets. */
+.ip table.rules.r4 td.srcc{width:24%}
+.ip table.rules td.arr{width:22px;padding-right:8px;color:#9aa3ad}
+.ip table.rules td.arr svg{margin-top:2px}
+.ip table.rules.r4 td.nt{width:20%}
+.ip table.rules.r4 td.stc{width:120px}
+.ip table.rules.r4 tr.built td.srcc b{color:var(--muted)}
+.ip ul.tgs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.ip li.tg{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 5px;line-height:20px}
+.ip li.tg b{font-weight:500}
+.ip li.tg .dot-sep{color:#9aa3ad}
+.ip li.tg i{font-style:normal;font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-weight:700;width:12px}
+.ip li.tg.add{color:#6b4700}
+.ip li.tg.add i{color:#b07d00}
+.ip li.tg.rm b,.ip li.tg.rm .pn,.ip li.tg.rm .pt{text-decoration:line-through;color:var(--muted)}
+.ip li.tg.rm i{color:var(--bad)}
+.ip li.tg.flat b{color:var(--muted)}
+
+/* Outbound rows: destination first, then the port. */
+.ip table.rules.r4o td.srcc{width:30%}
+.ip table.rules.r4o td.port{width:130px}
+
+/* The VM's Network card. */
+.ip .net4 .sec-h{align-items:center;flex-wrap:wrap}
+.ip .net4 .sec-h .btn2{margin-left:auto}
+.ip table.np{width:100%;border-collapse:collapse;font-size:13.5px}
+.ip table.np th{text-align:left;font-weight:500;color:var(--muted);font-size:12.5px;padding:6px 12px 6px 0;border-bottom:1px solid var(--rule)}
+.ip table.np td{padding:10px 12px 10px 0;border-bottom:1px solid #eceff2;vertical-align:top;line-height:20px}
+.ip table.np tr:last-child td{border-bottom:0}
+.ip table.np td.ep{width:34%;white-space:nowrap}
+.ip table.np td.ep b{font-weight:600}
+.ip table.np td.act{width:36px;text-align:right;padding-right:0}
+.ip table.np td.act .kebab{margin-top:-5px}
+.ip ul.who{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.ip ul.who li{display:flex;align-items:center;gap:7px}
+.ip ul.who li > svg{flex:none;color:var(--muted)}
+.ip ul.who .wn{font-weight:500;text-decoration:none}
+.ip ul.who .wn:hover{text-decoration:underline}
+.ip .nobody{display:block;color:var(--muted)}
+.ip .legacy4{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border-radius:8px;background:#f1f4f7;font-size:13px;color:#3a424c}
+.ip .legacy4 svg{flex:none;margin-top:1px}
+.ip .empty b{font-size:14px}
+.drawer.modal.bare .df{border-top:0}
+.ip button.btn2[disabled]{opacity:.5;cursor:not-allowed}
+
+/* A dialog: the drawer's parts (access-v3.css), centred and narrower. */
+.mwrap{position:relative;z-index:11;display:flex;justify-content:center;align-items:flex-start;padding:84px 16px 32px}
+.drawer.modal{justify-self:auto;width:540px;border-radius:12px;box-shadow:0 12px 40px rgba(27,31,36,.28);overflow:hidden}
+.drawer.modal .db{gap:14px;padding:4px 20px 18px}
+.drawer.modal .df{justify-content:flex-end}
+.drawer .btn2.danger{color:var(--bad);border-color:#f0c2c2}
+.drawer .df .btn2.danger:first-child{margin-right:auto}
+.drawer .df .note2:empty{display:none}
+.drawer .pr.off{cursor:not-allowed;background:#fafbfc;color:var(--muted)}
+.drawer .pr .ex{position:static;align-self:flex-start;margin-top:3px;padding:0 6px;border-radius:999px;background:#eef1f4;color:var(--muted);font-size:11px;line-height:16px}
+.drawer .plan li.del .sg{color:var(--bad)}
+.drawer .plan li.mod .sg{color:var(--warn)}
+.drawer .opt-t{font-weight:400;color:var(--muted)}
+.drawer .opt2 .nm small a{color:var(--accent)}
+.drawer .opt2.t4{grid-template-columns:20px minmax(0,1fr) auto}
+.drawer .opt2.adding{background:#fffaf0;box-shadow:inset 3px 0 0 #d29b00}
+.drawer .opt2.adding small{color:#8a5a00 !important;font-weight:500}
+.drawer .fld:disabled{background:#f6f8fa;color:var(--muted)}
+.drawer .fixed{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:9px 12px;border:1px solid var(--rule);border-radius:8px;background:#fafbfc;font-size:13.5px}
+.drawer .fixed .ent{display:flex;gap:8px;align-items:flex-start}
+.drawer .fixed .ent svg{margin-top:2px;color:var(--muted)}
+.drawer .fixed b{display:block;font-weight:500}
+.drawer .fixed .sub{display:block;font-size:12.5px;color:var(--muted)}
+/* A refusal: one short line. */
+.drawer .refuse{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border-radius:8px;background:var(--bad-bg);color:#7f1d1d;font-size:13.5px;line-height:1.45}
+.drawer .refuse svg{flex:none;margin-top:2px}
+.drawer .refuse a{color:inherit;font-weight:500}
+
+/* States pages: dialogs drawn inline, two to a row. */
+.ip .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:20px;align-items:start}
+.ip .frame .drawer.modal{width:auto;box-shadow:0 1px 3px rgba(27,31,36,.12);border:1px solid var(--rule)}
+.ip .frame .why{display:block}
+
+@media (max-width:760px){
+  /* On a phone the side navigation is behind the menu, not drawn above the page. */
+  nav[aria-label="Main"]{display:none !important}
+  .ip table.rules.r4 tr{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"src st act" "tg tg tg" "note note note"}
+  .ip table.rules.r4 td.srcc{grid-area:src;width:auto}
+  .ip table.rules td.arr{display:none}
+  .ip table.rules.r4 td.tgc{grid-area:tg;padding:2px 0 0 24px}
+  .ip table.rules.r4 td.tgc::before{content:"→ to";display:block;font-size:12px;color:var(--muted)}
+  .ip table.rules.r4 td.nt{grid-area:note;padding-left:24px}
+  .ip table.rules.r4o tr{grid-template-areas:"src st act" "port port port" "note note note"}
+  .ip table.rules.r4o td.srcc{grid-area:src}
+  .ip table.rules.r4o td.port{grid-area:port;padding-left:24px}
+  .ip table.rules.r4o td.nt{padding-left:24px}
+  .ip table.np thead{display:none}
+  .ip table.np,.ip table.np tbody{display:block}
+  .ip table.np tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"port act" "who who";gap:4px 8px;padding:10px 0;border-bottom:1px solid #eceff2}
+  .ip table.np tr:last-child{border-bottom:0}
+  .ip table.np td{display:block;padding:0;border:0;width:auto !important}
+  .ip table.np td.ep{grid-area:port}
+  .ip table.np td.whoc{grid-area:who}
+  .ip table.np td.act{grid-area:act}
+  .mwrap{padding:0}
+  .stage.has-drawer > .pg,.stage.has-drawer > .scrim{display:none !important}
+  .drawer.modal{width:100%;border-radius:0;box-shadow:none}
+  .ip .grid2{grid-template-columns:1fr}
+  .ip .frame .drawer.modal{border-radius:10px}
+}

@@ -74,6 +74,21 @@ RSpec.describe VsphereGuestinfo do
     expect(reader.ipv4("gone")).to be_nil
   end
 
+  it "never reads a Docker bridge's address as the guest's: the first of its cards' that can be its own (VM-GUEST-ADDRESS)" do
+    reported = ->(primary, *addresses) do
+      cards = addresses.map { %(<ipAddress><ipAddress>#{_1}</ipAddress><prefixLength>24</prefixLength></ipAddress>) }.join
+      soap("RetrievePropertiesEx", body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>guest.ipAddress</name><val>#{primary}</val></propSet>) +
+                                                  %(<propSet><name>guest.net</name><val><GuestNicInfo><ipConfig>#{cards}</ipConfig></GuestNicInfo></val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+    end
+    reported.("172.18.0.1", "172.18.0.1", "fe80::1", "169.254.0.9", "10.28.0.56")
+    expect(reader.ipv4("shadetree")).to eq("10.28.0.56")
+    expect(a_request(:post, sdk).with(body: %r{<vim25:pathSet>guest.ipAddress</vim25:pathSet><vim25:pathSet>guest.net</vim25:pathSet>})).to have_been_made
+    reported.("10.27.192.3", "172.30.5.1", "10.27.192.3")
+    expect(reader.ipv4("shadetree")).to eq("10.27.192.3")
+    reported.("172.18.0.1", "172.18.0.1", "127.0.0.1")
+    expect(reader.ipv4("shadetree")).to be_nil
+  end
+
   it "reads whether the guest takes its address from DHCP, as its guest tools report it (review of ACCESS-SEGMENTS part 3)" do
     net = ->(*flags) do
       cards = flags.map { %(<GuestNicInfo><ipConfig><dhcp><ipv4><enable>#{_1}</enable></ipv4></dhcp></ipConfig></GuestNicInfo>) }.join
