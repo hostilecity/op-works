@@ -91,28 +91,33 @@
         owner: root
         group: root
         mode: "0600"
+      diff: false
       no_log: true
       when: cloudflare_tunnel_credential | length > 0
       notify: Restart cloudflared
 
-    - name: Read the credential already on the instance
-      ansible.builtin.slurp:
-        src: "{{ cloudflare_tunnel_dir }}/credentials.json"
-      register: cloudflare_tunnel_existing
+    # The tunnel's ID isn't a secret: it goes in the configuration. From the credential the run was given (no_log), or
+    # else from the configuration already on the instance; the credential on the instance is never read back.
+    - name: Find the tunnel's ID in the credential given
+      ansible.builtin.set_fact:
+        cloudflare_tunnel_id: "{{ (cloudflare_tunnel_credential | from_json).TunnelID | default('') }}"
+      diff: false
       no_log: true
+      when: cloudflare_tunnel_credential | length > 0
+
+    - name: Read the configuration already on the instance
+      ansible.builtin.slurp:
+        src: "{{ cloudflare_tunnel_dir }}/config.yml"
+      register: cloudflare_tunnel_config
       failed_when: false
       when: cloudflare_tunnel_credential | length == 0
 
-    # The tunnel's ID isn't a secret: it goes in the configuration. It is read from the credential, so the task is
-    # no_log all the same.
-    - name: Find the tunnel's ID
-      vars:
-        cloudflare_tunnel_json: >-
-          {{ cloudflare_tunnel_credential if cloudflare_tunnel_credential | length > 0
-             else (cloudflare_tunnel_existing.content | default('') | b64decode) }}
+    - name: Find the tunnel's ID in that configuration
       ansible.builtin.set_fact:
-        cloudflare_tunnel_id: "{{ ((cloudflare_tunnel_json | from_json).TunnelID | default('')) if cloudflare_tunnel_json | trim | length > 0 else '' }}"
-      no_log: true
+        cloudflare_tunnel_id: >-
+          {{ (cloudflare_tunnel_config.content | default('') | b64decode).splitlines() | select('match', '^tunnel: ') | map('regex_replace', '^tunnel: *', '')
+             | first | default('') }}
+      when: cloudflare_tunnel_credential | length == 0
 
     # A check of an instance it isn't installed on yet has no credential to find: the configuration and the service
     # wait for the apply, which has it.

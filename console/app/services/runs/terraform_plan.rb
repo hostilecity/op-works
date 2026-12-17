@@ -58,7 +58,7 @@ module Runs
     # Each Cloudflare Tunnel's route records in the plan (CLOUDFLARE-TUNNEL-SERVICE): { instance => { hostname => state } },
     # from the tunnel files' modules (module.tunnel_<instance>). in_place: in state, and neither changed outside Terraform
     # nor to be changed; drifted: changed in Cloudflare since the last apply, which the next apply puts back; pending:
-    # not in state yet, so its change isn't applied.
+    # its change isn't applied yet, a record not in state or one main deletes.
     TUNNEL_RECORD = /\Amodule\.tunnel_(?<vm>[a-z][a-z0-9-]{0,61}[a-z0-9])\.cloudflare_record\.route\["(?<host>[^"]{1,253})"\]\z/
 
     def tunnel_records
@@ -69,7 +69,7 @@ module Runs
       Array(@plan["resource_drift"]).each { |change| (match = TUNNEL_RECORD.match(change["address"].to_s)) && found[match[:vm]][match[:host]] = "drifted" }
       changes.each do |change|
         match = TUNNEL_RECORD.match(change["address"].to_s) or next
-        found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) ? "drifted" : "pending"
+        found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) && change.dig("change", "actions") != %w[delete] ? "drifted" : "pending"
       end
       Array(@plan.dig("configuration", "root_module", "module_calls")&.keys).grep(/\Atunnel_/).each { found[_1.delete_prefix("tunnel_")] }
       found.to_h

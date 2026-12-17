@@ -39,6 +39,7 @@ RSpec.describe TunnelRead do
         { "address" => "module.tunnel_cloudflared", "resources" => [ { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["a.hostilecity.net"]' },
                                                                      { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["b.hostilecity.net"]' },
                                                                      { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["c.hostilecity.net"]' },
+                                                                     { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["e.hostilecity.net"]' },
                                                                      { "address" => "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this" } ] }
       ] } } },
       "resource_drift" => [ { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["b.hostilecity.net"]' } ],
@@ -46,11 +47,13 @@ RSpec.describe TunnelRead do
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["c.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "update" ] } },
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["d.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "create" ] } },
         { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["a.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "no-op" ] } },
+        { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["e.hostilecity.net"]', "mode" => "managed", "change" => { "actions" => [ "delete" ] } },
         { "address" => "module.web.vsphere_virtual_machine.this", "mode" => "managed", "change" => { "actions" => [ "update" ] } }
       ]
     )
     records = plan.tunnel_records
-    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "drifted", "d.hostilecity.net" => "pending" }, "edge" => {})
+    expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "drifted", "d.hostilecity.net" => "pending",
+                                            "e.hostilecity.net" => "pending" }, "edge" => {})
     described_class.create!(tenant: "apps", name: "gone", dns: { "x.hostilecity.net" => "in_place" })
     described_class.record_dns!(tenant: "apps", records: records.merge("edge" => { "e.hostilecity.net" => "nonsense" }), run:, now:)
     expect(described_class.where(tenant: "apps").order(:name).pluck(:name, :dns, :dns_run_id)).to eq([

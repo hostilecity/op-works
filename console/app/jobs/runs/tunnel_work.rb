@@ -102,14 +102,33 @@ module Runs
     end
 
     # The root's plan for the change, which may change only the tunnel's module (its tunnel and records); anything else
-    # on main is applied first, by its own change, and this one made again.
+    # on main is applied first, by its own change, and this one made again. Within the module, never a replace or a
+    # delete of the tunnel or its secret, which would cut every route and change the credential: only an install creates
+    # them, only a Remove deletes them (and nothing else), and a route change creates or deletes its records alone.
+    TUNNEL_PARTS = %w[cloudflare_zero_trust_tunnel_cloudflared.this random_bytes.secret].freeze
+    RECORD = /\Acloudflare_record\.route\["[^"]+"\]\z/
+
     def tunnel_terraform(change, log, workspace, lock: false)
       plan = plan_change(log, workspace, change, lock:)
-      other = plan.resource_actions.keys.reject { _1.start_with?("module.tunnel_#{change.instance_name}.") }
-      return plan if other.empty?
+      prefix = "module.tunnel_#{change.instance_name}."
+      other = plan.resource_actions.keys.reject { _1.start_with?(prefix) }
+      if other.any?
+        raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
+                                           "pending changes first, then make this change again; nothing was changed")
+      end
 
-      raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
-                                         "pending changes first, then make this change again; nothing was changed")
+      wrong = plan.resource_actions.reject { |address, actions| tunnel_action?(change, address.delete_prefix(prefix), actions) }
+      return plan if wrong.empty?
+
+      raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
+                                         "which #{change.removes_tunnel? ? 'removing the tunnel' : 'this change'} never does: nothing was changed")
+    end
+
+    def tunnel_action?(change, resource, actions)
+      return actions == %w[delete] if change.removes_tunnel?
+      return [ %w[create], %w[delete] ].include?(actions) if RECORD.match?(resource)
+
+      TUNNEL_PARTS.include?(resource) && actions == %w[create] && change.tunnel_values&.fetch("install", false) == true
     end
 
     # Applies the saved plan of the root, holding its lock.

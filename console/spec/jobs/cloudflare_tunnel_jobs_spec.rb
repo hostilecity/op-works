@@ -27,8 +27,8 @@ RSpec.describe "Cloudflare Tunnel jobs" do
   def recap(changed: 0, unreachable: 0, failed: 0) = answer("recap", "cloudflared-vm.hostilecity.net : ok=9 changed=#{changed} unreachable=#{unreachable} failed=#{failed} skipped=0")
 
   # A plan of the tunnel's module: its tunnel, its secret and each record to create, and anything else asked for.
-  def tunnel_plan(records: [], other: [])
-    changes = [ "module.tunnel_cloudflared.random_bytes.secret", "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this",
+  def tunnel_plan(records: [], other: [], install: true)
+    changes = [ *([ "module.tunnel_cloudflared.random_bytes.secret", "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this" ] if install),
                 *records.map { %(module.tunnel_cloudflared.cloudflare_record.route["#{_1}"]) }, *other ]
     { "format_version" => "1.2", "configuration" => { "root_module" => { "module_calls" => { "tunnel_cloudflared" => { "source" => "../../modules/cloudflare_tunnel" } } } },
       "resource_changes" => changes.map { { "address" => _1, "module_address" => _1[/\Amodule\.[^.]+/], "mode" => "managed", "type" => _1.split(".")[-2].sub(/\[.*/, ""),
@@ -94,7 +94,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
   describe Runs::ServiceProposeJob do
     it "writes both files and the lock file with hashicorp/random, plans the root and checks Ansible, and binds one approval to both" do
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       run, change = proposed(change)
       expect(run).to have_attributes(state: "succeeded", summary: "Terraform: 2 to add, 0 to change, 0 to destroy. Ansible's check: nothing would change.")
       expect(change).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint(services_file.content, tunnel_plan))
@@ -113,7 +113,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
     it "keeps a hand-written lock file as Terraform writes it, and leaves one that has hashicorp/random as it is" do
       main_has("#{root}/.terraform.lock.hcl", %(provider "registry.terraform.io/cloudflare/cloudflare" {}\n))
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.state).to eq("waiting_for_approval")
       expect(fake.join("calls").read).to include("-backend=false")
@@ -124,7 +124,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: services, commit_sha: main_sha, synced_at: Time.current)
       FileUtils.rm(fake.join("calls"))
       records!("shadetree.hostilecity.net")
-      plan_json(tunnel_plan(records: [ "shadetree.hostilecity.net" ]))
+      plan_json(tunnel_plan(records: [ "shadetree.hostilecity.net" ], install: false))
       change.update_columns(state: "rejected")
       route_change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       run, route_change = proposed(route_change)
@@ -171,19 +171,41 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
     it "refuses a plan that changes anything outside the tunnel's module" do
       plan_json(tunnel_plan(other: [ "module.cloudflared.vsphere_virtual_machine.this" ]))
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.failure).to eq("the plan also changes module.cloudflared.vsphere_virtual_machine.this, outside cloudflared's tunnel: apply apps's pending changes first, then make this change again; nothing was changed")
     end
 
+    it "refuses a route change whose plan would create, replace or delete the tunnel or its secret, or update a record" do
+      main_has("#{root}/.terraform.lock.hcl", random_lock)
+      records!("shadetree.hostilecity.net")
+      files = [ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ]
+      address = "module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this"
+      { %w[create] => "create", %w[delete create] => "delete and create", %w[delete] => "delete" }.each do |actions, words|
+        plan = tunnel_plan(records: [ "shadetree.hostilecity.net" ], install: false)
+        plan["resource_changes"] << { "address" => address, "module_address" => "module.tunnel_cloudflared", "mode" => "managed", "type" => "cloudflare_zero_trust_tunnel_cloudflared",
+                                      "change" => { "actions" => actions, "after" => {} } }
+        plan_json(plan)
+        _run, change = proposed(propose(files, title: "Route"))
+        expect(change.failure).to eq("the plan would #{words} #{address}, which this change never does: nothing was changed"), words
+        change.update_columns(state: "rejected")
+      end
+      plan = tunnel_plan(install: false)
+      plan["resource_changes"] << { "address" => 'module.tunnel_cloudflared.cloudflare_record.route["shadetree.hostilecity.net"]', "module_address" => "module.tunnel_cloudflared",
+                                    "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => [ "update" ], "after" => {} } }
+      plan_json(plan)
+      _run, change = proposed(propose(files, title: "Route"))
+      expect(change.failure).to start_with("the plan would update module.tunnel_cloudflared.cloudflare_record.route")
+    end
+
     it "fails when terraform init doesn't record hashicorp/random, or the root's integrations aren't set up" do
       answer("lock_after", "")
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.failure).to eq("terraform init didn't record hashicorp/random in #{root}/.terraform.lock.hcl")
 
       Integration.for("state_bucket").destroy!
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.failure).to eq("State bucket is not set up in Settings, Integrations: Cloudflare Tunnel's changes run Terraform")
       state_bucket!(actor: operator)
@@ -192,7 +214,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
         original.call(*args)
       end
-      change = propose([ services, { "tunnel" => tunnel.merge("routes" => []) } ])
+      change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.failure).to eq("a saved credential can't be opened by this worker: test the integrations in Settings")
     end
@@ -210,6 +232,12 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
       recap(failed: 1)
       change.update_columns(state: "failed", merge_sha: "c" * 40)
+      plan_json(tunnel_plan)
+      change.plan_again!(actor: operator)
+      _run, change = proposed(change)
+      expect(change.failure).to start_with("the plan would create module.tunnel_cloudflared.random_bytes.secret and create module.tunnel_cloudflared.cloudflare_zero_trust_tunnel_cloudflared.this, which removing the tunnel never does")
+      change.update_columns(state: "failed")
+      plan_json(tunnel_plan.merge("resource_changes" => tunnel_plan["resource_changes"].map { _1.deep_merge("change" => { "actions" => [ "delete" ] }) }))
       change.plan_again!(actor: operator)
       run, = proposed(change)
       expect(run.summary).to include("Cloudflare Tunnel's removal: its check didn't finish; read the log before approving.")
@@ -248,7 +276,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
     it "applies Terraform first, then Ansible with the tunnel's credential in its environment alone, masked in the log" do
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
-      change = approved([ services, { "tunnel" => tunnel.merge("routes" => []) } ], content: services_file.content, plan: tunnel_plan)
+      change = approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan)
       recap(changed: 7)
       run, change = applied(change)
       expect(run).to have_attributes(state: "succeeded", summary: "Applied: 7 tasks changed.")
@@ -293,7 +321,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
 
     it "applies nothing when the merged commit's plan isn't the approved one, and waits for approval again" do
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
-      change = approved([ services, { "tunnel" => tunnel.merge("routes" => []) } ], content: services_file.content, plan: tunnel_plan)
+      change = approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan)
       plan_json(tunnel_plan(records: [ "x.hostilecity.net" ]))
       run, change = applied(change)
       expect(run).to have_attributes(state: "failed", failure_reason: "needs_approval",
@@ -306,7 +334,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
       [ "", "not json at all", [ 1 ].to_json, { TunnelSecret: 7 }.to_json ].each do |output|
         answer("credential", output)
-        change = approved([ services, { "tunnel" => tunnel.merge("routes" => []) } ], content: services_file.content, plan: tunnel_plan)
+        change = approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan)
         _run, change = applied(change)
         expect(change.failure).to eq("the root's tunnel_cloudflared_credential output isn't a tunnel's credentials"), output
         expect(tool_calls("ansible-playbook").map { _1["args"].first }).not_to include("playbook.yml")

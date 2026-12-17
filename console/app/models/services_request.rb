@@ -231,12 +231,14 @@ class ServicesRequest
   # The tunnel file's values as main has them: the last merged services change of the instance that wrote or deleted it.
   def tunnel_on_main
     path = Generated::ServicesFile.path_for(instance.tenant, instance.name)
-    ChangeRequest.where(kind: "services", target_path: path).merged_newest_first.find(&:tunnel?)&.tunnel_values&.except("routes")
+    ChangeRequest.where(kind: "services", target_path: path).merged_newest_first.find(&:tunnel?)&.tunnel_values&.except("routes", "install")
   end
 
   # An install's tunnel: in the account and zone the Cloudflare check recorded, the zone the instance's own record is in.
+  # install: its plan may create the tunnel and its secret (Runs::TunnelWork), which no later change's may.
   def new_tunnel
-    { "name" => instance.name, "tunnel_name" => services.dig(ServiceCatalog::TUNNEL, "tunnel_name"), "account_id" => Integrations::Cloudflare.account_id, "dns_zone" => tunnel_zone }
+    { "name" => instance.name, "tunnel_name" => services.dig(ServiceCatalog::TUNNEL, "tunnel_name"), "account_id" => Integrations::Cloudflare.account_id, "dns_zone" => tunnel_zone,
+      "install" => true }
   end
 
   # The zone of the instance's own record: what its instance file says, else its record's name past the first label.

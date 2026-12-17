@@ -33,7 +33,8 @@ inputs:
 ports: []
 check: >-
   The package, its pinned version and hold, the repository, the unit and the configuration rendered from the routes are as
-  the role sets them. The tunnel's credential is checked as present, never compared or shown.
+  the role sets them. The tunnel's credential isn't checked: only an apply of a change of the tunnel writes it, and
+  nothing reads it back or shows it.
 uninstall: >-
   Ansible stops and disables cloudflared and removes its credential, then Terraform destroys the tunnel. The package
   and Cloudflare's repository stay on the instance.

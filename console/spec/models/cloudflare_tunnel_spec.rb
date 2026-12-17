@@ -57,7 +57,7 @@ RSpec.describe "Cloudflare Tunnel" do
       request = ServicesRequest.install(instance:, service: ServiceCatalog::TUNNEL, inputs: { ServiceCatalog::TUNNEL => { "tunnel_name" => "apps", "routes" => "x" } })
       expect(request.services).to eq(ServiceCatalog::TUNNEL => { "tunnel_name" => "apps" }) # routes are never typed
       change = request.submit!(actor: operator)
-      expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => [] })
+      expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "install" => true, "routes" => [] })
       expect(change).to have_attributes(target_path: services_path, tunnel?: true, removes_tunnel?: false, title: "Install Cloudflare Tunnel on cloudflared in apps")
       expect(change.tunnel_values).to include("tunnel_name" => "apps")
       expect(change.paths).to eq([ services_path, tunnel_path ])
@@ -194,8 +194,12 @@ RSpec.describe "Cloudflare Tunnel" do
     end
   end
 
-  it "takes the account the last passing check recorded" do
+  it "takes the account the last passing check recorded, not when the token couldn't list its tunnels, whose zones still go to Request instance" do
     expect(Integrations::Cloudflare.account_id).to eq(account)
+    integration = Integration.for("cloudflare")
+    integration.update_columns(check_results: integration.check_results.map { _1["account"] ? _1.merge("ok" => false, "optional" => true) : _1 })
+    expect(Integrations::Cloudflare.account_id).to be_nil
+    expect(Integrations::Cloudflare.zones.map(&:name)).to eq([ "hostilecity.net" ])
     cloudflare_checked!("hostilecity.net", state: "failed", account:)
     expect(Integrations::Cloudflare.account_id).to be_nil
   end

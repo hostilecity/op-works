@@ -50,16 +50,19 @@ module Integrations
 
     def failed(text) = record(false, text)
 
+    # A failure that doesn't fail the test (Integration.passed?): only the feature that needs it is refused.
+    def optional_failed(text) = record(false, text, optional: true)
+
     # A failure later checks can't go on from.
     def stop(text)
       failed(text)
       raise Stop
     end
 
-    def record(ok, text, fields = {})
+    def record(ok, text, fields = {}, optional: false)
       text = @log.mask(text.to_s)
-      @log.console("#{ok ? 'OK' : 'FAILED'}: #{text}")
-      @results << { "ok" => ok, "text" => text, **masked(fields) }
+      @log.console("#{ok ? 'OK' : (optional ? 'NOT AVAILABLE' : 'FAILED')}: #{text}")
+      @results << { "ok" => ok, "text" => text, **masked(fields), **(optional ? { "optional" => true } : {}) }
       @beat.call
     end
 

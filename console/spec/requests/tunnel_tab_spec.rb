@@ -97,7 +97,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     post install_service_instance_path(vm), params: { services_request: { service: tab, inputs: { tab => { tunnel_name: "apps" } } } }
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
-    expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "routes" => [] })
+    expect(change.files.last).to eq("tunnel" => { "name" => "cloudflared", "tunnel_name" => "apps", "account_id" => account, "dns_zone" => "hostilecity.net", "install" => true, "routes" => [] })
   end
 
   it "says a public tenant has HTTP and HTTPS out built in, and a legacy tenant's outbound isn't known" do

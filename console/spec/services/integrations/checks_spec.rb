@@ -135,17 +135,24 @@ RSpec.describe Integrations::Check do
                                       [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
     end
 
-    # CLOUDFLARE-TUNNEL-SERVICE (ADR 0003's amendment): Account, Cloudflare Tunnel, Edit on the zones' one account.
-    it "fails a token that can't list the zones' account's tunnels, zones in two accounts, and none it can see" do
+    # CLOUDFLARE-TUNNEL-SERVICE (ADR 0003's amendment): Account, Cloudflare Tunnel, Edit on the zones' one account. Optional:
+    # a token without it still passes, so Request instance keeps its zones; only Cloudflare Tunnel is refused.
+    it "passes a token that can't list the zones' account's tunnels, zones in two accounts, or none it can see, saying Cloudflare Tunnel can't be used" do
       zones("homealert.app", "hostilecity.com")
       stub_request(:get, "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
-      expect(results.last).to eq([ false, "Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit" ])
-      expect(outcome.results.filter_map { _1["account"] }).to be_empty
+      found = outcome
+      expect(found.results.last).to include("ok" => false, "optional" => true,
+                                             "text" => "Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
+      expect(Integration.passed?(found.results)).to be(true)
+      expect(found.results.filter_map { _1["zone"] }.size).to eq(2) # Request instance's zones are kept
+      expect(found.results.filter_map { _1["account"] }).to be_empty
+      expect(run.log_lines.pluck(:text)).to include("NOT AVAILABLE: Can't list Cloudflare Tunnels in the zones' account: HTTP 403: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
 
       stub_request(:get, "#{api}/zones/id-hostilecity.com").to_return(json({ result: { account: { id: "0" * 32 } } }))
       expect(results.last).to eq([ false, "Can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
       stub_request(:get, %r{/zones/id-[a-z.]+\z}).to_return(json({ errors: [] }, status: 403))
-      expect(results.last).to eq([ false, "Can't tell which one account the zones are in: Cloudflare Tunnel needs it" ])
+      expect(Integration.passed?(outcome.results)).to be(true)
+      expect(Integration.passed?([ { "ok" => false, "optional" => true } ] + [ { "ok" => false } ])).to be(false)
 
       zones("example.org")
       expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ]) # no zone of its own: no account to ask

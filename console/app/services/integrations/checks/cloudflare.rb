@@ -35,17 +35,18 @@ module Integrations
       # Account, Cloudflare Tunnel, Edit, which Terraform needs to create and destroy tunnels: the zones' account (one), from
       # the zones themselves, recorded with its result for the tunnels' generated files (the ID isn't secret), and its
       # tunnels listed. Listing proves the permission's read, which Edit includes; only creating a tunnel would prove Edit
-      # itself, and a check creates nothing.
+      # itself, and a check creates nothing. Optional: a token without it still passes, for instances' DNS; only Cloudflare
+      # Tunnel is refused (Integrations::Cloudflare.account_id).
       def tunnel_access(zone_ids)
         return if zone_ids.empty?
 
         accounts = zone_ids.filter_map { get("/zones/#{_1}").then { |zone| zone.json.dig("result", "account", "id") if zone.ok? } }.uniq
-        return failed("Can't tell which one account the zones are in: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
+        return optional_failed("Can't tell which one account the zones are in: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
 
         tunnels = get("/accounts/#{accounts.first}/cfd_tunnel?per_page=1&is_deleted=false")
         return passed("Lists Cloudflare Tunnels in the zones' account", "account" => { "id" => accounts.first }) if tunnels.ok?
 
-        failed("Can't list Cloudflare Tunnels in the zones' account: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit")
+        optional_failed("Can't list Cloudflare Tunnels in the zones' account: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
       end
 
       def visible_zones

@@ -65,38 +65,42 @@
       check_mode: false
       no_log: true
 
-    - name: Make a private file for the report
-      ansible.builtin.tempfile:
-        state: file
-        suffix: .json
-      register: tunnel_read_file
+    - name: Write the report and fetch it, removing it from the instance whatever happens
+      block:
+        - name: Make a private file for the report
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .json
+          register: tunnel_read_file
 
-    # Only the metrics the tab shows; the configuration's tunnel line alone.
-    - name: Write the report
-      vars:
-        tunnel_read_names: [ha_connections, total_requests, request_errors, server_locations]
-        tunnel_read_wanted: "^(cloudflared_tunnel_({{ tunnel_read_names | join('|') }})|build_info)[{ ]"
-      ansible.builtin.copy:
-        content: >-
-          {{ {'unit': tunnel_read_unit.stdout | default(''),
-              'metrics': (tunnel_read_scrape.content | default('')).splitlines() | select('match', tunnel_read_wanted) | list,
-              'ready': tunnel_read_ready.status | default(0),
-              'tunnel': (tunnel_read_config.content | default('') | b64decode).splitlines() | select('match', '^tunnel: ') | list,
-              'journal': tunnel_read_journal.stdout_lines | default([])} | to_json }}
-        dest: "{{ tunnel_read_file.path }}"
-        owner: root
-        group: root
-        mode: "0600"
-      no_log: true
+        # Only the metrics the tab shows; the configuration's tunnel line alone.
+        - name: Write the report
+          vars:
+            tunnel_read_names: [ha_connections, total_requests, request_errors, server_locations]
+            tunnel_read_wanted: "^(cloudflared_tunnel_({{ tunnel_read_names | join('|') }})|build_info)[{ ]"
+          ansible.builtin.copy:
+            content: >-
+              {{ {'unit': tunnel_read_unit.stdout | default(''),
+                  'metrics': (tunnel_read_scrape.content | default('')).splitlines() | select('match', tunnel_read_wanted) | list,
+                  'ready': tunnel_read_ready.status | default(0),
+                  'tunnel': (tunnel_read_config.content | default('') | b64decode).splitlines() | select('match', '^tunnel: ') | list,
+                  'journal': tunnel_read_journal.stdout_lines | default([])} | to_json }}
+            dest: "{{ tunnel_read_file.path }}"
+            owner: root
+            group: root
+            mode: "0600"
+          diff: false
+          no_log: true
 
-    - name: Fetch the report to the worker
-      ansible.builtin.fetch:
-        src: "{{ tunnel_read_file.path }}"
-        dest: "{{ tunnel_read_report }}"
-        flat: true
-      no_log: true
-
-    - name: Remove the report from the instance
-      ansible.builtin.file:
-        path: "{{ tunnel_read_file.path }}"
-        state: absent
+        - name: Fetch the report to the worker
+          ansible.builtin.fetch:
+            src: "{{ tunnel_read_file.path }}"
+            dest: "{{ tunnel_read_report }}"
+            flat: true
+          no_log: true
+      always:
+        - name: Remove the report from the instance
+          ansible.builtin.file:
+            path: "{{ tunnel_read_file.path }}"
+            state: absent
+          when: tunnel_read_file.path is defined
