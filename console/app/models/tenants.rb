@@ -76,17 +76,21 @@ module Tenants
     true
   end
 
-  # At boot, once the database has the tenants table's new shape: each current legacy tenant's root folder is in the
-  # checkout (a deleted one's is gone from main, LEGACY-TENANT-DELETE).
+  # At boot, once the database has the tenants table's new shape: warns of each current legacy tenant whose root folder
+  # isn't in the checkout, never refusing boot. The owner deletes legacy roots through the console
+  # (LEGACY-TENANT-DELETE), so a database other than the deployed console's (development's, the suite's, whose rows are
+  # made whatever the checkout holds) can have a legacy row current whose root is gone from main; any subset of the
+  # legacy roots, none included, boots. Names in config/console.yml's deleted_legacy_tenants aren't warned of.
   # Development and CI only: the image has no tf-config/, so the web and worker containers skip it (the worker's clone
-  # is checked again when it plans). repo: the repository's top directory.
-  def check_roots!(repo: Rails.root.join(".."))
-    return true unless repo.join("tf-config").directory? && renamed?
+  # is checked again when it plans). repo: the repository's top directory. Returns the missing tenants' names.
+  def check_roots!(repo: Rails.root.join(".."), console: Rails.configuration.x.console)
+    return [] unless repo.join("tf-config").directory? && renamed?
 
-    missing = Tenant.current.where(legacy: true).order(:key).reject { repo.join(_1.root).directory? }
-    raise ArgumentError, "legacy tenant #{missing.map(&:name).join(', ')} has no root folder (#{missing.map(&:root).join(', ')})" if missing.any?
+    deleted = Array(console[:deleted_legacy_tenants]).map(&:to_s)
+    missing = Tenant.current.where(legacy: true).where.not(name: deleted).order(:key).reject { repo.join(_1.root).directory? }
+    Rails.logger.warn("legacy tenant #{missing.map(&:name).join(', ')} has no root folder in this checkout (#{missing.map(&:root).join(', ')}): deleted on main?") if missing.any?
 
-    true
+    missing.map(&:name)
   end
 
   # At boot, once the database has the tenants table's new shape: it was given its legacy tenants' rows, which the

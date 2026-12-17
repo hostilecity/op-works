@@ -60,7 +60,7 @@ RSpec.describe "Tenant change jobs" do
       Integration.for("vsphere_network").change!(settings: { server: "esxi.lan", user: "op-works-net" }, secret: net_password, actor: operator)
     end
     FileUtils.mkdir_p([ fake.join("files/tf-config/projects/network"), fake.join("files/tf-config/projects/host"), fake.join("files/tf-config/generated") ])
-    FileUtils.cp(Rails.root.join("../tf-config/generated/tenants.tfvars"), fake.join("files/tf-config/generated/tenants.tfvars"))
+    fake.join("files/tf-config/generated/tenants.tfvars").write(Generated::TenantsFile.for([]).content) # main's, with no new tenant yet
     # terraform show answers with the plan of the root it runs in, and apply fails in a root that has apply_fails_<root>.
     fake.join("terraform").write(fake.join("terraform").read
       .sub(%{show) cat "#{fake}/plan.json" ;;}, %{show) f="#{fake}/plan_$(basename "$PWD").json"; if [ -f "$f" ]; then cat "$f"; else cat "#{fake}/plan.json"; fi ;;})
