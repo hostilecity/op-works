@@ -1,0 +1,57 @@
+---
+# Restart a VM's Docker daemon and its long-lived containers so they take the VM's current network settings
+# (MOVE-RESTARTS-SERVICES, FR-6.7, FR-4.2): the console's services_restart run, after a move into another tenant or from
+# the Services tab, limited to one host. Docker fixes a container's upstream resolvers when it starts, so a container
+# started before the VM had its DHCP lease keeps resolving through nothing until it's restarted.
+#
+# A runner job is waited for first (its Runner.Worker process, up to 30 minutes): restarting Docker would end its job
+# containers. Still running then, nothing is restarted. The check and the restart are separate tasks, so a job the
+# runner starts in between (seconds) can still be cut: the window is narrowed, not closed, as in runner_restart.yml.
+# Then roles/docker/files/services_restart.py stops the long-lived containers in reverse order, restarts
+# docker.service, checks dockerd is active, starts them in order (dependencies, then apps, kamal-proxy last) and checks
+# each one's resolvers. Each container is down briefly, and so is
+# every connection through kamal-proxy. Prints one line the worker reads back: OP_WORKS_SERVICES_RESTART {...}.
+- name: Restart Docker and its long-lived containers
+  hosts: docker
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Wait for a runner job to end
+      ansible.builtin.command:
+        argv: [pgrep, -f, "[b]in[^/]*/Runner[.]Worker"]
+      register: services_restart_job
+      until: services_restart_job.rc != 0
+      retries: 180
+      delay: 10
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report a runner job still running
+      ansible.builtin.debug:
+        msg: "OP_WORKS_SERVICES_RESTART {{ {'busy': true} | to_json }}"
+      when: services_restart_job.rc == 0
+
+    - name: Stop while a runner job runs
+      ansible.builtin.meta: end_host
+      when: services_restart_job.rc == 0
+
+    - name: Restart Docker and the containers, and check their resolvers
+      ansible.builtin.script:
+        cmd: roles/docker/files/services_restart.py {{ inventory_hostname | quote }}
+        executable: python3
+      register: services_restart
+      changed_when: true
+      failed_when: false
+
+    - name: Report the restart
+      vars:
+        services_restart_stopped: >-
+          {{ {'error': 'The restart script stopped (exit ' ~ (services_restart.rc | default('none')) ~ '): '
+                       ~ (services_restart.stderr | default('') | trim | truncate(300))} | to_json }}
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_SERVICES_RESTART {{ (services_restart.stdout | from_json | to_json)
+          if (services_restart.rc | default(1) == 0 and (services_restart.stdout | default('') | trim).startswith('{'))
+          else services_restart_stopped }}

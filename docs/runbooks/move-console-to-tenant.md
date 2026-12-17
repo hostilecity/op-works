@@ -360,7 +360,7 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    - the guest has a static address: fix it in the VM's console window;
    - the uplink doesn't carry `platform`'s VLAN: switch2's trunk to the ESXi host;
    - Kea doesn't serve `t_platform`: its subnet should be under **Services → Kea DHCP → Kea DHCPv4**, made by the network project.
-3. **Docker, by hand.** MOVE-RESTARTS-SERVICES (#275) isn't built: nothing restarts Docker after a move. Docker fixes each container's upstream resolvers when it starts, and the console VM's Docker may have started before its DHCP lease, as stg-shadetree's did (2026-12-15). From a host on the legacy protected /24, or in the VM's console window:
+3. **Docker, by hand.** MOVE-RESTARTS-SERVICES (#275) restarts Docker after a move the worker runs, but not on the console's own VM: restarting its Docker would stop the worker doing it, so its Services tab offers no **Restart services**. Docker fixes each container's upstream resolvers when it starts, and the console VM's Docker may have started before its DHCP lease, as stg-shadetree's did (2026-12-15). From a host on the legacy protected /24, or in the VM's console window:
    ```sh
    ssh -J <lb or the runner> <new address>
    grep nameserver /etc/resolv.conf     # platform's gateway: the /28's address plus 1
@@ -482,7 +482,7 @@ Then move the console's notes from `tf-config/projects/platform/README.md` to `p
 The console runs none of these for its own instance, and some for no instance yet:
 
 - **Every Terraform step** (7 to 9, and rollback), from your laptop: the console can't apply a move that cuts off its own worker.
-- **Restarting Docker after the move** (step 9.3): MOVE-RESTARTS-SERVICES (#275) is specified, not built. No move, the console's or another's, restarts the Docker daemon or containers or checks their resolvers, and the Services tab has no **Restart services** yet.
+- **Restarting Docker after the move** (step 9.3): MOVE-RESTARTS-SERVICES (#275) restarts the Docker daemon and containers, and checks their resolvers, after a move the worker runs and from a VM's Services tab, but never on the console's own VM, whose Docker runs the worker.
 - **The aliases** (step 1): the console never creates or edits OPNsense aliases (ADR 0016). You make them, then **Sync now**.
 - **`tenant_management`** (step 3): a hand-written file, applied from your laptop.
 - **Pausing runs, and stopping and starting the worker** (steps 5, 6, 10).
