@@ -123,19 +123,23 @@ module Runs
       recap(host, after:, status:)
     end
 
-    # The connection, as extra variables (the highest precedence): user, key, port and SSH options.
+    # The connection, as extra variables (the highest precedence): user, key, port and SSH options. A run that read the
+    # VM's address itself (@ansible_address, Runs::ServicesRestartJob) connects there, with the inventory's name as the
+    # host key alias, so the key pinned for that name still applies.
     def connection_vars(workspace)
       path = workspace.join("ssh/connection.json")
       ansible_env(workspace) # writes the key and makes ssh/
-      File.write(path, { "ansible_user" => @ssh_user, "ansible_port" => 22, "ansible_ssh_private_key_file" => workspace.join("ssh/key").to_s,
-                         "ansible_ssh_args" => ssh_args(workspace), "ansible_ssh_common_args" => "", "ansible_ssh_extra_args" => "",
-                         "ansible_ssh_host_key_checking" => true, "ansible_connection" => "ssh" }.to_json, perm: 0o600)
+      vars = { "ansible_user" => @ssh_user, "ansible_port" => 22, "ansible_ssh_private_key_file" => workspace.join("ssh/key").to_s,
+               "ansible_ssh_args" => ssh_args(workspace), "ansible_ssh_common_args" => "", "ansible_ssh_extra_args" => "",
+               "ansible_ssh_host_key_checking" => true, "ansible_connection" => "ssh" }
+      vars["ansible_host"] = @ansible_address if @ansible_address
+      File.write(path, vars.to_json, perm: 0o600)
       path
     end
 
     def ssh_args(workspace)
       "-o UserKnownHostsFile=#{self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
-        "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C"
+        "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 
     # The messages a play's debug tasks printed that start with marker, in order: Ansible's default output with JSON

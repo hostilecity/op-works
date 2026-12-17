@@ -278,18 +278,39 @@ module Runs
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
     end
 
-    # After the run, whatever its end: the instances refreshed in both roots; once done, the tidy change proposed. A
-    # failure here is only logged: the move is as far as it got.
+    # After the run, whatever its end: the instances refreshed in both roots; once done, the tidy change proposed and,
+    # for a VM with docker, a services_restart run started (MOVE-RESTARTS-SERVICES). Each in its own rescue, so one
+    # failing never skips the next. A failure here is only logged: the move is as far as it got, and stays done.
     def moved_on(change, run, log)
-      change.reload
-      Runs.refresh_plans!(roots: [ change.root, change.source_root ], actor: Audit::SYSTEM) if change.merged?
+      next_step(log, "Couldn't take the move's next step (%s); the change's page offers it again.") do
+        change.reload
+        Runs.refresh_plans!(roots: [ change.root, change.source_root ], actor: Audit::SYSTEM) if change.merged?
+      end
       return unless change.applied?
 
-      tidy = change.propose_tidy!(actor: run.starter)
-      log.console("Change ##{tidy.id} deletes import_#{change.instance_name}.tf and removed_#{change.instance_name}.tf: approve it once both plans show no changes. " \
-                  "Until it's applied, #{change.instance_name} can't be resized or retired.")
+      next_step(log, "Couldn't take the move's next step (%s); the change's page offers it again.") do
+        tidy = change.propose_tidy!(actor: run.starter)
+        log.console("Change ##{tidy.id} deletes import_#{change.instance_name}.tf and removed_#{change.instance_name}.tf: approve it once both plans show no changes. " \
+                    "Until it's applied, #{change.instance_name} can't be resized or retired.")
+      end
+      next_step(log, "Couldn't start the restart of #{change.instance_name}'s services (%s): start it from its Services tab.") { restart_services(change, run, log) }
+    end
+
+    # The follow-up run that restarts the VM's Docker and containers on its new network, when its services file lists
+    # docker; never a move step, and its failure never reopens the move.
+    def restart_services(change, run, log)
+      name = change.instance_name
+      return unless InstanceService.find_by(tenant: change.root, name:)&.services.to_h.key?("docker")
+
+      restart = Runs.restart_services!(tenant: change.root, name:, actor: run.starter)
+      log.console(restart ? "Restarting #{name}'s Docker and its long-lived containers so they take tenant #{change.target_label}'s network settings: run ##{restart.id}." :
+                            "A restart of #{name}'s services is already on its way.")
+    end
+
+    def next_step(log, said)
+      yield
     rescue StandardError => e
-      log.console("Couldn't take the move's next step (#{e.class.name.demodulize}); the change's page offers it again.")
+      log.console(format(said, e.class.name.demodulize))
       Rails.error.report(e, handled: true, source: "runs")
     end
 
