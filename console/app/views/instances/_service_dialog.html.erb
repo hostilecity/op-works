@@ -50,7 +50,6 @@
       <% end %>
       <%# Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): the outbound its tenant needs, read from the tenant's rules. %>
       <% if operation == "install" && entry.tunnel? %>
-        <p class="text-[12.5px] text-muted">Terraform creates the tunnel, locally managed, when the change is applied: nothing secret to type.</p>
         <h3>Outbound tenant <%= Tenants::Roots.name_of(instance.tenant) %> needs</h3>
         <div class="overflow-x-auto">
           <table class="data-table tn-out text-[13px]" id="tunnel_outbound">

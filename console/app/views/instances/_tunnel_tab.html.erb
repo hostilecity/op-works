@@ -56,7 +56,7 @@
                   <tr id="route_<%= route["hostname"].parameterize %>">
                     <td><b class="block font-medium break-all text-ink"><%= route["hostname"] %></b> <span class="block text-xs text-muted">to <%= route["vm"] %> · <span class="font-mono"><%= route["port"] %></span>, <%= route["scheme"].upcase %></span></td>
                     <td><span class="tn-stt <%= css %>"><%= words %></span> <span class="block text-xs text-muted"><%= note %></span></td>
-                    <td><div class="flex justify-end gap-3 whitespace-nowrap">
+                    <td><div class="flex flex-col items-end gap-1 whitespace-nowrap sm:flex-row sm:gap-3">
                       <%= link_to "Edit", instance_path(instance, tab: entry.name, route: "edit", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Edit #{route['hostname']}" %>
                       <%= link_to "Remove", instance_path(instance, tab: entry.name, route: "remove", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Remove #{route['hostname']}" %>
                     </div></td>
@@ -130,7 +130,7 @@
         </dl>
         <% if routes.any? %>
           <p class="hint text-[12.5px]">Remove its routes first. Remove then stops cloudflared, and Terraform destroys the tunnel in the same change.</p>
-          <div class="flex flex-wrap gap-2"><button type="button" class="btn-outline btn-sm2 text-fail!" disabled>Remove <%= entry.title %></button></div>
+          <div class="flex flex-wrap gap-2"><button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-50" disabled>Remove <%= entry.title %></button></div>
         <% else %>
           <p class="hint text-[12.5px]">Remove stops cloudflared, and Terraform destroys the tunnel in the same change.</p>
           <div class="flex flex-wrap gap-2"><%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %></div>
