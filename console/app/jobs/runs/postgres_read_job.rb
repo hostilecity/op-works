@@ -29,8 +29,8 @@ module Runs
         raise Runs::Failure.new("check_failed", "The read didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
         read = PostgresRead.record!(run, data(run))
-        summary = "PostgreSQL #{read.version}: #{read.databases.size} #{read.databases.one? ? 'database' : 'databases'}, " \
-                  "#{read.findings.zero? ? 'nothing' : read.findings} to look at."
+        found = read.findings.zero? ? "nothing" : read.findings
+        summary = "PostgreSQL #{read.version}: #{read.databases.size} #{read.databases.one? ? 'database' : 'databases'}, #{found} to look at."
         summary += " Not read: #{read.errors_by_database.keys.join(', ')}." if read.errors_by_database.any?
         run.update_columns(summary:)
         log.console(summary)
@@ -50,30 +50,31 @@ module Runs
     def parse(text)
       text && JSON.parse(text)
     rescue JSON::ParserError
-      raise Runs::Failure.new("error", SHAPE)
+      shape!(false)
     end
 
     def server_data(server)
       shape!(server.is_a?(Hash) && server["version"].is_a?(String) && server["databases"].is_a?(Array) && server["sessions"].is_a?(Array))
       facts = server.slice("version", "version_num", "started_at", "connections", "max_connections", "data_checksums", "password_encryption")
       shape!(facts.except("version", "data_checksums", "password_encryption").values.all? { _1.nil? || _1.is_a?(Integer) })
-      { "server" => facts,
-        "databases" => server["databases"].map { |row| shape!(row.is_a?(Array) && identifier?(row[0]) && row[1].is_a?(Integer)) && { "name" => row[0], "bytes" => row[1] } },
-        "sessions" => server["sessions"].map { session(_1) } }
+      databases = server["databases"].map { |row| shape!(row.is_a?(Array) && identifier?(row[0]) && row[1].is_a?(Integer)) && { "name" => row[0], "bytes" => row[1] } }
+      { "server" => facts, "databases" => databases, "sessions" => server["sessions"].map { session(_1) } }
     end
 
     def session(row)
       shape!(row.is_a?(Array) && row.size == 6 && row[0].is_a?(Integer) && row[4].is_a?(Integer))
       pid, database, application, state, seconds, statement = row
-      { "pid" => pid, "database" => database.to_s.first(63), "application" => application.to_s.first(63), "state" => state.to_s.first(40),
-        "seconds" => seconds, "statement" => PostgresRead::Redact.(statement) }
+      { "pid" => pid, "database" => database.to_s.first(63), "application" => application.to_s.first(63), "state" => state.to_s.first(40), "seconds" => seconds, "statement" => PostgresRead::Redact.(statement) }
     end
 
     def databases_data(databases)
       found = { "tables" => {}, "errors" => {}, "largest" => [], "dead" => [], "bloat" => [], "unused" => [] }
       databases.each do |db|
         shape!(db.is_a?(Hash) && identifier?(db["database"]))
-        next found["errors"][db["database"]] = db["error"].to_s.first(200) if db.key?("error")
+        if db.key?("error")
+          found["errors"][db["database"]] = db["error"].to_s.first(200)
+          next
+        end
 
         found["tables"][db["database"]] = { "count" => db["tables"].to_i, "stats_reset" => db["stats_reset"] }
         rows(db, "largest", 8).each { |s, t, rows, bytes, live, dead, vac, ana| found["largest"] << { **at(db, s), "table" => t, "rows" => rows, "bytes" => bytes, "live" => live, "dead" => dead, "autovacuum" => vac, "autoanalyze" => ana } }
