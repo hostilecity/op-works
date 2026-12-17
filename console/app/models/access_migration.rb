@@ -48,6 +48,7 @@ class AccessMigration
     return "Change ##{pending.id} for #{tenant.name}'s rules is still open: finish it first." if pending
     return "Tenant #{tenant.name}'s rules are in its own file already." if ChangeRequest.tenant_access_state(tenant.key)
     return conflicts.first if conflicts.any?
+    return stray_refusal if stray.any?
 
     ChangeRequest.hold_refusal([ Tenants::Roots::NETWORK ])
   end
@@ -90,16 +91,40 @@ class AccessMigration
     end.map { |from, new| { "from" => from, "to" => new } }
   end
 
+  # VMs' own files main has that name this tenant but whose VM isn't one of its VMs (retired, or moved since): their
+  # egress is the tenant's too, so the migration would leave it behind. Refused; the file goes first.
+  def stray
+    @stray ||= begin
+      names = files.map { _1.first.name }
+      ChangeRequest.access_states_on_main.filter_map { |name, s| name if s["tenant"] == tenant.key && !names.include?(name) }.sort
+    end
+  end
+
+  def stray_refusal
+    "#{stray.to_sentence} #{stray.one? ? 'has an access file' : 'have access files'} naming tenant #{tenant.name} on main, but #{stray.one? ? "isn't one of its VMs" : "aren't its VMs"}: " \
+      "remove #{stray.one? ? 'that file' : 'those files'} first, so no rule is left behind."
+  end
+
   # Exposures the console already has under a file's name with other ports: the file's must win, or a rule would
   # change, so the owner removes the console's first.
   def conflicts
-    @conflicts ||= files.flat_map do |vm, s|
+    @conflicts ||= sources_disagree + files.flat_map do |vm, s|
       s["exposures"].to_h.filter_map do |name, spec|
         held = vm.port_exposures.find_by(name:)
         next if held.nil? || held.spec == { "ports" => Array(spec["ports"]), "protocol" => spec["protocol"] }
 
         "#{vm.name} exposes #{name} as #{held.label} here, but its access file has #{Array(spec['ports']).join(', ').tr(':', '-')}/#{spec['protocol'].downcase}: remove it from #{vm.name}'s page first."
       end
+    end
+  end
+
+  # Grants from one legacy VM, grouped into one rule, must name it the same way: else the rule would pick one.
+  def sources_disagree
+    grants = files.flat_map { |_, s| s["grants"].to_a.select { _1["from"] == "instance" } }
+    grants.group_by { _1["source"] }.filter_map do |source, held|
+      next if held.map { _1.values_at("source_host", "source_network") }.uniq.one?
+
+      "The grants from #{source} name it differently (#{held.map { "#{_1['source_host']} on #{_1['source_network']}" }.uniq.join(', ')}): make them the same first."
     end
   end
 
@@ -129,7 +154,7 @@ class AccessMigration
   private
 
   def reset_checks
-    %i[@vms @files @pending @state @conflicts].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@vms @files @pending @state @conflicts @stray].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   def migratable

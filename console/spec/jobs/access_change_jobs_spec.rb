@@ -59,8 +59,28 @@ RSpec.describe "Access change jobs" do
                                                                   change_of.("module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]", [ "delete" ]) ]))
     again = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
-    expect(again.reload.failure).to eq("a migration may only move and update in place, but the plan would create module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"] " \
+    expect(again.reload.failure).to eq("a migration may only move its objects and update their descriptions, but the plan would " \
+                                       "create module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"] " \
                                        "and delete module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]: nothing was changed")
+
+    # An update beyond the description, or of an object outside the tenant's module and its VMs' old ones, is refused too.
+    again.update_columns(state: "rejected")
+    beyond = change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"]", [ "update" ])
+                      .deep_merge("change" => { "before" => { "description" => "opw stg-shadetree grant", "sequence" => 5000, "id" => "u1" },
+                                                "after" => { "description" => "opw shadetree rule", "sequence" => 4000, "id" => nil }, "after_unknown" => { "id" => true } })
+    described = beyond.deep_merge("change" => { "after" => { "sequence" => 5000 } })
+    outside = change_of.("module.access_other-vm.opnsense_firewall_filter.egress[\"e000009\"]", [ "update" ])
+    plan_json(opnsense_plan.merge("resource_changes" => [ described ]))
+    ok = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(ok.reload).to have_attributes(state: "waiting_for_approval", failure: nil) # the description, and an id the plan can't know yet
+    ok.update_columns(state: "rejected")
+    plan_json(opnsense_plan.merge("resource_changes" => [ beyond, outside ]))
+    third = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(third.reload.failure).to eq("a migration may only move its objects and update their descriptions, but the plan would " \
+                                       "update module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"] beyond its description " \
+                                       "and update module.access_other-vm.opnsense_firewall_filter.egress[\"e000009\"]: nothing was changed")
   end
 
   # Change #13 (#264): its plan refused because main's network project wasn't applied, the owner saw no Plan again and
