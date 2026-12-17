@@ -92,7 +92,7 @@ module Runs
       backups = Array(report["backups"]).select { _1.is_a?(Array) && _1.size == 4 }
       status = report["stanza_status"]
       if status && status != 0 && !(status == NO_BACKUP_YET && backups.empty?)
-        problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the VM."
+        problems << "pgBackRest reports its stanza with code #{status}: run pgbackrest info on the instance."
       end
       newest = backups.max_by { _1[0].to_i }
       last = newest && Time.zone.at(newest[0].to_i)

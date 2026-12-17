@@ -205,7 +205,7 @@ module Runs
       return if lost.empty?
 
       log.console("Tenant #{Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
-                  "add it on another of its VMs once that's applied.")
+                  "add it on another of its instances once that's applied.")
     end
 
     # A retired VM's exposed ports go once the retire is applied (ACCESS-PORTS): its tenant's rules lost it in the change
@@ -284,7 +284,7 @@ module Runs
 
     def settle_agent_version(change, log)
       change.update!(state: "applied")
-      log.console("Merged: VMs requested and images built from now on use fleet agent #{change.agent_version}. Nothing to apply: no VM changes.")
+      log.console("Merged: instances requested and images built from now on use fleet agent #{change.agent_version}. Nothing to apply: no instance changes.")
     end
 
     # Whether a requested VM boots with cloud-init's grow-root timer, which grows a bigger disk in the guest by itself:
@@ -382,8 +382,8 @@ module Runs
       ci_waited(run)
       return unless change.token_variable && change.token_expires_at && change.token_expires_at < Time.current + TOKEN_LEFT
 
-      refuse_unmerged!(change, "The fleet-cmdb token expires in under #{TOKEN_LEFT.inspect}, too soon to create the VM with it: nothing was merged. " \
-                               "Reject this change and request the VM again.")
+      refuse_unmerged!(change, "The fleet-cmdb token expires in under #{TOKEN_LEFT.inspect}, too soon to create the instance with it: nothing was merged. " \
+                               "Reject this change and request the instance again.")
     end
 
     def ci_not_finished!(change, run, states, waited, error)

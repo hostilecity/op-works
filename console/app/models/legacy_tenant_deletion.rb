@@ -122,7 +122,7 @@ class LegacyTenantDeletion
     names = ChangeRequest.access_states.filter_map { |name, states| name if mine.include?(name) && states.any? }.sort
     return nil if names.empty?
 
-    "The access #{names.one? ? 'file' : 'files'} of #{names.to_sentence} #{names.one? ? 'is' : 'are'} still on main or open: retire #{names.one? ? 'that VM' : 'those VMs'} fully, or revoke the access, first."
+    "The access #{names.one? ? 'file' : 'files'} of #{names.to_sentence} #{names.one? ? 'is' : 'are'} still on main or open: retire #{names.one? ? 'that instance' : 'those instances'} fully, or revoke the access, first."
   end
 
   # What main still says about its VMs' services and backups, as its last plan read them (Runs::ServicesSync).
@@ -140,7 +140,7 @@ class LegacyTenantDeletion
     console = Rails.configuration.x.console.fetch(:console_vm)
     return nil unless console[:tenant].to_s == key
 
-    "#{label} holds the console's own VM, #{console[:name]}: it moves out by hand (CONSOLE-MOVE-RUNBOOK), and config/console.yml's console_vm then names its new tenant."
+    "#{label} holds the console's own instance, #{console[:name]}: it moves out by hand (CONSOLE-MOVE-RUNBOOK), and config/console.yml's console_vm then names its new tenant."
   end
 
   # The worker's last reading of its root (Runs::PlanJob): there, newer than any change merged on the root since, with

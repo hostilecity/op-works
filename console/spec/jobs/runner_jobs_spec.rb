@@ -265,7 +265,7 @@ RSpec.describe "GitHub runner jobs" do
       Run.where(job_type: "runner_read").update_all(state: "succeeded")
       answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: 'failed' }.to_json}" ])
       expect(restart).to have_attributes(state: "failed", failure_reason: "check_failed",
-                                         summary: "runner's runner was restarted, but its service is failed, not active: read its journal on the VM.")
+                                         summary: "runner's runner was restarted, but its service is failed, not active: read its journal on the instance.")
       answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: true, busy: false, active: '' }.to_json}" ])
       expect(restart.summary).to start_with("runner's runner was restarted, but its service is in an unknown state")
     end

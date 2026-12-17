@@ -48,7 +48,7 @@ class ChangeRequestsController < ApplicationController
     notice = if @change.request_token!(actor: Current.operator)
       "Asking fleet-cmdb for a new token. The change is then planned again; the new plan will wait for your approval."
     else
-      "This change doesn't take a new token, or another change for its VM has started since."
+      "This change doesn't take a new token, or another change for its instance has started since."
     end
     redirect_to change_request_path(@change), notice:
   end
@@ -69,7 +69,7 @@ class ChangeRequestsController < ApplicationController
 
   def revert
     revert = @change.revert!(actor: Current.operator)
-    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the VM.") unless revert
+    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the instance.") unless revert
 
     show_run revert.latest_run, change: revert, notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
@@ -122,6 +122,6 @@ class ChangeRequestsController < ApplicationController
   def refuse_without_power_off
     return unless @change.needs_power_off && params[:power_off] != "1"
 
-    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
+    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the instance may be powered off for this change."
   end
 end

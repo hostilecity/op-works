@@ -39,7 +39,7 @@
         <p class="hint">Disk at least <%= resize.current[:disk_gb] %> GB: a disk can grow, never shrink.<%= " #{instance.name} is protected: vCPU and memory can grow, never shrink." if instance.protected %></p>
         <% if resize.power_off? %>
           <div class="flex flex-col gap-1">
-            <p><%= status(:warn, "Needs the VM off") %></p>
+            <p><%= status(:warn, "Needs the instance off") %></p>
             <p class="hint">vCPU and memory change only while <%= instance.name %> is powered off: the apply shuts it down and starts it again. Approval asks you to confirm.</p>
           </div>
         <% end %>
@@ -54,7 +54,7 @@
           <% if resize.grows_in_guest? %>
             A bigger disk grows inside the guest by itself within a few minutes (no shell session).
           <% else %>
-            This VM's image doesn't grow its disk by itself: follow the README's disk-resize runbook after the apply.
+            This instance's image doesn't grow its disk by itself: follow the README's disk-resize runbook after the apply.
           <% end %>
         </p>
         <div class="flex flex-wrap gap-2">

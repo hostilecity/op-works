@@ -52,7 +52,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#services_heading").text).to eq("Services on fleet")
     # Backups are part of PostgreSQL: no card of their own.
     expect(cards).to eq([ [ "Docker", "Installed", "In step" ], [ "PostgreSQL", "Installed", "In step" ], [ "GitHub Actions runner", "Available", "" ],
-                          [ "Fleet agent", "Not offered", "Installed at first boot, only on a VM requested with it" ] ])
+                          [ "Fleet agent", "Not offered", "Installed at first boot, only on an instance requested with it" ] ])
     expect(page.css("#services_installed, #services_available").map(&:text)).to eq(%w[Installed Available])
     expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 4", "Installed 2", "Available 2" ])
     expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "CI/CD 1", "Agents 1" ])
@@ -243,7 +243,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#remove_github_runner")).to be_present
 
     post install_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+    expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
     vm_access!
     expect { post install_services_instance_path(fleet) }.to change(Run, :count).by(1)
     expect(flash[:notice]).to eq("Installing fleet's services again.")
@@ -322,7 +322,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ]) # offered once, on the card
 
     post check_approve_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("Nothing was opened. Set up VM access in Settings, Integrations first.")
+    expect(flash[:alert]).to eq("Nothing was opened. Set up Instance access in Settings, Integrations first.")
     expect(ChangeRequest.where(kind: "services")).to be_empty
     vm_access!
     expect { post check_approve_services_instance_path(fleet) }.to change(ChangeRequest, :count).by(1)
@@ -338,7 +338,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("Docker").last).to end_with("Change ##{change.id} checks main as it is now and is being opened.")
     expect(page.at_css("article[aria-labelledby=service_docker_title] a")["href"]).to eq(change_request_path(change))
     expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered while it is open
-    expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: fleet needs neither now.")
+    expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: fleet needs neither now.")
     follow_redirect!
 
     # The check waits on the change's page; approval needs a fresh second factor and the check shown.

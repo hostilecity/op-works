@@ -159,7 +159,7 @@ If image builds still run on the legacy protected /24, add the grant they need n
    - **Backup bucket**, if set up
 3. Press **Refresh** on Instances. Legacy tenant platform's plan must end "No changes." That shows the worker cloned from GitHub, read state from the bucket, and refreshed ESXi and Cloudflare. The console's Settings tab now says "In tenant platform", and its header reads "Tenant platform".
 4. Press **Check now** on any instance with services. That shows the worker reaches a tenant over SSH.
-5. In **Settings → Integrations**, also press **Test** on **fleet-cmdb** and **VM access (SSH)**.
+5. In **Settings → Integrations**, also press **Test** on **fleet-cmdb** and **Instance access (SSH)**.
 6. Send a test alert mail from the worker, which alone holds the SMTP password, and check it arrives:
    ```
    docker exec $(docker ps -qf label=role=worker | head -1) bin/rails runner 'p Alerts.deliver(subject: "Test after the console moved", body: "SMTP works from the platform tenant.")'

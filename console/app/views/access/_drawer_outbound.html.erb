@@ -8,8 +8,8 @@
 <% picked = access_value("destination") %>
 <% kind = picked.to_s.start_with?("port:") ? "port" : "alias" %>
 <% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
-<% lists = [ [ "alias", "Aliases in OPNsense", outbound_alias_choices(rules) ], [ "port", "VMs' exposed ports in other tenants", outbound_port_choices(rules) ] ] %>
-<%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: "From tenant #{tenant.name} (#{tenant.posture}), for all its VMs", close_url:, opener: "add_outbound" } do %>
+<% lists = [ [ "alias", "Aliases in OPNsense", outbound_alias_choices(rules) ], [ "port", "Instances' exposed ports in other tenants", outbound_port_choices(rules) ] ] %>
+<%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: "From tenant #{tenant.name} (#{tenant.posture}), for all its instances", close_url:, opener: "add_outbound" } do %>
   <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false, controller: "tenant-rule" } do |f| %>
     <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "outbound", id: nil %><%= f.hidden_field :operation, value: "outbound" %>
     <div class="drawer-body">
@@ -18,16 +18,16 @@
         <legend><span class="stepn">1</span>Destination</legend>
         <div class="seg" role="radiogroup" aria-label="Destination type">
           <label><%= radio_button_tag "destination_type", "alias", kind == "alias", id: "outbound_type_alias", data: { action: "tenant-rule#kind" } %>OPNsense alias</label>
-          <label><%= radio_button_tag "destination_type", "port", kind == "port", id: "outbound_type_port", data: { action: "tenant-rule#kind" } %>A VM's exposed port</label>
+          <label><%= radio_button_tag "destination_type", "port", kind == "port", id: "outbound_type_port", data: { action: "tenant-rule#kind" } %>An instance's exposed port</label>
         </div>
         <label class="fld-label mt-2.5"><span class="sr-only">Search destinations</span>
-          <input type="search" class="fld w-full" placeholder="Search aliases and VMs" aria-controls="outbound_destinations" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+          <input type="search" class="fld w-full" placeholder="Search aliases and instances" aria-controls="outbound_destinations" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
         <div id="outbound_destinations">
           <% lists.each do |group, heading, choices| %>
             <div class="pick-grp" role="group" aria-labelledby="outbound_grp_<%= group %>" data-pick-filter-target="group" data-tenant-rule-target="group" data-kind="<%= group %>" <%= "hidden" unless group == kind %>>
               <h3 id="outbound_grp_<%= group %>"><%= heading %></h3>
               <% if choices.empty? %>
-                <p class="tip"><%= icon(:info, size: 14) %><span><%= group == "alias" ? "OPNsense listed no aliases of yours at the last sync." : "No VM in another tenant exposes a port yet." %></span></p>
+                <p class="tip"><%= icon(:info, size: 14) %><span><%= group == "alias" ? "OPNsense listed no aliases of yours at the last sync." : "No instance in another tenant exposes a port yet." %></span></p>
               <% else %>
                 <ul class="pick">
                   <% choices.each_with_index do |choice, i| %>

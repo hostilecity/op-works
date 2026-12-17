@@ -53,7 +53,7 @@ module AccessHelper
       choice.("network:#{key}", "Legacy #{key} /24", Tenants.legacy_subnet(key).to_s, :network, posture.source_refusal("network")&.delete_suffix("."))
     end
     internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, posture.source_refusal("internet") && "not for a #{tenant.posture} tenant", internet: true)
-    [ [ "Tenants", tenants ], [ "VMs on a legacy /24", vms ], [ "Networks", networks + [ internet ] ] ]
+    [ [ "Tenants", tenants ], [ "Instances on a legacy /24", vms ], [ "Networks", networks + [ internet ] ] ]
   end
 
   # The aliases the last sync found, with the ports the tenant reaches each on already (mockup access-v3-add-outbound.html).

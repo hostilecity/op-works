@@ -43,7 +43,7 @@ class TenantDeletion
     end
     if (files = naming).any?
       return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.name}: revoke grants from it, " \
-             "and retire its VMs, first."
+             "and retire its instances, first."
     end
     if (busy = Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
       return "Tenant #{busy.name} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."

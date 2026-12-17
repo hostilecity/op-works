@@ -36,7 +36,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(page.at_css(".notice-alert[role=alert]").text.squish).to eq("Nothing was done, as it wasn't confirmed: see the tenant's card.")
     expect(page.at_css(".notice-alert a")["href"]).to eq("#delete")
     expect(card.at_css("input#confirm_tenant_name")["autofocus"]).to eq("autofocus")
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.strip).to start_with("VMs")
+    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.strip).to start_with("Instances")
     expect(tenant.reload.state).to eq("ready")
 
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }

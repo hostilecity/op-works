@@ -41,7 +41,7 @@ The console's worker runs this template every Sunday at 03:00 UTC, and on demand
 
 - `debian_version` and `iso_checksum`: the latest Debian 13 point release and its netinst ISO's SHA-256, read from Debian's `SHA256SUMS` over HTTPS. Packer checks the downloaded ISO against it before uploading it, so a mismatch stops the build before anything is installed.
 - `insecure_connection = false`: the ESXi host's certificate is checked against the vSphere integration's pin (or the system's CAs).
-- `admin_user`: the VM access user from Settings, given passwordless sudo in the image (`roles/harden/tasks/sudo.yml`). Unset, `engineer`.
+- `admin_user`: the Instance access user from Settings, given passwordless sudo in the image (`roles/harden/tasks/sudo.yml`). Unset, `engineer`.
 - `preseed_url`: the build VM fetches its preseed from the console host's preseed server (the `preseed` Kamal accessory at `IMAGE_BUILD_HTTP`) instead of Packer's own HTTP server, so the worker publishes no port. The preseed holds only a crypt hash of the build user's password, on hand builds too (`bcrypt` in the template).
 - `output_root`: the worker's volume, `/rails/storage/images`, so the OVA is `/rails/storage/images/<version>/<version>.ova`.
 - `image_version`: `debian13-<ISO year>-w<ISO week>`, with `-2`, `-3`… for more builds in one week.

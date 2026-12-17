@@ -6,7 +6,7 @@
 <%= turbo_stream_from :instances %>
 <% content_for :actions do %>
   <%# Not while filtered to a legacy tenant, which takes no new VMs (TENANT-RENAME). %>
-  <% unless @tenant && Tenants::Roots.legacy?(@tenant) %><%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request VM<% end %><% end %>
+  <% unless @tenant && Tenants::Roots.legacy?(@tenant) %><%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request instance<% end %><% end %>
   <%= button_to refresh_instances_path(tenant: @tenant, from: "overview"), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
@@ -16,7 +16,7 @@
 <div class="flex flex-wrap gap-4">
   <%= tile.("Instances", @instances.size) do %>
     <% if @instances.empty? %>
-      <span class="hint">None yet. Each tenant root's plan finds its VMs: press Refresh above.</span>
+      <span class="hint">None yet. Each tenant root's plan finds its instances: press Refresh above.</span>
     <% else %>
       <span class="flex flex-col gap-1">
         <% @instances.map { instance_state_of(_1) }.tally.sort_by { |(_, text), count| [ -count, text ] }.each do |(kind, text), count| %>

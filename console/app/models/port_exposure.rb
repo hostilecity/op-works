@@ -6,7 +6,7 @@ class PortExposure < ApplicationRecord
   belongs_to :instance
 
   validates :name, format: { with: Generated::AccessFile::EXPOSURE, message: "must be lowercase letters, digits and -, starting with a letter, 31 at most" },
-                   uniqueness: { scope: :instance_id, message: "is exposed already on this VM" }
+                   uniqueness: { scope: :instance_id, message: "is exposed already on this instance" }
   validates :protocol, inclusion: { in: Generated::AccessFile::PROTOCOLS }
   validate :ports_valid
 

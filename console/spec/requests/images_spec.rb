@@ -107,7 +107,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
       get image_path(candidate)
       expect(page.at_css("#second_factor_code")).to be_present
-      expect(page.text).to include("debian13-2026-w46 stays on the VMs made from it")
+      expect(page.text).to include("debian13-2026-w46 stays on the instances made from it")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(Image.default("debian13")).to eq(old)

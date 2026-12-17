@@ -50,7 +50,7 @@
       <% end %>
     <% else %>
       <div class="pg-callout bad"><%= status(:fail, "") %><div><%= test.summary.presence || "The restore test stopped on an error." %></div></div>
-      <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the VM, or grow its disk in Settings, then test again.</p><% end %>
+      <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the instance, or grow its disk in Settings, then test again.</p><% end %>
     <% end %>
   <% end %>
   <% foot = safe_join([ (link_to("Resize disk", instance_path(instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline") if test && test.state != "ok" && test.summary.to_s.include?("free disk")),

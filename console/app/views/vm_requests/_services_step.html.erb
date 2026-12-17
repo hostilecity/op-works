@@ -10,7 +10,7 @@
 <section class="card flex flex-col gap-3" aria-labelledby="services_step_heading" data-controller="service-picker">
   <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
     <h2 id="services_step_heading" class="text-base font-medium">3. Services</h2>
-    <span class="hint text-[12.5px]">Optional. Add or remove any later from the VM's Services tab.</span>
+    <span class="hint text-[12.5px]">Optional. Add or remove any later from the instance's Services tab.</span>
   </div>
   <% if @request.errors[:services].any? %><%= field_error.(:services) %><% end %>
   <% if @request.catalog.nil? %>
@@ -76,5 +76,5 @@
         </div>
       <% end %>
     </div>
-  <p class="hint text-[12.5px]" id="fleet_agent_hint">The fleet agent needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API. The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the VM's user data, never into git, the plan, logs or this page. Approve within 23 hours, sooner if fleet-cmdb's tokens live shorter.</p>
+  <p class="hint text-[12.5px]" id="fleet_agent_hint">The fleet agent needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API. The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the instance's user data, never into git, the plan, logs or this page. Approve within 23 hours, sooner if fleet-cmdb's tokens live shorter.</p>
 </section>

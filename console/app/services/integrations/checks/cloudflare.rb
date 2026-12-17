@@ -27,7 +27,7 @@ module Integrations
           records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id }) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
         end
         extra = zones.keys - wanted
-        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the VMs' zones (NFR-1)")
+        extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
       end
 
       def visible_zones

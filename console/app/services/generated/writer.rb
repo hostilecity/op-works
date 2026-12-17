@@ -78,7 +78,7 @@ module Generated
       names.each do |name|
         file = File.join(absolute, name)
         raise Refused.new(:outside, path, "#{path}/#{name} isn't a regular file: the console removes a root folder only as plain files, never through a link.") if File.symlink?(file) || !File.file?(file)
-        raise Refused.new(:not_empty, path, "#{path}/#{name} is still on main: retire or move its VM, and tidy its move, first.") if LegacyTenantDeletion::VM_FILES.match?(name)
+        raise Refused.new(:not_empty, path, "#{path}/#{name} is still on main: retire or move its instance, and tidy its move, first.") if LegacyTenantDeletion::VM_FILES.match?(name)
       end
       raise Refused.new(:outside, path, "#{path} changed while the console was deleting it.") unless identity(absolute) == folder && Dir.children(absolute).sort == names
 

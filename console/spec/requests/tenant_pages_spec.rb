@@ -63,11 +63,11 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       rows = page.css("section[aria-labelledby=tenants_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
       expect(rows).to eq([ [ "ci", "Private", "2901", "10.29.192.0/28", "0 of 13", "Waiting for you, change ##{creating.id}" ],
                            [ "fleet", "Protected", "2701", "10.27.192.0/28", "1 of 13", "Ready, root not written yet" ], # legacy fleet's VM on its network counts
-                           [ "fleet (Legacy) Legacy", "On the legacy protected /24 · 2 VMs left", "Move VMs out" ],
-                           [ "homealert (Legacy) Legacy", "On the legacy public /24 · 1 VM left", "Move VMs out" ],
-                           [ "platform (Legacy) Legacy", "On the legacy protected /24 · 2 VMs left; the console moves by hand", "Move VMs out" ],
-                           [ "shadetree (Legacy) Legacy", "Legacy · no VMs left", "Empty" ] ])
-      expect(page.at_css("a[href='#{instance_path(security, tab: 'settings', anchor: 'move_heading')}']").text).to eq("Move VMs out") # its first VM to move
+                           [ "fleet (Legacy) Legacy", "On the legacy protected /24 · 2 instances left", "Move instances out" ],
+                           [ "homealert (Legacy) Legacy", "On the legacy public /24 · 1 instance left", "Move instances out" ],
+                           [ "platform (Legacy) Legacy", "On the legacy protected /24 · 2 instances left; the console moves by hand", "Move instances out" ],
+                           [ "shadetree (Legacy) Legacy", "Legacy · no instances left", "Empty" ] ])
+      expect(page.at_css("a[href='#{instance_path(security, tab: 'settings', anchor: 'move_heading')}']").text).to eq("Move instances out") # its first VM to move
       expect(page.at_css("tbody a[href='#{tenant_path('fleet')}']").text).to eq("fleet")
       legacy = page.at_css("tbody a.font-medium[href='#{legacy_tenant_path('fleet')}']")
       expect(legacy.text).to eq("fleet (Legacy)")
@@ -75,9 +75,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(legacy.next_element.attributes.slice("class", "aria-hidden").transform_values(&:value)).to eq("class" => "pill off", "aria-hidden" => "true")
 
       moves = page.css("section[aria-labelledby=move_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
-      expect(moves).to eq([ [ "Public", "10.28.0.0/24", "homealert (Legacy) Legacy: security", "Move from each VM's Settings" ],
+      expect(moves).to eq([ [ "Public", "10.28.0.0/24", "homealert (Legacy) Legacy: security", "Move from each instance's Settings" ],
                             [ "Protected", "10.27.0.0/24", "fleet (Legacy) Legacy: sandbox platform (Legacy) Legacy: console, lb And image builds, until an images tenant exists",
-                              "Move from each VM's Settings; the console by hand, last" ],
+                              "Move from each instance's Settings; the console by hand, last" ],
                             [ "Private", "10.29.0.0/24", "None", "Empty: retire it in OPNsense when you're ready" ] ])
       expect(page.css("section[aria-labelledby=room_heading] dd").map { _1.text.squish }).to eq([ "99 of 99 VLANs free (2801–2899), 10.28.192.0/20",
                                                                                                     "98 of 99 VLANs free (2701–2799), 10.27.192.0/20",
@@ -124,13 +124,13 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css(".callout-note").text.squish).to eq("Not the same as fleet (Legacy) Legacy. That's the former project fleet, with its own root in tf-config/projects/fleet.")
       expect(page.at_css(".callout-note a")["href"]).to eq(legacy_tenant_path("fleet"))
       # Its root isn't written yet (a tenant TENANT-RENAME mapped): no VM can be requested into it.
-      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
-      expect(page.at_css("#request_refused").text.squish).to include("Its VM root isn't written yet", "no VM can be requested into it, or moved into it",
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
+      expect(page.at_css("#request_refused").text.squish).to include("Its instance root isn't written yet", "no instance can be requested into it, or moved into it",
                                                                      "backend.tf, providers.tf, variables.tf and its provider lock, with state under tenants/fleet", "Its plan must show no changes")
       expect(page.at_css("#request_refused form")["action"]).to eq(write_tenant_root_path("fleet"))
       expect(page.at_css("#request_refused form button").text).to eq("Write its root")
       # Legacy fleet's VM on its network: listed apart, counted, and holding up its deletion.
-      expect(text).to include("No VMs in fleet's own root yet: none in tf-config/tenants/fleet as its last plan read it.")
+      expect(text).to include("No instances in fleet's own root yet: none in tf-config/tenants/fleet as its last plan read it.")
       expect(page.at_css("#namesake_vms").text.squish)
         .to eq("On its network: fleet, in the root of fleet (Legacy) Legacy. It counts toward this tenant's 13 addresses, and it moves into its own root with a move from its Settings tab.")
       expect(page.css("#namesake_vms a").map { _1["href"] }).to eq([ instance_path(fleet), legacy_tenant_path("fleet") ])
@@ -143,16 +143,16 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("title").text).to eq("fleet (Legacy) · Homelab Cloud")
       expect(page.at_css("main #legacy_tag.pill.off").text).to eq("Legacy")
       expect(page.css(".dot-status").map(&:text)).not_to include("Legacy") # the tag is its state
-      expect(facts).to eq("Network" => "Legacy protected /24, 10.27.0.0/24", "Terraform root" => "tf-config/projects/fleet", "State" => "projects/fleet", "VMs" => "2 left")
+      expect(facts).to eq("Network" => "Legacy protected /24, 10.27.0.0/24", "Terraform root" => "tf-config/projects/fleet", "State" => "projects/fleet", "Instances" => "2 left")
       # No VM can move yet: tenant fleet's root isn't written, and TENANT-MOVE isn't built.
       expect(page.css("main a.btn")).to be_empty
-      expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
-      expect(page.at_css("#move_refused").text.squish).to eq("Move VMs out isn't open yet. No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written.")
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move instances out")
+      expect(page.at_css("#move_refused").text.squish).to eq("Move instances out isn't open yet. No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written.")
       expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil
       expect(page.at_css("a[href^='#{new_tenant_path}']")).to be_nil
       why = page.at_css("#legacy_why")
-      expect(why.at_css("h2").text).to eq("A legacy tenant takes no new VMs")
-      expect(why.text.squish).to include("fleet is the former project fleet", "never gets a VLAN", "Request new VMs in a new tenant, such as fleet.")
+      expect(why.at_css("h2").text).to eq("A legacy tenant takes no new instances")
+      expect(why.text.squish).to include("fleet is the former project fleet", "never gets a VLAN", "Request new instances in a new tenant, such as fleet.")
       expect(why.at_css("a")["href"]).to eq(tenant_path("fleet"))
       expect(page.css("td.c-name a").map(&:text)).to eq(%w[fleet sandbox])
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Tenant fleet In its /28", "Legacy protected /24 Move out from Settings" ])
@@ -169,14 +169,14 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     it "opens Move VMs out on the legacy page once the new tenant of its name can take a VM, and says why not otherwise" do
       fleet_tenant.update!(root_written: true)
       get legacy_tenant_path("fleet")
-      expect(page.css("main a.btn").map { [ _1.text, _1["href"] ] }).to eq([ [ "Move VMs out", instance_path(sandbox, tab: "settings", anchor: "move_heading") ] ])
+      expect(page.css("main a.btn").map { [ _1.text, _1["href"] ] }).to eq([ [ "Move instances out", instance_path(sandbox, tab: "settings", anchor: "move_heading") ] ])
       expect(page.at_css("#move_refused")).to be_nil
       fleet_tenant.update!(state: "deleting")
       get legacy_tenant_path("fleet")
-      expect(page.at_css("#move_refused").text).to include("No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written.")
+      expect(page.at_css("#move_refused").text).to include("No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written.")
       Instance.where(tenant: "legacy/fleet").update_all(removed_at: Time.current)
       get legacy_tenant_path("fleet")
-      expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no VMs left to move.")
+      expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no instances left to move.")
     end
 
     it "shows the legacy tenant's Access tab: ports in, grants out and egress, and its VMs on tenant fleet's network" do
@@ -250,16 +250,16 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     it "shows the header, the rail and the VMs tab, with Request VM fixed to the tenant" do
       get tenant_path("web")
       expect(facts["Terraform root"]).to eq("tf-config/tenants/web")
-      expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'web')}']").text).to eq("Request VM")
+      expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'web')}']").text).to eq("Request instance")
       expect(page.at_css("#request_refused")).to be_nil
       expect(page.at_css(".callout-note")).to be_nil # no legacy namesake
-      expect(rail).to eq([ [ "VMs", "2 of 13", "All in the tenant" ],
+      expect(rail).to eq([ [ "Instances", "2 of 13", "All in the tenant" ],
                            [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
                            [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ] ])
       expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access].map { tenant_path("web", tab: _1) })
       # No Backups tab or signal (owner, 2026-12-17): each VM's Services signal carries its backups.
-      expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "VMs1 (1 needs attention)", "Access", "Activity" ])
+      expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "Instances1 (1 needs attention)", "Access", "Activity" ])
       dump("tenant")
       expect(page.css("td.c-name a").map(&:text)).to eq(%w[db api]) # attention first
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Tenant web In its /28", "Tenant web In its /28" ])
@@ -288,9 +288,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
       get tenant_path("web")
       expect(rail[2]).to eq([ "Changes", "2 need you (needs attention)", "##{waiting.id} waiting; ##{failed.id} apply failed" ])
-      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
-      expect(page.at_css("#request_refused").text.squish).to include("Tenant web is full", "room for 13 VMs")
-      expect(rail[0]).to eq([ "VMs", "13 of 13 (needs attention)", "All in the tenant" ])
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
+      expect(page.at_css("#request_refused").text.squish).to include("Tenant web is full", "room for 13 instances")
+      expect(rail[0]).to eq([ "Instances", "13 of 13 (needs attention)", "All in the tenant" ])
     end
   end
 
@@ -303,11 +303,11 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(text).to include("Waiting for you Private")
       expect(facts).to include("Change" => "Change ##{first.id}, opened #{first.created_at.utc.strftime('%-d %b %H:%M UTC')}", "OPNsense interface" => "Not assigned")
       expect(page.at_css("a[href^='#{new_vm_request_path}']")).to be_nil
-      expect(page.at_css("button[aria-disabled=true]").text).to eq("Request VM")
+      expect(page.at_css("button[aria-disabled=true]").text).to eq("Request instance")
       callout = page.at_css("#request_refused").text.squish
-      expect(callout).to include("Request VM opens when tenant ci is ready", "Its first change, for its port group and VLAN device, is change ##{first.id} (waiting for approval).")
+      expect(callout).to include("Request instance opens when tenant ci is ready", "Its first change, for its port group and VLAN device, is change ##{first.id} (waiting for approval).")
       expect(page.at_css("ul[aria-label='Tenant health']")).to be_nil
-      expect(text).to include("Once the tenant is ready and its root written, a VM requested here takes the next free address in 10.29.192.0/28.")
+      expect(text).to include("Once the tenant is ready and its root written, an instance requested here takes the next free address in 10.29.192.0/28.")
       expect(page.at_css("section#delete h2").text).to eq("Clear tenant ci")
 
       first.update!(state: "applied", merge_sha: "e" * 40, merged_at: Time.current)
@@ -342,7 +342,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     it "refuses the request form by its address, with the reason before the form" do
       get new_vm_request_path(tenant: "ci")
       alert = page.at_css(".notice-alert[role=alert]")
-      expect(alert.text.squish).to include("ci can't take a VM now.", "isn't ready yet (creating)")
+      expect(alert.text.squish).to include("ci can't take an instance now.", "isn't ready yet (creating)")
       expect(alert.at_css("a")["href"]).to eq(tenant_path("ci"))
       expect(page.at_css("select#vm_request_tenant")).to be_present
     end
@@ -419,8 +419,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     it "offers only Move VMs out, says the console moves last, and reads every tab" do
       get legacy_tenant_path("platform")
       expect(text).to include("Legacy", "Planning now.")
-      expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
-      expect(page.at_css("#move_refused").text).to include("No new tenant can take its VMs yet")
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move instances out")
+      expect(page.at_css("#move_refused").text).to include("No new tenant can take its instances yet")
       expect(page.at_css("#legacy_why a")).to be_nil # no new tenant called platform
       expect(page.at_css("ul[aria-label='Tenant health']")).to be_nil
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Legacy protected /24 Moves last, by hand, from Settings", "Legacy protected /24 Move out from Settings" ])
@@ -434,7 +434,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
     it "refuses the request form by its address: a legacy tenant takes no new VMs" do
       get new_vm_request_path(tenant: "legacy/platform")
-      expect(page.at_css(".notice-alert[role=alert]").text.squish).to include("platform (Legacy) Legacy can't take a VM now.", "is a legacy tenant: it takes no new VMs")
+      expect(page.at_css(".notice-alert[role=alert]").text.squish).to include("platform (Legacy) Legacy can't take an instance now.", "is a legacy tenant: it takes no new instances")
     end
 
     it "lists a VM no plan has placed as not recorded" do
@@ -446,16 +446,16 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   it "says a legacy tenant with no VMs has none left, on each tab, and draws Move VMs out off" do
     get legacy_tenant_path("shadetree")
-    expect(text).to include("No VMs in shadetree (Legacy) yet")
-    expect(facts).to include("Network" => "No VMs left", "VMs" => "None left")
-    expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move VMs out")
-    expect(page.at_css("#move_refused").text).to include("shadetree (Legacy) has no VMs left to move.")
+    expect(text).to include("No instances in shadetree (Legacy) yet")
+    expect(facts).to include("Network" => "No instances left", "Instances" => "None left")
+    expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move instances out")
+    expect(page.at_css("#move_refused").text).to include("shadetree (Legacy) has no instances left to move.")
     expect(page.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. Its root hasn't been read for this card yet: Check again runs a plan that reads its state.")
     expect(page.at_css("a[href='#{instances_path(tenant: 'legacy/shadetree')}']")).to be_nil
     # The Backups tab is gone (owner, 2026-12-17): its old address shows VMs, as an unknown tab does.
     %w[backups nope].each do |tab|
       get legacy_tenant_path("shadetree", tab:)
-      expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("VMs")
+      expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Instances")
     end
     vm("ghost", tenant: "legacy/shadetree", network: nil)
     get legacy_tenant_path("shadetree")
@@ -588,7 +588,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       ci = tenant("ci", change_request: made, root_written: true)
       get tenant_path("ci")
       expect(facts).to include("Terraform root" => "tf-config/tenants/ci", "State" => "tenants/ci")
-      expect(page.at_css("main a.btn[href='#{new_vm_request_path(tenant: 'ci')}']").text).to eq("Request VM")
+      expect(page.at_css("main a.btn[href='#{new_vm_request_path(tenant: 'ci')}']").text).to eq("Request instance")
       expect(page.at_css("#request_refused")).to be_nil
       delete = page.at_css("section#delete")
       expect(delete.text.squish).to include("its VLAN device and its port group, and its root folder tf-config/tenants/ci/.", "The empty state object stays in the bucket.")
@@ -607,8 +607,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       tenant("ci", state: "creating", change_request: made, root_written: true)
       get tenant_path("ci")
       expect(facts).to include("Terraform root" => "tf-config/tenants/ci", "State" => "tenants/ci")
-      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request VM")
-      expect(page.at_css("#request_refused").text.squish).to include("Request VM opens when tenant ci is ready", "Its port group, VLAN device and empty root tf-config/tenants/ci are applied.")
+      expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
+      expect(page.at_css("#request_refused").text.squish).to include("Request instance opens when tenant ci is ready", "Its port group, VLAN device and empty root tf-config/tenants/ci are applied.")
     end
   end
 
@@ -627,9 +627,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("protected")
       previews = page.css("[data-posture-preview-target=preview]")
       expect(previews.map { [ _1["data-posture"], _1["hidden"].nil? ] }).to eq([ [ "public", false ], [ "protected", true ], [ "private", false ] ]) # the chosen one shown
-      expect(previews[1].text.squish).to include("2701, the next free in 2701–2799", "10.27.192.0/28: gateway 10.27.192.1, 13 VM addresses 10.27.192.2–10.27.192.14",
+      expect(previews[1].text.squish).to include("2701, the next free in 2701–2799", "10.27.192.0/28: gateway 10.27.192.1, 13 instance addresses 10.27.192.2–10.27.192.14",
                                                  "Port group t_<name> on vSwitch0", "VLAN device on igb1", "alias opw_t_<name>",
-                                                 "tf-config/tenants/<name>/, state prefix tenants/<name>: backend.tf, providers.tf, variables.tf and the provider lock, generated by the console, with no VMs yet")
+                                                 "tf-config/tenants/<name>/, state prefix tenants/<name>: backend.tf, providers.tf, variables.tf and the provider lock, generated by the console, with no instances yet")
       expect(previews[1].css("[data-posture-preview-target=root]").map(&:text)).to eq([ "<name>", "<name>" ])
       expect(previews[0].text.squish).to include("2801", "Public's uplink is a direct cable")
       expect(page.css("section[aria-labelledby=creates_heading] ol li").map { _1.text.squish.first(30) })

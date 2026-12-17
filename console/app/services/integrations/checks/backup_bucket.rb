@@ -25,7 +25,7 @@ module Integrations
         rescue Integrations::BackupBucket::Unreadable => e
           stop("The age identity can't be used: #{e.message}")
         end
-        passed("The age identity's recipient, which the VMs encrypt pg_dump backups to: #{recipient}")
+        passed("The age identity's recipient, which the instances encrypt pg_dump backups to: #{recipient}")
 
         writer, reader, pgbackrest = %w[writer reader pgbackrest].map { |role| token_for(role, bundle[role]) }
         object = "pgdump/daily/_check/#{Time.current.utc.strftime('%Y%m%dT%H%M%SZ')}.txt"

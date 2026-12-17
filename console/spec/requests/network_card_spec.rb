@@ -47,7 +47,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
 
     post expose_instance_path(stg), params: { expose_request: { name: "ssh", ports: "2222", protocol: "TCP" } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#expose_dialog [role=alert]").text.squish).to eq("Nothing was exposed. Name is exposed already on this VM")
+    expect(page.at_css("#expose_dialog [role=alert]").text.squish).to eq("Nothing was exposed. Name is exposed already on this instance")
     expect(page.at_css("#expose_request_ports")["value"]).to eq("2222")
     get instance_path(stg, dialog: "expose", preset: "custom")
     expect(page.at_css("#expose_preset_custom")["checked"]).to be_present

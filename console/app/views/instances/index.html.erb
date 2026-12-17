@@ -14,10 +14,10 @@
   <% end %>
   <%# Filtered to one new tenant, a request opens in it (refused there if it can't take a VM); else the form's own Tenant
       select. Filtered to a legacy tenant, none is offered: a legacy tenant takes no new VMs. %>
-  <% unless tenant && Tenants::Roots.legacy?(tenant) %><%= link_to "Request VM", new_vm_request_path(tenant:), class: "btn" %><% end %>
+  <% unless tenant && Tenants::Roots.legacy?(tenant) %><%= link_to "Request instance", new_vm_request_path(tenant:), class: "btn" %><% end %>
 <% end %>
 <% if @total.zero? %>
-  <%= render "shared/empty", what: "Every VM in each tenant's Terraform root, with its state, size and address. Refresh starts a plan of each tenant's root, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
+  <%= render "shared/empty", what: "Every instance in each tenant's Terraform root, with its state, size and address. Refresh starts a plan of each tenant's root, which reads them from git, state and vSphere.", phase: "a plan (Refresh)" %>
 <% else %>
   <%= form_with url: instances_path, method: :get, id: "instance_filters", class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
     <% @filters.slice(:show, :sort, :dir).compact.each do |name, value| %>

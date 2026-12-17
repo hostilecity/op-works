@@ -64,7 +64,7 @@ RSpec.describe Generated::Writer do
 
   it "refuses a folder that isn't a real one, or holds anything but plain files, or a VM's file" do
     File.write(at("#{folder}/instance_security.tf"), "# generated\n")
-    expect(refused).to eq([ :not_empty, "#{folder}/instance_security.tf is still on main: retire or move its VM, and tidy its move, first." ])
+    expect(refused).to eq([ :not_empty, "#{folder}/instance_security.tf is still on main: retire or move its instance, and tidy its move, first." ])
     File.delete(at("#{folder}/instance_security.tf"))
     FileUtils.mkdir_p(at("#{folder}/.terraform"))
     expect(refused).to eq([ :outside, "#{folder}/.terraform isn't a regular file: the console removes a root folder only as plain files, never through a link." ])

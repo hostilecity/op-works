@@ -135,7 +135,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       [ "shadetree_production_cache", "1.12 GB", "—", "Steady", "Backed up" ], [ "shadetree_production_queue", "1.58 GB", "9", "Steady", "Backed up" ]
     ])
     expect(databases.at_css("svg[role=img]")["aria-label"]).to eq("shadetree_production went from 15.2 GB to 17.1 GB in 90 days; the 112 GB disk has 46.5 GB free")
-    expect(databases.text.squish).to include("Download CSV", "The data is in /opt/postgres/data on the VM's 112 GB disk (/).", "the disk is full in almost 6 years",
+    expect(databases.text.squish).to include("Download CSV", "The data is in /opt/postgres/data on the instance's 112 GB disk (/).", "the disk is full in almost 6 years",
                                              "an alert fires when it is due within 30 days")
     expect(page.css("section[aria-labelledby=pg_tables_heading] tbody tr").map { _1.at_css("b").text }).to eq(%w[jobs invoices line_items solid_queue_jobs users active_storage_blobs])
     expect(page.css("section[aria-labelledby=pg_tables_heading] tr.warn").map { _1.at_css("b").text }).to eq(%w[solid_queue_jobs])
@@ -171,7 +171,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     expect(page.text.squish).to include("No tables yet.", "Not read: shadetree_production_queue (too many connections)", "Not enough samples")
     get instance_path(vm, tab: "postgres", dialog: "restore_test")
     dump("postgres-restore-test-refused")
-    expect(dialog.text.squish).to include("Test restore failed", "Not enough free disk for a restore test", "Free disk space on the VM")
+    expect(dialog.text.squish).to include("Test restore failed", "Not enough free disk for a restore test", "Free disk space on the instance")
     expect(dialog.css(".svc-df a").map(&:text)).to eq([ "Resize disk", "Done" ])
 
     PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6", "dead" => [], "bloat" => [], "unused" => [], "sessions" => [
@@ -194,7 +194,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
     it "reads PostgreSQL again, once, with VM access and PostgreSQL on main" do
       post refresh_postgres_instance_path(vm)
-      expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
       vm_access!
       expect { post refresh_postgres_instance_path(vm) }.to change(Run, :count).by(1)
       expect(response).to redirect_to(instance_path(vm, tab: "postgres"))
@@ -209,7 +209,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
     it "starts the backup run with no confirmation, says which run, and says when one is already on its way" do
       post back_up_now_instance_path(vm)
-      expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
       bucket!
       expect { post back_up_now_instance_path(vm) }.to change(Run, :count).by(1)
@@ -247,7 +247,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(form["action"]).to eq(maintain_postgres_instance_path(vm))
 
       post maintain_postgres_instance_path(vm), params: { maintenance: { action: "vacuum", database: "shadetree_production_queue", schema: "public", table: "solid_queue_jobs", scope: "table" } }
-      expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
       vm_access!
       post maintain_postgres_instance_path(vm), params: { maintenance: { action: "vacuum", database: "shadetree_production_queue", schema: "public", table: "solid_queue_jobs", scope: "table" } }
       run = Run.last
@@ -336,7 +336,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(response).to have_http_status(:forbidden)
       expect(Run.where(job_type: "postgres_upgrade")).to be_empty
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: totp_code(totp_secret) }
-      expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
       vm_access!
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: totp_code(totp_secret, offset: 1) }
       run = Run.last

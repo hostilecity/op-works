@@ -62,7 +62,7 @@ RSpec.describe Runs::FleetPreregisterJob do
 
   {
     "not_found" => [ 404, "fleet-cmdb already has a host named stg-fleet (#377) that the console didn't pre-register. Retire it in fleet-cmdb, or request another name" ],
-    "host_enrolled" => [ 409, "fleet-cmdb's host stg-fleet (#377) has enrolled an agent already, so it isn't a new VM's" ],
+    "host_enrolled" => [ 409, "fleet-cmdb's host stg-fleet (#377) has enrolled an agent already, so it isn't a new instance's" ],
     "host_retired" => [ 409, "was retired while the console asked for its token: pre-register again" ]
   }.each do |code, (status, message)|
     it "fails the change and says what to do when an existing host isn't one to reuse (#{code})" do
@@ -241,7 +241,7 @@ RSpec.describe Runs::FleetPreregisterJob do
                                    fleet_state: "retire_failed", merge_sha: "b" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
     described_class.perform_now(run.id)
-    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) is the old VM's: change ##{retire.id} retired that VM, but not its host in fleet-cmdb. " \
+    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) is the old instance's: change ##{retire.id} retired that instance, but not its host in fleet-cmdb. " \
                                           "Use \"Retire in fleet-cmdb again\" on change ##{retire.id}, or retire host #412 in fleet-cmdb, then pre-register again")
     expect(retire.reload.fleet_retire_again?).to be(true) # the way out it names is open: this request failed, so the name is free
   end
@@ -258,7 +258,7 @@ RSpec.describe Runs::FleetPreregisterJob do
     stub_request(:post, "#{api}/hosts").to_return(error("host_exists", status: 409, host_id: 412))
     stub_request(:post, "#{api}/hosts/412/enrollment_token").to_return(error("host_enrolled", status: 409))
     described_class.perform_now(run.id)
-    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) has enrolled: the VM exists and its agent runs, so it needs no new token. " \
+    expect(change.reload.fleet_note).to eq("fleet-cmdb's host stg-fleet (#412) has enrolled: the instance exists and its agent runs, so it needs no new token. " \
                                           "Refresh Instances to see it; this change needs nothing more")
   end
 
