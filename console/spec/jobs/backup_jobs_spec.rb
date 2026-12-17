@@ -250,7 +250,8 @@ RSpec.describe "Backup jobs" do
       run = restore(time: "2026-12-07 05:50:00")
       expect(run).to have_attributes(state: "succeeded", summary: "Restored shadetree_production into shadetree_restored on shadetree as at 2026-12-07 05:50:00 UTC. Check it, then point the app at it or copy what you need.")
       expect(calls.last["args"]).to include("restore.yml")
-      expect(calls.last["restore"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_restored", "OP_WORKS_RESTORE_TIME" => "2026-12-07 05:50:00")
+      expect(calls.last["restore"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_restored", "OP_WORKS_RESTORE_TIME" => "2026-12-07 05:50:00",
+                                          "OP_WORKS_RESTORE_MODE" => "new", "OP_WORKS_RESTORE_KEEP" => "")
     end
 
     it "fetches and decrypts pg_dump's newest dump for the play, and refuses a point in time for pg_dump" do

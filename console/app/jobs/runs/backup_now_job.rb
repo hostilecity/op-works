@@ -1,0 +1,65 @@
+module Runs
+  # Back up now (SERVICE-TABS-POSTGRES, FR-5.1): one backup of an instance outside its schedule, from the PostgreSQL
+  # tab, with no confirmation since it only adds a backup. ansible/backup_now.yml starts the method's unit once
+  # (op-works-backup.service for pg_dump, op-works-backup-diff.service for pgBackRest's differential) and waits for it to
+  # end; it refuses while any backup unit runs. The unit reports no progress, so neither does the run. When the unit ends
+  # the run starts the usual backup check, and the tab's last backup, size and duration come from that.
+  class BackupNowJob < RunJob
+    include BackupWork
+
+    job_type "backup_now"
+    NEEDED = %w[github vm_access].freeze
+    READS_REPORTS = true
+    parameter :tenant, :tenant
+    parameter :instance, :name
+    # Its own key, not the Ansible one: a backup may take hours, and reads, checks and maintenance go on beside it as
+    # they do beside the timer's.
+    limits_concurrency to: 1, key: ->(run_id) { "backup_now:#{Run.find(run_id).parameters['instance']}" }, duration: 7.hours
+    ANSIBLE_TIMEOUT = (6.hours + 15.minutes)
+    BUSY = "OP_WORKS_BACKUP_NOW_BUSY ".freeze
+    DONE = "OP_WORKS_BACKUP_NOW ".freeze
+    UNITS = { "pg_dump" => "op-works-backup.service", "pgbackrest" => "op-works-backup-diff.service" }.freeze
+
+    def execute(run, log)
+      tenant, name = run.parameters.values_at("tenant", "instance")
+      in_workspace(run) do |workspace|
+        run.update_columns(commit_sha: clone(log, workspace))
+        host = ansible_host(log, workspace, tenant, name)
+        method = backup_inputs!["method"]
+        recap = playbook(log, workspace, host, {}, check: false, file: "backup_now.yml")
+        refuse_busy!(run)
+        raise Runs::Failure.new("check_failed", "The backup didn't start#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: the log says why.") unless recap&.finished?
+
+        ended = reported(run)
+        Runs.check_backups!(tenant:, name:, actor: Audit::SYSTEM)
+        took = ended["ended"].to_i - ended["started"].to_i
+        what = method == "pgbackrest" ? "A pgBackRest differential" : "A pg_dump of each database"
+        raise Runs::Failure.new("exit_status", "#{what} failed (#{UNITS.fetch(method)}: #{ended['result'].presence || 'no result'}). A backup check was started.") unless ended["result"] == "success"
+
+        summary = "#{what} finished in #{ActiveSupport::Duration.build(took.clamp(0, 10.days.to_i)).inspect}. A backup check was started: the tab shows its size from there."
+        run.update_columns(summary:)
+        log.console(summary)
+      end
+    end
+
+    private
+
+    # Another backup was running: which, and since when, from the play's line.
+    def refuse_busy!(run)
+      message = play_messages(run, BUSY).last or return
+      unit, since = JSON.parse(message.delete_prefix(BUSY))
+      started = since.to_i.positive? ? " started #{Time.zone.at(since.to_i).utc.strftime('%-d %b %H:%M')} UTC" : ""
+      raise Runs::Failure.new("refused", "A backup is already running (#{unit}#{started}). Wait for it to end, then back up again if you still need to.")
+    rescue JSON::ParserError, TypeError
+      raise Runs::Failure.new("refused", "A backup is already running. Wait for it to end, then back up again if you still need to.")
+    end
+
+    def reported(run)
+      message = play_messages(run, DONE).last or raise Runs::Failure.new("error", "The play reported nothing.")
+      report = JSON.parse(message.delete_prefix(DONE))
+      report.is_a?(Hash) ? report : raise(Runs::Failure.new("error", "The play's report isn't the shape backup_now.yml prints."))
+    rescue JSON::ParserError
+      raise Runs::Failure.new("error", "The play's report isn't the shape backup_now.yml prints.")
+    end
+  end
+end

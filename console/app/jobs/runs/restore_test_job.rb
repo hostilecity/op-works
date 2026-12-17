@@ -26,6 +26,7 @@ module Runs
         inputs = backup_inputs!
         env = inputs["method"] == "pg_dump" ? { "OP_WORKS_RESTORE_DUMPS" => fetch_dumps(log, workspace, name, inputs["databases"]).to_s } : {}
         recap = playbook(log, workspace, host, env, check: false, file: "restore_test.yml")
+        refuse_for_room!(run) unless recap&.finished?
         raise Runs::Failure.new("check_failed", "The restore test didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
         counts = reported(run)

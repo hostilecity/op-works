@@ -112,8 +112,12 @@ module Runs
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
     # Returns the host's recap from this command's own lines in the log, with its exit status, or nil when they have none
     # (cut, or Ansible stopped before it): an earlier playbook's recap in the same run is never taken for it.
-    def playbook(log, workspace, host, env, check:, file: "playbook.yml")
-      argv = [ "ansible-playbook", file, "--limit", host, "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
+    #
+    # tags: only these roles' plays. extra_vars: role variables this run alone sets (a minor upgrade's postgres_pull),
+    # given before the connection, which still beats them.
+    def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
+      argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
+               "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
       status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
       recap(host, after:, status:)
@@ -141,6 +145,15 @@ module Runs
       lines.map { JSON.parse("{#{_1.strip.delete_suffix(',')}}").fetch("msg") }.select { _1.start_with?(marker) }
     rescue JSON::ParserError, KeyError, TypeError
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
+    end
+
+    # A play's refusal for disk room ("Not enough free disk ..."), its assertion's own words, which say what to free:
+    # raised as the run's refusal instead of a bare recap (restore test, restore, reindex; SERVICE-TABS-POSTGRES).
+    ROOM = "Not enough free disk".freeze
+
+    def refuse_for_room!(run)
+      room = play_messages(run, ROOM).last
+      raise Runs::Failure.new("refused", room.squish) if room
     end
 
     # What a check's recap says, for a change's plan summary.

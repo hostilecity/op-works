@@ -142,7 +142,7 @@ module InstancesHelper
   # Between Services and Access, a tab per service that is on main and applied (SERVICES-MARKETPLACE), keyed by its role;
   # the Backups tab is PostgreSQL's now.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "access" => "Access", "settings" => "Settings" }.freeze
-  ACTION_TABS = { "install_service" => "services", "change_access" => "access", "change_backups" => "postgres", "check_backups" => "postgres",
+  ACTION_TABS = { "install_service" => "services", "change_access" => "access", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
                   "resize" => "settings", "retire" => "settings", "move" => "settings" }.freeze
 
   # The page's marketplace, read once per request.

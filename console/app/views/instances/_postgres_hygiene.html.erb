@@ -1,0 +1,69 @@
+<%# Hygiene (SERVICE-TABS-POSTGRES; mockup services-v3-postgres.html), from the last read: tables over 20% dead rows
+    (VACUUM ANALYZE), bloated indexes (reindex concurrently), sessions idle in a transaction (End session) and queries
+    running over 5 minutes, unused indexes (dropped in the app's migrations, never by the console), and a newer minor
+    version (upgraded from the Version tile). A statement shows with every literal as $n: values never reach a page. %>
+<%# locals: (instance:, read:) %>
+<% newer = read.newer_version %>
+<% count = read.dead.size + read.bloat.size + read.sessions.size + read.unused.size + (newer ? 1 : 0) %>
+<section class="pg-sec scroll-mt-4" id="hygiene" aria-labelledby="pg_hygiene_heading">
+  <div class="pg-sec-h"><h2 id="pg_hygiene_heading">Hygiene</h2><span class="aside"><%= count.zero? ? "Nothing to look at" : "#{count} to look at" %></span></div>
+  <ul>
+    <% read.dead.each do |t| %>
+      <li class="pg-row">
+        <%= status(:warn, "") %>
+        <div class="t">
+          <b><span class="font-mono"><%= t["table"] %></span> is <%= pg_pct(pg_dead_pct(t["live"], t["dead"])) %> dead rows</b>
+          <p class="pg-small"><%= t["database"] %> · autovacuum last finished <%= pg_when(t["autovacuum"]).then { _1 == "Never" ? "never, since the statistics began" : _1.downcase_first } %>.</p>
+          <div class="al"><%= link_to "VACUUM ANALYZE", instance_path(instance, tab: "postgres", dialog: "vacuum", database: t["database"], schema: t["schema"], table: t["table"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
+        </div>
+      </li>
+    <% end %>
+    <% read.bloat.each do |i| %>
+      <li class="pg-row">
+        <%= status(:warn, "") %>
+        <div class="t">
+          <b><span class="font-mono"><%= i["index"] %></span> is about <%= pg_pct(i["bloat_pct"]) %> bloat (<%= pg_bytes(i["bloat_bytes"]) %>)</b>
+          <p class="pg-small">On <span class="font-mono"><%= i["table"] %></span> in <%= i["database"] %>. Estimated from the catalog's statistics, not measured.</p>
+          <div class="al"><%= link_to "Reindex concurrently", instance_path(instance, tab: "postgres", dialog: "reindex", database: i["database"], schema: i["schema"], index: i["index"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
+        </div>
+      </li>
+    <% end %>
+    <% read.idle_sessions.each do |s| %>
+      <li class="pg-row">
+        <%= status(:warn, "") %>
+        <div class="t">
+          <b>A session idle in a transaction for <%= pg_duration(s["seconds"]) %></b>
+          <p class="pg-small"><span class="font-mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="font-mono break-all"><%= s["statement"] %></span> (values hidden)</p>
+          <div class="al"><%= link_to "End session", instance_path(instance, tab: "postgres", dialog: "terminate", pid: s["pid"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
+        </div>
+      </li>
+    <% end %>
+    <% read.long_queries.each do |s| %>
+      <li class="pg-row">
+        <%= status(:warn, "") %>
+        <div class="t">
+          <b>A query running for <%= pg_duration(s["seconds"]) %></b>
+          <p class="pg-small"><span class="font-mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="font-mono break-all"><%= s["statement"] %></span> (values hidden)</p>
+        </div>
+      </li>
+    <% end %>
+    <% if read.long_queries.empty? %>
+      <li class="pg-row"><%= status(:ok, "") %><div class="t"><b>No long-running queries</b><p class="pg-small">None over 5 min at the last read.</p></div></li>
+    <% end %>
+    <% read.unused.each do |i| %>
+      <li class="pg-row">
+        <span class="ico-info"><%= icon(:info, size: 16) %></span>
+        <div class="t">
+          <b><span class="font-mono"><%= i["index"] %></span>: <%= pg_bytes(i["bytes"]) %>, no scans<%= " in #{time_ago_in_words(Time.zone.at(i['since']))}" if i["since"] %></b>
+          <p class="pg-small">On <span class="font-mono"><%= i["table"] %></span> in <%= i["database"] %>, since the statistics were reset. Drop it in the app's migrations; the console doesn't drop indexes.</p>
+        </div>
+      </li>
+    <% end %>
+    <% if newer %>
+      <li class="pg-row">
+        <span class="ico-info"><%= icon(:info, size: 16) %></span>
+        <div class="t"><b>PostgreSQL <%= newer %> is out</b><p class="pg-small"><%= read.version %> runs now. Upgrade from the Version tile above; the registry's postgres:17 is <%= newer %>.</p></div>
+      </li>
+    <% end %>
+  </ul>
+</section>

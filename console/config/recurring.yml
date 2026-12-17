@@ -35,6 +35,10 @@ production:
   check_sizes:
     class: SizeChecksJob
     schedule: "55 5 * * * Etc/UTC"
+  # The PostgreSQL tab's read of each instance with postgres (SERVICE-TABS-POSTGRES), refreshed hourly.
+  read_postgres:
+    class: PostgresReadsJob
+    schedule: every hour at minute 47
   # Backups are checked daily, after the night's runs (P5-RUNS, AC-5.3), and a restore test of each runs weekly.
   check_backups:
     class: BackupChecksJob

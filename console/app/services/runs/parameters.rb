@@ -42,9 +42,10 @@ module Runs
       [ values, errors ]
     end
 
-    KINDS = %i[tenant root name choice change_request identifier utc_time].freeze
+    KINDS = %i[tenant root name choice change_request identifier utc_time count].freeze
     IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
     UTC_TIME = /\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/
+    COUNT_MAX = (2**31) - 1
 
     private
 
@@ -64,6 +65,8 @@ module Runs
       when :identifier # a PostgreSQL name: a database (P5-RUNS)
         value.is_a?(String) && value.match?(IDENTIFIER) ? [ value, nil ] : [ nil, "must be lowercase letters, digits and _, starting with a letter or _" ]
       when :utc_time then check_utc_time(value)
+      when :count # a positive whole number that fits PostgreSQL's integer: a session's pid (SERVICE-TABS-POSTGRES)
+        (count = id_of(value)) && count.between?(1, COUNT_MAX) ? [ count, nil ] : [ nil, "must be a whole number from 1 to #{COUNT_MAX}" ]
       end
     end
 

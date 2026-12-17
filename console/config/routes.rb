@@ -52,6 +52,13 @@ Rails.application.routes.draw do
     post :check_backups, on: :member
     post :test_restore, on: :member
     post :restore, on: :member
+    # The PostgreSQL tab's runs (SERVICE-TABS-POSTGRES): its read, Back up now, maintenance and the minor upgrade.
+    member do
+      post "postgres/refresh" => "postgres#refresh", as: :refresh_postgres
+      post "postgres/backup" => "postgres#back_up_now", as: :back_up_now
+      post "postgres/maintain" => "postgres#maintain", as: :maintain_postgres
+      post "postgres/upgrade" => "postgres#upgrade", as: :upgrade_postgres
+    end
     get :sizes, on: :member
     post :change_access, on: :member
   end

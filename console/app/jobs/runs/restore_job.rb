@@ -1,9 +1,13 @@
 module Runs
-  # A restore into a new database beside the original (P5-RUNS, FR-5.4, AC-5.1), on the instance's VM
-  # (ansible/restore.yml): never over a database that exists. pgBackRest restores to its newest backup or to a chosen
-  # UTC time, into a scratch server, and the database is copied from there; for pg_dump the worker downloads and
-  # decrypts the database's newest dump first. The new database belongs to the app's user. Replacing the original is
-  # done by hand (docs/runbooks/console-setup.md), after checking the restored copy.
+  # A restore of one database on the instance's VM (P5-RUNS, FR-5.4, AC-5.1; ansible/restore.yml). pgBackRest restores
+  # to its newest backup or to a chosen UTC time, into a scratch server, and the database is copied from there; for
+  # pg_dump the worker downloads and decrypts the database's newest dump first.
+  #
+  # mode new (the default): into a new database beside the original, never over one that exists, owned by the app's
+  # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a fresh second factor): the copy is made beside it
+  # as <database>_restoring while the app runs; then the original refuses connections (the app is down), a full backup
+  # of the method in use is taken, and the original is renamed <database>_before_<time>, kept with connections refused,
+  # as the copy takes its name.
   class RestoreJob < RunJob
     include BackupWork
 
@@ -15,17 +19,24 @@ module Runs
     parameter :database, :identifier
     parameter :into, :identifier, optional: true # <database>_restored when not given
     parameter :time, :utc_time, optional: true
+    parameter :mode, :choice, in: %w[new replace], optional: true # new when not given
     validate_parameters do |values|
+      next { "into" => "is chosen by the console when replacing" } if values["mode"] == "replace" && values["into"]
+
       { "into" => "must differ from the database restored" } if values["into"] == values["database"]
     end
     EXISTS = "OP_WORKS_RESTORE_EXISTS".freeze
     DROPPED = "OP_WORKS_RESTORE_DROPPED".freeze
+    STOPPED = "OP_WORKS_RESTORE_STOPPED".freeze
+    NOT_REPLACED = "OP_WORKS_RESTORE_NOT_REPLACED".freeze
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 12.hours
     ANSIBLE_TIMEOUT = 5.hours
 
     def execute(run, log)
-      tenant, name, database, into, time = run.parameters.values_at("tenant", "instance", "database", "into", "time")
-      into ||= "#{database}_restored".first(63)
+      tenant, name, database, into, time, mode = run.parameters.values_at("tenant", "instance", "database", "into", "time", "mode")
+      replace = mode == "replace"
+      into = replace ? "#{database.first(53)}_restoring" : (into || "#{database}_restored".first(63))
+      keep = "#{database.first(43)}_before_#{Time.current.utc.strftime('%Y%m%d%H%M')}" if replace
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
@@ -35,12 +46,19 @@ module Runs
 
         refuse_past_archive!(tenant, name, time) if time
 
-        env = { "OP_WORKS_RESTORE_DATABASE" => database, "OP_WORKS_RESTORE_INTO" => into, "OP_WORKS_RESTORE_TIME" => time.to_s }
+        env = { "OP_WORKS_RESTORE_DATABASE" => database, "OP_WORKS_RESTORE_INTO" => into, "OP_WORKS_RESTORE_TIME" => time.to_s,
+                "OP_WORKS_RESTORE_MODE" => replace ? "replace" : "new", "OP_WORKS_RESTORE_KEEP" => keep.to_s }
         env["OP_WORKS_RESTORE_DUMPS"] = fetch_dumps(log, workspace, name, [ database ]).to_s if inputs["method"] == "pg_dump"
         recap = playbook(log, workspace, host, env, check: false, file: "restore.yml")
-        raise Runs::Failure.new("check_failed", unfinished(run, recap, name, into)) unless recap&.finished?
+        refuse_for_room!(run) unless recap&.finished?
+        raise Runs::Failure.new("check_failed", unfinished(run, recap, name, into, database, keep)) unless recap&.finished?
 
-        summary = "Restored #{database} into #{into} on #{name}#{time ? " as at #{time} UTC" : ' from its newest backup'}. Check it, then point the app at it or copy what you need."
+        from = time ? " as at #{time} UTC" : " from its newest backup"
+        summary = "Restored #{database} into #{into} on #{name}#{from}. Check it, then point the app at it or copy what you need."
+        if replace
+          summary = "Replaced #{database} on #{name} with its backup#{from}, after a full backup. The database it replaced is kept as #{keep}, " \
+                    "taking no connections: drop it once the app is right."
+        end
         run.update_columns(summary:)
         log.console(summary)
       end
@@ -57,9 +75,18 @@ module Runs
     end
 
     # What the play's markers say happened to the new database: it existed already, was dropped, or may be left.
-    def unfinished(run, recap, name, into)
+    def unfinished(run, recap, name, into, database, keep)
       reached = recap ? ": #{recap.unreachable} unreachable, #{recap.failed} failed" : ""
-      return "A database named #{into} exists on #{name}: choose another name. Nothing was made or changed." if play_messages(run, EXISTS).any?
+      if play_messages(run, EXISTS).any?
+        return "A database named #{into} or #{keep} exists on #{name}: drop it first. Nothing was made or changed." if keep
+
+        return "A database named #{into} exists on #{name}: choose another name. Nothing was made or changed."
+      end
+      return "Nothing was replaced#{reached}: #{database} takes connections again, and the restored copy is kept as #{into}." if play_messages(run, NOT_REPLACED).any?
+      if play_messages(run, STOPPED).any?
+        return "The replace stopped part-way#{reached}, after #{database} stopped taking connections: follow the runbook to finish or undo it " \
+               "(docs/runbooks/console-setup.md)."
+      end
       return "The restore didn't finish#{reached}; the new database #{into} was dropped." if play_messages(run, DROPPED).any?
 
       "The restore didn't finish#{reached}. If #{into} was made on #{name}, drop it by hand (docs/runbooks/console-setup.md)."

@@ -1,0 +1,151 @@
+---
+# PostgreSQL maintenance on one host (SERVICE-TABS-POSTGRES): the console's postgres_maintenance run, limited to one
+# host. psql runs inside the container as the server's superuser over its socket, so no password is passed. The worker
+# names only a database, table, index or session its last read listed, and sets them as environment variables; they
+# are checked again here and reach SQL only through psql's variables, quoted with format('%I') (quote_ident):
+#   vacuum     VACUUM (ANALYZE, VERBOSE) a table, or the whole database when no table is given, within 2 hours.
+#   reindex    REINDEX ... CONCURRENTLY an index, or every index of a table, refused without free disk for one more copy
+#              (and 10% and 1 GB to spare); an invalid copy a failed run leaves is dropped.
+#   terminate  pg_terminate_backend(pid), only while that session is still idle in a transaction.
+# Prints OP_WORKS_PG_MAINTENANCE {"before": ..., "after": ..., "ended": ...}, which the worker reads back.
+- name: PostgreSQL maintenance
+  hosts: postgres
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  vars:
+    pg_action: "{{ lookup('env', 'OP_WORKS_PG_ACTION') }}"
+    pg_database: "{{ lookup('env', 'OP_WORKS_PG_DATABASE') }}"
+    pg_schema: "{{ lookup('env', 'OP_WORKS_PG_SCHEMA') | default('public', true) }}"
+    pg_table: "{{ lookup('env', 'OP_WORKS_PG_TABLE') }}"
+    pg_index: "{{ lookup('env', 'OP_WORKS_PG_INDEX') }}"
+    pg_pid: "{{ lookup('env', 'OP_WORKS_PG_PID') }}"
+    pg_psql: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet, --set=ON_ERROR_STOP=1]
+    pg_names: ["--dbname={{ pg_database }}", "--set=schema={{ pg_schema }}", "--set=tbl={{ pg_table }}", "--set=idx={{ pg_index }}"]
+    # The relation acted on, as SQL over psql's variables: the index, or the table.
+    pg_relation: "{{ \"format('%I.%I', :'schema', :'idx')\" if pg_index else \"format('%I.%I', :'schema', :'tbl')\" }}"
+  tasks:
+    - name: Check what to do
+      ansible.builtin.assert:
+        that:
+          - pg_action in ['vacuum', 'reindex', 'terminate']
+          - pg_database is match('^[a-z_][a-z0-9_]{0,62}$')
+          - pg_schema is match('^[a-z_][a-z0-9_]{0,62}$')
+          - pg_table == '' or pg_table is match('^[a-z_][a-z0-9_]{0,62}$')
+          - pg_index == '' or pg_index is match('^[a-z_][a-z0-9_]{0,62}$')
+          - pg_action != 'reindex' or (pg_table == '') != (pg_index == '')
+          - pg_action != 'terminate' or pg_pid is match('^[1-9][0-9]{0,9}$')
+        quiet: true
+
+    - name: VACUUM ANALYZE
+      when: pg_action == 'vacuum'
+      block:
+        - name: Read the dead rows before
+          ansible.builtin.command:
+            argv: "{{ pg_psql + pg_names }}"
+            stdin: >-
+              SELECT json_build_array(coalesce(sum(n_live_tup), 0), coalesce(sum(n_dead_tup), 0)) FROM pg_stat_user_tables
+              WHERE :'tbl' = '' OR (schemaname = :'schema' AND relname = :'tbl');
+          register: pg_before
+          changed_when: false
+
+        - name: Run VACUUM (ANALYZE, VERBOSE)
+          ansible.builtin.command:
+            argv: "{{ pg_psql + pg_names }}"
+            stdin: |-
+              SET statement_timeout = '2h';
+              SELECT CASE WHEN :'tbl' = '' THEN 'VACUUM (ANALYZE, VERBOSE)' ELSE format('VACUUM (ANALYZE, VERBOSE) %I.%I', :'schema', :'tbl') END \gexec
+          register: pg_vacuum
+          changed_when: true
+
+        - name: Read the dead rows after
+          ansible.builtin.command:
+            argv: "{{ pg_psql + pg_names }}"
+            stdin: >-
+              SELECT pg_stat_force_next_flush();
+              SELECT json_build_array(coalesce(sum(n_live_tup), 0), coalesce(sum(n_dead_tup), 0)) FROM pg_stat_user_tables
+              WHERE :'tbl' = '' OR (schemaname = :'schema' AND relname = :'tbl');
+          register: pg_after
+          changed_when: false
+
+        - name: Report the vacuum
+          ansible.builtin.debug:
+            msg: "OP_WORKS_PG_MAINTENANCE {{ {'before': pg_before.stdout_lines[-1] | from_json, 'after': pg_after.stdout_lines[-1] | from_json} | to_json }}"
+
+    - name: Reindex concurrently
+      when: pg_action == 'reindex'
+      block:
+        - name: Read the size and the room for a copy
+          ansible.builtin.shell:
+            cmd: >-
+              set -euo pipefail;
+              docker exec --interactive --user postgres postgres psql --no-psqlrc --no-align --tuples-only --quiet --set=ON_ERROR_STOP=1
+              --dbname={{ pg_database }} --set=schema={{ pg_schema }} --set=tbl={{ pg_table }} --set=idx={{ pg_index }}
+              <<< "SELECT CASE WHEN :'idx' = '' THEN pg_indexes_size({{ pg_relation }}::regclass) ELSE pg_relation_size({{ pg_relation }}::regclass) END";
+              df -B1 --output=avail /opt/postgres/data | tail -n 1
+            executable: /bin/bash
+          register: pg_room
+          changed_when: false
+
+        - name: Check there is room for one more copy
+          ansible.builtin.assert:
+            that:
+              - (pg_room.stdout_lines[1] | int) >= ((pg_room.stdout_lines[0] | int) * 1.1 + 1024 ** 3) | int
+            fail_msg: >-
+              Not enough free disk to reindex: {{ pg_room.stdout_lines[1] | int | human_readable }} free, and a copy of
+              {{ pg_room.stdout_lines[0] | int | human_readable }} needs that plus 10% and 1 GB. Free space or grow the disk.
+            quiet: true
+
+        - name: Reindex, dropping an invalid copy if it fails
+          block:
+            - name: Run REINDEX CONCURRENTLY
+              ansible.builtin.command:
+                argv: "{{ pg_psql + pg_names }}"
+                stdin: |-
+                  SET statement_timeout = '2h';
+                  SELECT format('REINDEX %s CONCURRENTLY %s', CASE WHEN :'idx' = '' THEN 'TABLE' ELSE 'INDEX' END, {{ pg_relation }}) \gexec
+              changed_when: true
+          rescue:
+            - name: Drop the invalid copy the failed reindex left
+              ansible.builtin.command:
+                argv: "{{ pg_psql + pg_names }}"
+                stdin: |-
+                  SELECT format('DROP INDEX CONCURRENTLY IF EXISTS %I.%I', n.nspname, c.relname)
+                    FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE NOT i.indisvalid AND c.relname ~ '_ccnew[0-9]*$'
+                     AND i.indrelid = (CASE WHEN :'idx' = '' THEN {{ pg_relation }}::regclass
+                                       ELSE (SELECT indrelid FROM pg_index WHERE indexrelid = {{ pg_relation }}::regclass)::regclass END) \gexec
+              changed_when: true
+
+            - name: Fail the run
+              ansible.builtin.fail:
+                msg: The reindex failed; any invalid copy was dropped and the old index stays. The task above it says why.
+
+        - name: Read the size after
+          ansible.builtin.command:
+            argv: "{{ pg_psql + pg_names }}"
+            stdin: >-
+              SELECT CASE WHEN :'idx' = '' THEN pg_indexes_size({{ pg_relation }}::regclass) ELSE pg_relation_size({{ pg_relation }}::regclass) END;
+          register: pg_size_after
+          changed_when: false
+
+        - name: Report the reindex
+          ansible.builtin.debug:
+            msg: "OP_WORKS_PG_MAINTENANCE {{ {'before': pg_room.stdout_lines[0] | int, 'after': pg_size_after.stdout | trim | int} | to_json }}"
+
+    # Only a session still idle in a transaction: one that went on or ended since the read is left alone.
+    - name: End the session
+      when: pg_action == 'terminate'
+      block:
+        - name: Run pg_terminate_backend
+          ansible.builtin.command:
+            argv: "{{ pg_psql + ['--dbname=postgres', '--set=pid=' ~ pg_pid] }}"
+            stdin: >-
+              SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity
+              WHERE pid = :pid AND state LIKE 'idle in transaction%';
+          register: pg_ended
+          changed_when: pg_ended.stdout | trim != '0'
+
+        - name: Report the session
+          ansible.builtin.debug:
+            msg: "OP_WORKS_PG_MAINTENANCE {{ {'ended': pg_ended.stdout | trim != '0'} | to_json }}"

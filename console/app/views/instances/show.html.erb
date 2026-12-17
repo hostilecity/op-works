@@ -164,7 +164,8 @@
 <% when "services" %>
   <div class="flex flex-col gap-5">
     <%= render "services", instance: @instance, marketplace: instance_marketplace %>
-    <div class="max-w-5xl"><%= render "sizes", instance: @instance %></div>
+    <%# With PostgreSQL, its tab charts the databases against the disk (SERVICE-TABS-POSTGRES). %>
+    <% unless instance_service_tabs.any? { _1.name == "postgres" } %><div class="max-w-5xl"><%= render "sizes", instance: @instance %></div><% end %>
   </div>
 <% when "access" %>
   <%= render "access", instance: @instance %>
