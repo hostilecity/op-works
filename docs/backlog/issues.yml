@@ -1211,3 +1211,19 @@
   - "github_runner's catalog entry has no depends_on; a runner installed alone has no Docker, no docker group membership and no Docker clean-up, shown by a check run."
   - "The runner VM's services file (runner-vms.md step 3) keeps docker and its check shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
   blocked_by: [OPS-RUNNER-VM]
+
+- key: LEGACY-REMOVAL
+  title: "FR-6.7, FR-S.7: remove every legacy reference once the last legacy tenant is deleted"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:terraform"
+  - "area:network"
+  covers: [FR-6.7, FR-S.7]
+  spec: specs/legacy-removal.md
+  goal: "Start when the last legacy root is deleted: the console, tf-config, Ansible, CI and docs lose the legacy tenants, legacy networks and legacy-only code paths, leaving new tenants and the system roots network and host."
+  done:
+  - "Tenant::LEGACY_NAMES, legacy keys, deleted_legacy_tenants, the legacy networks and port groups, the read-only legacy screens and the move flow's legacy source are gone, with a migration for the legacy rows."
+  - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
+  - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
+  blocked_by: []
