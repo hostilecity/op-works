@@ -25,6 +25,7 @@ module Runs
         fail!(run, "check_failed", "The restart didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: Retry.") unless recap&.finished?
 
         report = reported(run)
+        fail!(run, "refused", report["error"].to_s.first(200)) if report["error"].present?
         fail!(run, "refused", "A job was still running after 30 minutes, so the runner wasn't restarted. Retry once it ends.") if report["busy"] || !report["restarted"]
 
         unless report["active"] == "active"

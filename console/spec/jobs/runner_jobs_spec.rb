@@ -160,7 +160,10 @@ RSpec.describe "GitHub runner jobs" do
       (1..3).each { |page| runs!((1..100).map { workflow_run((page * 1000) + _1) }, page:) }
       stub_request(:get, %r{\A#{api}/runs/\d+/jobs}).to_return(status: 200, body: { jobs: [] }.to_json)
       read
-      expect(RunnerRead.sole.jobs_note).to eq("GitHub has more runs than one read covers: the next read goes on.")
+      expect(RunnerRead.sole.jobs_note).to eq("The week has more than 300 workflow runs: only the newest 300 are read. GitHub has more runs than one read covers: the next read goes on.")
+      RunnerRead.sole.update!(scanned_runs: (1..3).flat_map { |page| (1..100).map { "#{(page * 1000) + _1}/1" } })
+      read
+      expect(RunnerRead.sole.jobs_note).to eq("The week has more than 300 workflow runs: only the newest 300 are read.")
     end
 
     it "keeps the jobs and says why when GitHub can't be read, the runner serves another repository or isn't registered" do
@@ -277,6 +280,8 @@ RSpec.describe "GitHub runner jobs" do
       expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The restart didn't finish: 1 unreachable, 0 failed: Retry.")
       fake.join("out").write("PLAY RECAP ****\n")
       expect(restart.summary).to eq("The restart didn't finish: Retry.")
+      answer([ "OP_WORKS_RUNNER_RESTART #{{ restarted: false, busy: false, active: '', error: 'systemd has more than one runner service, so none was restarted.' }.to_json}" ])
+      expect(restart).to have_attributes(failure_reason: "refused", summary: "systemd has more than one runner service, so none was restarted.")
       answer([])
       expect(lines(restart).last).to eq("Failed: The play reported nothing.")
       [ "OP_WORKS_RUNNER_RESTART {", "OP_WORKS_RUNNER_RESTART {}" ].each do |bad|

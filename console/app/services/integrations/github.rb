@@ -163,8 +163,8 @@ module Integrations
     # the jobs of each run not in known ("id/attempt" of a completed run read before: its jobs can't change), at most
     # max_reads of them, keeping the jobs runner_name ran. Returns { jobs:, seen:, read:, completed:, complete:,
     # listed_all:, errors: }: seen, every run listed ("id/attempt"); read, the runs whose jobs were read; completed, those
-    # of them that had finished; listed_all, false when the week has more runs than RUN_PAGES; complete, false when a cap
-    # stopped it (the next read goes on); errors, GitHub's answer for each run whose jobs couldn't be read (it is tried
+    # of them that had finished; listed_all, false when the week has more runs than RUN_PAGES list (only the
+    # newest are ever read); complete, false when max_reads stopped it (the next read goes on); errors, GitHub's answer for each run whose jobs couldn't be read (it is tried
     # again next time, and the others are kept). Runs::Failure only when the runs can't be listed.
     RUN_PAGES = 3
     JOB_PAGES = 5
@@ -182,7 +182,7 @@ module Integrations
         listed_all = false if page == RUN_PAGES
       end
       unread = runs.reject { _1["status"] == "completed" && known.include?(run_key(_1)) }
-      found = { jobs: [], seen: runs.map { run_key(_1) }, read: [], completed: [], listed_all:, complete: listed_all && unread.size <= max_reads, errors: [] }
+      found = { jobs: [], seen: runs.map { run_key(_1) }, read: [], completed: [], listed_all:, complete: unread.size <= max_reads, errors: [] }
       unread.first(max_reads).each do |run|
         jobs = run_jobs(run["id"])
         next found[:errors] << jobs if jobs.is_a?(String)

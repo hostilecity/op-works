@@ -237,22 +237,51 @@
         owner: "{{ github_runner_user }}"
         mode: '0644'
 
+    # The service is the one actions.runner.* unit systemd has, never the name in the runner's folder (.service), which
+    # the runner's user, and so any job, can rewrite: a root start of what it names, or svc.sh run again as root once a
+    # job deleted that file, would hand a job root. svc.sh install runs only while systemd has no runner unit, which is
+    # before the runner is registered and has run any job.
+    - name: Find the runner's service
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+      register: github_runner_units
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: Install the runner's service
       ansible.builtin.command:
         argv: [./svc.sh, install, "{{ github_runner_user }}"]
         chdir: "{{ github_runner_home }}"
-        creates: "{{ github_runner_home }}/.service"
+      changed_when: true
+      when: github_runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list | length == 0
 
-    - name: Read the service's name
-      ansible.builtin.slurp:
-        src: "{{ github_runner_home }}/.service"
-      register: github_runner_service
-      check_mode: false
+    - name: Find the runner's service again
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+      register: github_runner_units
+      changed_when: false
       failed_when: false
+      check_mode: false
+
+    # Exactly one unit of svc.sh's naming. In --check on a new host there is none yet, and nothing is started.
+    - name: Name the runner's service
+      vars:
+        github_runner_unit: '^actions[.]runner[.][A-Za-z0-9._-]+[.]service$'
+        github_runner_names: "{{ github_runner_units.stdout_lines | map('split') | map('first') | select('match', github_runner_unit) | list }}"
+      ansible.builtin.set_fact:
+        github_runner_service: "{{ github_runner_names[0] if github_runner_names | length == 1 else '' }}"
+        github_runner_service_count: "{{ github_runner_names | length }}"
+
+    - name: Check there is one runner service
+      ansible.builtin.assert:
+        that: github_runner_service_count | int <= 1
+        fail_msg: systemd has more than one actions.runner.* service; remove the stale ones (svc.sh uninstall) and run this again.
+        quiet: true
 
     - name: Start the runner's service
       ansible.builtin.systemd_service:
-        name: "{{ github_runner_service.content | b64decode | trim }}"
+        name: "{{ github_runner_service }}"
         state: started
         enabled: true
-      when: github_runner_service.content is defined
+      when: github_runner_service | length > 0
