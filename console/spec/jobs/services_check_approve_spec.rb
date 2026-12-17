@@ -98,6 +98,43 @@ RSpec.describe "Check and approve" do
     expect(ServiceMarketplace.new(instance).check_and_approve?).to be(true)
   end
 
+  it "waits behind the same VM's earlier services apply, as any services change does, then applies" do
+    change = check_and_approve
+    Runs::ServiceProposeJob.perform_now(Run.find_by!(job_type: "service_propose").id)
+    earlier = Run.create!(job_type: "service_apply", parameters: { "tenant" => "fleet", "change_request" => change.id }, root: "fleet", state: "running",
+                          **Run.starter_columns(operator))
+    change.reload.approve!(actor: operator, plan_hash: change.plan_hash)
+    apply = change.reload.apply_run
+    Runs::ServiceApplyJob.perform_now(apply.id)
+    expect(apply.reload).to be_parked
+    expect(lines(apply)).to eq([ "Waiting for #{earlier.title}, started earlier, to end first." ])
+    expect(tool_calls("ansible-playbook").count).to eq(1) # the check only
+
+    earlier.update_columns(state: "succeeded")
+    expect(until_unparked(Runs::ServiceApplyJob, apply)).to eq(0)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha: nil)
+  end
+
+  it "supersedes a failed check-and-approve, approved or not, when the next change of the file is made" do
+    failed = check_and_approve
+    Runs::ServiceProposeJob.perform_now(Run.find_by!(job_type: "service_propose").id)
+    failed.reload.approve!(actor: operator, plan_hash: failed.plan_hash)
+    recap(unreachable: 1)
+    Runs::ServiceApplyJob.perform_now(failed.reload.apply_run_id)
+    expect(failed.reload).to have_attributes(state: "failed", approved_by_label: operator.email)
+    expect(ChangeRequest.checking_main).to eq([ failed ])
+
+    later = check_and_approve
+    expect(failed.reload).to have_attributes(state: "superseded", superseded_by: later)
+    expect(Run.where(job_type: "pull_close")).to be_empty # no pull request to close
+    expect(AuditEvent.where(action: Audit::Actions::CHANGE_SUPERSEDED).sole.changeset).to eq("state" => %w[failed superseded], "superseded_by" => later.id)
+
+    # The sweep too, for one a later change passed before superseding was recorded, with no open pull request to ask about.
+    failed.update_columns(state: "failed", superseded_by_id: nil)
+    expect(ChangeRequest.supersede_passed!(actor: Audit::SYSTEM, open: [])).to eq([ failed ])
+    expect(failed.reload.state).to eq("superseded")
+  end
+
   it "refuses while a change of the VM's services is open, with no services on main, or without VM access" do
     check_and_approve
     form = ServicesMainCheck.new(instance:)

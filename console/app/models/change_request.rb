@@ -212,6 +212,9 @@ class ChangeRequest < ApplicationRecord
   # request and merges nothing: its file is main's already, as a merged change's is.
   def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
 
+  # The changes checks_main? is true of, in SQL.
+  scope :checking_main, -> { where(kind: "services").where("files #> '{0,services,main}' = 'true'::jsonb") }
+
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
@@ -624,12 +627,13 @@ class ChangeRequest < ApplicationRecord
   # worker run. A new change of the file is only made once no earlier one is pending (the database's one pending change
   # per file), so these can't go on as they are: one whose Plan again was still offered had its pull request built on an
   # older main. Not an approved one (review of #273): its apply stopped around the merge, so whether it merged is
-  # unknown until Plan again asks GitHub, or the sweep finds its pull request still open (supersede_passed!). Returns
-  # them.
+  # unknown until Plan again asks GitHub, or the sweep finds its pull request still open (supersede_passed!). Check and
+  # approve's change (checks_main?) has nothing to merge, so it is superseded approved or not. Returns them.
   def supersede_earlier!(actor:)
     return [] unless SUPERSEDABLE_KINDS.include?(kind)
 
-    self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil, approved_at: nil).where(id: ...id).order(:id).lock.map do |earlier|
+    failed = self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil)
+    failed.where(approved_at: nil).or(failed.checking_main).where(id: ...id).order(:id).lock.map do |earlier|
       earlier.superseded!(by: self, actor:)
       earlier
     end
@@ -649,11 +653,12 @@ class ChangeRequest < ApplicationRecord
   # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
   # superseding was recorded, such as changes #13 and #15 on stg-shadetree's access file. Each is superseded by the first
   # change after it. An approved one, whose merge is otherwise unknown, only when GitHub has just listed its pull request
-  # open (open: the open pull requests' numbers), so not merged (review of #273). The sweep closes their pull requests
+  # open (open: the open pull requests' numbers), so not merged (review of #273), or Check and approve's, which has nothing
+  # to merge (SERVICES-CHECK-APPROVE). The sweep closes their pull requests
   # itself, so no pull_close run is started. Returns them.
   def self.supersede_passed!(actor:, open:)
     where(kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).order(:id).filter_map do |earlier|
-      next if earlier.approved_at && !open.include?(earlier.pr_number)
+      next if earlier.approved_at && !earlier.checks_main? && !open.include?(earlier.pr_number)
 
       later = where(target_path: earlier.target_path).where("id > ?", earlier.id).order(:id).first or next
       transaction do

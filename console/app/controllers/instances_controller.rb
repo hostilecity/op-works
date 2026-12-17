@@ -84,9 +84,14 @@ class InstancesController < ApplicationController
     redirect_to back, notice: run ? "Installing #{@instance.name}'s services again." : "An install of #{@instance.name}'s services is already on its way."
   end
 
-  # Check and approve (SERVICES-CHECK-APPROVE): opens a services change that checks main's services file and Ansible roles
-  # as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
+  # Check and approve (SERVICES-CHECK-APPROVE): only where the Services tab offers it (ServiceMarketplace#check_and_approve?),
+  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
   def check_approve_services
+    unless ServiceMarketplace.new(@instance).check_and_approve?
+      return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: " \
+                                                                          "#{@instance.name} needs neither now.")
+    end
+
     form = ServicesMainCheck.new(instance: @instance)
     change = form.submit!(actor: Current.operator)
     return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. #{form.errors.full_messages.to_sentence}") unless change

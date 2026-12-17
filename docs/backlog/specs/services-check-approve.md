@@ -12,11 +12,12 @@ The owner (2026-12-16): a requested VM's first install (`service_install`) is re
 
 ## Change
 
-- **Check and approve** opens a services change that writes nothing (`ServicesMainCheck`): its file entry is main's services as last recorded, marked `"main": true` (`ChangeRequest#checks_main?`). It has no pull request and merges nothing. Its propose run checks main as it is now (the path Plan again already takes for a merged change); its page shows that check "of commit … on main", the file as "unchanged, as on main", and says there is nothing to merge.
+- **Check and approve** opens a services change that writes nothing (`ServicesMainCheck`): its file entry is main's services as last recorded, marked `"main": true` (`ChangeRequest#checks_main?`). It has no pull request and merges nothing. Its propose run checks main as it is now (the path Plan again already takes for a merged change); its page shows that check "of commit … on main", the file as "not written: main's file is checked", and says there is nothing to merge.
 - Approval is the existing one: a fresh second factor, bound to the check's fingerprint and commit (`ChangeRequest#approve!`), audited as approved. `service_apply` skips the CI wait and the merge for it and, as for every services change, applies main only while main's file and tree have the approved fingerprint; otherwise it checks again and the change waits again. It ends applied, and the follow-up plan and check run as after any services apply. Proposed and approved are audited as for any change.
 - **Where it is offered.** On a failed card, in place of Retry, when Retry can't run: the first install was refused for a changed fingerprint, or a services change applied since, or Check and approve's own apply failed (unmerged with no pull request, it can't be planned again). Beside Check now when no card failed but the latest check found drift, or an apply stopped outside any service. Never while `ServicesRequest` refuses a change (an open change of the file or the VM, a hand-edited file, a held root), nor with no services on main. While it is open the failed card links to it.
 - **Words.** The install's refusal now says "Check and approve, on its Services tab, checks main as it is now and installs them once approved". A card refused for a changed fingerprint says so and what Check and approve does; Edit settings is still offered for a service with settings.
-- Refused with a reason on the tab: VM access not set up, no services on main, or ServicesRequest's refusal.
+- Refused with a reason on the tab: where the tab doesn't offer it, VM access not set up, no services on main, or ServicesRequest's refusal.
+- A failed Check and approve change, approved or not, is superseded by the next change of the file (and by the sweep), as an unapproved failed change is: with nothing to merge, there is no unknown merge to wait for.
 
 ## ADRs to amend
 

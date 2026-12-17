@@ -27,9 +27,9 @@ class ServicesMainCheck
     end
   end
 
-  private
+  delegate :reset_checks, to: :request
 
-  def reset_checks = request.send(:reset_checks)
+  private
 
   def checkable
     reason = request.refusal

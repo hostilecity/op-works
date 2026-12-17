@@ -58,7 +58,7 @@
       <ul class="flex flex-col gap-1">
         <% @change.files.zip(@change.paths).each do |file, path| %>
           <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %><%= "/" if @change.kind == "tenant_root" %></span>
-            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif @change.checks_main? then "unchanged, as on main" else "generated" end %></span></li>
+            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif @change.checks_main? then "not written: main's file is checked" else "generated" end %></span></li>
         <% end %>
       </ul>
       <% if @change.kind == "tenant_root" && (names = Tenant.find_by(key: @change.root)&.root_files).present? %>
@@ -114,6 +114,7 @@
         <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied, and its pull request is closed." } } %>
       <% end %>
     <% elsif @change.failed? && @change.checks_main? %>
+      <% if @change.approved_by_label %><p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p><% end %>
       <p class="hint">Nothing was applied, and there was nothing to merge. Check and approve again from <%= @change.instance_name %>'s Services tab.</p>
     <% elsif @change.approved_by_label %>
       <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>

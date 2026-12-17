@@ -108,6 +108,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. The worker is opening the pull request and checking it with Ansible.")
     expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet", target_path: "tf-config/tenants/fleet/instance_sandbox.services.yml")
+    expect(change.checks_main?).to be(false) # a ServicesRequest change writes its file: never Check and approve's
+    expect(ChangeRequest.checking_main).to be_empty
     expect(change.files.sole.dig("services", "services")).to eq(
       "docker" => {}, "postgres" => postgres,
       "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "at" => "03:00", "interval" => "weekly" }
@@ -335,8 +337,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     expect(card("Docker").last).to end_with("Change ##{change.id} checks main as it is now and is being opened.")
     expect(page.at_css("article[aria-labelledby=service_docker_title] a")["href"]).to eq(change_request_path(change))
-    post check_approve_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("Nothing was opened. Change ##{change.id} for fleet's services is still open.")
+    expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered while it is open
+    expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: fleet needs neither now.")
     follow_redirect!
 
     # The check waits on the change's page; approval needs a fresh second factor and the check shown.
@@ -346,7 +348,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     dump("services-check-approve-change")
     text = page.text.squish
     expect(text).to include("Ansible's check: 1 task would change.", "Ansible's check, which changes nothing, of commit aaaaaaa on main.",
-                            "#{Generated::ServicesFile.path_for('fleet', 'fleet')} unchanged, as on main")
+                            "#{Generated::ServicesFile.path_for('fleet', 'fleet')} not written: main's file is checked")
     expect(page.at_css("#check_main_approve").text).to start_with("Nothing to merge: this checks main as it is.")
     expect(page.text).not_to include("View pull request")
     post approve_change_request_path(change), params: { plan_hash: change.plan_hash }
@@ -365,7 +367,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve checks main as it is now and applies it once you approve.")
     expect(page.at_css("article[aria-labelledby=service_docker_title] form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
-    expect(page.text.squish).to include("Nothing was applied, and there was nothing to merge. Check and approve again from fleet's Services tab.")
+    expect(page.text.squish).to include("Approved by #{operator.email} at", "Nothing was applied, and there was nothing to merge. Check and approve again from fleet's Services tab.")
 
     # Applied, and a later check found drift: offered beside Check now, as nothing failed.
     change.update!(state: "applied")
@@ -381,6 +383,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ])
     expect(ServiceMarketplace.new(sandbox).check_and_approve?).to be(false) # no services on main
+    expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered: refused
+    expect(flash[:alert]).to start_with("Nothing was opened. Check and approve is for a failed install Retry can't run")
   end
 
   it "shows the fleet agent provisioned with the VM, linked to fleet-cmdb, and not offered where no release supports the family" do

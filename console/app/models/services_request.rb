@@ -180,11 +180,12 @@ class ServicesRequest
     end
   end
 
-  private
-
+  # Forgets the open changes it read, so RequestLock.hold checks again under the lock (also for ServicesMainCheck).
   def reset_checks
     %i[@pending_change @vm_change].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
+
+  private
 
   def parse
     chosen = @selected.to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)
