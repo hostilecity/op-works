@@ -62,9 +62,9 @@ module Runs
     end
 
     def session(row)
-      shape!(row.is_a?(Array) && row.size == 6 && row[0].is_a?(Integer) && row[4].is_a?(Integer))
-      pid, database, application, state, seconds, statement = row
-      { "pid" => pid, "database" => database.to_s.first(63), "application" => application.to_s.first(63), "state" => state.to_s.first(40), "seconds" => seconds, "statement" => PostgresRead::Redact.(statement) }
+      shape!(row.is_a?(Array) && row.size == 7 && row[0].is_a?(Integer) && row[4].is_a?(Integer) && row[6].is_a?(Integer))
+      pid, database, application, state, seconds, statement, started = row
+      { "pid" => pid, "database" => database.to_s.first(63), "application" => application.to_s.first(63), "state" => state.to_s.first(40), "seconds" => seconds, "statement" => PostgresRead::Redact.(statement), "started" => started }
     end
 
     def databases_data(databases)

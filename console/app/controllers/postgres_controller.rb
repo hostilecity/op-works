@@ -30,9 +30,9 @@ class PostgresController < ApplicationController
   def maintain
     return back(alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
 
-    form = params[:maintenance].is_a?(ActionController::Parameters) ? params[:maintenance].permit(:action, :database, :schema, :table, :index, :pid, :scope).to_h : {}
+    form = params[:maintenance].is_a?(ActionController::Parameters) ? params[:maintenance].permit(:action, :database, :schema, :table, :index, :pid, :started, :scope).to_h : {}
     parameters = maintenance_parameters(form)
-    refusal = Runs::PostgresMaintenanceJob.refusal(PostgresRead.for(@instance), parameters.transform_keys(&:to_s).merge("pid" => parameters[:pid].to_i))
+    refusal = Runs::PostgresMaintenanceJob.refusal(PostgresRead.for(@instance), parameters.transform_keys(&:to_s).merge("pid" => parameters[:pid].to_i, "started" => parameters[:started].to_i))
     return back(alert: "Nothing was run: #{refusal}") if refusal
 
     run = Runs.start!(job_type: "postgres_maintenance", parameters:, actor: Current.operator)
@@ -64,7 +64,7 @@ class PostgresController < ApplicationController
     case form["action"]
     when "vacuum" then base.merge(schema: form["schema"].presence, table: (form["table"].presence unless form["scope"] == "database"))
     when "reindex" then base.merge(schema: form["schema"].presence, **(form["scope"] == "table" ? { table: form["table"].presence } : { index: form["index"].presence }))
-    else base.merge(pid: form["pid"].presence)
+    else base.merge(pid: form["pid"].presence, started: form["started"].presence)
     end.compact
   end
 

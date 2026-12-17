@@ -6,8 +6,9 @@ module Runs
   # redeployed. The data and settings stay; the app can't reach its database for about 30 seconds.
   #
   # An apply outside a change (ADR 0003's amendment): the services file doesn't change, only the image. So it runs only
-  # while main's services are applied as they are: no services change open, and the last Ansible check in step, or the
-  # apply would carry more than the image. Then it reads PostgreSQL again.
+  # while main's services are applied as they are: no services change open, and an Ansible check in step that is under a
+  # day old and newer than the apply of the last services change to the VM's file, or the apply would carry more than the
+  # image. Then it reads PostgreSQL again.
   class PostgresUpgradeJob < RunJob
     include AnsibleWork
 
@@ -17,6 +18,7 @@ module Runs
     parameter :instance, :name
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
     EXTRA_VARS = { "postgres_pull" => true, "backup_agent_rebuild" => true }.freeze
+    CHECK_WITHIN = 1.day
 
     # Why the instance can't be upgraded now, or nil: what the tile offers and the job checks again.
     def self.refusal(instance)
@@ -30,7 +32,19 @@ module Runs
       return request.refusal if request.refusal
 
       check = ServiceCheck.latest_for(instance)
-      "The last Ansible check of #{instance.name} is #{check ? check.state.humanize(capitalize: false) : 'missing'}: check its services first, so the upgrade applies only the image." unless check&.state == "in_sync"
+      unless check&.state == "in_sync"
+        return "The last Ansible check of #{instance.name} is #{check ? check.state.humanize(capitalize: false) : 'missing'}: check its services first, so the upgrade applies only the image."
+      end
+
+      changed = last_services_change(instance)
+      "The last Ansible check of #{instance.name} is from #{check.checked_at.utc.strftime('%-d %b %H:%M UTC')}: check its services again first, so the upgrade applies only the image." \
+        if check.checked_at < CHECK_WITHIN.ago || (changed && check.checked_at < changed)
+    end
+
+    # When the VM's services file last changed on the VM: the latest applied services change's apply, or its merge.
+    def self.last_services_change(instance)
+      changes = ChangeRequest.where(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied")
+      [ changes.maximum(:merged_at), Run.where(id: changes.select(:apply_run_id)).maximum(:finished_at) ].compact.max
     end
 
     def execute(run, log)

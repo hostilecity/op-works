@@ -173,7 +173,10 @@ module Runs
       found && Recap.new(ok: found[:ok].to_i, changed: found[:changed].to_i, unreachable: found[:unreachable].to_i, failed: found[:failed].to_i, status: status.to_i)
     end
 
-    def ansible(log) = command(log, timeout: self.class::ANSIBLE_TIMEOUT)
+    def ansible(log) = command(log, timeout: ansible_timeout)
+
+    # How long ansible-playbook may run: the job type's, unless a run needs longer (a Replace, Runs::RestoreJob).
+    def ansible_timeout = self.class::ANSIBLE_TIMEOUT
 
     def ansible_env(workspace)
       ssh = workspace.join("ssh")

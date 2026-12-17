@@ -14,7 +14,7 @@
       ansible.builtin.assert:
         that:
           - postgres_app_databases | length > 0
-          - postgres_app_databases | reject('match', '^[a-z_][a-z0-9_]{0,62}$') | list | length == 0
+          - postgres_app_databases | reject('match', '^[a-z_][a-z0-9_]{0,62}\Z') | list | length == 0
         quiet: true
 
     - name: Read the server

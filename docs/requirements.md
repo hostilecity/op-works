@@ -349,7 +349,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Each backup reports to the console: time, size, result; for pgBackRest also the last archived WAL and the window it can restore to.
 - A restore test restores the latest backup into a scratch Postgres and checks row counts of chosen tables, on the policy's schedule (by default weekly).
-- A restore goes into a new database beside the original by default. Replacing the original asks for the database's name and a fresh second factor, takes the app off the database (connections refused and ended; its containers are Kamal's and are left alone) and backs up the current database first, then keeps the original under another name (SERVICE-TABS-POSTGRES, for the owner's approval). pgBackRest restores to a chosen point in time.
+- A restore goes into a new database beside the original by default. Replacing the original asks for the database's name and a fresh second factor, is refused while a backup runs, takes the app off the database (connections refused and ended; its containers are Kamal's and are left alone) and backs up the current database first, then keeps the original under another name. The copy keeps its objects' grants and gets the original's owner, database grants and settings; its objects belong to the app's user (SERVICE-TABS-POSTGRES, for the owner's approval). pgBackRest restores to a chosen point in time.
 - An overdue or failed backup, WAL archiving that falls behind, or a failed restore test raises an alert and shows on the overview and the instance's page.
 
 ### FR-5.5 Database and volume sizes

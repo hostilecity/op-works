@@ -35,7 +35,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       "unused" => [ { "database" => "shadetree_production", "schema" => "public", "index" => "index_invoices_on_legacy_number", "table" => "invoices", "bytes" => 280_000_000,
                       "since" => (now - 41.days).to_i } ],
       "sessions" => [ { "pid" => 48_211, "database" => "shadetree_production_queue", "application" => "shadetree-job", "state" => "idle in transaction", "seconds" => 840,
-                        "statement" => "UPDATE solid_queue_jobs SET finished_at = $1 WHERE id = $2" } ],
+                        "statement" => "UPDATE solid_queue_jobs SET finished_at = $1 WHERE id = $2", "started" => (now - 1.hour).to_i } ],
       "latest_version" => "17.7" }
   end
 
@@ -278,13 +278,14 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(Run.last.parameters).to include("action" => "reindex", "table" => "jobs")
       expect(Run.last.parameters).not_to have_key("index")
 
-      get instance_path(vm, tab: "postgres", dialog: "terminate", pid: 48_211)
+      get instance_path(vm, tab: "postgres")
+      get page.css("section#hygiene .al a").find { _1.text == "End session" }["href"] # it names the session by pid, start and database
       dump("postgres-terminate")
       expect(dialog.at_css("h2").text).to eq("End session 48211?")
       expect(dialog.text.squish).to include("shadetree-job has been idle in a transaction for 14 min", "pg_terminate_backend(48211)")
       expect(dialog.at_css("input[name='maintenance[database]']")["value"]).to eq("shadetree_production_queue")
-      post maintain_postgres_instance_path(vm), params: { maintenance: { action: "terminate", database: "shadetree_production_queue", pid: "48211" } }
-      expect(Run.last.parameters).to include("action" => "terminate", "pid" => 48_211)
+      post maintain_postgres_instance_path(vm), params: { maintenance: dialog.css("input[type=hidden]").to_h { [ _1["name"].delete_prefix("maintenance[").delete_suffix("]"), _1["value"] ] }.except("authenticity_token") }
+      expect(Run.last.parameters).to include("action" => "terminate", "pid" => 48_211, "started" => (now - 1.hour).to_i, "database" => "shadetree_production_queue")
     end
 
     it "refuses what the last read didn't list, in the dialog and on the server, and parameters that don't check" do
@@ -296,7 +297,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(dialog.at_css(".svc-callout").text).to eq("Session 1 isn't one the last read listed idle in a transaction.")
       expect { post maintain_postgres_instance_path(vm), params: { maintenance: { action: "vacuum", database: "shadetree_production", table: "users_secret" } } }.not_to change(Run, :count)
       expect(flash[:alert]).to eq("Nothing was run: users_secret isn't a table the last read listed.")
-      post maintain_postgres_instance_path(vm), params: { maintenance: { action: "terminate", database: "x", pid: "abc" } }
+      post maintain_postgres_instance_path(vm), params: { maintenance: { action: "terminate", database: "x", pid: "abc", started: "1" } }
       expect(flash[:alert]).to eq("Nothing was run: Session 0 isn't one the last read listed idle in a transaction.")
       post maintain_postgres_instance_path(vm), params: { maintenance: { action: "reindex", database: "shadetree_production", scope: "table" } }
       expect(flash[:alert]).to eq("Nothing was run:  isn't a table the last read listed.")

@@ -29,12 +29,17 @@ module Runs
     DROPPED = "OP_WORKS_RESTORE_DROPPED".freeze
     STOPPED = "OP_WORKS_RESTORE_STOPPED".freeze
     NOT_REPLACED = "OP_WORKS_RESTORE_NOT_REPLACED".freeze
-    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 12.hours
+    # A Replace runs the restore, then the full backup (the play gives it 6 hours), then the swap, in one play: its
+    # timeout allows all three, so the worker never stops Ansible part-way with the app cut off; the lock outlasts it.
     ANSIBLE_TIMEOUT = 5.hours
+    REPLACE_TIMEOUT = ANSIBLE_TIMEOUT + 6.hours + 30.minutes
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: REPLACE_TIMEOUT + 1.hour
+    BUSY = "OP_WORKS_RESTORE_BUSY ".freeze
 
     def execute(run, log)
       tenant, name, database, into, time, mode = run.parameters.values_at("tenant", "instance", "database", "into", "time", "mode")
       replace = mode == "replace"
+      @timeout = REPLACE_TIMEOUT if replace
       into = replace ? "#{database.first(53)}_restoring" : (into || "#{database}_restored".first(63))
       keep = "#{database.first(43)}_before_#{Time.current.utc.strftime('%Y%m%d%H%M')}" if replace
       in_workspace(run) do |workspace|
@@ -66,6 +71,8 @@ module Runs
 
     private
 
+    def ansible_timeout = @timeout || super
+
     # The newest archived WAL the last backup check saw: a later target would stop recovery short (review R160-3).
     def refuse_past_archive!(tenant, name, time)
       archived = BackupCheck.latest(tenant, name, "status")&.details&.dig("last_archived_at")
@@ -77,12 +84,19 @@ module Runs
     # What the play's markers say happened to the new database: it existed already, was dropped, or may be left.
     def unfinished(run, recap, name, into, database, keep)
       reached = recap ? ": #{recap.unreachable} unreachable, #{recap.failed} failed" : ""
+      if (busy = play_messages(run, BUSY).last)
+        unit, since = JSON.parse(busy.delete_prefix(BUSY))
+        running = since.to_i.positive? ? "#{unit}, started #{Time.zone.at(since.to_i).utc.strftime('%-d %b %H:%M')} UTC" : unit
+        return "A backup is running (#{running}): nothing was replaced. Try again once it ends; the restored copy is kept as #{into}." if play_messages(run, NOT_REPLACED).any?
+
+        return "A backup is running (#{running}): nothing was made or changed. Try again once it ends."
+      end
       if play_messages(run, EXISTS).any?
         return "A database named #{into} or #{keep} exists on #{name}: drop it first. Nothing was made or changed." if keep
 
         return "A database named #{into} exists on #{name}: choose another name. Nothing was made or changed."
       end
-      return "Nothing was replaced#{reached}: #{database} takes connections again, and the restored copy is kept as #{into}." if play_messages(run, NOT_REPLACED).any?
+      return "Nothing was replaced#{reached}: #{database} takes connections as before, and the restored copy is kept as #{into}." if play_messages(run, NOT_REPLACED).any?
       if play_messages(run, STOPPED).any?
         return "The replace stopped part-way#{reached}, after #{database} stopped taking connections: follow the runbook to finish or undo it " \
                "(docs/runbooks/console-setup.md)."

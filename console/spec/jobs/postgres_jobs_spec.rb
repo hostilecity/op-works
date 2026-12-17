@@ -17,8 +17,8 @@ RSpec.describe "PostgreSQL jobs" do
   let(:server) do
     { "version" => "17.6 (Debian 17.6-1.pgdg13+1)", "version_num" => 170_006, "started_at" => (now - 9.days).to_i, "connections" => 23, "max_connections" => 100,
       "data_checksums" => "off", "password_encryption" => "scram-sha-256", "databases" => [ [ "shadetree_production", 18_400_000_000 ], [ "shadetree_production_queue", 1_700_000_000 ] ],
-      "sessions" => [ [ 48_211, "shadetree_production_queue", "shadetree-job", "idle in transaction", 840, "UPDATE solid_queue_jobs SET x = $1 WHERE id = $2" ],
-                      [ 48_300, "shadetree_production", "shadetree-web", "active", 400, "SELECT * FROM users WHERE token = '#{secret}' AND id = 42" ] ] }
+      "sessions" => [ [ 48_211, "shadetree_production_queue", "shadetree-job", "idle in transaction", 840, "UPDATE solid_queue_jobs SET x = $1 WHERE id = $2", (now - 1.hour).to_i ],
+                      [ 48_300, "shadetree_production", "shadetree-web", "active", 400, "SELECT * FROM users WHERE token = '#{secret}' AND id = 42", (now - 2.hours).to_i ] ] }
   end
   let(:production) do
     { "database" => "shadetree_production", "tables" => 61, "stats_reset" => (now - 41.days).to_i,
@@ -144,7 +144,7 @@ RSpec.describe "PostgreSQL jobs" do
       expect(run).to have_attributes(state: "succeeded", summary: "VACUUM ANALYZE solid_queue_jobs: dead rows 31.4% → 0.2%.")
       expect(calls.last["args"]).to include("postgres_maintenance.yml")
       expect(calls.last["env"]).to eq("OP_WORKS_PG_ACTION" => "vacuum", "OP_WORKS_PG_DATABASE" => "shadetree_production_queue", "OP_WORKS_PG_SCHEMA" => "public",
-                                      "OP_WORKS_PG_TABLE" => "solid_queue_jobs", "OP_WORKS_PG_INDEX" => "", "OP_WORKS_PG_PID" => "")
+                                      "OP_WORKS_PG_TABLE" => "solid_queue_jobs", "OP_WORKS_PG_INDEX" => "", "OP_WORKS_PG_PID" => "", "OP_WORKS_PG_STARTED" => "")
       expect(Run.last).to have_attributes(job_type: "postgres_read", started_by_type: "system")
 
       play("OP_WORKS_PG_MAINTENANCE #{{ before: [ 0, 0 ], after: [ 0, 0 ] }.to_json}")
@@ -166,16 +166,19 @@ RSpec.describe "PostgreSQL jobs" do
         .to eq("Failed: Reindex index_jobs_on_status concurrently didn't finish: 0 unreachable, 1 failed: the log says why.")
     end
 
+    let(:started) { (now - 1.hour).to_i }
+
     it "ends a session the read listed idle in a transaction, only while it still is" do
       play("OP_WORKS_PG_MAINTENANCE #{{ ended: true }.to_json}")
-      expect(perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: 48_211).summary).to eq("Ended session 48211: its transaction was rolled back.")
-      expect(calls.last["env"]).to include("OP_WORKS_PG_ACTION" => "terminate", "OP_WORKS_PG_PID" => "48211")
+      expect(perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: 48_211, started: started).summary).to eq("Ended session 48211: its transaction was rolled back.")
+      expect(calls.last["env"]).to include("OP_WORKS_PG_ACTION" => "terminate", "OP_WORKS_PG_PID" => "48211", "OP_WORKS_PG_STARTED" => started.to_s,
+                                           "OP_WORKS_PG_DATABASE" => "shadetree_production_queue")
       play("OP_WORKS_PG_MAINTENANCE #{{ ended: false }.to_json}")
-      run = perform("postgres_maintenance", action: "terminate", database: "postgres", pid: "48211")
+      run = perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: "48211", started: started.to_s)
       expect([ run.failure_reason, lines(run).last ]).to eq([ "refused", "Failed: Session 48211 is no longer idle in a transaction: nothing was ended." ])
       [ "nothing", "OP_WORKS_PG_MAINTENANCE [1]", "OP_WORKS_PG_MAINTENANCE {" ].each do |message|
         play(message)
-        expect(perform("postgres_maintenance", action: "terminate", database: "postgres", pid: 48_211).state).to eq("failed")
+        expect(perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: 48_211, started:).state).to eq("failed")
       end
     end
 
@@ -186,15 +189,21 @@ RSpec.describe "PostgreSQL jobs" do
       end
       expect(lines(perform("postgres_maintenance", action: "reindex", database: "shadetree_production", index: "nope")).last).to eq("Failed: nope isn't an index the last read listed.")
       expect(lines(perform("postgres_maintenance", action: "reindex", database: "shadetree_production", table: "users")).last).to eq("Failed: users isn't a table the last read listed.")
-      expect(lines(perform("postgres_maintenance", action: "terminate", database: "postgres", pid: 48_300)).last).to eq("Failed: Session 48300 isn't one the last read listed idle in a transaction.")
+      expect(lines(perform("postgres_maintenance", action: "terminate", database: "postgres", pid: 48_300, started:)).last).to eq("Failed: Session 48300 isn't one the last read listed idle in a transaction.")
+      # A pid the read listed, in another database or started at another time, is another session.
+      expect(lines(perform("postgres_maintenance", action: "terminate", database: "postgres", pid: 48_211, started:)).last).to eq("Failed: Session 48211 isn't one the last read listed idle in a transaction.")
+      expect(lines(perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: 48_211, started: started + 1)).last)
+        .to eq("Failed: Session 48211 isn't one the last read listed idle in a transaction.")
+      PostgresRead.sole.update!(read_at: now - 3.hours)
+      expect(lines(perform("postgres_maintenance", action: "vacuum", database: "shadetree_production")).last).to eq("Failed: The last read is from 16 Dec 11:02 UTC, over two hours ago: press Refresh first.")
       PostgresRead.delete_all
       expect(lines(perform("postgres_maintenance", action: "vacuum", database: "shadetree_production")).last).to eq("Failed: PostgreSQL hasn't been read yet: press Refresh first.")
 
       base = { tenant: "shadetree", instance: "shadetree", database: "shadetree_production" }
       { { action: "vacuum", index: "i" } => { "index" => "isn't a VACUUM's" }, { action: "vacuum", pid: 1 } => { "pid" => "isn't a VACUUM's" },
         { action: "reindex" } => { "table" => "or an index, not both or neither" }, { action: "reindex", table: "t", index: "i" } => { "table" => "or an index, not both or neither" },
-        { action: "reindex", index: "i", pid: 1 } => { "pid" => "isn't a reindex's" }, { action: "terminate" } => { "pid" => "is required" },
-        { action: "terminate", pid: 1, table: "t" } => { "table" => "isn't ending a session's" }, { action: "drop" } => { "action" => "must be one of vacuum, reindex, terminate" },
+        { action: "reindex", index: "i", pid: 1 } => { "pid" => "isn't a reindex's" }, { action: "terminate" } => { "pid" => "and started are required" }, { action: "terminate", pid: 1 } => { "pid" => "and started are required" },
+        { action: "terminate", pid: 1, started: 1, table: "t" } => { "table" => "isn't ending a session's" }, { action: "drop" } => { "action" => "must be one of vacuum, reindex, terminate" },
         { action: "terminate", pid: 0 } => { "pid" => "must be a whole number from 1 to 2147483647" }, { action: "terminate", pid: 2**31 } => { "pid" => "must be a whole number from 1 to 2147483647" } }.each do |more, errors|
         expect { Runs.start!(job_type: "postgres_maintenance", parameters: base.merge(more), actor: operator) }.to raise_error(Runs::Refused) { expect(_1.errors).to eq(errors) }
       end
@@ -214,7 +223,7 @@ RSpec.describe "PostgreSQL jobs" do
       perform("postgres_read")
     end
 
-    def checked(state) = ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: Run.last, state:, checked_at: now)
+    def checked(state, at: now) = ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: Run.last, state:, checked_at: at)
 
     it "applies the postgres and backup_agent roles with postgres_pull and backup_agent_rebuild, then reads again" do
       checked("in_sync")
@@ -238,6 +247,15 @@ RSpec.describe "PostgreSQL jobs" do
       expect(lines(perform("postgres_upgrade")).last).to eq("Failed: The last Ansible check of shadetree is missing: check its services first, so the upgrade applies only the image.")
       checked("drifted")
       expect(described_class.refusal(instance)).to eq("The last Ansible check of shadetree is drifted: check its services first, so the upgrade applies only the image.")
+      ServiceCheck.delete_all
+      checked("in_sync", at: now - 25.hours)
+      expect(described_class.refusal(instance)).to eq("The last Ansible check of shadetree is from 15 Dec 13:02 UTC: check its services again first, so the upgrade applies only the image.")
+      checked("in_sync", at: now - 1.hour)
+      applied = ChangeRequest.propose!(root: "shadetree", title: "Services", kind: "services", actor: operator,
+                                       files: [ { "services" => { "name" => "shadetree", "services" => { "docker" => {} } } } ])
+      applied.update!(state: "applied", merged_at: now - 2.hours, apply_run: Run.create!(job_type: "service_apply", parameters: { "tenant" => "shadetree" }, root: "shadetree",
+                                                                                        state: "succeeded", finished_at: now - 30.minutes, **Run.starter_columns(operator)))
+      expect(described_class.refusal(instance)).to eq("The last Ansible check of shadetree is from 16 Dec 13:02 UTC: check its services again first, so the upgrade applies only the image.")
       checked("in_sync")
       change = ChangeRequest.propose!(root: "shadetree", title: "Services", kind: "services", actor: operator,
                                       files: [ { "services" => { "name" => "shadetree", "services" => { "docker" => {} } } } ])
@@ -293,20 +311,27 @@ RSpec.describe "PostgreSQL jobs" do
   describe "Replace (Runs::RestoreJob, mode replace)" do
     def replace(**more) = perform("restore", database: "shadetree_production", mode: "replace", **more)
 
-    it "restores beside the original, then has the play take a full backup and swap the names, keeping the original" do
+    it "restores beside the original, then has the play take a full backup and swap the names, keeping the original, with time for all three" do
       host("backup_agent_method" => "pgbackrest", "backup_agent_databases" => %w[shadetree_production])
+      allow(Runs::Command).to receive(:new).and_call_original
       play("OP_WORKS_RESTORE_STOPPED", "OP_WORKS_RESTORE_REPLACED", recap: "ok=20 changed=9 unreachable=0 failed=0")
       run = replace(time: "2026-12-16 13:50:00")
       expect(run).to have_attributes(state: "succeeded", summary: "Replaced shadetree_production on shadetree with its backup as at 2026-12-16 13:50:00 UTC, after a full backup. " \
                                                                   "The database it replaced is kept as shadetree_production_before_202612161402, taking no connections: drop it once the app is right.")
       expect(calls.last["env"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_production_restoring",
                                       "OP_WORKS_RESTORE_TIME" => "2026-12-16 13:50:00", "OP_WORKS_RESTORE_MODE" => "replace", "OP_WORKS_RESTORE_KEEP" => "shadetree_production_before_202612161402")
+      expect(Runs::Command).to have_received(:new).with(anything, hash_including(timeout: Runs::RestoreJob::REPLACE_TIMEOUT)).at_least(:once)
+      expect(Runs::RestoreJob::REPLACE_TIMEOUT).to be > (Runs::RestoreJob::ANSIBLE_TIMEOUT + 6.hours)
     end
 
     it "says what was left when it stopped: nothing replaced, part-way, a name taken, or room" do
       host("backup_agent_method" => "pgbackrest", "backup_agent_databases" => %w[shadetree_production])
       play("OP_WORKS_RESTORE_STOPPED", "OP_WORKS_RESTORE_NOT_REPLACED", recap: "ok=9 changed=4 unreachable=0 failed=1")
-      expect(lines(replace).last).to eq("Failed: Nothing was replaced: 0 unreachable, 1 failed: shadetree_production takes connections again, and the restored copy is kept as shadetree_production_restoring.")
+      expect(lines(replace).last).to eq("Failed: Nothing was replaced: 0 unreachable, 1 failed: shadetree_production takes connections as before, and the restored copy is kept as shadetree_production_restoring.")
+      play("OP_WORKS_RESTORE_BUSY #{[ 'op-works-backup-full.service', now.to_i - 240 ].to_json}", recap: "ok=2 changed=0 unreachable=0 failed=1")
+      expect(lines(replace).last).to eq("Failed: A backup is running (op-works-backup-full.service, started 16 Dec 13:58 UTC): nothing was made or changed. Try again once it ends.")
+      play("OP_WORKS_RESTORE_BUSY #{[ 'op-works-backup.service', 0 ].to_json}", "OP_WORKS_RESTORE_NOT_REPLACED", recap: "ok=9 changed=4 unreachable=0 failed=1")
+      expect(lines(replace).last).to eq("Failed: A backup is running (op-works-backup.service): nothing was replaced. Try again once it ends; the restored copy is kept as shadetree_production_restoring.")
       play("OP_WORKS_RESTORE_STOPPED", recap: "ok=9 changed=4 unreachable=1 failed=0")
       expect(lines(replace).last).to eq("Failed: The replace stopped part-way: 1 unreachable, 0 failed, after shadetree_production stopped taking connections: follow the runbook to finish or undo it (docs/runbooks/console-setup.md).")
       play("OP_WORKS_RESTORE_EXISTS", recap: "ok=1 changed=0 unreachable=0 failed=1")

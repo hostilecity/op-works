@@ -4,8 +4,10 @@ module Runs
   # server's superuser over its socket, so no password is passed.
   #   vacuum     VACUUM (ANALYZE, VERBOSE) a table, or the whole database without one; 2 hours at most.
   #   reindex    REINDEX ... CONCURRENTLY an index, or a table's indexes, refused without free disk for one more copy.
-  #   terminate  pg_terminate_backend(pid) of a session still idle in a transaction.
-  # Every name is one the instance's last read listed (PostgresRead), checked again here: no free text reaches SQL.
+  #   terminate  pg_terminate_backend(pid) of a session still idle in a transaction, named by its pid, database and
+  #              backend start together, so a pid reused since the read is never ended.
+  # Every name is one the instance's last read listed (PostgresRead), checked again here, and only while that read is
+  # under two hours old: no free text reaches SQL.
   class PostgresMaintenanceJob < RunJob
     include AnsibleWork
 
@@ -21,11 +23,12 @@ module Runs
     parameter :table, :identifier, optional: true
     parameter :index, :identifier, optional: true
     parameter :pid, :count, optional: true
+    parameter :started, :count, optional: true # the session's backend start, Unix time
     validate_parameters do |values|
       case values["action"]
       when "vacuum" then ({ "index" => "isn't a VACUUM's" } if values["index"]) || ({ "pid" => "isn't a VACUUM's" } if values["pid"])
       when "reindex" then ({ "table" => "or an index, not both or neither" } if values["table"].nil? == values["index"].nil?) || ({ "pid" => "isn't a reindex's" } if values["pid"])
-      else ({ "pid" => "is required" } unless values["pid"]) || ({ "table" => "isn't ending a session's" } if values["table"] || values["index"])
+      else ({ "pid" => "and started are required" } unless values["pid"] && values["started"]) || ({ "table" => "isn't ending a session's" } if values["table"] || values["index"])
       end
     end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 3.hours
@@ -35,6 +38,7 @@ module Runs
     # Why the last read doesn't allow these parameters, or nil: what the tab offers and the job checks again.
     def self.refusal(read, values)
       return "PostgreSQL hasn't been read yet: press Refresh first." unless read
+      return "The last read is from #{read.read_at.utc.strftime('%-d %b %H:%M UTC')}, over two hours ago: press Refresh first." if read.stale?
       # A session may be in any database, the server's own too: its pid is what's checked.
       return "#{values['database']} isn't a database the last read listed." unless values["action"] == "terminate" || read.database?(values["database"])
 
@@ -48,7 +52,8 @@ module Runs
           "#{values['table']} isn't a table the last read listed."
         end
       else
-        "Session #{values['pid']} isn't one the last read listed idle in a transaction." unless read.idle_session(values["pid"])
+        session = read.idle_session(values["pid"])
+        "Session #{values['pid']} isn't one the last read listed idle in a transaction." unless session && session.values_at("database", "started") == values.values_at("database", "started")
       end
     end
 
@@ -70,7 +75,8 @@ module Runs
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         env = { "OP_WORKS_PG_ACTION" => values["action"], "OP_WORKS_PG_DATABASE" => values["database"], "OP_WORKS_PG_SCHEMA" => values["schema"].to_s,
-                "OP_WORKS_PG_TABLE" => values["table"].to_s, "OP_WORKS_PG_INDEX" => values["index"].to_s, "OP_WORKS_PG_PID" => values["pid"].to_s }
+                "OP_WORKS_PG_TABLE" => values["table"].to_s, "OP_WORKS_PG_INDEX" => values["index"].to_s, "OP_WORKS_PG_PID" => values["pid"].to_s,
+                "OP_WORKS_PG_STARTED" => values["started"].to_s }
         recap = playbook(log, workspace, host, env, check: false, file: "postgres_maintenance.yml")
         refuse_for_room!(run) unless recap&.finished?
         raise Runs::Failure.new("check_failed", "#{self.class.title(values)} didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: the log says why.") unless recap&.finished?

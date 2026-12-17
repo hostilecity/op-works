@@ -154,7 +154,7 @@
   <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Open change", type: "submit", class: "btn", disabled: refusal.present?) ]) %>
   <% form_url = change_backups_instance_path(instance) %>
 <% when "vacuum", "reindex", "terminate" %>
-  <% values = { "action" => dialog, "database" => params[:database].to_s, "schema" => params[:schema].presence || "public", "table" => params[:table].presence, "index" => params[:index].presence, "pid" => params[:pid].to_i } %>
+  <% values = { "action" => dialog, "database" => params[:database].to_s, "schema" => params[:schema].presence || "public", "table" => params[:table].presence, "index" => params[:index].presence, "pid" => params[:pid].to_i, "started" => params[:started].to_i } %>
   <% refusal = Runs::PostgresMaintenanceJob.refusal(read, values.compact) %>
   <% body_title, button = { "vacuum" => [ "VACUUM ANALYZE #{values['table'] || values['database']}?", "Run VACUUM ANALYZE" ], "reindex" => [ "Reindex #{values['index'] || values['table']} concurrently?", "Reindex" ],
                             "terminate" => [ "End session #{values['pid']}?", "End session" ] }.fetch(dialog) %>
@@ -182,7 +182,7 @@
       <% end %>
     <% else %>
       <% s = read.idle_session(values["pid"]) %>
-      <%= hidden_field_tag "maintenance[pid]", values["pid"], id: nil %><%= hidden_field_tag "maintenance[database]", s["database"].to_s.match?(Runs::Parameters::IDENTIFIER) ? s["database"] : "postgres", id: nil %>
+      <%= hidden_field_tag "maintenance[pid]", values["pid"], id: nil %><%= hidden_field_tag "maintenance[started]", values["started"], id: nil %><%= hidden_field_tag "maintenance[database]", values["database"], id: nil %>
       <p><span class="font-mono"><%= s["application"].presence || "A session" %></span> has been idle in a transaction for <%= pg_duration(s["seconds"]) %> at the last read. Ending it rolls that transaction back; the app's own retry runs it again if it has one.</p>
       <p class="pg-small">Runs <span class="font-mono">pg_terminate_backend(<%= values["pid"] %>)</span>, only if it is still idle in a transaction. Query values are never shown or logged.</p>
     <% end %>

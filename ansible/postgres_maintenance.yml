@@ -6,7 +6,8 @@
 #   vacuum     VACUUM (ANALYZE, VERBOSE) a table, or the whole database when no table is given, within 2 hours.
 #   reindex    REINDEX ... CONCURRENTLY an index, or every index of a table, refused without free disk for one more copy
 #              (and 10% and 1 GB to spare); an invalid copy a failed run leaves is dropped.
-#   terminate  pg_terminate_backend(pid), only while that session is still idle in a transaction.
+#   terminate  pg_terminate_backend(pid), only while that session, in that database and started at that time (so not a
+#              later session given the same pid), is still idle in a transaction.
 # Prints OP_WORKS_PG_MAINTENANCE {"before": ..., "after": ..., "ended": ...}, which the worker reads back.
 - name: PostgreSQL maintenance
   hosts: postgres
@@ -20,6 +21,7 @@
     pg_table: "{{ lookup('env', 'OP_WORKS_PG_TABLE') }}"
     pg_index: "{{ lookup('env', 'OP_WORKS_PG_INDEX') }}"
     pg_pid: "{{ lookup('env', 'OP_WORKS_PG_PID') }}"
+    pg_started: "{{ lookup('env', 'OP_WORKS_PG_STARTED') }}"
     pg_psql: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet, --set=ON_ERROR_STOP=1]
     pg_names: ["--dbname={{ pg_database }}", "--set=schema={{ pg_schema }}", "--set=tbl={{ pg_table }}", "--set=idx={{ pg_index }}"]
     # The relation acted on, as SQL over psql's variables: the index, or the table.
@@ -29,12 +31,12 @@
       ansible.builtin.assert:
         that:
           - pg_action in ['vacuum', 'reindex', 'terminate']
-          - pg_database is match('^[a-z_][a-z0-9_]{0,62}$')
-          - pg_schema is match('^[a-z_][a-z0-9_]{0,62}$')
-          - pg_table == '' or pg_table is match('^[a-z_][a-z0-9_]{0,62}$')
-          - pg_index == '' or pg_index is match('^[a-z_][a-z0-9_]{0,62}$')
+          - pg_database is match('^[a-z_][a-z0-9_]{0,62}\Z')
+          - pg_schema is match('^[a-z_][a-z0-9_]{0,62}\Z')
+          - pg_table == '' or pg_table is match('^[a-z_][a-z0-9_]{0,62}\Z')
+          - pg_index == '' or pg_index is match('^[a-z_][a-z0-9_]{0,62}\Z')
           - pg_action != 'reindex' or (pg_table == '') != (pg_index == '')
-          - pg_action != 'terminate' or pg_pid is match('^[1-9][0-9]{0,9}$')
+          - pg_action != 'terminate' or (pg_pid is match('^[1-9][0-9]{0,9}\Z') and pg_started is match('^[1-9][0-9]{0,9}\Z'))
         quiet: true
 
     - name: VACUUM ANALYZE
@@ -133,16 +135,18 @@
           ansible.builtin.debug:
             msg: "OP_WORKS_PG_MAINTENANCE {{ {'before': pg_room.stdout_lines[0] | int, 'after': pg_size_after.stdout | trim | int} | to_json }}"
 
-    # Only a session still idle in a transaction: one that went on or ended since the read is left alone.
+    # Only the session the read listed, by pid, database and backend start, still idle in a transaction: one that went on
+    # or ended since, or a new session that reuses its pid, is left alone.
     - name: End the session
       when: pg_action == 'terminate'
       block:
         - name: Run pg_terminate_backend
           ansible.builtin.command:
-            argv: "{{ pg_psql + ['--dbname=postgres', '--set=pid=' ~ pg_pid] }}"
+            argv: "{{ pg_psql + ['--dbname=postgres', '--set=pid=' ~ pg_pid, '--set=started=' ~ pg_started, '--set=db=' ~ pg_database] }}"
             stdin: >-
               SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity
-              WHERE pid = :pid AND state LIKE 'idle in transaction%';
+              WHERE pid = :pid AND datname = :'db' AND extract(epoch FROM backend_start)::bigint = :started
+              AND state LIKE 'idle in transaction%';
           register: pg_ended
           changed_when: pg_ended.stdout | trim != '0'
 

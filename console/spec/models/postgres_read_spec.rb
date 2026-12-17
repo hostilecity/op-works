@@ -57,6 +57,7 @@ RSpec.describe PostgresRead do
       server = JSON.parse(text)
       session = server["sessions"].find { _1[2] == "spec-app" }
       expect(session.values_at(3, 5)).to eq([ "idle in transaction", "SELECT count(*) FROM operators WHERE email = $1 AND id > $2" ])
+      expect(session[6]).to eq(connection.select_value("SELECT extract(epoch FROM backend_start)::bigint FROM pg_stat_activity WHERE application_name = 'spec-app'"))
       expect(server).to include("version_num" => connection.select_value("SHOW server_version_num").to_i, "data_checksums" => a_string_matching(/\A(on|off)\z/))
       expect(server["databases"].map(&:first)).to include(connection.current_database)
 

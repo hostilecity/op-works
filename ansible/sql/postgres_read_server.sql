@@ -3,12 +3,15 @@
 -- comment and dollar-quoted body replaced by $n, here on the server, so no value ever leaves it: not in the play's
 -- output, the run's log, the console's database or a page. The console's specs run this file against their database.
 --
+-- A session is [pid, database, application, state, seconds, statement, backend start (Unix time)]: End session names it
+-- by all three of pid, database and start, so a pid reused since the read is never ended.
+--
 -- op_works.long_after: seconds a session must be idle in a transaction, or a query running, to be listed (default 300).
 WITH settings AS (
   SELECT coalesce(nullif(current_setting('op_works.long_after', true), '')::int, 300) AS long_after
 ),
 long AS (
-  SELECT a.pid, a.datname, a.application_name, a.state,
+  SELECT a.pid, a.datname, a.application_name, a.state, extract(epoch FROM a.backend_start)::bigint AS started,
          extract(epoch FROM clock_timestamp() - CASE WHEN a.state = 'active' THEN a.query_start ELSE a.state_change END)::bigint AS seconds,
          -- Comments go first (a value can sit in one); then the text is split on every literal, and each one's place
          -- takes $1, $2... in order. A quote or dollar quote left open (the text is cut at track_activity_query_size)
@@ -34,6 +37,6 @@ SELECT json_build_object(
   'password_encryption', current_setting('password_encryption'),
   'databases', (SELECT coalesce(json_agg(json_build_array(datname, pg_database_size(oid)) ORDER BY datname), '[]')
                   FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres'),
-  'sessions', (SELECT coalesce(json_agg(json_build_array(pid, datname, left(application_name, 63), state, seconds, statement) ORDER BY seconds DESC), '[]')
+  'sessions', (SELECT coalesce(json_agg(json_build_array(pid, datname, left(application_name, 63), state, seconds, statement, started) ORDER BY seconds DESC), '[]')
                  FROM (SELECT * FROM long ORDER BY seconds DESC LIMIT 20) l)
 );
