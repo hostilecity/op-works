@@ -73,7 +73,8 @@ module Runs
       "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob,
       "postgres_read" => Runs::PostgresReadJob, "postgres_maintenance" => Runs::PostgresMaintenanceJob, "postgres_upgrade" => Runs::PostgresUpgradeJob,
       "backup_now" => Runs::BackupNowJob,
-      "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob
+      "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob,
+      "services_restart" => Runs::ServicesRestartJob
     }
   end
 
@@ -163,6 +164,10 @@ module Runs
   def read_runner!(tenant:, name:, actor:) = start_once!("runner_read", tenant:, name:, actor:)
 
   def restart_runner!(tenant:, name:, actor:) = start_once!("runner_restart", tenant:, name:, actor:)
+
+  # A restart of one VM's Docker daemon and long-lived containers (MOVE-RESTARTS-SERVICES): after a move, and from its
+  # Services tab. Unless one is already queued or running.
+  def restart_services!(tenant:, name:, actor:) = start_once!("services_restart", tenant:, name:, actor:)
 
   # The PostgreSQL tab's read, and Back up now (SERVICE-TABS-POSTGRES), of one instance, unless one is queued or running.
   def read_postgres!(tenant:, name:, actor:) = start_once!("postgres_read", tenant:, name:, actor:)

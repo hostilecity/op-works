@@ -67,6 +67,8 @@ Rails.application.routes.draw do
     # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
     post :refresh_runner, on: :member
     post :restart_runner, on: :member
+    # Restart services (MOVE-RESTARTS-SERVICES): Docker and its long-lived containers, on the Services tab.
+    post :restart_services, on: :member
   end
   # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
   # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy

@@ -21,6 +21,16 @@ The root cause was the move restarting the VM before the tenant's DHCP served it
 6. **By hand.** The Services tab of a VM with docker offers **Restart services**, the same run, for other network changes (a tenant's DNS or gateway changed, a DHCP server change). It is audited as `run.started` and `run.finished` like other service runs.
 7. **Boot order.** docker-ce's own `docker.service` already has `After=` and `Wants=network-online.target`. The image keeps the installer's ifupdown DHCP setup (`99-homelab.cfg` disables cloud-init's network config), so `network-online.target` is reached through `ifupdown-wait-online.service`. The Debian installer writes `allow-hotplug <nic>`, which `ifupdown-wait-online` doesn't wait for, and nothing in `images/` changes it. So the `docker` role sets `auto <nic>` in `/etc/network/interfaces` itself, idempotently (its `--check` drift run shows the change), and enables `ifupdown-wait-online.service`; the image's `scripts/base.sh` makes the same change so new VMs boot with it. That covers slow DHCP at boot; when DHCP never answers, Docker still starts after the timeout, and item 1 or 6 restores DNS.
 
+## Readings taken when built (2026-12-17)
+
+Where the items above left a choice, the build took the simplest reading; each is for the owner's review:
+
+- **A runner job** is detected by its `Runner.Worker` process alone: the `github_runner` role sets no label on job containers, and a job's containers aren't long-lived, so none is restarted.
+- **Retry after a stop part way.** The run keeps the containers it stopped in `/var/lib/op-works/services-restart.json` on the VM until it has started them, so a Retry after dockerd failed to come back starts them too (a stopped `unless-stopped` container doesn't come back with the daemon).
+- **A legacy tenant's VM** (Restart services by hand) has no pool to check an address against: it's reached by its DNS name, as other runs reach it. A move never targets a legacy tenant, so the run after a move always reads the guest's address.
+- **The name `getent` looks up** is the VM's own DNS name, the inventory's.
+- **Restart services** asks to confirm (the expected outage), opens the run's page, and isn't offered on the console's own VM, whose Docker runs the worker (CONSOLE-MOVE-RUNBOOK restarts it by hand).
+
 ## Out of scope
 
 - Restarting the VM: the move already restarts it once. Restarting the Docker daemon is in scope (item 2).

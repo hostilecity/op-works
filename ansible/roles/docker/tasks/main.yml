@@ -44,3 +44,18 @@
         name: "{{ ansible_facts['user_id'] }}"
         groups: docker
         append: true
+
+    # Docker starts after network-online.target (docker-ce's docker.service), which ifupdown reaches through
+    # ifupdown-wait-online.service, but only for "auto" interfaces: the Debian installer writes "allow-hotplug <nic>",
+    # which it doesn't wait for. So a slow DHCP lease at boot left containers resolving through nothing
+    # (MOVE-RESTARTS-SERVICES, 2026-12-15). The image's scripts/base.sh makes the same change for new VMs.
+    - name: Bring the network card up as auto, so boot waits for its lease
+      ansible.builtin.replace:
+        path: /etc/network/interfaces
+        regexp: '^allow-hotplug[ \t]+((?!lo\b)\S+)[ \t]*$'
+        replace: 'auto \1'
+
+    - name: Wait for the network at boot
+      ansible.builtin.systemd_service:
+        name: ifupdown-wait-online.service
+        enabled: true
