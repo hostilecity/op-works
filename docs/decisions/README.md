@@ -4,7 +4,7 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 
 | ADR | Decision | Issue |
 |---|---|---|
-| [0001](0001-git-is-the-source-of-truth.md) | Git is the source of truth; changes only through pull requests (proposed; exceptions in 0023, and for exposed ports by ACCESS-PORTS, proposed) | DEC-01 |
+| [0001](0001-git-is-the-source-of-truth.md) | Git is the source of truth; changes only through pull requests (proposed; exceptions in 0023, for exposed ports by ACCESS-PORTS, proposed, and for Cloudflare Access allow lists by 0025, proposed) | DEC-01 |
 | [0002](0002-console-stack.md) | Console stack: Rails 8.1, PostgreSQL, Solid*, Hotwire, Tailwind (proposed) | DEC-02 |
 | [0003](0003-web-and-worker-split.md) | Web and worker split; catalog-only jobs (proposed) | DEC-03 |
 | [0004](0004-generated-terraform-and-vm-module.md) | A vm module and generated per-instance files (proposed; amended by 0023, and by ACCESS-PORTS for tenants' access files, proposed) | DEC-04 |
@@ -28,3 +28,4 @@ One file per decision, numbered in the order decided. Copy `0000-template.md` to
 | [0022](0022-ubuntu-pro-per-vm.md) | Ubuntu Pro per VM, ESM only, attached after first boot (proposed; amends 0020) | UBI-PRO |
 | [0023](0023-tenants-own-roots-cross-state-moves.md) | Tenants replace projects: each with its own root; legacy tenants emptied by cross-state moves; DNS zone per VM (proposed; owner's decisions of 2026-12-13; partly supersedes 0021 and 0010, amends 0003 and 0004, one exception to 0001) | TENANT-RENAME |
 | [0024](0024-tenant-postures-explicit-egress.md) | Tenant postures: HTTP/HTTPS egress built in for public only; private takes grants only from protected tenants; only public takes the internet (proposed; owner's decisions of 2026-12-15; amends 0021 section 2) | ACCESS-V3 |
+| [0025](0025-cloudflare-access-allow-lists.md) | Cloudflare Access: allow lists' addresses in the console's database, applied by the worker with Access: Apps and Policies › Edit only (proposed, for the owner's approval; an exception to 0001, amends 0003 and 0009) | CLOUDFLARE-ACCESS-SERVICE |

@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception proposed by ACCESS-PORTS (owner's decision of 2026-12-16, option A; for the owner's approval in its pull request): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports")
+- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception proposed by ACCESS-PORTS (owner's decision of 2026-12-16, option A; for the owner's approval in its pull request): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception proposed by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md); for the owner's approval in its mockup pull request): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists")
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 
@@ -31,3 +31,11 @@ The owner chose on 2026-12-16 (option A of `docs/backlog/specs/access-ports.md`)
 - What is lost working without the console: which ports a VM exposes beyond those a rule targets. Everything that reaches the firewall stays in git.
 - Recovery: the console database's backup and restore (the console VM's runbook, ADR 0018).
 - Rejected (option B): exposures in a per-tenant `ports_<tenant>.auto.tfvars`, each expose a pull request the worker merges without an approval when its plan is empty: git would keep everything, at the cost of a pull request and a plan per expose and an auto-merge this ADR doesn't allow.
+
+## Exception: Cloudflare Access allow lists (CLOUDFLARE-ACCESS-SERVICE, proposed)
+
+Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md), for the owner's approval; this ADR's decision is otherwise unchanged:
+
+- The email addresses on an allow list are kept only in the console's database; the services file names the list. The repository is to be published, and an address in git would stay in its history.
+- Saving a list needs a fresh second factor, is applied at once by a worker run and audited, with no pull request. Everything else about Access (protected hostnames, sessions, bypass paths) goes through a change as above.
+- Alternatives the owner may choose instead, both in ADR 0025: a worker-side secret, or Cloudflare Access groups kept in the dashboard.

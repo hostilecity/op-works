@@ -1,0 +1,37 @@
+/* Cloudflare Access mockups (services-v3-cf-access*.html, CLOUDFLARE-ACCESS-SERVICE). Builds on services-v3.css.
+   No external requests, no script. */
+
+.ip .ico.za,.dlg .ico.za{background:#c2410c}
+.ip .ico.cf,.dlg .ico.cf{background:#b4530f}
+.dlg .ico.bad{background:var(--bad)}
+
+/* One hostname's view inside the tab. */
+.ip .hv-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.ip .hv-h h2{font-size:18px}
+.ip .warn-t{color:var(--warn)}
+.ip table.d .sub.warn-t{color:var(--warn);font-weight:500}
+.ip ul.chg{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:4px;font-size:13.5px}
+
+/* "Checked in this order": the precedence Cloudflare applies. */
+.ip table.order th.n,.ip table.order td.n{width:28px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ip .res{font-size:13.5px;font-weight:600;white-space:nowrap}
+.ip .res.by{color:var(--warn)}
+.ip .res.al{color:var(--ok)}
+.ip .res.bl{color:var(--muted)}
+.ip table.d td .res + .sub{margin-top:2px}
+
+/* Dialog bits. */
+.dlg .lk{font-size:13px;font-weight:500;text-decoration:none;color:var(--accent)}
+.dlg .fld.bad{border-color:var(--bad)}
+.dlg label.f .h.err{color:var(--bad)}
+.dlg table.d td{overflow-wrap:anywhere}
+
+@media (max-width:760px){
+  .ip table.order td.n{width:auto}
+  .ip table.stack td .sub{display:block}
+  .ip table.stack:not(.order) tr td:first-child{flex-basis:100%}
+  .ip table.order tr{flex-wrap:wrap}
+  .ip table.order td.n{flex:none}
+  .ip table.order td:nth-child(2){flex:1 1 70%}
+  .ip table.order tr.warn td:first-child{padding-left:8px}
+}

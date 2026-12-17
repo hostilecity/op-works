@@ -1243,3 +1243,20 @@
   - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
   - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
   blocked_by: []
+
+- key: CLOUDFLARE-ACCESS-SERVICE
+  title: "FR-6.9: Cloudflare Access as a marketplace service on the tunnel's VM, allow lists kept out of git"
+  milestone: 8
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:network"
+  - "security"
+  covers: [FR-6.9, FR-S.2]
+  spec: specs/cloudflare-access-service.md
+  goal: "The tunnel's hostnames get Cloudflare Access from the console: an allow list by One-time PIN, a session and bypass paths, applied by the worker after approval, with addresses kept out of git."
+  done:
+  - "The owner has approved the services-v3-cf-access* mockups and ADR 0025, and chosen where addresses live; the built tab and dialogs match them at 1400 and 390 px; no email address is in git, a pull request or a run log."
+  - "Changes apply only after approval, lists with a fresh code; an app op-works didn't make is changed only by Adopt (fresh code, re-read at apply); drift is shown, never corrected by itself; a bypass of /* is refused."
+  - "Removing protection or a list's last address needs the name typed and a fresh code; every apply and list save is audited as run.started and run.finished; specs cover each state and a token lacking the permission."
+  blocked_by: [SERVICES-MARKETPLACE]

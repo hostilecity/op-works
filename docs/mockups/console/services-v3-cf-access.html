@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cloudflared · Cloudflare Access · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="topbar.css">
+<link rel="stylesheet" href="services-v3.css">
+<link rel="stylesheet" href="cf-access.css">
+</head>
+<body>
+<div class="stage">
+<div class="pg" style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">CLOUDFLARE-ACCESS-SERVICE: the tab, laid out as the tunnel, PostgreSQL and runner tabs. One row per tunnel route, with its Access state read from Cloudflare by the worker: Protected, Changed in Cloudflare (<a href="services-v3-cf-access-drift.html">drift</a>), Has an app op-works didn&#39;t make (<a href="services-v3-cf-access-adopt.html">Adopt</a>) or Not protected (<a href="services-v3-cf-access-policy.html">Protect</a>). Open shows <a href="services-v3-cf-access-host.html">a hostname&#39;s view</a>. Allow lists hold the addresses, in the console&#39;s database; their dialog is on the <a href="services-v3-cf-access-policy.html#list">policy page</a>.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / cloudflared</nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>cloudflared</h1><span class="state">Running</span><span class="tag">Protected</span></div>
+  <dl class="facts">
+   <div><dt>Address</dt><dd class="mono">cloudflared-vm.hostilecity.net</dd></div>
+   <div><dt>Network</dt><dd>Tenant <a href="access-v4-tenant-edge.html">edge</a>, <span class="mono">10.27.192.50</span></dd></div>
+   <div><dt>Size</dt><dd>1 vCPU, 1 GB memory, 20 GB disk</dd></div>
+   <div><dt>Operating system</dt><dd>Debian 13</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+</div>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-cf-access-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-tunnel.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 18.5h9.75a3.75 3.75 0 0 0 .6-7.45A5.5 5.5 0 0 0 7.3 9.6 4.5 4.5 0 0 0 7.5 18.5z"/><path d="M10 14.5h5M13 12.5l2 2-2 2"/></svg></span>Cloudflare tunnel</a><a class="tab" href="services-v3-cf-access.html" aria-current="page"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></span>Cloudflare Access</a><a class="tab" href="instance-v2-settings.html">Settings</a></nav>
+<div class="asof"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>As of 14:03 UTC, read from Cloudflare by run #4590. Refreshed hourly.</span><a class="btn2 sm" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</a></div>
+<div class="tiles">
+<div class="tile"><span class="l">Protected</span><span class="v">3 of 5</span><span class="s">Of the tunnel&#39;s routes</span></div>
+<div class="tile"><span class="l">Changed in Cloudflare</span><span class="v warn">1</span><span class="s">homealert.hostilecity.net</span></div>
+<div class="tile"><span class="l">Allow lists</span><span class="v">1</span><span class="s">owner-only, 1 address</span></div>
+<div class="tile"><span class="l">Login method</span><span class="v">One-time PIN</span><span class="s">A code by email</span></div>
+</div>
+<div class="cols">
+<div class="panel">
+<section class="sec" aria-labelledby="hn"><div class="sec-h"><h2 id="hn">Hostnames</h2><span class="aside">The tunnel&#39;s <a href="services-v3-tunnel.html#routes">routes</a></span></div>
+<div class="tw"><table class="d dense stack"><thead><tr><th>Hostname</th><th>Access</th><th><span class="sr">Actions</span></th></tr></thead><tbody><tr><td><b style="font-weight:500" class="brk">shadetree.hostilecity.net</b><span class="sub">to prod-shadetree</span></td><td><span class="stt">Protected</span><span class="sub">owner-only · 24 hours · 2 bypass paths</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-host.html">Open</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">stg-shadetree.hostilecity.net</b><span class="sub">to stg-shadetree</span></td><td><span class="stt">Protected</span><span class="sub">owner-only · 24 hours</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-host.html">Open</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">homealert.hostilecity.net</b><span class="sub">to security</span></td><td><span class="stt warn">Changed in Cloudflare</span><span class="sub">Session and one bypass path differ from main</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-drift.html">Open</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">fleet.hostilecity.net</b><span class="sub">to fleet-api</span></td><td><span class="stt warn">Has an app op-works didn&#39;t make</span><span class="sub">Made in the dashboard; not changed by op-works</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-adopt.html">Adopt</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">status.hostilecity.net</b><span class="sub">to security</span></td><td><span class="stt off">Not protected</span><span class="sub">Anyone on the internet reaches it</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-policy.html">Protect</a></div></td></tr></tbody></table></div>
+<p class="small muted" style="margin-top:8px">console.hostilecity.net isn&#39;t listed: the console&#39;s own sign-in is never managed from the console.</p>
+</section>
+<section class="sec" aria-labelledby="rr"><div class="sec-h"><h2 id="rr">Recent runs</h2><a class="aside" href="activity.html">All</a></div>
+<div class="row"><span class="dot warn"></span><div style="flex:1">Read: homealert.hostilecity.net changed in Cloudflare <span class="muted small">run #4590 · hourly</span></div><span class="muted small">14:03</span></div>
+<div class="row"><span class="dot"></span><div style="flex:1">Applied change #84: bypass /up on shadetree <span class="muted small">by you</span></div><span class="muted small">Tue 10:12</span></div>
+<div class="row"><span class="dot"></span><div style="flex:1">Allow list owner-only saved and applied <span class="muted small">run #4511 · by you</span></div><span class="muted small">9 Dec</span></div>
+</section>
+</div>
+<div class="panel">
+<section class="sec" aria-labelledby="al"><div class="sec-h"><h2 id="al">Allow lists</h2><a class="aside" href="services-v3-cf-access-policy.html#list">New list</a></div>
+<div class="row"><div style="flex:1;min-width:0"><b style="font-weight:500" class="mono">owner-only</b><p class="small muted">1 address · used by 3 hostnames</p></div><a class="btn2 sm" href="services-v3-cf-access-policy.html#list">Edit</a></div>
+<p class="small muted" style="margin-top:6px">Addresses are kept in the console, not in git; the services file names the list.</p>
+</section>
+<section class="sec" aria-labelledby="cf"><div class="sec-h"><h2 id="cf">Cloudflare</h2></div>
+<dl class="kv"><dt>Account</dt><dd>hostilecity</dd>
+<dt>Credential</dt><dd><span class="fixed"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Worker only</span><br><span class="small muted">The Cloudflare tunnel integration&#39;s token, with Access: Apps and Policies › Edit</span></dd>
+<dt>Apps it made</dt><dd>Tagged <span class="mono">op-works</span>; others are never changed without Adopt</dd></dl></section>
+<section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
+<dl class="kv"><dt>Service</dt><dd>cloudflare_access, version 1</dd><dt>Applied by</dt><dd>The worker, through Cloudflare&#39;s API; nothing on the VM</dd></dl>
+<p class="small muted" style="margin-top:10px">Remove protection from every hostname first.</p>
+<div class="btnrow"><button class="btn2 sm danger" disabled>Remove Cloudflare Access</button></div></section>
+</div></div>
+</div>
+</main>
+</div>
+
+</div>
+</div>
+</body>
+</html>

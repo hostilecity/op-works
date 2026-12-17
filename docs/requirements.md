@@ -414,6 +414,12 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - A VM is requested only into a ready new tenant with an address left, from that tenant's page; the form has no network to choose.
 - Tenants lists every tenant, new and legacy (a legacy one tagged Legacy, even when a new tenant has its name), with posture, VLAN, /28, VMs against 13 and state, or for a legacy tenant the legacy /24s its VMs are on; then the VMs still on the legacy /24s and the room left in each posture. Each tenant has a page with a health rail and tabs for its VMs, its grants in and out, its changes and runs, and its backups (PROJECT-PAGES, owner, 2026-12-12). A new tenant's page holds Request VM and its Delete; a legacy tenant's page holds only "Move VMs out" and, once empty, Delete. A deleted legacy tenant is hidden from Tenants, which lists it under "Show deleted", and its page says when and by which change it was deleted; its runs, changes and audit entries keep its name and Legacy tag, and its empty state object stays in the bucket for the owner to delete by hand (LEGACY-TENANT-DELETE).
 
+### FR-6.9 Cloudflare Access (proposed)
+
+- **Cloudflare Access** is a marketplace service on the VM that runs the Cloudflare tunnel (CLOUDFLARE-TUNNEL-SERVICE). It installs nothing on the VM: the worker writes Access applications and policies in Cloudflare for the hostnames that tunnel serves, with the tunnel integration's token extended by **Account › Access: Apps and Policies › Edit** only ([ADR 0025](decisions/0025-cloudflare-access-allow-lists.md), proposed).
+- A protected hostname has an allow list, the One-time PIN login method and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/*`) is refused. These live in the services file; allow lists name their addresses only in the console's database (ADR 0025, an exception to ADR 0001), so no email address is in git.
+- An application op-works didn't make is never overwritten; **Adopt** takes it over with a fresh second factor. The worker reads Cloudflare hourly and shows drift without correcting it. Removing protection or a list's last address names what opens to the internet and needs the name typed and a fresh second factor. Every apply is audited (CLOUDFLARE-ACCESS-SERVICE).
+
 ### Access policy acceptance criteria
 
 - [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
@@ -607,3 +613,4 @@ An issue is done when its acceptance criteria pass, CI is green, the docs that d
 | DEC-21 | Tenants: each project is one VLAN with one /28, filtered only by OPNsense | [0021](decisions/0021-tenants-one-vlan-each.md) |
 | DEC-22 | Ubuntu Pro per VM, ESM only, attached after first boot | [0022](decisions/0022-ubuntu-pro-per-vm.md) |
 | DEC-23 | Tenants replace projects, each with its own root; legacy tenants are emptied by cross-state moves; the DNS zone is per VM | [0023](decisions/0023-tenants-own-roots-cross-state-moves.md) |
+| DEC-25 | Cloudflare Access: allow lists in the console's database, applied by the worker with Access: Apps and Policies › Edit (proposed) | [0025](decisions/0025-cloudflare-access-allow-lists.md) |
