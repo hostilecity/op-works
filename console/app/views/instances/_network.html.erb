@@ -37,10 +37,11 @@
                 <span class="text-muted">Nobody outside <%= card.scope %></span>
               <% else %>
                 <ul class="np-sources">
-                  <% port.sources.each do |row| %>
+                  <% port.sources.each do |source| %>
+                    <% row = source.row %>
                     <li><%= rule_icon(row.kind, size: 14) %>
                       <% if card.tenant %><%= link_to row.label, tenant_access_url(card.tenant, anchor: "rule-#{row.id}"), class: "np-source" %><% else %><span class="np-source"><%= row.label %></span><% end %>
-                      <% if row.status == :pending %><span class="sr-only"> (pending)</span> <span class="pill pd">Pending</span><% end %>
+                      <% if source.pending %><span class="sr-only"> (pending)</span> <span class="pill pd">Pending</span><% end %>
                     </li>
                   <% end %>
                 </ul>

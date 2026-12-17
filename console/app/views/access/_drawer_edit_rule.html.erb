@@ -10,7 +10,7 @@
 <% targets = (rules.exposed + row.targets.reject { |t| rules.exposed.any? { _1.key == t.key } }).uniq(&:key) %>
 <%= render layout: "access/drawer", locals: { id: "edit_rule_drawer", title: "Edit #{row.name}", sub: "Into tenant #{tenant.name}", close_url:, opener: "menu_button_#{row.id}" } do %>
   <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form",
-                data: { turbo: false, controller: "tenant-rule", tenant_rule_remove_label_value: "Remove rule", tenant_rule_current_value: current.to_json } do |f| %>
+                data: { turbo: false, controller: "tenant-rule", tenant_rule_remove_label_value: "Remove rule" } do |f| %>
     <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "edit", id: nil %><%= f.hidden_field :operation, value: "edit_rule" %><%= f.hidden_field :id, value: row.id %>
     <div class="drawer-body">
       <%= render "access/errors", attempt: (attempt if form == attempt) %>

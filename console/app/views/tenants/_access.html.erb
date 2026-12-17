@@ -23,25 +23,27 @@
 <% end %>
 <%= render "access/pending", changes: rules.changes %>
 <% exposed = rules.exposed %>
+<% nothing_exposed = rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
 <% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s VMs first." : nil) %>
 <div class="rules-panel">
   <section class="rules-sec" aria-labelledby="inbound_heading">
     <div class="rules-head">
       <h2 id="inbound_heading">Inbound rules</h2>
       <% unless tenant.legacy? %>
-        <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound", primary: true %>
+        <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound", primary: true,
+                                           described_by: (nothing_exposed && refusal.nil? ? "nothing_exposed_why" : nil) %>
       <% end %>
     </div>
-    <% if rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
+    <% if nothing_exposed %>
       <div class="rules-empty">
         <h3>No exposed ports</h3>
-        <p id="add_inbound_refused_why">
-          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading")) }, last: " or ") %> first.
+        <p id="nothing_exposed_why">
+          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "text-primary underline") }, last: " or ") %> first.
           <% else %><%= name %> has no VMs yet.<% end %>
         </p>
       </div>
     <% elsif rules.inbound.empty? %>
-      <div class="rules-empty"><h3>No inbound rules</h3> <p>Only VMs in <%= name %><%= ", and SSH from the management network," unless tenant.legacy? %> reach its VMs.</p></div>
+      <div class="rules-empty"><h3>No inbound rules</h3></div>
     <% else %>
       <div class="overflow-x-auto md:overflow-visible">
         <table class="rules r4">
@@ -71,7 +73,6 @@
           </tbody>
         </table>
       </div>
-      <% if (line = rules.posture.outbound_line) %><p class="mt-2 text-sm text-muted" id="outbound_by_rule"><%= line %>.</p><% end %>
     <% end %>
     <% unless tenant.legacy? %>
       <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
@@ -80,7 +81,6 @@
       </div>
     <% end %>
   </section>
-  <div class="rules-sec flex items-center gap-1.5 text-xs text-muted"><%= icon(:branch, size: 14) %>Each change opens a pull request. OPNsense changes only after you approve it.</div>
 </div>
 <% if refusal.nil? %>
   <% drawer = access_drawer %>

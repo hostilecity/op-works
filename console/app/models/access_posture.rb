@@ -105,7 +105,7 @@ class AccessPosture
                     detail: "not read yet", note: "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.") ]
     else
       management.sort.map do |name, entry|
-        Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: management_label(name, entry["net"]),
+        Builtin.new(ports: "22/tcp", service: [ "ssh", scope ].compact.join(" · "), kind: :network, label: "Management network",
                     detail: entry["net"], note: "Management network: SSH for services, backups and deploys")
       end
     end
@@ -142,10 +142,4 @@ class AccessPosture
   end
 
   def setting = (defined?(@setting) ? @setting : (@setting = NetworkSetting.latest))
-
-  # legacy_protected and 10.27.0.0/24 read "Legacy protected /24"; any other name as it is, humanized.
-  def management_label(name, net)
-    legacy = name.to_s.match(/\Alegacy_(public|protected|private)\z/)
-    legacy && net.to_s.end_with?("/24") ? "Legacy #{legacy[1]} /24" : name.to_s.humanize
-  end
 end

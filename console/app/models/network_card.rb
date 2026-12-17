@@ -6,6 +6,8 @@ class NetworkCard
   # A port: its name, its ports as words, and the rules' sources reaching it ([TenantRules::Inbound]). exposed: a row of
   # the console's (removable); a port only a rule names (before a migration saved it) is shown, never removed here.
   Port = Data.define(:name, :ports, :sources, :exposed)
+  # A source reaching a port: its rule's row, and whether an open change only adds it (a new rule, or a target added).
+  Source = Data.define(:row, :pending)
 
   attr_reader :instance
 
@@ -25,7 +27,12 @@ class NetworkCard
   def ports
     @ports ||= begin
       rows = tenant ? rules.inbound.reject { _1.status == :removing } : legacy_rows
-      reaching = ->(name) { rows.select { |row| row.targets.any? { _1.vm == instance.name && _1.port == name && _1.mark != :rm } } }
+      reaching = lambda do |name|
+        rows.filter_map do |row|
+          target = row.targets.find { _1.vm == instance.name && _1.port == name && _1.mark != :rm } or next
+          Source.new(row:, pending: row.status == :pending || target.mark == :add)
+        end
+      end
       own = instance.port_exposures.to_a
       named = rows.flat_map(&:targets).select { _1.vm == instance.name && _1.mark != :rm }.uniq(&:port).reject { |t| own.any? { _1.name == t.port } }
       own.map { Port.new(name: _1.name, ports: _1.label, sources: reaching.(_1.name), exposed: true) } +

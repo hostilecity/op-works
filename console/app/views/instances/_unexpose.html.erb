@@ -2,7 +2,7 @@
     naming each rule that does, linked, otherwise. %>
 <%# locals: (instance:, card:, port:) %>
 <% close_url = instance_path(instance) %>
-<% using = port.sources %>
+<% using = port.sources.map(&:row) %>
 <dialog id="unexpose_dialog" class="drawer modal" open aria-labelledby="unexpose_dialog_title"
         data-controller="drawer" data-drawer-close-url-value="<%= close_url %>" data-drawer-opener-value="port_menu_<%= port.name %>" data-action="cancel->drawer#cancel">
   <div class="drawer-head">

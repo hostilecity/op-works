@@ -267,7 +267,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(rail).to eq([ [ "VMs", "2 of 13", "All in the tenant" ],
                            [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
-                           [ "Access", "0 grants in, 0 out", "Enforced by OPNsense" ],
+                           [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ],
                            [ "Backups", "Up to date", "1 of 2 VMs has a policy" ] ])
       expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access backups].map { tenant_path("web", tab: _1) })
       expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "VMs1 (1 needs attention)", "Access", "Activity", "Backups" ])

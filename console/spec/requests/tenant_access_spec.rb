@@ -45,7 +45,6 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Error reporting", "Active" ])
     expect(page.css("#rule-r000001 .row-menu-list a").map(&:text)).to eq([ "Edit", "Edit note", "Remove" ])
     expect(page.at_css("#add_inbound")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "inbound"))
-    expect(page.at_css("#outbound_by_rule").text).to eq("Protected tenants reach the internet by rule only.")
   end
 
   it "marks rules an open change adds, edits or removes, and a rule whose source was retired" do
@@ -81,11 +80,14 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     PortExposure.delete_all
     tab
     expect(page.at_css("#add_inbound").name).to eq("button")
-    expect(page.at_css("#add_inbound")["disabled"]).to be_present
+    expect(page.at_css("#add_inbound")).to have_attributes(name: "button")
+    expect(page.at_css("#add_inbound")["aria-describedby"]).to eq("nothing_exposed_why")
+    expect(page.at_css("#add_inbound_refused")).to be_nil
+    expect(page.at_css("#nothing_exposed_why").text.squish).to eq("Expose a port on prod-shadetree or stg-shadetree first.")
     expect(page.at_css(".rules-empty").text.squish).to eq("No exposed ports Expose a port on prod-shadetree or stg-shadetree first.")
     exposed!(stg, "https")
     tab
-    expect(page.at_css(".rules-empty").text.squish).to eq("No inbound rules Only VMs in shadetree, and SSH from the management network, reach its VMs.")
+    expect(page.at_css(".rules-empty").text.squish).to eq("No inbound rules")
     expect(page.at_css("#add_outbound")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "outbound"))
   end
 
@@ -160,6 +162,20 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     form = page.css(".r4o form").first
     post form["action"], params: Rack::Utils.parse_nested_query(form.css("input").map { "#{CGI.escape(_1['name'])}=#{CGI.escape(_1['value'].to_s)}" }.join("&"))
     expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Remove tenant shadetree's rule in fleet")
+  end
+
+  it "removes another tenant's whole rule from this one when its last target goes, from the outbound Remove" do
+    api = placed_vm!("fleet", "fleet-api")
+    exposed!(api, "https")
+    tenant_file!("fleet", { "vms" => { "fleet-api" => { "host" => "fleet-api-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
+                            "rules" => [ { "id" => "r000009", "from" => "tenant", "source" => "shadetree", "targets" => [ { "id" => "t000009", "vm" => "fleet-api", "port" => "https" } ] } ] })
+    tab
+    form = page.css(".r4o form").first
+    expect(form["action"]).to eq(change_tenant_access_path("fleet"))
+    post form["action"], params: Rack::Utils.parse_nested_query(form.css("input").map { "#{CGI.escape(_1['name'])}=#{CGI.escape(_1['value'].to_s)}" }.join("&"))
+    change = ChangeRequest.order(:id).last
+    expect(change).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Remove tenant shadetree's rule in fleet",
+                                      files: [ { "delete" => "tf-config/projects/network/access_tenant_fleet.tf" } ])
   end
 
   it "refuses an outbound rule elsewhere on the page it came from, and knows no other tenant" do

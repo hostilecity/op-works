@@ -84,6 +84,19 @@ RSpec.describe "Network card", :signed_in, type: :request do
     expect(page.at_css("#unexpose_dialog")).to be_nil
   end
 
+  it "tags a source Pending when an open change only adds this port to its rule" do
+    exposed!(stg, "https")
+    exposed!(stg, "postgres", "5432")
+    vms_both = { "stg-shadetree" => { "host" => "stg-shadetree-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } } } }
+    tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
+    edited = rules.last.merge("targets" => rules.last["targets"] + [ { "id" => "t000005", "vm" => "stg-shadetree", "port" => "postgres" } ])
+    ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40,
+                          files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms_both, "rules" => [ rules.first, edited ], "egress" => [] } } } ],
+                          **ChangeRequest.requested_by(operator))
+    get instance_path(stg)
+    expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "lb Tenant fleet" ], [ "postgres 5432/tcp", "Tenant fleet (pending) Pending" ] ])
+  end
+
   it "offers quick presets when nothing is exposed, and is read-only on a legacy /24" do
     get instance_path(stg)
     expect(card.at_css(".rules-empty").text.squish).to eq("No exposed ports Expose HTTPS 443 Expose SSH 22")
@@ -103,7 +116,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
     tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
     allow_any_instance_of(RetireRequest).to receive(:generated?).and_return(true)
     get instance_path(stg, tab: "settings")
-    expect(page.at_css("#retire_rules").text.squish).to eq("It leaves lb's rule (removed: no target left) and tenant fleet's rule (removed: no target left) in a change of tenant shadetree's rules " \
-                                                          "opened beside the retire. Its exposed ports go once the retire is applied.")
+    expect(page.at_css("#retire_rules").text.squish).to eq("Retiring removes it from Lb's rule and Tenant fleet's rule (Lb's rule and Tenant fleet's rule go: no target left).")
+    expect(page.css("#retire_rules a").map { _1["href"] }).to eq([ tenant_path("shadetree", tab: "access", anchor: "rule-r000001"), tenant_path("shadetree", tab: "access", anchor: "rule-r000002") ])
   end
 end

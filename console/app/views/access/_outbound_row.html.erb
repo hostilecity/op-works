@@ -23,7 +23,7 @@
     <% if usable %>
       <% key = row.id.parameterize %>
       <div class="relative inline-block" data-controller="disclosure">
-        <button type="button" id="menu_button_<%= key %>" class="row-menu-button" aria-label="Actions for <%= row.label %>" aria-expanded="false" aria-haspopup="true" aria-controls="menu-<%= key %>"
+        <button type="button" id="menu_button_<%= key %>" class="row-menu-button" aria-label="Actions for <%= row.ports %> <%= row.label %>" aria-expanded="false" aria-haspopup="true" aria-controls="menu-<%= key %>"
                 data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
         <div id="menu-<%= key %>" class="row-menu-list" hidden data-disclosure-target="menu">
           <% unless row.tenant %><%= link_to "Edit note", tenant_access_url(tenant, drawer: "note", rule: row.id), class: "block px-4 py-2 text-ink no-underline hover:bg-hover" %><% end %>
