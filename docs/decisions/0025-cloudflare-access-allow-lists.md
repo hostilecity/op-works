@@ -1,0 +1,55 @@
+# ADR 0025: Cloudflare Access as generated Terraform, allow-list addresses passed in at plan time
+
+- Status: Proposed, for the owner's approval in the CLOUDFLARE-ACCESS-SERVICE mockup pull request. The owner decided on 2026-12-17: "Terraform with the emails passed in at plan time. TF is the pattern we are building on." Makes a third exception to [ADR 0001](0001-git-is-the-source-of-truth.md), names a new generated file for [ADR 0004](0004-generated-terraform-and-vm-module.md), and adds values the worker passes for [ADR 0012](0012-terraform-values-in-git.md), as below.
+- Decision issue: DEC-25 (CLOUDFLARE-ACCESS-SERVICE)
+- Requirements: `FR-6.9`, `FR-2.4`, `FR-S.2`, `FR-S.4`, `FR-S.5`, `NFR-1`
+
+## Context
+
+The owner protects hosted applications with Cloudflare Access: an Access application per hostname that allows a list of email addresses signing in with a one-time PIN, and bypass rules for paths such as webhooks and health checks. The owner wants this as a marketplace app in the console, built the way the console already changes infrastructure: generated Terraform, planned, approved and applied.
+
+Email addresses are personal data, and the repository will become public, so the allowed addresses can't be in git.
+
+## Decision
+
+1. **Generated Terraform.** A VM's Access configuration is one generated file in its tenant's root, `access_control_<vm>.tf` (ADR 0004: a file the console writes, with the generated header and checksum). It calls a small module, `tf-config/modules/access_control`, with the VM's protected hostnames, each one's list name, session duration and bypass paths. The module uses the Cloudflare provider every root already has (pinned in each root's lock file). It creates:
+   - one self-hosted Access application per hostname;
+   - one Access application per bypass path, on the more specific path, with a Bypass policy for everyone;
+   - one reusable Allow policy per allow list in use (`op-works: <list>`).
+
+   Every change to the file goes through the normal change flow: pull request, plan, approval with a fresh second factor, apply from main.
+2. **Addresses stay out of git (third exception to ADR 0001).** An allow list's addresses live only in the console's database (`access_allow_lists`, `access_allow_list_members`); the generated file names only the list.
+   - **Passed at plan time.** At every plan and apply of a root that uses lists, the worker passes them as one **sensitive** variable (`TF_VAR_access_allow_lists`, a map of list name to addresses). Plan output and run logs show `(sensitive value)`.
+   - **No default.** The variable has no default, so a hand run without it fails at plan instead of emptying a list.
+   - **Terraform state holds the addresses,** as it holds any value a resource is given. State lives only in the state bucket and is never committed; state and plan JSON are never logged (the existing rule).
+   - **Saving a list** has no git diff, so it is a change with no pull request:
+     - its propose run plans each root that uses the list from main as it is, with the new addresses;
+     - the approval binds to those plans with a fresh second factor;
+     - the apply runs the approved plans, and the new addresses become the list's current ones only when every apply succeeds.
+
+     This is the Terraform counterpart of SERVICES-CHECK-APPROVE's check of main. The console doesn't have it yet for Terraform roots; it is the one new piece of the change flow this needs. A save is audited as `access_list.saved`, with the addresses before and after, and its runs as `run.started` / `run.finished`.
+   - **Without the console,** who is on each list is lost. Cloudflare and the state still have the addresses, so Access keeps working, and a hand run can take them from the state's policy. Recovery is the console database's backup and restore (ADR 0018).
+3. **The token.** The existing **Cloudflare** integration's token gains **Account › Access: Apps and Policies › Edit** and **Account › Access: Identity Providers › Read**, on the one account. Every root's `cloudflare` provider already gets that token from the worker as `TF_VAR_cloudflare_api_token` (ADR 0012).
+   - One integration per provider is the existing pattern (FR-S.5); a second token would need a second provider in each root.
+   - One Cloudflare token for every root, with the union of what the console's Cloudflare features need: Zone › Zone › Read and Zone › DNS › Edit on its zones (VM-DNS-ZONE), Account › Cloudflare Tunnel › Edit (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment), and Account › Access: Apps and Policies › Edit and Account › Access: Identity Providers › Read (CLOUDFLARE-ACCESS-SERVICE, ADR 0025).
+   - The integration's check proves both permissions before Install can open a change.
+   - If the build finds that the identity-provider list doesn't accept the granular read, the token uses **Access: Organizations, Identity Providers, and Groups › Read** instead.
+4. **The login method is looked up, never asked** (owner, 2026-12-17). Before each plan of a root with Access, the worker lists the account's identity providers and passes the ID of the one of type `onetimepin` as `TF_VAR_access_otp_idp_id` (not a secret).
+   - If there is none, install and plans are refused until One-time PIN is added in Zero Trust › Settings › Authentication. The worker never creates one.
+   - A Terraform data source would do if the pinned provider could find a provider by type. It can only look one up by name, so the worker's lookup is the simpler choice.
+   - The account ID is a plain value in `shared.tfvars` (ADR 0012).
+5. **Existing applications are refused.** Before each plan that adds a hostname, the worker lists the account's Access applications. If one for that hostname isn't in the root's state, the change is refused: "Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first." There is no import or takeover.
+6. **Drift** is what the tenant root's hourly read-only plan finds, shown like any other drift on the VM's Configuration card. There is no separate read job.
+
+Rejected:
+- writing Access through the API from worker jobs: a second way to change infrastructure beside Terraform;
+- addresses in git: published with the repository;
+- addresses in a worker-side secret: the console couldn't show who is allowed after saving.
+
+## Consequences
+
+- No email address reaches git, a pull request, a plan's text or a run log. They are in Terraform state and the console's database.
+- The marketplace shows Cloudflare Access as a card though it is no Ansible role: it is installed when the VM's `access_control_<vm>.tf` exists.
+- Adding someone to a list takes a plan and an approval, like any change.
+- NFR-1's Cloudflare scope grows by the two Access permissions once this is built.
+- Implemented by CLOUDFLARE-ACCESS-SERVICE.
