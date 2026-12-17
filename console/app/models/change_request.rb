@@ -560,6 +560,10 @@ class ChangeRequest < ApplicationRecord
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
+  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one waiting for approval, not merged,
+  # with its pull request open and planned (its branch's head known). Any other pending change is refused.
+  def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
+
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
   # A file a merged migration deleted since is left out of main's.
   def self.access_states

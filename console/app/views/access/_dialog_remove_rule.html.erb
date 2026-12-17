@@ -1,0 +1,24 @@
+<%# Remove a rule (ACCESS-PORTS; mockup access-v4-tenant-states.html): what goes, in a change of the tenant's file. %>
+<%# locals: (rules:, row:, attempt:) %>
+<% tenant = rules.tenant %>
+<% form = rules.form %>
+<% close_url = tenant_access_url(tenant) %>
+<dialog id="remove_rule_dialog" class="drawer modal" open aria-labelledby="remove_rule_title"
+        data-controller="drawer" data-drawer-close-url-value="<%= close_url %>" data-drawer-opener-value="menu_button_<%= row.id %>" data-action="cancel->drawer#cancel">
+  <div class="drawer-head">
+    <div><h2 id="remove_rule_title">Remove <%= row.name %>?</h2></div>
+    <%= link_to close_url, class: "row-menu-button drawer-x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false } do |f| %>
+    <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "remove", id: nil %><%= f.hidden_field :operation, value: "remove_rule" %><%= f.hidden_field :id, value: row.id %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: %>
+      <%= render "access/plan", form:, lines: [ tag.li(tag.span("−", class: "sg") + " " + tag.span(safe_join([ "Remove rule ", tag.b(row.label), " → ", row.targets.map { "#{_1.vm} · #{_1.port}" }.join(", ") ])), class: "del") ] %>
+    </div>
+    <div class="drawer-foot">
+      <span class="note2"></span>
+      <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger"><%= form.joining? ? "Remove and add to change ##{form.pending_change.id}" : "Remove and open change" %></button>
+    </div>
+  <% end %>
+</dialog>

@@ -197,17 +197,19 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
       get legacy_tenant_path("fleet", tab: "access")
       expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access")
-      rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td").first(4).map { _1.text.squish } } }
-      expect(rows.("inbound_heading").map(&:first)).to eq([ "443/tcphttps · on fleet", *[ "5432/tcppostgres · on sandbox" ] * 4 ])
-      expect(rows.("inbound_heading").map { _1[1].split.first(2).join(" ") }).to eq([ "Nobody yet", "Legacy protected", "shadetree public", "lb retired", "Internet port" ])
-      expect(rows.("inbound_heading").map(&:last)).to eq([ "Active", "Not enforced", "Active", "Stale", "Active" ])
-      expect(rows.("outbound_heading").map { _1[1].split(" wasn't").first }).to eq([ "github alias from fleet github", "smtp_relay alias from sandbox smtp_relay" ])
-      expect(rows.("others_heading")).to eq([ [ "80/tcphttp · on web", "web a VM's exposed port · from sandbox", "", "Active" ] ]) # a grant from tenant fleet names the new tenant, not this one
+      rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td:not(.r-act)").map { _1.text.squish }.reject(&:empty?) } }
+      # ACCESS-PORTS: its VMs' own files read as rules, one per source, read-only.
+      expect(rows.("inbound_heading")).to eq([ [ "Legacy protected /24 10.27.0.0/24", "to sandbox · postgres 5432/tcp", "Active" ],
+                                                 [ "Tenant shadetree public · 10.28.192.0/28", "to sandbox · postgres 5432/tcp", "Active" ],
+                                                 [ "lb retired", "to sandbox · postgres 5432/tcp", "Source gone" ],
+                                                 [ "Internet port forwards from WAN", "to sandbox · postgres 5432/tcp from WAN 15432", "Active" ] ])
+      expect(rows.("outbound_heading").map(&:first)).to eq([ "github alias Not in OPNsense at the last sync: recreate it, or remove this rule.",
+                                                             "smtp_relay alias Not in OPNsense at the last sync: recreate it, or remove this rule." ])
+      expect(page.css(".row-menu-button, #add_inbound")).to be_empty
       expect(page.at_css(".posture-strip")).to be_nil
 
       get tenant_path("fleet", tab: "access")
-      expect(rows.("inbound_heading").first).to eq([ "443/tcphttps · on fleet", "Nobody yet exposed, no one allowed", "", "Active" ])
-      expect(rows.("others_heading")).to eq([ [ "80/tcphttp · on web", "web a VM's exposed port", "", "Active" ] ])
+      expect(page.at_css("#migration").text.squish).to start_with("These rules are still in fleet's own access file.")
     end
 
     it "shows the legacy tenant's Activity tab: its newest changes and runs, and how many need you" do
@@ -265,7 +267,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(rail).to eq([ [ "VMs", "2 of 13", "All in the tenant" ],
                            [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
-                           [ "Access", "0 grants in, 0 out", "Enforced by OPNsense" ],
+                           [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ],
                            [ "Backups", "Up to date", "1 of 2 VMs has a policy" ] ])
       expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access backups].map { tenant_path("web", tab: _1) })
       expect(page.css("nav.tab-bar a").map { _1.text.squish }).to eq([ "VMs1 (1 needs attention)", "Access", "Activity", "Backups" ])
@@ -437,7 +439,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.css("td.c-net").map { _1.text.squish }).to eq([ "Legacy protected /24 Moves last, by hand, from Settings", "Legacy protected /24 Move out from Settings" ])
 
       get legacy_tenant_path("platform", tab: "access")
-      expect(text).to include("No inbound rules", "No outbound rules", "Into other tenants None.")
+      expect(text).to include("No inbound rules", "Outbound rules None.")
       get legacy_tenant_path("platform", tab: "activity")
       expect(text).to include("No changes yet.")
       expect(page.css("section[aria-labelledby=runs_heading] .feed-row").size).to eq(1)

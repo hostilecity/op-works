@@ -27,15 +27,16 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
       .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
     expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ] ])
-    # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied.
-    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Settings", nil ] ])
+    # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
+    # tab (ACCESS-PORTS): its exposed ports are on the Overview's Network card.
+    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
     expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "access" => %w[inbound_heading outbound_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
+    { "services" => %w[services_heading sizes_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }

@@ -1,0 +1,26 @@
+<%# Remove an exposed port (ACCESS-PORTS; mockup access-v4-vm-states.html): at once when no rule targets it; refused,
+    naming each rule that does, linked, otherwise. %>
+<%# locals: (instance:, card:, port:) %>
+<% close_url = instance_path(instance) %>
+<% using = port.sources.map(&:row) %>
+<dialog id="unexpose_dialog" class="drawer modal" open aria-labelledby="unexpose_dialog_title"
+        data-controller="drawer" data-drawer-close-url-value="<%= close_url %>" data-drawer-opener-value="port_menu_<%= port.name %>" data-action="cancel->drawer#cancel">
+  <div class="drawer-head">
+    <div><h2 id="unexpose_dialog_title"><%= using.any? ? "Can't stop exposing #{port.name}" : "Stop exposing #{port.name} on #{instance.name}?" %></h2></div>
+    <%= link_to close_url, class: "row-menu-button drawer-x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <% if using.any? %>
+    <div class="drawer-body">
+      <p class="refuse"><%= icon(:warning, size: 16) %><span><%= html_sentence(using.map { link_to(_1.name, tenant_access_url(card.tenant, drawer: "edit", rule: _1.id)) }) %> <%= using.one? ? "uses" : "use" %> this port. Remove it from the <%= using.one? ? "rule" : "rules" %> first.</span></p>
+    </div>
+    <div class="drawer-foot"><span class="note2"></span><%= link_to "Close", close_url, class: "btn-outline", data: { action: "drawer#close" } %></div>
+  <% else %>
+    <% if (attempt = @expose_attempt)&.errors&.any? %><div class="drawer-body"><div class="notice-alert mt-3.5" role="alert"><%= attempt.errors.full_messages.to_sentence %></div></div><% end %>
+    <%= form_with url: unexpose_instance_path(instance), method: :post, scope: :expose_request, class: "drawer-foot", data: { turbo: false } do |f| %>
+      <%= f.hidden_field :name, value: port.name %>
+      <span class="note2"></span>
+      <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Stop exposing</button>
+    <% end %>
+  <% end %>
+</dialog>

@@ -65,13 +65,14 @@ variable "vms" {
 }
 
 variable "rules" {
-  description = "Inbound rules: a source (a tenant, a legacy network, a VM on one with its DNS name and network, or the internet) and its targets, each one VM's exposed port, keyed by a stable id; a legacy VM's targets name their source alias, an internet rule's their own WAN port."
+  description = "Inbound rules: a source (a tenant, a legacy network, a VM on one with its DNS name and network, or the internet) and its targets, each one VM's exposed port, keyed by a stable id; a legacy VM's targets name their source alias, an internet rule's their own WAN port. A note is the owner's, for the reader only."
   type = list(object({
     id             = string
     from           = string
     source         = optional(string)
     source_host    = optional(string)
     source_network = optional(string)
+    note           = optional(string)
     targets = list(object({
       id           = string
       vm           = string
@@ -112,12 +113,13 @@ variable "rules" {
 }
 
 variable "egress" {
-  description = "Aliases made in OPNsense the tenant's VMs may reach outbound, with ports and protocol (ACCESS-EGRESS)."
+  description = "Aliases made in OPNsense the tenant's VMs may reach outbound, with ports and protocol (ACCESS-EGRESS), and the owner's note."
   type = list(object({
     id       = string
     alias    = string
     ports    = string
     protocol = string
+    note     = optional(string)
   }))
   default = []
   # An alias the owner made in OPNsense, never the console's own (opw_) or a word a rule reads as something else.

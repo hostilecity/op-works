@@ -1,104 +1,81 @@
-# The Access tabs (ACCESS-V3; mockups access-v3*.html): where the page is, the add-rule drawers' choices, and a rule's
-# buttons. A page is a VM's (AccessPage with instance) or a tenant's (with tenant); its forms say which (origin), so a
-# refused one is shown again on the page it came from.
+# A tenant's Access tab and a VM's Network card (ACCESS-PORTS; mockups access-v4*.html): which drawer or dialog is
+# open, the Add inbound rule drawer's sources, the outbound drawer's destinations, and a rule's buttons.
 module AccessHelper
-  AccessPage = Data.define(:instance, :tenant) do
-    def origin = instance ? "instance:#{instance.id}" : "tenant:#{tenant.key}"
+  # One choice in a drawer's list. refusal: why it can't be picked. edit: the Edit of the rule that source has already.
+  Choice = Data.define(:value, :label, :small, :meta, :icon, :refusal, :edit, :data)
 
-    def key = instance ? "vm-#{instance.id}" : "tenant-#{tenant.key.tr('/', '-')}"
-  end
-
-  # One choice in a drawer's source or destination list. refusal: why it can't be picked. data: for the drawer's script.
-  Choice = Data.define(:value, :label, :small, :meta, :icon, :refusal, :data)
-
-  # The port presets of each drawer (mockups access-v3-add-inbound.html, access-v3-add-outbound.html): key, label, port,
-  # protocol, and the exposure name an inbound one suggests.
-  INBOUND_PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "postgres", "Postgres", "5432", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
+  # Expose's presets (mockup access-v4-expose.html; owner, 2026-12-16: HTTPS, SSH and Custom only): key, label, port,
+  # protocol.
+  EXPOSE_PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
   OUTBOUND_PRESETS = [ [ "https", "HTTPS", "443", "TCP" ], [ "smtp", "SMTP", "587", "TCP" ], [ "ssh", "SSH", "22", "TCP" ], [ "custom", "Custom", nil, nil ] ].freeze
-  RULE_ICONS = { instance: :instances, tenant: :tenants, network: :network, internet: :internet, alias: :alias, gateway: :gateway, block: :ban, nobody: :nobody }.freeze
+  RULE_ICONS = { instance: :instances, tenant: :tenants, network: :network, internet: :internet, alias: :alias, gateway: :gateway }.freeze
+  DRAWERS = %w[inbound edit remove note outbound].freeze
 
-  def access_url(page, **query)
-    query = { tab: "access", **query }.compact
-    page.instance ? instance_path(page.instance, **query) : tenant_page_path(page.tenant, **query)
-  end
+  def tenant_access_url(tenant, **query) = tenant_page_path(tenant, tab: "access", **query)
 
-  # The add-rule drawer this page shows: "inbound", "outbound" or "note", from ?add= or the refused form's.
-  def access_drawer = %w[inbound outbound note].include?(params[:add].to_s) ? params[:add].to_s : nil
+  # The drawer or dialog the tab shows (?drawer=).
+  def access_drawer = DRAWERS.include?(params[:drawer].to_s) ? params[:drawer].to_s : nil
 
   # A field of the refused form, to show it again; else the default.
   def access_value(key, default = nil)
-    value = params[:access_request].is_a?(ActionController::Parameters) ? params[:access_request][key] : nil
-    value.is_a?(String) ? value : default
+    form = params[:tenant_access_request]
+    value = form.is_a?(ActionController::Parameters) ? form[key] : nil
+    value.is_a?(String) || value.is_a?(Array) ? value : default
   end
 
   def rule_icon(kind, size: 16) = icon(RULE_ICONS.fetch(kind), size:)
 
-  # A row's or a warning's button: one AccessRequest operation on its VM's access, from this page.
-  def access_button(action, label, page:, **options)
-    button_to label, change_access_instance_path(action.instance), method: :post, params: { access_request: action.params, origin: page.origin }, **options
+  # Links (or any HTML) as a sentence: "a, b and c".
+  def html_sentence(items, last: " and ") = items.size > 1 ? safe_join([ safe_join(items[0..-2], ", "), last, items.last ]) : safe_join(items)
+
+  # A row's button: one TenantAccessRequest operation on a tenant's rules, from this page (origin).
+  def rule_button(tenant, values, label, origin:, **options)
+    button_to label, change_tenant_access_path(tenant.name), method: :post, params: { tenant_access_request: values, origin: origin.key }, **options
   end
 
-  # The sources an inbound rule of form's VM can come from, in the drawer's groups (mockup access-v3-add-inbound.html):
-  # [[heading, [Choice]], ...]. Each the VM's posture doesn't take stays listed, off, saying why in one line; a posture
-  # that takes nothing on a legacy /24 (private) shows one line for them all (mockup access-v3-states.html, frame 3).
-  def inbound_source_groups(form)
-    posture = form.posture
-    network = form.in_tenant? ? nil : form.current["network"]
-    tenants = form.source_tenants.map do |t|
-      Choice.new(value: "tenant:#{t.key}", label: t.name, small: "#{t.posture.capitalize} · #{pluralize(t.vm_count, 'VM')}", meta: "#{t.subnet}/28", icon: :tenants,
-                 refusal: posture.source_refusal("tenant", source_tenant: t), data: { label: t.name })
+  # The sources a rule into rules' tenant can come from, in the drawer's groups (mockup access-v4-add-inbound.html):
+  # [[heading, [Choice]]]. One that has a rule points to its Edit (one rule per source); one the posture refuses says why.
+  def inbound_source_groups(rules)
+    posture = rules.posture
+    tenant = rules.tenant
+    choice = lambda do |value, label, small, icon, refusal, data = {}|
+      held = rules.rule_from(value)
+      Choice.new(value:, label:, small:, meta: nil, icon:, refusal: held ? "has a rule" : refusal, edit: held && tenant_access_url(tenant, drawer: "edit", rule: held["id"]), data: { label:, **data })
     end
-    unless posture.takes_legacy?
-      none = Choice.new(value: "none:", label: "None offered", small: nil, meta: nil, icon: :network, refusal: posture.source_refusal("network"), data: { label: "none" })
-      return [ [ "Tenants", tenants ], [ "Legacy /24s and their VMs", [ none ] ], [ "Internet", [ internet_choice(posture) ] ] ]
+    tenants = Tenant.current.networked.where(state: "ready").order(:key).map do |t|
+      choice.("tenant:#{t.key}", t.name, "#{t.posture} · #{t.subnet}/28", :tenants, t.key == tenant.key ? "same tenant" : posture.source_refusal("tenant", source_tenant: t)&.delete_suffix("."))
     end
-    vms = form.source_instances.map do |vm|
+    vms = Instance.current.where.not(dns_name: [ nil, "" ]).order(:name).to_a.then { _1 - Tenant.placed_among(_1) }.map do |vm|
       on = MoveRequest.network_of(vm)
-      Choice.new(value: "instance:#{vm.name}", label: vm.name, small: on ? "Legacy #{on}" : "Legacy /24 not known", meta: vm.ipv4, icon: :instances,
-                 refusal: posture.source_refusal("instance"), data: { label: vm.name, same_network: (network && on == network).present?, unknown_network: on.nil? })
+      choice.("instance:#{vm.name}", vm.name, on ? "#{on} /24" : "legacy /24 not known", :instances, posture.source_refusal("instance")&.delete_suffix("."))
     end
     networks = Generated::InstanceFile.networks.keys.map do |key|
-      Choice.new(value: "network:#{key}", label: "#{key.capitalize} /24", small: "Every VM on it", meta: Tenants.legacy_subnet(key), icon: :network,
-                 refusal: posture.source_refusal("network"), data: { label: "the legacy #{key} /24", same_network: network == key })
+      choice.("network:#{key}", "Legacy #{key} /24", Tenants.legacy_subnet(key).to_s, :network, posture.source_refusal("network")&.delete_suffix("."))
     end
-    [ [ "Tenants", tenants ], [ "VMs on a legacy /24", vms ], [ "Legacy /24s", networks ], [ "Internet", [ internet_choice(posture) ] ] ]
+    internet = choice.("internet:", "Internet", "port forwards from WAN", :internet, posture.source_refusal("internet") && "not for a #{tenant.posture} tenant", internet: true)
+    [ [ "Tenants", tenants ], [ "VMs on a legacy /24", vms ], [ "Networks", networks + [ internet ] ] ]
   end
 
-  def internet_choice(posture)
-    Choice.new(value: "internet:", label: "Internet (port forward)", small: "From OPNsense's WAN address", meta: nil, icon: :internet,
-               refusal: posture.source_refusal("internet"), data: { label: "the internet", internet: true })
-  end
-
-  # The destinations an outbound rule of holder's VM (or its tenant) can go to (mockup access-v3-add-outbound.html):
-  # the aliases the last sync found, with the ports the tenant reaches each on already, and every other VM's exposed ports.
+  # The aliases the last sync found, with the ports the tenant reaches each on already (mockup access-v3-add-outbound.html).
   def outbound_alias_choices(rules)
     allowed = rules.outbound.select { _1.kind == :alias && _1.status != :removing }.group_by(&:label)
     OpnsenseAlias.present.order(:name).map do |a|
-      Choice.new(value: "alias:#{a.name}", label: a.name, small: [ a.type_label, a.description ].compact_blank.join(" · "),
-                 meta: allowed[a.name]&.map { _1.ports.split("/").first }&.uniq&.then { "#{_1.join(', ')} allowed" }, icon: :alias, refusal: nil, data: { label: a.name })
+      meta = allowed[a.name]&.map { _1.ports.split("/").first }&.uniq&.then { "#{_1.join(', ')} allowed" }
+      Choice.new(value: "alias:#{a.name}", label: a.name, small: [ a.type_label, a.description ].compact_blank.join(" · "), meta:, icon: :alias, refusal: nil, edit: nil, data: { label: a.name })
     end
   end
 
-  def outbound_port_choices(holder)
-    source = AccessRequest.new(instance: holder)
-    mine = source.in_tenant? ? Tenant.placed_among(Instance.current.where(tenant: source.tenant&.placement_keys.to_a)).map(&:name) : [ holder.name ]
-    files = AccessRules.files
-    Instance.current.where(name: files.keys).where.not(name: holder.name).order(:name).flat_map do |vm|
-      state = files[vm.name].after || {}
-      next [] if state["exposures"].blank?
-
-      target = AccessRequest.new(instance: vm)
-      # From a VM on a legacy /24 to another on the same one: OPNsense never sees it, so the drawer asks to confirm.
-      same = !source.in_tenant? && !target.in_tenant? && source.current["network"].present? && target.current["network"] == source.current["network"]
-      refusal = if mine.include?(vm.name) then "Same tenant: already allowed."
-      elsif target.refusal then target.refusal
-      else target.posture.source_refusal(source.in_tenant? ? "tenant" : "instance", source_tenant: source.in_tenant? ? source.tenant : nil)
-      end
-      state["exposures"].sort.map do |exposure, spec|
-        ports = "#{Array(spec['ports']).join(', ')}/#{spec['protocol'].to_s.downcase}"
-        Choice.new(value: "port:#{vm.name}:#{exposure}", label: "#{vm.name} · #{exposure}", small: safe_join([ ports, " · ", tenant_label(vm.tenant) ]), meta: nil, icon: :instances,
-                   refusal:, data: { label: "#{vm.name}'s #{exposure}", ports:, same_network: same, file: Generated::AccessFile.path_for(vm.name), submit_label: target.submit_label,
-                                     change_label: target.joining? ? "joins change ##{target.pending_change.id}, waiting for approval" : "new change" })
+  # Every other ready tenant's VMs' exposed ports: an outbound rule to one is a rule from this tenant in that tenant's file.
+  def outbound_port_choices(rules)
+    reached = rules.outbound.select { _1.kind == :instance && _1.status != :removing }.map(&:id)
+    Tenant.current.networked.where(state: "ready").where.not(key: rules.tenant.key).order(:key).flat_map do |other|
+      target = TenantRules.new(tenant: other)
+      refusal = (target.refusal && "#{other.name}'s rules can't change now") || target.posture.source_refusal("tenant", source_tenant: rules.tenant)&.delete_suffix(".")
+      rule = target.rule_from("tenant:#{rules.tenant.key}")
+      target.exposed.map do |t|
+        held = rule && reached.include?("#{other.key}-#{rule['id']}-#{t.key}")
+        Choice.new(value: "port:#{other.key}:#{t.key}", label: "#{t.vm} · #{t.port}", small: "#{t.ports} · tenant #{other.name}", meta: nil, icon: :instances,
+                   refusal: held ? "reached already" : refusal, edit: nil, data: { label: "#{t.vm}'s #{t.port}", ports: t.ports })
       end
     end
   end

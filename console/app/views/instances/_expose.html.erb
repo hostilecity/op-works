@@ -1,0 +1,43 @@
+<%# Expose a port (ACCESS-PORTS; mockup access-v4-expose.html): HTTPS, SSH or Custom, a preset the VM exposes off and
+    tagged; saved at once, with no change. %>
+<%# locals: (instance:, card:) %>
+<% close_url = instance_path(instance) %>
+<% attempt = @expose_attempt %>
+<% value = ->(key, default) { attempt ? attempt.params[key].to_s : default.to_s } %>
+<% preset = AccessHelper::EXPOSE_PRESETS.find { _1.first == params[:preset].to_s && _1[2].nil? || (_1.first == params[:preset].to_s && card.exposed_as(_1[2], _1[3]).nil?) } ||
+            AccessHelper::EXPOSE_PRESETS.find { _1[2].nil? || card.exposed_as(_1[2], _1[3]).nil? } %>
+<dialog id="expose_dialog" class="drawer modal" open aria-labelledby="expose_dialog_title"
+        data-controller="drawer" data-drawer-close-url-value="<%= close_url %>" data-drawer-opener-value="expose_port" data-action="cancel->drawer#cancel">
+  <div class="drawer-head">
+    <div><h2 id="expose_dialog_title">Expose a port on <%= instance.name %></h2></div>
+    <%= link_to close_url, class: "row-menu-button drawer-x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <%= form_with url: expose_instance_path(instance), method: :post, scope: :expose_request, class: "drawer-form", data: { turbo: false, controller: "expose" } do |f| %>
+    <div class="drawer-body">
+      <% if attempt&.errors&.any? %><div class="notice-alert mt-3.5" role="alert">Nothing was exposed. <%= attempt.errors.full_messages.to_sentence %></div><% end %>
+      <fieldset>
+        <legend>Port</legend>
+        <div class="presets presets-3">
+          <% AccessHelper::EXPOSE_PRESETS.each do |key, label, port, protocol| %>
+            <% held = port && card.exposed_as(port, protocol) %>
+            <label class="preset<%= ' off' if held %>"><%= radio_button_tag "preset", key, key == preset.first, id: "expose_preset_#{key}", disabled: held.present?,
+                                                                             data: { action: "expose#preset", port:, protocol:, name: (key unless key == "custom") } %>
+              <b><%= label %></b> <span><%= port ? "#{port}/#{protocol.downcase}" : "any port" %></span>
+              <% if held %><span class="ex" title="<%= instance.name %> exposes it as <%= held %>">exposed</span><% end %>
+            </label>
+          <% end %>
+        </div>
+        <div class="row2">
+          <div class="fld-label"><%= f.label :name, "Name" %><%= f.text_field :name, value: value.("name", preset[2] ? preset.first : ""), required: true, maxlength: 31, pattern: "[a-z][a-z0-9-]{0,30}", class: "fld w-36", data: { expose_target: "name" } %></div>
+          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: value.("ports", preset[2]), required: true, class: "fld w-28 font-mono", placeholder: "5432 or 8000-8010", data: { expose_target: "ports" } %></div>
+          <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: value.("protocol", preset[3] || "TCP") }, class: "fld", data: { expose_target: "protocol" } %></div>
+        </div>
+      </fieldset>
+    </div>
+    <div class="drawer-foot">
+      <span class="note2"></span>
+      <%= link_to "Cancel", close_url, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn">Expose</button>
+    </div>
+  <% end %>
+</dialog>

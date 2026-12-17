@@ -62,7 +62,7 @@ module TenantsHelper
 
   def tenant_signals(page, rows)
     [ tenant_vms_signal(page), tenant_attention_signal(rows), tenant_changes_signal(page),
-      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'grant')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access"),
+      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access"),
       tenant_backups_signal(page) ]
   end
 

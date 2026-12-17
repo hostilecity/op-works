@@ -116,7 +116,7 @@ class LegacyTenantDeletion
 
   # Access files, on main or in an open change, of VMs whose rows are its own (a VM retired from it whose access file's
   # removal isn't applied yet, say): their egress is its legacy network's. A grant's tenant source is always a new
-  # tenant (AccessRequest.source_tenants), so none names a legacy one.
+  # tenant (TenantAccessRequest), so none names a legacy one.
   def access_refusal
     mine = Instance.where(tenant: key).pluck(:name)
     names = ChangeRequest.access_states.filter_map { |name, states| name if mine.include?(name) && states.any? }.sort

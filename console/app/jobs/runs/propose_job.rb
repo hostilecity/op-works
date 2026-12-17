@@ -6,7 +6,7 @@ module Runs
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
   # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
   # request's head again, as it was pushed (CHANGE-PR-CLEANUP).
-  # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!) has its
+  # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!) has its
   # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
   class ProposeJob < RunJob
     include TerraformWork
@@ -111,7 +111,7 @@ module Runs
       end
     end
 
-    # An access change that took another operation while it waited for approval (ACCESS-V3, AccessRequest#join!; marked
+    # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!; marked
     # by joined_from, what it was before): the new file as a commit on its branch, its pull request's title and body
     # brought up to date, and its head planned again. The branch still stands on the main its first commit was made from,
     # so its base stays: the apply plans again if main moved since.
