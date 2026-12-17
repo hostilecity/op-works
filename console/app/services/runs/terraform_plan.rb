@@ -12,7 +12,7 @@ module Runs
     # call with for_each or count or one not in git. network: the port group its network_id names. declared: its values
     # as Generated::InstanceFile takes them, when every one is a literal, for checking the file against that form.
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
-                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :fleet_agent, :ovf_path, :network, :declared, :disk_label,
+                           :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :ovf_path, :network, :declared, :disk_label,
                            :disk_count)
     # modules/placement's outputs a network_id names: tenant_network_id, or network_ids.<legacy network>.
     NETWORK_REFERENCE = /\Amodule\.placement\.(?:(tenant)_network_id|network_ids\.(public|protected|private))\z/
@@ -175,7 +175,7 @@ module Runs
       Instance.new(name: key || index || base, address:, in_git:, in_state:,
                    planned_action: action, power_state: vm["power_state"], num_cpus: vm["num_cpus"], memory_mb: vm["memory"],
                    disk_gb: Array(vm["disk"]).first&.fetch("size", nil), ipv4: GuestAddress.pick(vm["default_ip_address"], vm["guest_ip_addresses"]),
-                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:, fleet_agent: in_git ? fleet_agent(base) : nil,
+                   dns_name: record["hostname"].presence, guest_id: vm["guest_id"], drift:,
                    # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence,
                    network: (network(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)),
@@ -196,19 +196,13 @@ module Runs
       expressions = vm_calls.fetch(base)["expressions"].to_h
       literal = ->(key) { expressions.dig(key, "constant_value") }
       values = { "name" => literal.("name"), "network" => network(base), "num_cpus" => literal.("num_cpus"), "memory_mb" => literal.("memory"),
-                 "disk_gb" => literal.("disk_gb"), "guest_id" => literal.("guest_id"), "dns_zone" => literal.("dns_zone"), "fleet_agent" => literal.("fleet_agent") }
+                 "disk_gb" => literal.("disk_gb"), "guest_id" => literal.("guest_id"), "dns_zone" => literal.("dns_zone") }
       return nil if values.values.any?(&:nil?)
 
-      values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label")).compact
-    end
-
-    # As the call declares it (P1-AGENTS): its literal, or the module's default when it leaves it out (review R81-3), and
-    # nil when an expression decides it, which the plan can't show.
-    def fleet_agent(base)
-      call = vm_calls.fetch(base)
-      expression = call.dig("expressions", "fleet_agent")
-      value = expression ? expression["constant_value"] : call.dig("module", "variables", "fleet_agent", "default")
-      [ true, false ].include?(value) ? value : nil
+      # fleet_agent: a file written before FLEET-AGENT-SERVICE has it, and is rendered with it again.
+      agent = literal.("fleet_agent")
+      values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label"),
+                   "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil)).compact
     end
 
     # A vm module instance: its call uses modules/vm, or state shows a VM in it.

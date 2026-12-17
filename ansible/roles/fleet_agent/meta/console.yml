@@ -1,14 +1,26 @@
-# The console's catalog entry for the fleet agent (ADR 0009, FR-4.1). It has no tasks: cloud-init installs it at first
-# boot from a one-time token (ADR 0008), and fleet-cmdb reports whether it runs. The console shows it, never installs it.
+# The console's catalog entry for the fleet agent (ADR 0009, FR-1.3, FR-4.1; FLEET-AGENT-SERVICE). A service like the
+# others, added and removed at any time: on apply, the worker pre-registers the host through fleet-cmdb's operator API
+# (ADR 0015) and gives the play a one-time token through its environment (OP_WORKS_FLEET_TOKEN), never in git, this
+# file, a services file or a log. Unlike the others, Remove really uninstalls it (removes: uninstall), and the worker then
+# retires the host in fleet-cmdb. Not offered on an image family no agent release supports (family_gate, ADR 0020).
 name: fleet_agent
 title: Fleet agent
-version: 1
-description: fleet-cmdb's agent, installed on first boot by cloud-init when the VM is requested with it.
-installed_by: cloud-init
+version: 2
+description: "fleet-cmdb's agent: inventory and posture for this instance, reported to fleet-cmdb."
+installed_by: ansible
 category: agents
 icon: agent
+removes: uninstall
+family_gate: fleet_agent
+egress:
+  - raw.githubusercontent.com
+  - fleet-cmdb's agent API
 depends_on: []
 inputs: {}
 ports: []
-check: fleet-cmdb's host page, linked from the instance.
-uninstall: Through fleet-cmdb's own flow; retiring the VM retires its host.
+check: >-
+  An enrolled agent is left as it is, so a rerun changes nothing; the check fails unless fleet-agent.service is active. A
+  token file an earlier first-boot enrollment left is removed. Updates come from fleet-cmdb's rollouts.
+uninstall: >-
+  Ansible runs fleet-agent uninstall, which stops the agent and removes its service, binaries, credential and state.
+  The worker then retires the host in fleet-cmdb, if the console pre-registered it; otherwise retire it there by hand.

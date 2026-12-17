@@ -38,13 +38,17 @@
       <% end %>
       <% with_inputs = [ *added.map { catalog.fetch(_1) }, entry ].select { _1.inputs.any? } %>
       <% if with_inputs.empty? %>
-        <p>No settings.</p>
+        <p><%= operation == "install" && entry.agent? ? "Adds the fleet agent to #{instance.name}. The worker gets a one-time token from fleet-cmdb when it applies. " : "" %>No settings.</p>
       <% else %>
         <h3>Settings</h3>
         <% with_inputs.each do |shown| %>
           <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
           <%= render "service_inputs", entry: shown, values: form.services[shown.name].to_h %>
         <% end %>
+      <% end %>
+      <%# What the service needs out of the tenant (FLEET-AGENT-SERVICE): the fleet agent's release and its API. %>
+      <% if operation == "install" && entry.egress.any? %>
+        <p class="svc-callout"><%= instance.name %>'s tenant needs outbound to <%= entry.egress.to_sentence %> in a protected or private posture. Add them on the tenant's Access tab first, or the install fails.</p>
       <% end %>
       <% if backups %>
         <h3>Backups</h3>

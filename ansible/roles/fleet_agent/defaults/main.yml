@@ -1,0 +1,25 @@
+---
+# Where the agent reports: fleet-cmdb's agent API. The worker sets OP_WORKS_FLEET_SERVER to the fleet-cmdb integration's
+# address (its private agent hostname, ADR 0015); a run from a laptop falls back to the homelab's.
+fleet_agent_server: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_SERVER') | default('https://fleet-vm.hostilecity.net', true) }}"
+
+# The release, pinned in git (ADR 0013): tf-config/generated/fleet_agent.tfvars, which the console writes from Settings,
+# Fleet agent. Read on the controller, from the same checkout as this role.
+fleet_agent_tfvars: "{{ playbook_dir }}/../tf-config/generated/fleet_agent.tfvars"
+fleet_agent_version: >-
+  {{ lookup('ansible.builtin.file', fleet_agent_tfvars)
+     | regex_search('^fleet_agent_version = "([0-9]+[.][0-9]+[.][0-9]+)"$', '\1', multiline=True) | default([''], true) | first }}
+
+# The one-time enrollment token: only from the run's environment, which the worker sets when it applies (never in git,
+# a services file, a log or a command line). Used by one task, with no_log, and handed to the agent on its stdin.
+fleet_agent_token: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_TOKEN') }}"
+
+# When fleet-cmdb has the VM's host enrolled already, the worker gives no token but the host's id (not a secret), so a
+# run that finds no agent on the VM can say which host to retire before enrolling again.
+fleet_agent_host_id: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_HOST_ID') }}"
+
+# What the installer writes (fleet-cmdb's agent/README.md): an enrolled agent has its credential here.
+fleet_agent_config: /etc/fleet-agent/config.toml
+# Where the role keeps its own download-and-verify script. The release key is fetched with each install, from fleet-cmdb
+# at the release's own tag (ADR 0015, as amended), into the run's private download directory: op-works pins no key.
+fleet_agent_libexec: /usr/local/libexec/op-works

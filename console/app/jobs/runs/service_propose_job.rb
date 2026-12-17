@@ -61,13 +61,23 @@ module Runs
       end
     end
 
+    # The fleet agent's uninstall, checked too when the change removes it (FLEET-AGENT-SERVICE).
+    def removal_summary(recap)
+      return "The fleet agent's uninstall: its check didn't finish; read the log before approving." unless recap&.finished?
+
+      "The fleet agent's uninstall checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb."
+    end
+
     # Ansible's check of the clone's services file against the instance, and the plan the approval binds to.
     def check(change, run, log, workspace)
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       host = ansible_host(log, workspace, change.root, change.instance_name)
-      recap = playbook(log, workspace, host, secret_env(log), check: true)
+      env = secret_env(log)
+      removal = change.removes_agent? ? playbook(log, workspace, host, env, check: true, file: "fleet_agent_remove.yml") : nil
+      recap = playbook(log, workspace, host, env, check: true)
       summary = check_summary(recap)
+      summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
       run.update_columns(summary:)
       ServicesPlan.for(content, ansible_tree(log, workspace), summary)
     end

@@ -1,0 +1,90 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Downloads a fleet agent release into a new private directory and checks it (FLEET-AGENT-SERVICE): the same steps as
+# fleet-cmdb's docs/operations/install-agent.md, "Install unattended", steps 2 and 3. The signed manifest is checked
+# against fleet-cmdb's release key at the release's own tag (agent/release-keys/current.pub at agent-v<version>, which by
+# fleet-cmdb's docs/releases.md is the key that signed that release), fetched here each time: op-works pins no key, so a
+# key rotation in fleet-cmdb needs nothing here (owner, 2026-12-17; ADR 0015 as amended). Never a key the agent API
+# offers. Then the binary against the SHA-256 that manifest names. Fails closed: no key, no install. Installs nothing and
+# takes no token: the role runs the verified binary afterwards, with the token on its stdin.
+#
+#   fleet-agent-fetch.sh <version> <server> <directory>
+set -eu
+umask 077
+
+version="$1"
+server="$2"
+work="$3"
+
+case "$version" in
+  *[!0-9.]* | "" | .* | *. | *..*) echo "fleet-agent-fetch: $version isn't a release version such as 0.1.1" >&2; exit 2 ;;
+esac
+case "$server" in
+  https://*) ;;
+  *) echo "fleet-agent-fetch: the server must be an https:// address" >&2; exit 2 ;;
+esac
+for tool in curl minisign sha256sum; do
+  command -v "$tool" >/dev/null || { echo "fleet-agent-fetch: $tool is not installed" >&2; exit 1; }
+done
+# Signatures and TLS need a correct clock. A VM gets its clock from the ESXi host at boot.
+if [ "$(date -u +%Y)" -lt 2026 ]; then
+  echo "fleet-agent-fetch: the clock says $(date -u); fix NTP on the ESXi host" >&2
+  exit 1
+fi
+
+tag="agent-v$version"
+raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
+version_regex="$(printf '%s' "$version" | sed 's/[.]/\\./g')"
+# Every download: HTTPS only, redirects included, TLS 1.2 or later, and a size cap for each kind of file (the 0.1.1
+# binary is under 5 MB; a manifest and its signature are a few hundred bytes).
+fetch() { curl -fsSL --proto =https --proto-redir =https --tlsv1.2 "$@"; }
+cd "$work"
+# Everything below is downloaded, so untrusted until checked: the directory must be root's alone.
+if [ "$(stat -c '%u %a' .)" != "0 700" ]; then
+  echo "fleet-agent-fetch: $work must be owned by root with mode 0700" >&2
+  exit 1
+fi
+
+# fleet-cmdb's certificate is from Cloudflare's Origin CA, ECC or RSA: both roots are trusted for these downloads only,
+# not added to the VM's store. They protect the connection; the signature below is what proves the release.
+for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
+  if ! fetch --max-filesize 64k "$raw/trust/$root" >> fleet-server-ca.pem; then
+    echo "fleet-agent-fetch: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version, and the tenant's egress to raw.githubusercontent.com" >&2
+    exit 1
+  fi
+done
+if ! fetch --max-filesize 64M --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
+  echo "fleet-agent-fetch: could not download release $version from $server: check it is imported there, and the tenant's egress to the agent API" >&2
+  exit 1
+fi
+fetch --max-filesize 4k --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
+fetch --max-filesize 4k --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
+
+# The release key, from fleet-cmdb at the release's tag (the same source as the roots above). fleet-cmdb deletes the tags
+# of releases signed with a leaked key, so such a version then fails here. A file with no key (only comments) fails too.
+if ! fetch --max-filesize 64k -o fleet-release-key.pub "$raw/release-keys/current.pub"; then
+  echo "fleet-agent-fetch: could not fetch $tag's release key (agent/release-keys/current.pub) from hostilecity/fleet-cmdb: nothing was installed" >&2
+  exit 1
+fi
+# minisign's two-line public key file, and nothing else.
+if ! sed -n 1p fleet-release-key.pub | grep -q '^untrusted comment:' \
+  || ! sed -n 2p fleet-release-key.pub | grep -Eq '^RW[A-Za-z0-9+/]{54}$'; then
+  echo "fleet-agent-fetch: fleet-cmdb's key at $tag is malformed: nothing was installed" >&2
+  exit 1
+fi
+
+# The manifest, verified with that key.
+if ! minisign -V -p fleet-release-key.pub -m fleet-agent.manifest.json -o > fleet-agent.manifest.verified 2>/dev/null; then
+  echo "fleet-agent-fetch: release $version's manifest isn't signed by fleet-cmdb's release key at $tag: nothing was installed. Treat the server as suspect" >&2
+  exit 1
+fi
+
+# The whole manifest of this release with only its SHA-256 left open, and the binary checked against it.
+sed -n 's/^{"format":"fleet-agent-release-manifest\/1","version":"'"$version_regex"'","target":"x86_64-unknown-linux-musl","sha256":"\([0-9a-f]\{64\}\)","size":[0-9]*}$/\1  fleet-agent/p' \
+  fleet-agent.manifest.verified > fleet-agent.sha256
+if [ ! -s fleet-agent.sha256 ] || ! sha256sum -c --status fleet-agent.sha256; then
+  echo "fleet-agent-fetch: the binary isn't release $version as its signed manifest names it: nothing was installed" >&2
+  exit 1
+fi
+chmod 0700 fleet-agent
+echo "fleet-agent-fetch: release $version verified with $tag's release key"

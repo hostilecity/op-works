@@ -255,18 +255,6 @@ RSpec.describe Runs::ApplyJob do
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
   end
 
-  it "refuses before the merge a new VM's token that CI's wait left too little time" do
-    approve
-    allow(change).to receive(:token_variable).and_return("fleet_token_old")
-    change.update_columns(token_expires_at: 40.minutes.from_now)
-    job = described_class.new
-    expect { job.send(:ci_passed!, change, run) }.not_to raise_error
-    change.update_columns(token_expires_at: 20.minutes.from_now)
-    expect { job.send(:ci_passed!, change, run) }.to raise_error(Runs::Failure)
-    expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha: nil)
-    expect(change.failure).to eq("The fleet-cmdb token expires in under 30 minutes, too soon to create the instance with it: nothing was merged. Reject this change and request the instance again.")
-  end
-
   it "stops a parked apply when its change is rejected: its job, back, does nothing" do
     stub_ci([ { status: "in_progress" } ])
     approve
@@ -432,23 +420,19 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
   end
 
-  it "applies with the requested VM's token, then forgets it; an expired token can't be approved (P2-REQUEST)" do
-    token = "fleet_prereg_#{'t' * 40}"
+  it "applies a requested VM with no fleet agent token anywhere: the agent is a service now (FLEET-AGENT-SERVICE)" do
     change.update!(kind: "request", files: [ { "write" => { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
-                                           "fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova" } } ])
+                                           "image_ovf" => "/rails/storage/images/d.ova" } } ])
     requested = fleet_plan_with("stg-fleet", "create")
     plan_json(requested)
     change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
-    change.seal_token!(token)
     # A retired VM's row, of the same name: the new VM's now, so it takes whether the new one grows its disk (VM-ONE-SHAPE).
     old = Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", removed_at: 1.day.ago, guest_grows_disk: true)
-    travel_to(25.hours.from_now) { expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) }
-    approve
+    travel_to(25.hours.from_now) { approve } # no token, so no deadline
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "applied", token_box: nil, token_saved_at: nil, guest_grows_disk: false)
+    expect(change.reload).to have_attributes(state: "applied", guest_grows_disk: false)
     expect(old.reload.guest_grows_disk).to be(false)
-    expect(tool_calls("terraform", "apply").sole["env"]).to include("TF_VAR_fleet_token_stg_fleet" => token)
-    expect(lines(run).join("\n")).not_to include(token)
+    expect(tool_calls("terraform", "apply").sole["env"].keys.grep(/fleet/i)).to be_empty
   end
 
   # SERVICES-MARKETPLACE: a request with services records what its approval covers of them (its services file and the

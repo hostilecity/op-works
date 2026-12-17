@@ -17,12 +17,14 @@ RSpec.describe ServiceCatalog do
       "inputs" => {}, "ports" => [], "check" => "c", "uninstall" => "u" }.merge(more.stringify_keys)
   end
 
-  it "reads the repository's entries: Docker and PostgreSQL from Ansible, the fleet agent from cloud-init" do
+  it "reads the repository's entries, all from Ansible, the fleet agent too (FLEET-AGENT-SERVICE)" do
     expect(catalog.entries.keys).to eq(%w[backup_agent docker fleet_agent github_runner postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
-    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "cloud-init", ansible?: false, inputs: {})
+    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: {}, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent",
+                                                            egress: [ "raw.githubusercontent.com", "fleet-cmdb's agent API" ], agent?: true, tab?: false)
+    expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, egress: [], agent?: false, tab?: true)
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
   end
 
@@ -59,7 +61,8 @@ RSpec.describe ServiceCatalog do
       good.merge("kamal_network" => "kamal", "kamal_subnet" => "192.0.2.0/24") => "postgres.kamal_subnet isn't a valid subnet24"
     }.each { |inputs, message| expect { catalog.check_inputs("postgres", inputs) }.to raise_error(described_class::Invalid, message) }
     expect { catalog.check_inputs("postgres", "x") }.to raise_error(described_class::Invalid, "postgres's inputs must be a mapping")
-    expect { catalog.check_inputs("fleet_agent", {}) }.to raise_error(described_class::Invalid, "fleet_agent isn't a service Ansible installs")
+    expect(catalog.check_inputs("fleet_agent", {})).to eq({})
+    expect { catalog.check_inputs("fleet_agent", { "token" => "x" }) }.to raise_error(described_class::Invalid, "fleet_agent has no input token") # its token is never in a file
   end
 
   it "checks the backup agent's choice, time and count inputs (P5-AGENT)" do
@@ -95,12 +98,16 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "a" => input.merge("type" => "choice", "choices" => [ "Bad Choice" ]) }) => "x.a: a choice lists its choices",
       entry("x", "inputs" => { "a" => input.merge("choices" => [ "a" ]) }) => "x.a: only a choice has choices",
       entry("x", "inputs" => { "a" => input.merge("together_with" => "b"), "b" => input }) => "x.a: together_with must name an input that names it back",
-      entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
       entry("x", "depends_on" => [ "docker" ]) => "x depends on docker, not in the catalog",
       entry("x", "category" => "games") => "x: category must be one of runtime, databases, ci, networking, monitoring, storage, mail, agents",
       entry("x", "icon" => "logo") => "x: icon must be one of container, database, runner, agent, network, monitor, storage, mail, box",
       entry("x", "part_of" => "x") => "x: part_of must name another role",
-      entry("x", "part_of" => "y") => "x is part of y, not in the catalog"
+      entry("x", "part_of" => "y") => "x is part of y, not in the catalog",
+      entry("x", "removes" => "delete") => "x: removes must be one of stop_managing, uninstall",
+      entry("x", "family_gate" => "ubuntu") => "x: family_gate must be one of fleet_agent",
+      entry("x", "egress" => "anywhere") => "x: egress must list destinations in words",
+      entry("x", "egress" => [ "" ]) => "x: egress must list destinations in words",
+      entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs"
     }.each do |data, message|
       FileUtils.rm_rf(root.join(described_class::ROLES))
       role("x", data)
@@ -117,6 +124,16 @@ RSpec.describe ServiceCatalog do
     expect(catalog.cards.map(&:name)).to eq(%w[docker fleet_agent github_runner postgres])
     expect(catalog.parts_of("postgres").map(&:name)).to eq(%w[backup_agent])
     expect(catalog.fetch("github_runner").category_label).to eq("CI/CD")
+  end
+
+  # FLEET-AGENT-SERVICE (ADR 0020): the agent isn't offered on a family no agent release supports; an unknown family is.
+  it "gates a role on the image family" do
+    agent = catalog.fetch("fleet_agent")
+    expect(agent.family_refusal("debian13")).to be_nil
+    expect(agent.family_refusal("ubuntu2604")).to eq("No agent release supports Ubuntu 26.04 LTS yet")
+    expect(agent.family_refusal("gone")).to eq("No agent release supports gone yet")
+    expect(agent.family_refusal(nil)).to be_nil
+    expect(catalog.fetch("docker").family_refusal("ubuntu2604")).to be_nil
   end
 
   it "refuses a part that isn't a dependency, or a part of a part, and defaults the icon" do

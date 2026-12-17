@@ -1,6 +1,6 @@
 # Homelab Cloud console — Requirements
 
-A small cloud console for the homelab: a Ruby on Rails app in this repository that requests and resizes VMs through reviewed Terraform changes, builds a hardened image every week, installs services from a catalog of Ansible roles, manages backups with an offsite copy, and enrolls fleet agents on first boot. "Homelab Cloud" is a working name (OQ-7).
+A small cloud console for the homelab: a Ruby on Rails app in this repository that requests and resizes VMs through reviewed Terraform changes, builds a hardened image every week, installs services from a catalog of Ansible roles, manages backups with an offsite copy, and installs and enrolls fleet agents as a service. "Homelab Cloud" is a working name (OQ-7).
 
 This document is the product source of truth: it defines the requirement IDs (`FR-*`, `NFR-*`, `AC-*`) that issues, specs and pull requests cite. The reasoning behind it is in [`proposal.md`](proposal.md). Decisions are recorded as ADRs in [`decisions/`](decisions/README.md) (referenced here as `DEC-nn`). How work is run is in [`../AGENTS.md`](../AGENTS.md); implementation details are in [`backlog/specs/`](backlog/specs/). Every requirement is **proposed** until the owner accepts this document.
 
@@ -85,7 +85,7 @@ docs/
 2. The console writes the generated file and opens a pull request on this repository; the worker runs `terraform plan` (or an Ansible `--check --diff`) on that commit and the console shows it.
 3. The operator approves with a second factor; the console merges the pull request.
 4. The worker applies the merged commit on `main`, streams the log, and records the result.
-5. The new VM boots from the current image, cloud-init grows its disk and enrolls the fleet agent with a token the console obtained from fleet-cmdb, and the services and backup policy follow.
+5. The new VM boots from the current image, cloud-init grows its disk, and the services follow: Ansible installs them, the fleet agent among them with a one-time token the worker gets from fleet-cmdb then, and the backup policy.
 
 ### Deployment assumptions
 
@@ -99,7 +99,7 @@ docs/
 
 ### FR-S.1 Runs
 
-- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` and `fleet_retire` from ADR 0015, `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense, and `service_install` from ADR 0009's marketplace amendment, a requested VM's first install of its services). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
+- Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` (no longer started since FLEET-AGENT-SERVICE) and `fleet_retire` from ADR 0015, `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense, and `service_install` from ADR 0009's marketplace amendment, a requested VM's first install of its services). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
 - A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
 - Only one `apply` runs at a time against a Terraform root (Terraform's state lock is the backstop, not the mechanism). A move between tenants holds the target's, the source's and the network project's roots from its merge until it's done, and nothing else applies on them meanwhile, so one move runs at a time (owner, 2026-12-13, DEC-23).
@@ -160,7 +160,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - cloud-init reads its configuration from VMware guestinfo set by Terraform: hostname, SSH keys, and user data.
 - On first boot it grows the root partition and filesystem to the disk size.
-- On first boot it installs and enrolls the fleet agent with a pre-registration token passed in user data, using fleet-cmdb's verified install steps. (DEC-08)
+- It no longer installs the fleet agent: the worker's Ansible run installs it as a service, after first boot or later (FR-4.1, FLEET-AGENT-SERVICE, ADR 0008 as amended).
 
 ### FR-0.3 VM module
 
@@ -205,20 +205,20 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-1.3 Agents
 
-- Each instance shows whether it was provisioned with the fleet agent and links to the host's page in fleet-cmdb. (DEC-08)
-- Each instance's agent install status (enrollment state with liveness), read through fleet-cmdb's operator API, with a link to its host there, comes later (FLEET-STATE); the MVP does not need it. No compliance scores are shown (owner, 2026-12-06). The API itself exists (fleet-cmdb's ADR 0033, FLEET-API), and the console uses it to pre-register and retire hosts (FR-2.2, FR-2.3, ADR 0015).
-- For an instance with no agent, the page links to fleet-cmdb's own install and approval flow; the console does not show install commands.
+- Each instance shows whether it has the fleet agent (its services file lists it) and links to the host in fleet-cmdb. (DEC-08, FLEET-AGENT-SERVICE)
+- An instance whose host the console pre-registered shows its liveness ("Online in fleet-cmdb"), read through fleet-cmdb's operator API after each install and services check. No compliance scores are shown (owner, 2026-12-06). The console uses the API to pre-register and retire hosts too (FR-2.3, FR-4.1, ADR 0015).
+- An instance without the agent gets it from its Services tab, like any service (FR-4.1); the console shows no install commands.
 
 ### FR-1.4 Overview and activity
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - The activity page lists every run, filterable by type, instance and state, with its log.
 - Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
-- The bell lists what waits on the owner on every page: approvals and fleet-cmdb token deadlines, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
+- The bell lists what waits on the owner on every page: approvals, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version
 
-- Settings shows the fleet agent release that VMs created from now on install at first boot, and that image builds record, with the change that set it and its history. (#104, ADR 0013)
+- Settings shows the fleet agent release the fleet_agent role installs from now on (FLEET-AGENT-SERVICE), and that image builds record, with the change that set it and its history. (#104, ADR 0013)
 - An operator proposes a new version with a second factor; the console checks that fleet-cmdb serves the release and that its GitHub release exists, then opens a change that writes only `tf-config/generated/fleet_agent.tfvars`. One such change at a time.
 - Agents already running are updated by fleet-cmdb's rollouts, not by this setting.
 
@@ -238,12 +238,12 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, DNS zone, size, disk, image, services, backup policy and whether to install the fleet agent. The agent is **opt-in**. It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
-- When the agent is opted in, the console **pre-registers the host in fleet-cmdb** through its operator API before the pull request opens, and gets its one-time token; nothing is pasted. Opting in needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the request fails and says why. (DEC-08, ADR 0015)
+- The form takes name, DNS zone, size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
+- When the agent is picked, the worker **pre-registers the host in fleet-cmdb** through its operator API when it installs the VM's services after the apply, and gets its one-time token; nothing is pasted. Picking it needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the install fails and says why. (DEC-08, ADR 0015 as amended)
 - The name must be a valid hostname, unique across all tenants (a duplicate is refused with the tenant the existing VM is in), and not already in DNS. A VM's name is its vSphere name, hostname, fleet-cmdb host and access file name (DEC-23).
 - Submitting writes `tf-config/tenants/<tenant>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
 - On approval the console merges the pull request and the worker applies it (FR-S.2).
-- The token is never shown: it is stored sealed to the worker until the apply, passed to Terraform as a sensitive variable, written only into the VM's user data, and then deleted. It never appears in git, the plan output, logs or the browser. If the apply is not approved before the token expires, the console asks fleet-cmdb for a new one (for a merged change) or the request is made again. A pre-registration that fails (fleet-cmdb down or refusing) fails the change before any pull request, says why, and can be tried again.
+- The token is never shown or stored: the worker gets it when it installs the agent and passes it to that Ansible run's environment only, from where the role hands it to the agent's installer on stdin. It never appears in git, a services file, the plan output, logs, Activity, a command line or the browser. A pre-registration that fails (fleet-cmdb down or refusing) fails that install, says why, and can be tried again.
 
 ### FR-2.3 Resize and retire
 
@@ -302,6 +302,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - A service is an Ansible role in `ansible/roles/` with a catalog entry: name, version, description, typed inputs (with defaults and which are secrets), dependencies, the ports it opens, a check, and what uninstall does. (DEC-09)
 - The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
+- The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against fleet-cmdb's release key at that release's tag, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
 
 ### FR-4.2 Install and drift
 

@@ -16,7 +16,8 @@ RSpec.describe Generated::InstanceFile do
       # checksum: sha256:#{Digest::SHA256.hexdigest(sandbox.body)}
     HEAD
     expect(Generated::Header.state(content)).to eq(:intact)
-    expect(sandbox(fleet_agent: false).body).to include("  fleet_agent = false\n")
+    expect(sandbox(fleet_agent: false).body).to include("  fleet_agent = false\n") # a file from before FLEET-AGENT-SERVICE, byte for byte
+    expect(sandbox(fleet_agent: nil).body).not_to include("fleet_agent") # every file written since
   end
 
   # Main's instance files, whatever the console has committed to them since: each is one the console wrote, its checksum
@@ -32,7 +33,7 @@ RSpec.describe Generated::InstanceFile do
       { tenant: "elsewhere" } => /unknown tenant/, { tenant: "fleet" } => /unknown tenant/, { name: "Sandbox" } => /lowercase DNS label/, { name: "a\"b" } => /lowercase DNS label/,
       { name: "-x" } => /lowercase DNS label/, { name: "a" } => /lowercase DNS label/, { name: "a-" } => /lowercase DNS label/,
       { name: "placement" } => /reserved/, { network: "lan" } => /unknown network/, { guest_id: "x\" }" } => /guest ID/,
-      { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true or false/, { num_cpus: 0 } => /whole number/,
+      { dns_name: "a.b" } => /lowercase DNS label/, { fleet_agent: "yes" } => /true, false or nil/, { num_cpus: 0 } => /whole number/,
       { memory_mb: "2048" } => /whole number/, { disk_gb: 1.5 } => /whole number/, { dns_zone: "hostilecity" } => /DNS zone name/, { dns_zone: "Hostilecity.net" } => /DNS zone name/, { dns_zone: "a.net\" }" } => /DNS zone name/,
       { disk_label: "disk1" } => /disk_label must be "disk0" or "Hard disk 1"/, { disk_label: "Hard disk 2" } => /disk_label must be/
     }.each do |overrides, message|
@@ -115,37 +116,24 @@ RSpec.describe Generated::InstanceFile do
   describe "a requested VM (P2-REQUEST)" do
     def requested(**overrides) = sandbox(name: "stg-fleet", disk_gb: 40, image_ovf: "/rails/storage/images/debian13.ova", **overrides)
 
-    it "boots from its image through cloud-init, with the agent's token in its own sensitive variable" do
-      file = requested
-      expect(file.token_variable).to eq("fleet_token_stg_fleet")
-      expect(file.declarations).to eq([ %w[module stg-fleet], %w[output stg-fleet-ipv4], %w[module stg-fleet_cloud_init], %w[variable fleet_token_stg_fleet] ])
+    # FLEET-AGENT-SERVICE: no agent and no token at first boot; the worker's Ansible run installs it as a service.
+    it "boots from its image through cloud-init, with no fleet agent or token" do
+      file = requested(fleet_agent: nil)
+      expect(file.declarations).to eq([ %w[module stg-fleet], %w[output stg-fleet-ipv4], %w[module stg-fleet_cloud_init] ])
       expect(file.body).to start_with(<<~HCL)
-        variable "fleet_token_stg_fleet" {
-          description = "One-time fleet-cmdb pre-registration token for stg-fleet's agent, given by the console only to the runs that create it."
-          type        = string
-          default     = null
-          sensitive   = true
-        }
-
         module "stg-fleet_cloud_init" {
           source = "../../modules/cloud-init"
 
-          hostname            = "stg-fleet"
-          admin_user          = var.admin_user
-          ssh_keys            = var.admin_ssh_public_keys
-          fleet_agent_version = var.fleet_agent_version
-          fleet_server_url    = var.fleet_server_url
-          fleet_token         = var.fleet_token_stg_fleet
+          hostname   = "stg-fleet"
+          admin_user = var.admin_user
+          ssh_keys   = var.admin_ssh_public_keys
         }
       HCL
-      expect(file.body).to include('  ovf_path    = "/rails/storage/images/debian13.ova"', "  guestinfo   = module.stg-fleet_cloud_init.guestinfo")
+      expect(file.body).to include('  ovf_path   = "/rails/storage/images/debian13.ova"', "  guestinfo  = module.stg-fleet_cloud_init.guestinfo")
+      expect(file.body).not_to include("fleet_agent", "fleet_token", "variable ")
     end
 
-    it "declares no token without the agent, and takes only an absolute .ova path" do
-      bare = requested(fleet_agent: false)
-      expect(bare.token_variable).to be_nil
-      expect(bare.body).to include("fleet_token         = null")
-      expect(bare.body).not_to include("variable ")
+    it "takes only an absolute .ova path" do
       expect(sandbox.requested?).to be(false)
       %w[images/d.ova /rails/../etc/d.ova /rails/storage/d.ovf /rails/storage/d\".ova].each do |path|
         expect { requested(image_ovf: path) }.to raise_error(ArgumentError, /absolute path/), path

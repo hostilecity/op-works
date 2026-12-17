@@ -4,13 +4,16 @@
 # approve is ServicesMainCheck's (SERVICES-CHECK-APPROVE).
 #
 # A card's state:
-#   installed    on main, and its latest Ansible apply didn't fail on it (the fleet agent: provisioned with the VM)
+#   installed    on main, and its latest Ansible apply didn't fail on it
 #   available    not on main: Install opens a dialog
 #   installing   added by the open change of the VM's services file, or on main while a first install runs
 #   removing     taken out by the open change
 #   failed       on main, but the latest apply stopped at one of its tasks (or, for a VM's first install, at any)
-#   not_offered  a service Ansible doesn't install, which the VM didn't get when it was requested (the fleet agent until
-#                FLEET-AGENT-SERVICE)
+#   not_offered  not on main, and not for this VM: its image family has no fleet agent release (the catalog's family_gate,
+#                ADR 0020), or a role Ansible doesn't install
+#
+# The fleet agent (FLEET-AGENT-SERVICE) is a card like the others, without a tab: installed, it says whether fleet-cmdb
+# has the host online and links to it; Remove is on the card.
 class ServiceMarketplace
   Card = Data.define(:entry, :state, :change, :run, :task, :message) do
     def initialize(change: nil, run: nil, task: nil, message: nil, **rest) = super
@@ -49,7 +52,7 @@ class ServiceMarketplace
 
   # The services with a tab of their own: on main and installed by Ansible (the fleet agent has none), applied or whose
   # install failed, so its settings can be edited and it can be removed there.
-  def tab_entries = cards.select { %i[installed failed].include?(_1.state) && _1.entry.ansible? }.map(&:entry)
+  def tab_entries = cards.select { %i[installed failed].include?(_1.state) && _1.entry.tab? }.map(&:entry)
 
   # The cards that match a search (name, description or category), a show (installed or available) and a category.
   def filtered(q: nil, show: nil, category: nil)
@@ -117,7 +120,7 @@ class ServiceMarketplace
   private
 
   def card_for(entry)
-    return cloud_init_card(entry) unless entry.ansible?
+    return Card.new(entry:, state: :not_offered) unless entry.ansible?
 
     name = entry.name
     change = request.pending_change
@@ -126,17 +129,12 @@ class ServiceMarketplace
     if pending.is_a?(Hash) && pending.key?(name) != on_main
       return Card.new(entry:, state: on_main ? :removing : :installing, change:)
     end
-    return Card.new(entry:, state: :available) unless on_main
+    return Card.new(entry:, state: :available) if !on_main && entry.family_refusal(instance.family).nil?
+    return Card.new(entry:, state: :not_offered, message: entry.family_refusal(instance.family)) unless on_main
     return Card.new(entry:, state: :installing, run: installing_run) if installing_run
 
     failed = failure && (failure.role ? [ name, *catalog.parts_of(name).map(&:name) ].include?(failure.role) : failure.run.job_type == "service_install")
     failed ? Card.new(entry:, state: :failed, run: failure.run, task: failure.task, message: failure.message) : Card.new(entry:, state: :installed)
-  end
-
-  # Only the fleet agent is installed by cloud-init, and only when the VM is requested with it (ADR 0008).
-  def cloud_init_card(entry)
-    state = entry.name == "fleet_agent" && instance.fleet_agent == true ? :installed : :not_offered
-    Card.new(entry:, state:)
   end
 
   def latest_apply

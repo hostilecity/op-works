@@ -6,9 +6,6 @@ module InstancesHelper
   # approved mockup does (INSTANCES-TABLE), and the search still lands on the host when its name is unique.
   def fleet_cmdb_host_url(instance) = fleet_cmdb_url("/?#{{ q: instance.name }.to_query}")
 
-  # fleet-cmdb's own install and approval guide: the console never shows install commands.
-  def fleet_cmdb_install_url = fleet_cmdb_url("/agents/install")
-
   def fleet_cmdb_url(path)
     base = Rails.configuration.x.console[:fleet_cmdb_dashboard_url].to_s.delete_suffix("/")
     uri = URI.parse(base)
@@ -18,17 +15,17 @@ module InstancesHelper
     nil
   end
 
-  # The Agent cell on Instances (INSTANCES-TABLE): as the instance file declares, with a link to find the host in
-  # fleet-cmdb or to its install guide; nothing when undeclared. Live enrollment is FLEET-STATE's.
-  def instance_agent(instance)
-    case instance.fleet_agent
-    when true
-      url = fleet_cmdb_host_url(instance)
-      safe_join([ tag.span("Provisioned", class: "dot-status dot-ok"), (tag.span(fleet_cmdb_link("Open in fleet-cmdb", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
-    when false
-      url = fleet_cmdb_install_url
-      safe_join([ tag.span("No agent", class: "dot-status dot-off"), (tag.span(fleet_cmdb_link("Install guide", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
-    end
+  # The Agent cell on Instances (INSTANCES-TABLE): whether the VM's services file lists the fleet agent
+  # (FLEET-AGENT-SERVICE) and how fleet-cmdb last had its host, as the Services signal reads it, with a link to find the
+  # host there.
+  AGENT_CELL = { "online" => %w[Online dot-ok], "stale" => %w[Stale dot-warn], "offline" => %w[Offline dot-fail] }.freeze
+
+  def instance_agent(row)
+    return tag.span("Not installed", class: "dot-status dot-off") unless row.agent
+
+    value, css = AGENT_CELL.fetch(instance_fleet_liveness(row.instance), %w[Installed dot-off])
+    url = fleet_cmdb_host_url(row.instance)
+    safe_join([ tag.span(value, class: "dot-status #{css}"), (tag.span(fleet_cmdb_link("Open in fleet-cmdb", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
   end
 
   # A link into fleet-cmdb: a new tab, said in words to screen readers rather than only by the arrow (review R81-6).
@@ -40,9 +37,9 @@ module InstancesHelper
   def instance_state(instance) = status(*instance_state_of(instance))
 
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
-  # chips, and its disk signal, whose use the Size cell shows. It needs attention for a chip or a state at warning or
-  # failure; red when any is a failure.
-  InstanceRow = Data.define(:instance, :state, :chips, :disk) do
+  # chips, its disk signal, whose use the Size cell shows, and whether its services file lists the fleet agent (agent).
+  # It needs attention for a chip or a state at warning or failure; red when any is a failure.
+  InstanceRow = Data.define(:instance, :state, :chips, :disk, :agent) do
     def level
       levels = [ state.first, *chips.map(&:level) ]
       return :fail if levels.include?(:fail)
@@ -61,7 +58,7 @@ module InstancesHelper
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
       InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
-                      disk: signals.find { _1.label == "Disk" })
+                      disk: signals.find { _1.label == "Disk" }, agent: fleet_agent_listed?(sources.services[[ instance.tenant, instance.name ]]))
     end
   end
 
@@ -207,9 +204,25 @@ module InstancesHelper
       disk_signal(sources.sizes.fetch(key, [])) ]
   end
 
-  # The fleet agent's liveness in fleet-cmdb ("online", "stale" or "offline"), or nil while the console doesn't read it:
-  # FLEET-AGENT-SERVICE (#313) reads it, and the Services signal shows an agent offline or stale from here.
-  def instance_fleet_liveness(_instance) = nil
+  # The fleet agent's host in fleet-cmdb as the worker last read it (FLEET-AGENT-SERVICE): "online", "stale" or "offline"
+  # for an active host, else its enrollment state ("pending", "active", "revoked", "retired"), or nil when the console
+  # stores no host or hasn't read it. Read after each install and services check (Runs::FleetEnrollment); the Services
+  # signal fails for an agent offline and warns for one stale.
+  def instance_fleet_liveness(instance) = instance.fleet_liveness
+
+  # The Overview's Fleet agent card: its host's state in words, marked as the Services signal and the Agent cell mark it:
+  # online ok, stale a warning, offline a failure, anything else (pending, not read yet, none stored) neutral.
+  AGENT_STATUS = { "online" => :ok, "stale" => :warn, "offline" => :fail }.freeze
+
+  def fleet_agent_status(instance)
+    kind = AGENT_STATUS[instance_fleet_liveness(instance)]
+    words = fleet_liveness_words(instance)
+    kind ? status(kind, words) : tag.span(words, class: "dot-status dot-off")
+  end
+
+  # Whether a VM's services row (InstanceService) lists the fleet agent: whether it has the agent, since
+  # FLEET-AGENT-SERVICE.
+  def fleet_agent_listed?(row) = row&.services.to_h.key?(ServiceCatalog::FLEET_AGENT)
 
   private
 
@@ -264,7 +277,7 @@ module InstancesHelper
   # The Services signal's reasons at warning or failure, in its tie order. Each is a whole signal, so a new reason is one
   # more method here.
   def service_reasons(instance, row, check, backup_check)
-    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance) ].compact
+    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance, row) ].compact
   end
 
   def service_check_reason(check)
@@ -281,9 +294,9 @@ module InstancesHelper
     InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups)
   end
 
-  def agent_reason(instance)
+  def agent_reason(instance, row)
     value, level = AGENT_REASONS[instance_fleet_liveness(instance)]
-    return unless value && instance.fleet_agent
+    return unless value && fleet_agent_listed?(row)
 
     InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent)
   end

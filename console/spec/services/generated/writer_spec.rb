@@ -46,17 +46,17 @@ RSpec.describe Generated::Writer do
 
   it "refuses to overwrite or delete a file edited by hand, showing the difference" do
     writer.write(file)
-    File.write(at(file.path), File.read(at(file.path)).sub("memory      = 2048", "memory      = 3072"))
+    File.write(at(file.path), File.read(at(file.path)).sub("memory     = 2048", "memory     = 3072"))
     expect { writer.write(file(num_cpus: 2)) }.to raise_error(Generated::Refused) { |refused|
       expect(refused.reason).to eq(:edited)
       expect(refused.message).to eq("tf-config/projects/fleet/instance_stg-fleet.tf was edited by hand since the console wrote it, so it won't overwrite it.")
       expect(refused.diff).to start_with("--- tf-config/projects/fleet/instance_stg-fleet.tf (as the console would write it)\n+++ tf-config/projects/fleet/instance_stg-fleet.tf (as it is)\n@@")
-      expect(refused.diff).to include("-  num_cpus    = 2\n", "+  num_cpus    = 1\n", "-  memory      = 2048\n", "+  memory      = 3072\n")
+      expect(refused.diff).to include("-  num_cpus   = 2\n", "+  num_cpus   = 1\n", "-  memory     = 2048\n", "+  memory     = 3072\n")
       expect(refused.diff.lines.grep(/\A[-+]# checksum/).size).to eq(2)
       expect(refused.diff.lines.grep(/\A@@ /)).to eq([ "@@ -1,6 +1,6 @@\n", "@@ -8,8 +8,8 @@\n" ])
     }
-    expect(File.read(at(file.path))).to include("memory      = 3072")
-    expect { writer.delete(file.path) }.to raise_error(Generated::Refused) { expect(_1.diff).to include("+  memory      = 3072\n") }
+    expect(File.read(at(file.path))).to include("memory     = 3072")
+    expect { writer.delete(file.path) }.to raise_error(Generated::Refused) { expect(_1.diff).to include("+  memory     = 3072\n") }
     expect(File).to exist(at(file.path))
   end
 
@@ -181,11 +181,10 @@ RSpec.describe Generated::Writer do
     expect(File.stat(at(file.path)).mode & 0o777).to eq(0o644)
   end
 
-  it "refuses a requested VM whose cloud-init module or token variable another file already declares" do
-    requested = file(fleet_agent: true, image_ovf: "/rails/storage/images/d.ova")
-    File.write(at("tf-config/projects/fleet/other.tf"), "variable \"fleet_token_stg_fleet\" {\n  type = string\n}\n")
-    expect { writer.write(requested) }.to raise_error(Generated::Refused, /already declared in .*other.tf/)
+  it "refuses a requested VM whose cloud-init module another file already declares" do
+    requested = file(image_ovf: "/rails/storage/images/d.ova")
     File.write(at("tf-config/projects/fleet/other.tf"), "module \"stg-fleet_cloud_init\" {\n  source = \"x\"\n}\n")
+    expect { writer.write(requested) }.to raise_error(Generated::Refused, /already declared in .*other.tf/)
     expect { writer.write(requested) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:conflict) }
   end
 

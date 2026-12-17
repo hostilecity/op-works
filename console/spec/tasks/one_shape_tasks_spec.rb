@@ -81,7 +81,7 @@ RSpec.describe "vms:convert_one_shape" do
     expect(request.reload.files).to eq([ { "write" => old.merge("disk_label" => "disk0") } ])
     expect(request.file_operations.sole.last).to be_writable
     expect(resize.reload.files.sole["write"]["disk_label"]).to eq("Hard disk 1")
-    expect(resize.file_operations.sole.last.body).to include(%(  source = "../../modules/vm"\n), %(  disk_label  = "Hard disk 1"\n))
+    expect(resize.file_operations.sole.last.body).to include(%(  source = "../../modules/vm"\n), %(  disk_label = "Hard disk 1"\n))
     expect(labelled.reload.files.sole["write"]).to eq(old.merge("name" => "web", "disk_label" => "disk0"))
     expect(retire.reload.files).to eq([ { "delete" => "tf-config/projects/fleet/instance_gone.tf" } ])
     expect(run).to eq("Nothing to convert.\n") # idempotent

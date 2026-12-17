@@ -31,8 +31,8 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.at_css("#apply_heading")).to be_nil
   end
 
-  # Review of #243: rows recorded before VM-DNS-ZONE have no dns_zone in their values. They still render, save and name
-  # their token variable; only writing such a file is refused (Generated::Writer).
+  # Review of #243: rows recorded before VM-DNS-ZONE have no dns_zone in their values. They still render and save; only
+  # writing such a file is refused (Generated::Writer).
   it "still shows, saves and reads a change recorded before VM-DNS-ZONE, without a zone" do
     old = ChangeRequest.create!(root: "legacy/fleet", title: "Request old-fleet in fleet (Legacy)", state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago,
                                 files: [ { "write" => { "name" => "old-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest",
@@ -41,7 +41,6 @@ RSpec.describe "Changes", :signed_in, type: :request do
     get change_request_path(old)
     expect(response).to have_http_status(:ok)
     expect(page.text).to include("tf-config/projects/fleet/instance_old-fleet.tf")
-    expect(old.token_variable).to eq("fleet_token_old_fleet")
     expect(old.file_operations.sole.last.body).to include("zone_id     = var.cloudflare_zone_id")
     expect { old.update!(title: "Request old-fleet again in fleet (Legacy)") }.not_to raise_error
     expect(old.reload.title).to eq("Request old-fleet again in fleet (Legacy)")
@@ -207,84 +206,16 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(change.reload).to have_attributes(state: "superseded", replan_head_sha: nil)
   end
 
-  it "refuses to approve once the fleet-cmdb token has expired, and rejecting forgets it (P2-REQUEST)" do
-    change.update!(files: [ { "write" => change.files.first["write"].merge("fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") } ])
-    change.seal_token!("fleet_prereg_#{'t' * 40}")
-    change.update_columns(token_saved_at: 25.hours.ago)
+  # FLEET-AGENT-SERVICE: a request no longer pre-registers or holds a token; one from before shows where its host stood.
+  it "shows a request's pre-registration from before FLEET-AGENT-SERVICE as history, with nothing to do" do
+    change.update_columns(state: "applied", fleet_state: "registered", fleet_host_id: 412)
     get change_request_path(change)
-    expect(page.text).to include("The fleet-cmdb token expired")
-    approve
-    expect(change.reload.state).to eq("waiting_for_approval")
-    post reject_change_request_path(change)
-    expect(change.reload).to have_attributes(state: "rejected", token_box: nil)
-  end
-
-  describe "a requested VM's token (P2-REQUEST)" do
-    before do
-      change.update!(files: [ { "write" => change.files.first["write"].merge("fleet_agent" => true, "image_ovf" => "/rails/storage/images/d.ova") } ])
-      change.seal_token!("fleet_prereg_#{'t' * 40}")
-    end
-
-    it "closes approval an hour before the token's 24 hours are up (review R89-4)" do
-      change.update_columns(token_saved_at: 23.5.hours.ago)
-      approve
-      expect(change.reload.state).to eq("waiting_for_approval")
-    end
-
-    it "asks fleet-cmdb for a new token for a merged change whose token expired, instead of a reject that would leave its file on main (review R89-1, ADR 0015)" do
-      change.update_columns(merge_sha: "c" * 40, token_saved_at: 25.hours.ago, fleet_state: "registered", fleet_host_id: 412)
-      get change_request_path(change)
-      expect(page.text).to include("The fleet-cmdb token expired", "can't be rejected", "Pre-registered as host #412")
-      expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
-      expect(page.css("input#fleet_token")).to be_empty # nothing to paste
-      post request_token_change_request_path(change)
-      expect(change.reload).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", fleet_run: Run.last)
-      expect(Run.last).to have_attributes(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id })
-      get change_request_path(change)
-      expect(page.text).to include("Pre-registering the host in fleet-cmdb", "Fleet preregister run ##{Run.last.id}")
-      post request_token_change_request_path(change)
-      expect(flash[:notice]).to eq("This change doesn't take a new token, or another change for its instance has started since.")
-    end
-
-    it "says where the token and the host stand once the change is applied or rejected (review R107-S6)" do
-      change.update_columns(fleet_state: "registered", fleet_host_id: 412)
-      get change_request_path(change)
-      expect(page.text).to include("sealed to the worker until the apply", "Approve before")
-      change.update_columns(state: "applied", token_box: nil, token_saved_at: nil)
-      get change_request_path(change)
-      expect(page.text).to include("The instance has its token in its user data; the console holds none now.")
-      change.update_columns(state: "rejected")
-      get change_request_path(change)
-      expect(page.text).to include("The host stays pending in fleet-cmdb and counts toward the console's cap of pending hosts (25 by default)")
-      expect(page.text).not_to include("sealed to the worker")
-    end
-
-    it "offers to pre-register again after it failed, unless another change for the VM has started since (ADR 0015)" do
-      change.update_columns(state: "failed", pr_number: nil, token_box: nil, token_saved_at: nil, fleet_state: "register_failed",
-                            fleet_note: "fleet-cmdb couldn't be reached: couldn't reach fleet.example.lan (ECONNREFUSED)")
-      get change_request_path(change)
-      expect(page.text).to include("Couldn't pre-register", "couldn't reach fleet.example.lan", "Pre-register again below, or make a new request.")
-      other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "proposing"))
-      post request_token_change_request_path(change)
-      expect(change.reload.state).to eq("failed")
-      other.update!(state: "rejected")
-      post request_token_change_request_path(change)
-      expect(change.reload).to have_attributes(state: "proposing", failure: nil, fleet_state: "registering")
-    end
-
-    it "forgets the token of a change that fails where Plan again can't help, and every token past its lifetime (review R89-5)" do
-      change.update_columns(state: "proposing")
-      change.failed!(from: "proposing", message: "GitHub wouldn't open the pull request")
-      expect(change.reload.token_box).to be_nil
-      kept = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "requested_by_type", "requested_by_id", "requested_by_label").merge("state" => "applying",
-                                                                                                                                                        "approved_plan_hash" => "f" * 64, "approved_at" => Time.current, "pr_number" => 8))
-      kept.seal_token!("fleet_prereg_#{'k' * 40}")
-      kept.failed!(from: "applying", message: "interrupted around the merge")
-      expect(kept.reload.token_box).to be_present # Plan again may still use it
-      kept.update_columns(token_saved_at: 25.hours.ago)
-      RefreshPlansJob.perform_now
-      expect(kept.reload).to have_attributes(token_box: nil, token_saved_at: nil)
-    end
+    expect(page.text).to include("Pre-registered as host #412")
+    expect(page.text).not_to include("token", "Pre-register again")
+    change.update_columns(fleet_state: "register_failed", fleet_note: "fleet-cmdb couldn't be reached")
+    get change_request_path(change)
+    expect(page.text).to include("Couldn't pre-register", "fleet-cmdb couldn't be reached")
+    expect(page.css("form[action*='retire_fleet_host']")).to be_empty
   end
 
   describe "a retired VM's fleet-cmdb host (ADR 0015)" do
@@ -338,6 +269,39 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
       get change_request_path(retire)
       expect(page.text).to include("Retiring in fleet-cmdb")
+    end
+
+    # FLEET-AGENT-SERVICE: the agent's Remove retires the host by the id the VM stores, and again only while it still does.
+    it "retires the host of a Remove of the fleet agent again only while the VM still stores it" do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      removal = ChangeRequest.create!(root: "legacy/fleet", title: "Remove Fleet agent from web in fleet (Legacy)", kind: "services", state: "applied", fleet_host_id: 245,
+                                      fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again",
+                                      files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n", "uninstall" => [ "fleet_agent" ] } } ],
+                                      **ChangeRequest.requested_by(operator))
+      get change_request_path(removal)
+      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The agent is uninstalled either way.")
+      expect(page.text).not_to include("Retire in fleet-cmdb again") # no VM stores the host
+      web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245)
+      get change_request_path(removal)
+      expect(page.text).to include("Retire in fleet-cmdb again")
+      web.update!(fleet_host_id: 246) # installed again since, with a new host
+      expect(removal.reload.fleet_retire_again?).to be(false)
+      web.update!(fleet_host_id: 245)
+      post retire_fleet_host_change_request_path(removal)
+      expect(removal.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
+      other = ChangeRequest.create!(root: "legacy/fleet", title: "Services on web", kind: "services", state: "applied", fleet_state: "retire_failed",
+                                    files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n" } } ], **ChangeRequest.requested_by(operator))
+      expect([ other.removes_agent?, other.fleet_retire_again?, other.retire_fleet_host!(actor: operator) ]).to eq([ false, false, false ])
+
+      # Failed after its uninstall: that part is done, and the page says so rather than "nothing was applied".
+      removal.update_columns(state: "failed", merge_sha: "c" * 40, fleet_state: "retire_failed")
+      get change_request_path(removal)
+      expect(page.text).to include("The pull request was merged and Ansible uninstalled the fleet agent", "Retire in fleet-cmdb again")
+      removal.update_columns(merge_sha: nil)
+      get change_request_path(removal)
+      expect(page.text).to include("Ansible uninstalled the fleet agent before the rest failed")
+      expect(page.text).not_to include("Nothing was merged or applied")
     end
   end
 

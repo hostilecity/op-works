@@ -68,7 +68,7 @@ module Runs
       "service_install" => Runs::ServiceInstallJob,
       "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
-      "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
+      "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
       "tenant_assign" => Runs::TenantAssignJob, "tenant_unassign" => Runs::TenantUnassignJob, "pull_close" => Runs::PullCloseJob,
       "abandon" => Runs::AbandonJob, "pull_reconcile" => Runs::PullReconcileJob,
       "postgres_read" => Runs::PostgresReadJob, "postgres_maintenance" => Runs::PostgresMaintenanceJob, "postgres_upgrade" => Runs::PostgresUpgradeJob,
@@ -78,6 +78,10 @@ module Runs
   end
 
   def job_types = job_classes.keys
+
+  # Job types no longer started, whose runs stay in history: fleet_preregister, a request's pre-registration before
+  # FLEET-AGENT-SERVICE moved it into the services apply.
+  RETIRED_JOB_TYPES = %w[fleet_preregister].freeze
 
   # Validates the job type and parameters, then creates the run and queues its job, or raises Refused with nothing
   # queued. secret_names: the secrets the run will be given (shown by name only). Returns the run.
@@ -231,7 +235,7 @@ module Runs
   # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
   # to try that again (ADR 0015).
   def fail_change(run, message)
-    from = { "propose" => "proposing", "apply" => "applying", "fleet_preregister" => :fleet, "fleet_retire" => :fleet }[run.job_type] or return
+    from = { "propose" => "proposing", "apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
     from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)
   end

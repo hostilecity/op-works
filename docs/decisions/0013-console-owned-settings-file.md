@@ -1,6 +1,6 @@
 # ADR 0013: The console may write one generated settings file: the fleet agent version
 
-- Status: Proposed
+- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs
 - Decision issue: #104 (FR-1.5)
 - Requirements: `FR-1.5`, `FR-S.1`
 - Amends: ADR 0004 and the AGENTS.md rule "The console writes only files it generated, named `instance_*`"
@@ -25,3 +25,7 @@ Rejected:
 - Existing VMs see no change when the version changes: guestinfo is ignored after creation. Agents already running update through fleet-cmdb's rollouts, not this.
 - A plan on the laptop reads the same version as the worker's, from git. Each plan run records the version it found on main, which Settings shows.
 - The web app makes two outbound HTTPS requests per proposal, with no credential: fleet-cmdb's release manifest on its agent hostname (with the integration's pin) and the tag on raw.githubusercontent.com. Short timeouts, side by side, keep a slow host from holding a web thread long (ADR 0003 still holds: no provider credential reaches the web app).
+
+## Amendment: who reads the version (FLEET-AGENT-SERVICE, 2026-12-17; for the owner's approval)
+
+VMs no longer install the agent at first boot: the `fleet_agent` role installs `fleet_agent_version` from this file when the worker's Ansible run applies the agent (ADR 0008 as amended), reading it from the same checkout as the role. Image builds still record it, and the image test boot still verifies that release (installing nothing). Changing it changes no running agent: fleet-cmdb's rollouts update those, and the role leaves an enrolled agent as it is.

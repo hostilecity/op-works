@@ -40,28 +40,21 @@ Every line should say `ok`, and the agent line `skip`. If the `engineer` login f
 
 ## 3. Two VMs with agents (#14, AC-0.2)
 
-1. In fleet-cmdb: **Fleet > Pre-register host** for `spike-01` and `spike-02` (hostnames `spike-01-vm.hostilecity.net`, `spike-02-vm.hostilecity.net`). Copy each one-time token.
-2. Remove the first spike (`tf-config/bin/tf platform apply` with no `spike_image_ovf`), so both VMs boot fresh.
-3. In `tf-config/terraform.tfvars`:
+Done in Phase 0 with first-boot enrollment. Since FLEET-AGENT-SERVICE the spike VMs no longer enroll at first boot (the cloud-init module has no token), so to repeat it, enroll each by hand after it boots, with fleet-cmdb's own steps (`docs/operations/install-agent.md`, "Install unattended"), or play `ansible/roles/fleet_agent` against it with a one-time token in `OP_WORKS_FLEET_TOKEN`:
 
-   ```hcl
-   fleet_agent_version = "<current fleet-agent release>"
-   spike_names         = ["spike-01", "spike-02"]
-   spike_fleet_tokens  = { "spike-01" = "<token>", "spike-02" = "<token>" }
-   ```
-
-   `fleet_agent_version` normally comes from `tf-config/generated/fleet_agent.tfvars` (Settings, Fleet agent, ADR 0013); set it here only to override it for the spike. It is the bare version (`0.1.1`, not `v0.1.1`), and it must be imported in fleet-cmdb. The VM trusts both of Cloudflare's Origin CA roots (ECC and RSA) for fleet-cmdb's certificate, so there is nothing to choose (the `fleet_server_ca_file` setting was removed on 2026-12-05). Check `fleet_server_url` (default `https://fleet-vm.hostilecity.net`).
-4. Apply within 24 hours of making the tokens, then run the check on both:
+1. Remove the first spike (`tf-config/bin/tf platform apply` with no `spike_image_ovf`), so both VMs boot fresh.
+2. In `tf-config/terraform.tfvars`: `spike_names = ["spike-01", "spike-02"]`.
+3. Apply, then run the check on both:
 
    ```sh
    tf-config/bin/tf platform apply -var spike_image_ovf=$PWD/images/output/<version>/<version>.ova
    for h in spike-01 spike-02; do scp images/check-clone.sh engineer@$h-vm.hostilecity.net: && ssh engineer@$h-vm.hostilecity.net 'sudo sh check-clone.sh 60'; done
    ```
 
-5. In fleet-cmdb both hosts move from **Pending** to **Online**, with **different machine IDs**.
+4. In fleet-cmdb, **Fleet > Pre-register host** for each, enroll each as above, and check both hosts move from **Pending** to **Online**, with **different machine IDs**.
 
 ## 4. Record and clean up (#16)
 
 - Paste the two `check-clone.sh` outputs and a screenshot of both hosts Online into #16, with the build time from step 1.
-- Remove the spike VMs: `tf-config/bin/tf platform apply` (no `spike_image_ovf`), then delete the tokens and `spike_*` lines from `terraform.tfvars`, and retire both hosts in fleet-cmdb.
+- Remove the spike VMs: `tf-config/bin/tf platform apply` (no `spike_image_ovf`), then delete the `spike_*` lines from `terraform.tfvars`, and retire both hosts in fleet-cmdb.
 - Keep the OVA and its `.sha256` in `images/output/`; it is the first image Phase 3 will replace.
