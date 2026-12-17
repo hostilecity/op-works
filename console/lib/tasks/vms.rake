@@ -19,19 +19,21 @@ namespace :vms do
   end
 end
 
-# FLEET-AGENT-VAR-CLEANUP's rewrite, on a checkout of the repository: every current instance file that still sets
-# fleet_agent (written before FLEET-AGENT-SERVICE) rendered again by the console from its last values without that
-# line, and fleet_agent taken out of every recorded change and instance, so resizes and moves don't write it back. Refused
-# while a change of an instance file is open. Idempotent: run it again after the merge to clean what was recorded since.
+# FLEET-AGENT-VAR-CLEANUP's rewrite, on a checkout of the repository, in two runs (Generated::FleetAgentConversion):
+# first, every current instance file that still sets fleet_agent (written before FLEET-AGENT-SERVICE) rendered again by
+# the console from its last values without that line, files only; then, once that pull request is merged, with
+# CLEAN_VALUES=1 on a checkout of the new main, fleet_agent taken out of those instances' recorded values and their last
+# merged change, so resizes and moves don't write it back. Refused while a change of an instance file is open.
 # ROOT as for vms:convert_one_shape:
 #   bin/rails vms:drop_fleet_agent ROOT=/path/to/op-works
+#   bin/rails vms:drop_fleet_agent ROOT=/path/to/op-works CLEAN_VALUES=1
 namespace :vms do
-  desc "Write every instance file that still sets fleet_agent without it, and take it out of every recorded change and instance (ROOT=<checkout>)"
+  desc "Write every instance file that still sets fleet_agent without it; with CLEAN_VALUES=1, after the merge, clean the recorded values (ROOT=<checkout>)"
   task drop_fleet_agent: :environment do
-    result = Generated::FleetAgentConversion.new(root: ENV.fetch("ROOT", Rails.root.join("..").to_s)).call
+    result = Generated::FleetAgentConversion.new(root: ENV.fetch("ROOT", Rails.root.join("..").to_s), clean: ENV["CLEAN_VALUES"] == "1").call
     result.written.each { puts "Wrote #{_1}." }
-    puts "Took fleet_agent out of #{result.changes} recorded changes and #{result.instances} instances' recorded values." if (result.changes + result.instances).positive?
-    puts "Nothing to rewrite." if result.written.empty? && (result.changes + result.instances).zero?
+    puts "Took fleet_agent out of #{result.instances} instances' recorded values and #{result.changes} recorded changes." if (result.changes + result.instances).positive?
+    puts "Nothing to do." if result.written.empty? && (result.changes + result.instances).zero?
   rescue Generated::FleetAgentConversion::Refused => e
     abort "Refused: #{e.message}"
   end
