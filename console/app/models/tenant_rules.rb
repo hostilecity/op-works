@@ -79,7 +79,7 @@ class TenantRules
 
   def inbound_builtins
     posture.inbound_builtins.map do |b|
-      target = b.ports == "Any" ? Target.new(vm: "Every VM", port: nil, ports: "all ports", wan_port: nil, mark: nil) : Target.new(vm: "Every VM", port: b.service, ports: b.ports, wan_port: nil, mark: nil)
+      target = b.ports == "Any" ? Target.new(vm: "Every instance", port: nil, ports: "all ports", wan_port: nil, mark: nil) : Target.new(vm: "Every instance", port: b.service, ports: b.ports, wan_port: nil, mark: nil)
       Inbound.new(id: nil, kind: b.kind, label: b.label, detail: b.detail, targets: [ target ], note: nil, status: :builtin, change: nil, rule: nil, note_change: nil)
     end
   end
@@ -153,8 +153,8 @@ class TenantRules
     when "tenant"
       source = Tenant.current.networked.find_by(key: rule["source"].to_s)
       [ :tenant, "Tenant #{rule['source']}", source ? "#{source.posture} · #{source.subnet}/28" : "tenant" ]
-    when "network" then [ :network, "Legacy #{rule['source']} /24", Tenants.legacy_subnet(rule["source"]) || "every VM on it" ]
-    when "instance" then [ :instance, rule["source"].to_s, "legacy VM · #{rule['source_network'] || 'unknown'} /24" ]
+    when "network" then [ :network, "Legacy #{rule['source']} /24", Tenants.legacy_subnet(rule["source"]) || "every instance on it" ]
+    when "instance" then [ :instance, rule["source"].to_s, "legacy instance · #{rule['source_network'] || 'unknown'} /24" ]
     else [ :internet, "Internet", "port forwards from WAN" ]
     end
   end
@@ -181,7 +181,7 @@ class TenantRules
         targets_of(was, is, status_of(was, is), main, after).map do |t|
           status = t.mark == :add || !was ? :pending : (t.mark == :rm || !is ? :removing : :active)
           left = Array(is&.dig("targets")).reject { "#{_1['vm']}/#{_1['port']}" == t.key }.map { "#{_1['vm']}/#{_1['port']}" }
-          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "VM in tenant #{other.name}", ports: t.ports, service: t.port,
+          Outbound.new(id: "#{other.key}-#{rule['id']}-#{t.key}", kind: :instance, label: t.vm, detail: "instance in tenant #{other.name}", ports: t.ports, service: t.port,
                        note: rule["reason"], status:, change: status == :active ? nil : held.change,
                        remove: [ other, { "operation" => "edit_rule", "id" => rule["id"], "targets" => left } ], rule:, tenant: other, warning: nil, note_change: nil)
         end

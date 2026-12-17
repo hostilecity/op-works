@@ -25,7 +25,7 @@ class ImagesController < ApplicationController
   def promote
     image = Image.find(params[:id])
     if image.promote!(actor: Current.operator)
-      redirect_to image_path(image), notice: "#{image.version} is the default: new requests use it. VMs already made keep their image."
+      redirect_to image_path(image), notice: "#{image.version} is the default: new requests use it. Instances already made keep their image."
     else
       redirect_to image_path(image), alert: "#{image.version} can't be promoted: only a built image that isn't retired or promoted already."
     end

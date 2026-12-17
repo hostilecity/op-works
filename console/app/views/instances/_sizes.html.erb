@@ -7,7 +7,7 @@
     <% if series.any? %><%= link_to "Download CSV", sizes_instance_path(instance, format: :csv), class: "text-action" %><% end %>
   </div>
   <% if series.empty? %>
-    <p class="hint">Not measured yet: sizes are read daily over SSH once VM access is set up.</p>
+    <p class="hint">Not measured yet: sizes are read daily over SSH once Instance access is set up.</p>
   <% else %>
     <% filling = series.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN } %>
     <% filling.each do |fs| %>

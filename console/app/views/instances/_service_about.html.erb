@@ -24,7 +24,7 @@
   </dl>
   <p class="text-[12.5px] hint"><%= entry.check %></p>
   <% if entry.name == "postgres" %>
-    <p class="text-[12.5px] hint">Data files aren't encrypted by PostgreSQL; disk encryption would be a VM setting.</p>
+    <p class="text-[12.5px] hint">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p>
   <% end %>
   <% if refusal %>
     <p class="hint text-[12.5px]"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>

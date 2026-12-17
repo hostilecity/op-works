@@ -39,7 +39,7 @@
     <p class="hint font-mono text-xs break-all"><%= row.path %>: <%= row.problem %></p>
   <% end %>
   <% if row&.any? && !Integration.for("vm_access").set_up? %>
-    <p class="hint">Checks and installs need VM access: set it up in <%= link_to "Settings, Integrations", edit_integration_path("vm_access"), class: "text-primary" %>.</p>
+    <p class="hint">Checks and installs need Instance access: set it up in <%= link_to "Settings, Integrations", edit_integration_path("vm_access"), class: "text-primary" %>.</p>
   <% end %>
   <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? %>
     <p class="notice-alert" role="status">The last apply of <%= instance.name %>'s services didn't finish<%= ", at \"#{failure.task}\"" if failure.task %>: <%= failure.message&.delete_suffix(".") || "see the run" %>. <%= link_to "Open run ##{failure.run.id}", run_path(failure.run), class: "underline" %></p>

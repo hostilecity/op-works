@@ -101,14 +101,14 @@ class MoveRequest
 
     name = instance.name
     tenant = Tenant.by_key(target_key)
-    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no VMs." if tenant&.legacy?
+    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no instances." if tenant&.legacy?
     return "#{name} can't move into #{target_key}: there's no such tenant." unless target
     return "#{name} can't move into #{target.name}: it's already its tenant." if target.key == instance.tenant
     return "#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}." unless target.ready?
     return "#{name} can't move into #{target.name}: its root isn't written yet." unless target.root_written?
-    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} VMs)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} instances)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
     if Instance.exists?(tenant: target.key, name:) || ChangeRequest.pending.where.not(id: @change&.id).exists?(target_path: Generated::Writer.path_for(target.key, name))
-      return "A VM named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
+      return "An instance named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
     end
 
     open_refusal([ target.key ]) || posture_refusal || rules_target_refusal

@@ -126,7 +126,7 @@ RSpec.describe Integrations::Check do
       zones("homealert.app", "example.org")
       stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
-                                      [ false, "Can also see example.org: limit the token to the VMs' zones (NFR-1)" ] ])
+                                      [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ] ])
     end
 
     it "stops at an inactive token, and at zones it can't list" do
@@ -178,7 +178,7 @@ RSpec.describe Integrations::Check do
     it "proves each key does what it is for and no more, and shows the age recipient" do
       expect(results.map(&:first)).to all(be(true))
       texts = results.map(&:last)
-      expect(texts.first).to match(/\AThe age identity's recipient, which the VMs encrypt pg_dump backups to: age1[0-9a-z]{58}\z/)
+      expect(texts.first).to match(/\AThe age identity's recipient, which the instances encrypt pg_dump backups to: age1[0-9a-z]{58}\z/)
       expect(texts.drop(1)).to eq([ "The writer key signs in as writer@example.iam.gserviceaccount.com", "The reader key signs in as reader@example.iam.gserviceaccount.com",
                                     "The pgbackrest key signs in as pgbackrest@example.iam.gserviceaccount.com", "The writer uploads under pgdump/ (#{object})",
                                     "The writer is refused: can't read a backup", "The writer is refused: can't delete a backup", "The reader lists pgdump/",
@@ -704,7 +704,7 @@ RSpec.describe Integrations::Check do
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
       expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
-                                                                       [ true, "Its public key, for admin_ssh_public_keys and each VM's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+                                                                       [ true, "Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
     end
 

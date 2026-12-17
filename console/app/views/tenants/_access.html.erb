@@ -24,7 +24,7 @@
 <%= render "access/pending", changes: rules.changes %>
 <% exposed = rules.exposed %>
 <% nothing_exposed = rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
-<% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s VMs first." : nil) %>
+<% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s instances first." : nil) %>
 <div class="rules-panel">
   <section class="rules-sec" aria-labelledby="inbound_heading">
     <div class="rules-head">
@@ -39,7 +39,7 @@
         <h3>No exposed ports</h3>
         <p id="nothing_exposed_why">
           <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "text-primary underline") }, last: " or ") %> first.
-          <% else %><%= name %> has no VMs yet.<% end %>
+          <% else %><%= name %> has no instances yet.<% end %>
         </p>
       </div>
     <% elsif rules.inbound.empty? %>

@@ -34,7 +34,7 @@ class ServicesMainCheck
   def checkable
     reason = request.refusal
     reason ||= "#{instance.name} has no services on main to check." if request.current.empty?
-    reason ||= "Set up VM access in Settings, Integrations first." unless Integration.for("vm_access").set_up?
+    reason ||= "Set up Instance access in Settings, Integrations first." unless Integration.for("vm_access").set_up?
     errors.add(:base, reason) if reason
   end
 end

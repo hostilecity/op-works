@@ -21,7 +21,7 @@ Each step links to its section below or to its own runbook.
 The console checks and applies Ansible roles on VMs over SSH from its worker.
 
 1. **Make the worker a key.** On any machine, run `ssh-keygen -t ed25519 -N '' -C homelab-console-worker -f console-worker`. Keep the private key only long enough to paste it in step 2, then delete both files.
-2. **Settings → Integrations → VM access (SSH).**
+2. **Settings → Integrations → Instance access (SSH).**
    - **User:** the admin user cloud-init creates (`admin_user` in `tf-config/shared.tfvars`, `engineer` today). Images are built with passwordless sudo for this name (`/etc/sudoers.d/90-op-works`). If it ever changes, build a new image, and on existing VMs correct or remove that file.
    - **Private key:** the contents of `console-worker`.
 

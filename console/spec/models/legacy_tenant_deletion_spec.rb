@@ -84,11 +84,11 @@ RSpec.describe LegacyTenantDeletion do
     # A VM retired from it whose access file's removal isn't applied yet: its row is the tenant's, removed.
     Instance.create!(tenant: "legacy/homealert", name: "security", address: "module.security", in_git: false, in_state: false, removed_at: Time.current)
     access("security", { "network" => "protected", "host" => "security-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
-    expect(deletion.refusal).to eq("The access file of security is still on main or open: retire that VM fully, or revoke the access, first.")
+    expect(deletion.refusal).to eq("The access file of security is still on main or open: retire that instance fully, or revoke the access, first.")
     Instance.create!(tenant: "legacy/homealert", name: "cam", address: "module.cam", in_git: false, in_state: false, removed_at: Time.current)
     access("cam", { "network" => "protected", "host" => "cam-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] })
     access("web1", { "network" => "tenant", "tenant" => "web", "host" => "web1-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [] }) # another tenant's VM
-    expect(deletion.refusal).to eq("The access files of cam and security are still on main or open: retire those VMs fully, or revoke the access, first.")
+    expect(deletion.refusal).to eq("The access files of cam and security are still on main or open: retire those instances fully, or revoke the access, first.")
     ChangeRequest.where(kind: "access").delete_all
     Instance.delete_all
 
@@ -105,7 +105,7 @@ RSpec.describe LegacyTenantDeletion do
     platform = Tenant.find_by!(key: "legacy/platform")
     platform.update!(root_resources: 0, root_checked_at: Time.current, root_check_run: check_run, root_files: %w[backend.tf], root_port_groups: [])
     expect(described_class.new(tenant: platform).refusal)
-      .to eq("platform (Legacy) holds the console's own VM, console: it moves out by hand (CONSOLE-MOVE-RUNBOOK), and config/console.yml's console_vm then names its new tenant.")
+      .to eq("platform (Legacy) holds the console's own instance, console: it moves out by hand (CONSOLE-MOVE-RUNBOOK), and config/console.yml's console_vm then names its new tenant.")
   end
 
   it "refuses until a plan has read its root since its last change, with an empty state, no changes and no VM files or port groups" do

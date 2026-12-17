@@ -19,7 +19,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "VM access (SSH)", "Backup bucket" ])
+    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
     expect(rows[2]).to eq([ "GitHub", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
     expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
     expect(rows[1]).to eq([ "ESXi host networking", "—", "Not set up", "never", "—" ]) # tenants' port groups (ADR 0021)

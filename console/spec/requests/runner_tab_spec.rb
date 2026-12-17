@@ -69,7 +69,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     get instance_path(vm, tab: "github_runner")
     dump("runner-busy")
     expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Settings" ])
-    expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the VM, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
+    expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the instance, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
     expect(page.at_css("#runner_read_run")["href"]).to eq(run_path(read.run_id)) # its run, listed in Activity or not (FR-1.4)
     expect(tiles).to eq([ [ "Status", "Busy", "Online since 9 Dec" ], [ "Current job", "Deploy / deploy", "Running 3 min 5 s" ],
                           [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ], [ "Work folder", "24 GB", "31% of the disk used; cleaned at 80%" ] ])
@@ -124,7 +124,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     RunnerRead.update_all(state: "unreachable", read_at: now - 20.minutes)
     get instance_path(vm, tab: "github_runner")
     dump("runner-unreachable")
-    expect(tiles.first).to eq([ "Status", "Offline", "The VM couldn't be reached" ])
+    expect(tiles.first).to eq([ "Status", "Offline", "The instance couldn't be reached" ])
     expect(page.at_css("#runner_asof").text).to include("Older than 15 minutes.")
     expect(card["Name"]).to eq("runner") # what the read before it found
     RunnerRead.update_all(state: "failed")
@@ -169,7 +169,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     read!("busy", vm: vm_read.merge("worker_seconds" => 185, "job" => "deploy"), jobs: [ job(7, nil, 3.minutes, nil, status: "in_progress") ])
     post refresh_runner_instance_path(vm)
     expect(response).to redirect_to(instance_path(vm, tab: "github_runner"))
-    expect(flash[:alert]).to eq("Set up VM access and GitHub in Settings, Integrations first.")
+    expect(flash[:alert]).to eq("Set up Instance access and GitHub in Settings, Integrations first.")
     integrations!
     expect { post refresh_runner_instance_path(vm) }.to change(Run, :count).by(1)
     expect(flash[:notice]).to eq("Reading runner's runner.")

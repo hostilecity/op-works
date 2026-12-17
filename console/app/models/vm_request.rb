@@ -168,13 +168,13 @@ class VmRequest
 
   # Why the tenant (a Tenant, or nil) can't take a new VM now, or nil: a VM is made only in a ready new tenant whose root
   # is written, with an address left (ADR 0021 section 1, ADR 0023 points 2 and 4). Its page and the form say it.
-  FULL = "is full: its /28 has room for #{Tenants::VM_ADDRESSES} VMs.".freeze
-  ROOT_NOT_WRITTEN = "has no VM root yet: Write its root, on its page, first.".freeze
+  FULL = "is full: its /28 has room for #{Tenants::VM_ADDRESSES} instances.".freeze
+  ROOT_NOT_WRITTEN = "has no instance root yet: Write its root, on its page, first.".freeze
 
   def self.refusal(tenant)
     return "isn't a tenant." unless tenant
-    return "is a legacy tenant: it takes no new VMs. Request the VM in a new tenant." if tenant.legacy?
-    return "isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the VM once it is." unless tenant.ready?
+    return "is a legacy tenant: it takes no new instances. Request the instance in a new tenant." if tenant.legacy?
+    return "isn't ready yet (#{tenant.state.humanize(capitalize: false)}): request the instance once it is." unless tenant.ready?
     return ROOT_NOT_WRITTEN unless tenant.root_written?
 
     FULL if tenant.full?
@@ -227,7 +227,7 @@ class VmRequest
 
     @name_holder = self.class.name_holder(name)
     case @name_holder
-    when Instance then return errors.add(:name, :taken, message: "#{name} is already a VM in tenant #{@name_holder.tenant_label}")
+    when Instance then return errors.add(:name, :taken, message: "#{name} is already an instance in tenant #{@name_holder.tenant_label}")
     when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already requested in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})")
     end
 
@@ -261,7 +261,7 @@ class VmRequest
     return if Array(@service_selected).empty?
     return errors.add(:services, "can be chosen once a plan has recorded the catalog from main: Refresh on Instances") if catalog.nil?
     return if chosen.empty?
-    return errors.add(:services, "need VM access to be installed: set it up in Settings, Integrations") unless Integration.for("vm_access").set_up?
+    return errors.add(:services, "need Instance access to be installed: set it up in Settings, Integrations") unless Integration.for("vm_access").set_up?
 
     if services.key?(ServicesRequest::BACKUP_ROLE) && !Integration.for("backup_bucket").set_up?
       return errors.add(:services, "backups need the Backup bucket: set it up in Settings, Integrations, or choose None")

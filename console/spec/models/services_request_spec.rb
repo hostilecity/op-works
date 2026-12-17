@@ -119,7 +119,7 @@ RSpec.describe ServicesRequest do
     expect(good.tap(&:validate).errors[:files]).to eq([])
     expect(good.services_file).to include("name" => "web")
     other = ChangeRequest.new(root: "fleet", title: "x", kind: "request", files: [ { "write" => write }, { "services" => { "name" => "db", "services" => { "docker" => {} } } } ])
-    expect(other.tap(&:validate).errors[:files]).to include("must be the VM's file, then its services file, for a request")
+    expect(other.tap(&:validate).errors[:files]).to include("must be the instance's file, then its services file, for a request")
     backwards = ChangeRequest.new(root: "fleet", title: "x", kind: "request", files: [ { "services" => { "name" => "web", "services" => {} } }, { "write" => write } ])
     expect(backwards.tap(&:validate).errors[:files]).to include("must be one write for a request")
     expect(ChangeRequest.new(kind: "services", files: [ { "services" => {} } ]).services_file).to be_nil

@@ -88,7 +88,7 @@ module ServicesHelper
     family = ImageFamilies[instance.family]
     return "No agent release supports #{family.label} yet" if entry.name == "fleet_agent" && family && family.fleet_agent_since.nil?
 
-    "Installed at first boot, only on a VM requested with it"
+    "Installed at first boot, only on an instance requested with it"
   end
 
   def service_card_check(marketplace)

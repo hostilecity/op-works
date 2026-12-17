@@ -25,7 +25,7 @@
       </div>
     <% else %>
       <ul class="flex list-disc flex-col gap-1 pl-5 text-sm" id="legacy_delete_ready">
-        <li>No VMs, and no change open on its root</li>
+        <li>No instances, and no change open on its root</li>
         <li>Its state holds no managed resource: read by <%= link_to "plan ##{run.id}", run_path(run), class: "text-primary" %>, <%= clock(tenant.root_checked_at) %>
           <%= button_to "Check again", check_legacy_tenant_path(tenant.name), class: "text-action", form_class: "ml-2 inline", form: { data: { turbo: false } } unless checking %></li>
         <li>Its last plan shows no changes</li>

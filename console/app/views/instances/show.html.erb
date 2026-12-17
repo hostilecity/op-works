@@ -75,7 +75,7 @@
           </div>
           <% if !@instance.in_state %>
             <p><%= status(:warn, "Not created yet") %> <span class="text-ink-soft">: in git, not in vSphere</span></p>
-            <p class="hint">Its instance file is merged; the VM is created when main is applied.</p>
+            <p class="hint">Its instance file is merged; the instance is created when main is applied.</p>
           <% elsif !@instance.in_git %>
             <p><%= status(:warn, "No longer in git") %> <span class="text-ink-soft">: in vSphere, not in git</span></p>
             <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if @instance.protected %></p>
@@ -110,7 +110,7 @@
                 </table>
               </div>
             <% end %>
-            <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the VM on its own.</p>
+            <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the instance on its own.</p>
           <% end %>
         </section>
     </div>

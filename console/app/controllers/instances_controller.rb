@@ -76,7 +76,7 @@ class InstancesController < ApplicationController
   # checks and the owner approves like any other.
   def install_services
     back = instance_path(@instance, tab: "services")
-    return redirect_to(back, alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(back, alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
 
     marketplace = ServiceMarketplace.new(@instance)
     unless marketplace.retry_install?
@@ -92,7 +92,7 @@ class InstancesController < ApplicationController
   # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
   def check_approve_services
     unless ServiceMarketplace.new(@instance).check_and_approve?
-      return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: " \
+      return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: " \
                                                                           "#{@instance.name} needs neither now.")
     end
 
@@ -126,7 +126,7 @@ class InstancesController < ApplicationController
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
                    time: form["time"].to_s.strip.presence, mode: ("replace" if form["mode"] == "replace") }.compact
     parameters.delete(:into) if parameters[:mode]
-    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
@@ -181,7 +181,7 @@ class InstancesController < ApplicationController
 
   # Check now (P4-INSTALL, AC-4.2): an Ansible check of the instance's services, which changes nothing.
   def check_services
-    return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return redirect_to(instance_path(@instance, tab: "services"), alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
     return redirect_to(instance_path(@instance, tab: "services"), alert: "#{@instance.name} has no services on main to check.") unless InstanceService.for(@instance)&.any?
 
     run = Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
@@ -295,7 +295,7 @@ class InstancesController < ApplicationController
 
   def start_backup_run(starter, started, busy)
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
-      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up VM access and the Backup bucket in Settings, Integrations first.")
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.")
     end
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
 
@@ -306,7 +306,7 @@ class InstancesController < ApplicationController
   # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
   def start_runner_run(starter, started, busy)
     back = instance_path(@instance, tab: "github_runner")
-    return redirect_to(back, alert: "Set up VM access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
     return redirect_to(back, alert: "#{@instance.name} has no GitHub runner on main.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)

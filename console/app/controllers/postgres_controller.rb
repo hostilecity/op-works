@@ -8,7 +8,7 @@ class PostgresController < ApplicationController
   require_second_factor "upgrade_postgres", fresh: true, only: :upgrade
 
   def refresh
-    return back(alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
     return back(alert: "#{@instance.name} has no PostgreSQL on main to read.") unless postgres?
 
     run = Runs.read_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
@@ -17,7 +17,7 @@ class PostgresController < ApplicationController
 
   def back_up_now
     unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
-      return back(alert: "Set up VM access and the Backup bucket in Settings, Integrations first.", anchor: "backups")
+      return back(alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.", anchor: "backups")
     end
     return back(alert: "#{@instance.name} has no backup policy on main.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
 
@@ -28,7 +28,7 @@ class PostgresController < ApplicationController
   end
 
   def maintain
-    return back(alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
 
     form = params[:maintenance].is_a?(ActionController::Parameters) ? params[:maintenance].permit(:action, :database, :schema, :table, :index, :pid, :started, :scope).to_h : {}
     parameters = maintenance_parameters(form)
@@ -42,7 +42,7 @@ class PostgresController < ApplicationController
   end
 
   def upgrade
-    return back(alert: "Set up VM access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
+    return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
 
     refusal = Runs::PostgresUpgradeJob.refusal(@instance)
     return back(alert: "Nothing was upgraded: #{refusal}") if refusal

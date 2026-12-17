@@ -16,7 +16,7 @@
         As of <%= read.read_at.utc.strftime("%H:%M UTC") %><%= ", #{read.read_at.utc.strftime('%-d %b')}" unless read.read_at.utc.to_date == Time.current.utc.to_date %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "text-primary" if read.run_id %>.
         Refreshed hourly; sizes daily.<% if read.stale? %> <%= status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>
       <% else %>
-        Not read yet: PostgreSQL is read hourly over SSH once VM access is set up.
+        Not read yet: PostgreSQL is read hourly over SSH once Instance access is set up.
       <% end %>
       <% if reading %> <span>Reading now: <%= link_to "run ##{reading.id}", run_path(reading), class: "text-primary" %>.</span><% end %>
     </span>
@@ -85,9 +85,9 @@
           <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
             <p class="mt-1.5"><%= status(:fail, "#{disk.subject} is expected to fill by #{disk.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
           <% end %>
-          <p class="pg-small mt-1.5">The data is in <span class="font-mono">/opt/postgres/data</span> on the VM's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="font-mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
+          <p class="pg-small mt-1.5">The data is in <span class="font-mono">/opt/postgres/data</span> on the instance's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="font-mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
         <% elsif series.empty? %>
-          <p class="pg-small mt-1.5">Sizes aren't measured yet: they are read daily over SSH once VM access is set up.</p>
+          <p class="pg-small mt-1.5">Sizes aren't measured yet: they are read daily over SSH once Instance access is set up.</p>
         <% end %>
       </section>
       <% if read %>
