@@ -1,6 +1,12 @@
 ---
 # A self-hosted GitHub Actions runner (#50): its own user in the docker group, the pinned release checked by SHA-256,
 # registered once with a one-hour token, and run by systemd. Idempotent: on a registered host a run changes nothing.
+#
+# The runner's folder is its user's, so any job can change what is in it. Root runs nothing from it once the runner has
+# started: installdependencies.sh runs only in the run that unpacked the release and svc.sh only before the first start,
+# and the clean-up root runs daily is root's own file outside it. Root still writes a few files there (the release,
+# .op-works-runner), never following a link a job left in their place. The runner's user is in the docker group, which
+# is as good as root on the VM, so this is defence in depth until RUNNER-DOCKER-OPTIONAL (#296) takes it out of it.
 - name: Check the inputs
   ansible.builtin.assert:
     that:
@@ -72,6 +78,7 @@
         group: "{{ github_runner_user }}"
         extra_opts: [--no-overwrite-dir] # keeps the folder's 0750 (R118-12)
         creates: "{{ github_runner_home }}/config.sh"
+      register: github_runner_unpacked
       when: not github_runner_registered.stat.exists and not ansible_check_mode
 
     - name: Remove the downloaded release
@@ -79,20 +86,12 @@
         path: /tmp/actions-runner-{{ github_runner_version }}.tar.gz
         state: absent
 
+    # As root, so only in the run that unpacked the release just checked by its SHA-256, never from files a job could
+    # have changed since. If it fails, delete the folder and run this again.
     - name: Install the runner's dependencies
       ansible.builtin.command: "{{ github_runner_home }}/bin/installdependencies.sh"
-      args:
-        creates: "{{ github_runner_home }}/.dependencies-installed"
-      when: not github_runner_registered.stat.exists
-
-    - name: Note the dependencies are installed
-      ansible.builtin.file:
-        path: "{{ github_runner_home }}/.dependencies-installed"
-        state: touch
-        modification_time: preserve
-        access_time: preserve
-        mode: '0644'
-      when: not github_runner_registered.stat.exists
+      changed_when: true
+      when: github_runner_unpacked is changed # noqa: no-handler (it must run before registering, not at the play's end)
 
     # What the runner was registered with, kept beside it: GitHub holds the labels, so this file is what a run (and
     # --check --diff) compares. A change to a registered runner fails here with the steps to register it again (R118-9).
@@ -153,39 +152,40 @@
     # own builder is per job and removed with it). Past github_runner_disk_limit every unused image and all build cache
     # go. A daily timer runs the same script, so a host whose runner stopped mid-job is still cleaned, but never while a
     # job runs, and the two never overlap (a lock). Added after lb's disk filled and its runner stopped (2026-12-11).
-    - name: Make the clean-up's lock file
+    # Root's own files, outside the runner's folder: the daily timer runs the script as root, the hook as the runner's
+    # user. The lock is opened read-only, so both can take it and neither can change it; a job holding it only stops
+    # clean-ups (a denial of service, which the docker group allows anyway).
+    - name: Make the clean-up's folder
       ansible.builtin.file:
-        path: "{{ github_runner_home }}/.cleanup.lock"
-        state: touch
-        owner: "{{ github_runner_user }}"
-        mode: '0664'
-        modification_time: preserve
-        access_time: preserve
+        path: /usr/local/lib/op-works
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Make the clean-up's lock file
+      ansible.builtin.copy:
+        content: ""
+        dest: /usr/local/lib/op-works/runner-cleanup.lock
+        owner: root
+        group: root
+        mode: '0644'
+        force: false
+
+    - name: Set the clean-up's disk limit
+      ansible.builtin.copy:
+        content: "{{ github_runner_disk_limit }}\n"
+        dest: /usr/local/lib/op-works/runner-disk-limit
+        owner: root
+        group: root
+        mode: '0644'
 
     - name: Install the job-completed clean-up
       ansible.builtin.copy:
-        content: |
-          #!/bin/sh
-          # After each job (ACTIONS_RUNNER_HOOK_JOB_COMPLETED), and with "daily" from op-works-runner-cleanup.timer:
-          # remove what jobs left in Docker, and old images and build cache; past {{ github_runner_disk_limit }}% of
-          # the disk, everything unused.
-          exec 9>>"{{ github_runner_home }}/.cleanup.lock"
-          flock -n 9 || exit 0
-          # The hook runs inside the finishing job; the timer must not remove a running job's containers.
-          if [ "${1:-}" = daily ] && pgrep -f 'bin/Runner.Worker' > /dev/null; then exit 0; fi
-          docker ps -aq | xargs -r docker rm -f > /dev/null 2>&1
-          docker volume prune -af > /dev/null 2>&1
-          docker network prune -f > /dev/null 2>&1
-          docker image prune -af --filter until=168h > /dev/null 2>&1
-          docker builder prune -af --filter until=72h > /dev/null 2>&1
-          used=$(df --output=pcent / | tail -n 1 | tr -dc 0-9)
-          if [ "${used:-0}" -ge {{ github_runner_disk_limit }} ]; then
-            docker image prune -af > /dev/null 2>&1
-            docker builder prune -af > /dev/null 2>&1
-          fi
-          exit 0
-        dest: "{{ github_runner_home }}/job-completed.sh"
+        src: runner-job-completed.sh
+        dest: /usr/local/lib/op-works/runner-job-completed.sh
         owner: root
+        group: root
         mode: '0755'
 
     - name: Run the clean-up daily
@@ -202,7 +202,7 @@
 
             [Service]
             Type=oneshot
-            ExecStart={{ github_runner_home }}/job-completed.sh daily
+            ExecStart=/usr/local/lib/op-works/runner-job-completed.sh daily
         - name: op-works-runner-cleanup.timer
           content: |
             [Unit]
@@ -228,31 +228,150 @@
         daemon_reload: true
       ignore_errors: "{{ ansible_check_mode }}"
 
+    # As the runner's user: .env is in its folder, and root writing there would follow whatever a job left in its place.
+    # A running listener keeps the hook it read at its start, so a changed line takes a restart (below), and the old
+    # hook (in the runner's folder, before 2026-12-17) stays until the service has started since the change.
     - name: Run the clean-up after every job
+      become: true
+      become_user: "{{ github_runner_user }}"
       ansible.builtin.lineinfile:
         path: "{{ github_runner_home }}/.env"
         regexp: ^ACTIONS_RUNNER_HOOK_JOB_COMPLETED=
-        line: ACTIONS_RUNNER_HOOK_JOB_COMPLETED={{ github_runner_home }}/job-completed.sh
+        line: ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/lib/op-works/runner-job-completed.sh
         create: true
-        owner: "{{ github_runner_user }}"
         mode: '0644'
+      register: github_runner_hook
+
+    - name: Note when the hook changed
+      ansible.builtin.file:
+        path: /usr/local/lib/op-works/runner-hook-changed
+        state: touch
+        owner: root
+        group: root
+        mode: '0644'
+      when: github_runner_hook is changed # noqa: no-handler (the restart below reads it in this run)
+
+    # The service is the one actions.runner.* unit systemd has, never the name in the runner's folder (.service), which
+    # the runner's user, and so any job, can rewrite: a root start of what it names would hand a job root. svc.sh is in
+    # that folder too, so it runs as root only while systemd has no runner unit and the service has never been started
+    # on this VM (a root-owned marker outside the folder, made when it is first started): before any job could change it.
+    - name: Find the runner's services
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
+      register: github_runner_units
+      changed_when: false
+      check_mode: false
+
+    - name: Look for an earlier start of the runner
+      ansible.builtin.stat:
+        path: /usr/local/lib/op-works/runner-started
+      register: github_runner_started
+
+    - name: List the runner's services
+      ansible.builtin.set_fact:
+        github_runner_any: "{{ github_runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
+        github_runner_existed: "{{ github_runner_units.stdout_lines | select('match', '^actions[.]runner[.]') | list | length > 0 }}"
+
+    - name: Refuse to install the service again once the runner has run
+      ansible.builtin.fail:
+        msg: >-
+          systemd has no actions.runner.* service, but the runner has run on this VM before, so svc.sh in its folder
+          (which jobs can change) isn't run as root again. Reinstall the runner: retire the VM, or remove
+          {{ github_runner_home }} and /usr/local/lib/op-works/runner-started by hand and register it again.
+      when: github_runner_any | length == 0 and github_runner_started.stat.exists
 
     - name: Install the runner's service
       ansible.builtin.command:
         argv: [./svc.sh, install, "{{ github_runner_user }}"]
         chdir: "{{ github_runner_home }}"
-        creates: "{{ github_runner_home }}/.service"
+      changed_when: true
+      when: github_runner_any | length == 0
 
-    - name: Read the service's name
-      ansible.builtin.slurp:
-        src: "{{ github_runner_home }}/.service"
-      register: github_runner_service
+    - name: Find the runner's services again
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
+      register: github_runner_units
+      changed_when: false
       check_mode: false
-      failed_when: false
+
+    # Exactly one unit of svc.sh's naming whenever there is any actions.runner.* unit. In --check on a new host there is
+    # none yet, and nothing is started.
+    - name: Name the runner's service
+      vars:
+        github_runner_unit: '^actions[.]runner[.][A-Za-z0-9._-]+[.]service$'
+        github_runner_names: "{{ github_runner_units.stdout_lines | map('split') | map('first') | select('match', github_runner_unit) | list }}"
+      ansible.builtin.set_fact:
+        github_runner_service: "{{ github_runner_names[0] if github_runner_names | length == 1 else '' }}"
+        github_runner_service_count: "{{ github_runner_names | length }}"
+        github_runner_any: "{{ github_runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
+
+    - name: Check there is one runner service
+      ansible.builtin.assert:
+        that: github_runner_any | length == 0 or (github_runner_service_count | int == 1 and github_runner_any | length == 1)
+        fail_msg: >-
+          systemd's actions.runner.* services aren't exactly one of svc.sh's naming: remove the stale ones
+          (svc.sh uninstall) and run this again.
+        quiet: true
 
     - name: Start the runner's service
       ansible.builtin.systemd_service:
-        name: "{{ github_runner_service.content | b64decode | trim }}"
+        name: "{{ github_runner_service }}"
         state: started
         enabled: true
-      when: github_runner_service.content is defined
+      when: github_runner_service | length > 0
+
+    - name: Note the runner has been started
+      ansible.builtin.copy:
+        content: ""
+        dest: /usr/local/lib/op-works/runner-started
+        owner: root
+        group: root
+        mode: '0644'
+        force: false
+      when: github_runner_service | length > 0
+
+    # A runner that was already running when the hook changed restarts to read it, once its job ends (up to 10
+    # minutes; runner_job.sh checks and restarts in one command). Still busy then, it keeps the old hook: Restart runner
+    # on its tab in the console, and the next run removes the old hook.
+    - name: Restart the runner for its new hook
+      ansible.builtin.script:
+        cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} restart
+      register: github_runner_restart
+      until: github_runner_restart.rc != 3
+      retries: 60
+      delay: 10
+      changed_when: github_runner_restart.rc == 0
+      failed_when: github_runner_restart.rc not in [0, 3]
+      when: github_runner_hook is changed and github_runner_existed | bool and github_runner_service | length > 0 # noqa: no-handler
+
+    - name: Say the runner still has its old hook
+      ansible.builtin.debug:
+        msg: >-
+          A job kept {{ github_runner_service }} busy for 10 minutes, so it wasn't restarted and still runs the old
+          job-completed hook. Restart runner on its tab in the console; the role's next run then removes the old hook.
+      when: (github_runner_restart.rc | default(0)) == 3
+
+    - name: Read when the hook changed
+      ansible.builtin.stat:
+        path: /usr/local/lib/op-works/runner-hook-changed
+      register: github_runner_hook_changed
+
+    - name: Read when the runner last started
+      ansible.builtin.command:
+        argv: [systemctl, show, --timestamp=unix, --property=ActiveEnterTimestamp, --value, --, "{{ github_runner_service }}"]
+      register: github_runner_since
+      changed_when: false
+      check_mode: false
+      when: github_runner_service | length > 0
+
+    # Only once the service has started since the hook changed: until then the listener still runs the old one.
+    # Removing a link a job left there removes only the link.
+    - name: Remove the old clean-up's files
+      ansible.builtin.file:
+        path: "{{ github_runner_home }}/{{ item }}"
+        state: absent
+      loop: [job-completed.sh, .cleanup.lock]
+      when:
+        - github_runner_hook_changed.stat.exists
+        - github_runner_since.stdout | default('') is match('^@[0-9]+$')
+        - github_runner_since.stdout[1:] | int >= github_runner_hook_changed.stat.mtime | int

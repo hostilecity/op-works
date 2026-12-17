@@ -84,7 +84,10 @@ module Runs
     def partial_note(found)
       return "GitHub didn't answer for #{found[:errors].size} of the runs; the next read tries them again." if found[:errors].any?
 
-      "GitHub has more runs than one read covers: the next read goes on." unless found[:complete]
+      notes = []
+      notes << "The week has more than #{Integrations::Github::RUN_PAGES * 100} workflow runs: only the newest #{Integrations::Github::RUN_PAGES * 100} are read." unless found[:listed_all]
+      notes << "GitHub has more runs than one read covers: the next read goes on." unless found[:complete]
+      notes.join(" ").presence
     end
 
     def properties(text) = text.to_s.lines.to_h { _1.chomp.split("=", 2) }.compact

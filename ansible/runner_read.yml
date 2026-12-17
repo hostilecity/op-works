@@ -17,7 +17,7 @@
   tasks:
     - name: Find the runner's service
       ansible.builtin.command:
-        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain, --, 'actions.runner.*']
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
       register: runner_units
       changed_when: false
       failed_when: false
@@ -26,9 +26,10 @@
     # Exactly one unit of svc.sh's naming, or none: two would make the read ambiguous, so it reads as not installed.
     - name: Name the runner's service
       vars:
+        runner_any: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
         runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
       ansible.builtin.set_fact:
-        runner_service: "{{ runner_names[0] if runner_names | length == 1 else '' }}"
+        runner_service: "{{ runner_names[0] if runner_names | length == 1 and runner_any | length == 1 else '' }}"
 
     - name: Look for the runner's registration
       ansible.builtin.stat:
@@ -41,39 +42,40 @@
 
     - name: Read the service's state
       ansible.builtin.command:
-        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp', --, "{{ runner_service }}"]
+        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp,MainPID', --, "{{ runner_service }}"]
       register: runner_unit
       changed_when: false
       check_mode: false
       when: runner_service | length > 0
 
-    # A job runs in its own Runner.Worker process, for as long as the job lasts; its age is the job's.
+    # A job runs in its own Runner.Worker process, the listener's child, for as long as the job lasts; its age is the
+    # job's. runner_job.sh (roles/github_runner/files) finds it under the service's own processes only, so a job can't
+    # pose as another without replacing the runner's own programs.
     - name: Look for a running job
-      ansible.builtin.command:
-        argv: [pgrep, --oldest, --full, '[b]in/Runner[.]Worker']
+      ansible.builtin.script:
+        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
       register: runner_worker
       changed_when: false
       failed_when: false
       check_mode: false
+      when: runner_service | length > 0
 
-    - name: Read how long the job has run
-      ansible.builtin.command:
-        argv: [ps, -o, etimes=, -p, "{{ runner_worker.stdout | trim }}"]
-      register: runner_worker_age
-      changed_when: false
-      failed_when: false
-      check_mode: false
-      when: runner_worker.rc == 0 and runner_worker.stdout | trim is match('^[0-9]+$')
-
+    # Only what the service's main process logged (_PID, which journald sets from the kernel's credentials): the
+    # listener's lines reach the journal through the stream systemd opened for that process. A job in the service's
+    # cgroup can log too (logger, systemd-cat), and can set any identifier, but never another process's _PID. Lines
+    # from before the service's last restart or the VM's last boot had another main process, so they are left out: the
+    # current job is always the one started since.
     - name: Read the runner's lines about its jobs
+      vars:
+        runner_main_pid: "{{ (runner_unit.stdout | default('')) | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | default(['0'], true) | first }}"
       ansible.builtin.command:
-        argv: [journalctl, --unit, "{{ runner_service }}", --lines, '400', --output, cat, --no-pager]
+        argv: [journalctl, --unit, "{{ runner_service }}", "_PID={{ runner_main_pid }}", --lines, '400', --output, cat, --no-pager]
       register: runner_journal
       changed_when: false
       failed_when: false
       check_mode: false
       no_log: true
-      when: runner_service | length > 0
+      when: runner_service | length > 0 and runner_main_pid | int > 0
 
     # As the runner's user: its own program, which a job could replace.
     - name: Read the runner's version
@@ -115,13 +117,14 @@
         runner_line: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}Z: (Running job: {{ runner_job_text }}|Job {{ runner_job_text }} completed with result: [A-Za-z]+)$'
         runner_job_lines: "{{ (runner_journal.stdout_lines | default([])) | select('match', runner_line) | list }}"
         runner_version_text: "{{ runner_version.stdout | default('') | trim }}"
+        runner_worker_text: "{{ runner_worker.stdout | default('') | trim }}"
       ansible.builtin.debug:
         msg: >-
           OP_WORKS_RUNNER {{ {
             'service': runner_service,
             'unit': runner_unit.stdout | default(''),
             'registered': runner_registration.stat.exists and runner_registration.stat.isreg,
-            'worker_seconds': (runner_worker_age.stdout | default('') | trim | int) if runner_worker_age.stdout is defined else none,
+            'worker_seconds': (runner_worker_text | int) if (runner_worker.rc | default(1)) == 0 and runner_worker_text is match('^[0-9]+$') else none,
             'job_lines': runner_job_lines[-20:],
             'version': runner_version_text if runner_version_text is match('^[0-9]{1,4}([.][0-9]{1,6}){1,3}$') else none,
             'work_bytes': (runner_work.stdout.split()[0] | int) if runner_work.rc == 0 else none,
