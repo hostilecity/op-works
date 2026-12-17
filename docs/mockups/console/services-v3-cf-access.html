@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shadetree · Access Control · Homelab Cloud mockup</title>
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="instance-page.css">
+<link rel="stylesheet" href="topbar.css">
+<link rel="stylesheet" href="services-v3.css">
+<link rel="stylesheet" href="cf-access.css">
+</head>
+<body>
+<div class="stage">
+<div class="pg" style="display:flex;flex-direction:column;min-height:820px">
+<header class="tb2"><a class="brand" href="overview.html"><svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1967d2"/><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="19" y="34" width="26" height="7" rx="2" fill="#fff"/><rect x="19" y="44" width="26" height="7" rx="2" fill="#fff"/><circle cx="40" cy="37.5" r="1.8" fill="#1967d2"/><circle cx="40" cy="47.5" r="1.8" fill="#1967d2"/></svg>Homelab Cloud</a><div class="right"><details class="bell"><summary aria-label="Needs you: 9 items"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg><span class="badge" aria-hidden="true">9</span></summary></details><span class="avatar" role="img" aria-label="Account: ryan@example.com">R</span></div></header>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<nav style="flex:0 0 256px;border-right:1px solid #dadce0;padding:8px 0;box-sizing:border-box;display:flex;flex-direction:column;gap:2px" aria-label="Main">
+<a href="overview.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="instances.html" class="nv on" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Instances</a><a href="tenants.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/></svg>Tenants</a><a href="images.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Images</a><a href="services.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Services</a><a href="backups.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Backups</a><a href="activity.html" class="nv"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Activity</a>
+<div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<div class="ip">
+<p class="note">CLOUDFLARE-ACCESS-SERVICE: the <b>Access Control</b> tab, laid out as the PostgreSQL and runner tabs. One row per hostname in the VM&#39;s generated access-control file, with its state from the tenant root&#39;s plans: Protected, Drifted (the hourly plan found differences, shown on Overview&#39;s Configuration card like any drift) or Pending. Protect a hostname opens <a href="services-v3-cf-access-policy.html">a dialog</a>; Open shows <a href="services-v3-cf-access-host.html">a hostname&#39;s view</a>. Allow lists hold the addresses, in the console&#39;s database.</p>
+<nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / shadetree</nav>
+<div class="head">
+ <div>
+  <div class="title"><h1>shadetree</h1><span class="state">Running</span><span class="tag">Protected</span></div>
+  <dl class="facts">
+   <div><dt>Address</dt><dd class="mono">shadetree-vm.hostilecity.net</dd></div>
+   <div><dt>Network</dt><dd>Tenant <a href="tenant.html">shadetree</a>, <span class="mono">10.27.192.36</span></dd></div>
+   <div><dt>Size</dt><dd>4 vCPU, 8 GB memory, 120 GB disk</dd></div>
+   <div><dt>Operating system</dt><dd>Debian 13</dd></div>
+  </dl>
+ </div>
+ <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+</div>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-cf-access-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-docker.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="10" width="5" height="4"/><rect x="9" y="10" width="5" height="4"/><rect x="15" y="10" width="5" height="4"/><rect x="9" y="5" width="5" height="4"/><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"/></svg></span>Docker</a><a class="tab" href="services-v3-postgres.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"/><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"/></svg></span>PostgreSQL</a><a class="tab" href="services-v3-cf-access.html" aria-current="page"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></span>Access Control</a><a class="tab" href="instance-v2-settings.html">Settings</a></nav>
+<div class="asof"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>As of 14:02 UTC, from the tenant root&#39;s hourly plan #1290.</span><a class="btn2 sm" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</a></div>
+<div class="tiles">
+<div class="tile"><span class="l">Protected</span><span class="v">2</span><span class="s">1 pending</span></div>
+<div class="tile"><span class="l">Configuration</span><span class="v warn">Drifted</span><span class="s">Hourly plan #1290, 14:02</span></div>
+<div class="tile"><span class="l">Allow lists</span><span class="v">1</span><span class="s">owner-only, 1 address</span></div>
+<div class="tile"><span class="l">Login method</span><span class="v">One-time PIN</span><span class="s">A code by email</span></div>
+</div>
+<div class="cols">
+<div class="panel">
+<section class="sec" aria-labelledby="hn"><div class="sec-h"><h2 id="hn">Hostnames</h2><a class="btn2 sm" style="margin-left:auto" href="services-v3-cf-access-policy.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Protect a hostname</a></div>
+<div class="tw"><table class="d dense stack"><thead><tr><th>Hostname</th><th>Access</th><th><span class="sr">Actions</span></th></tr></thead><tbody><tr><td><b style="font-weight:500" class="brk">shadetree.hostilecity.net</b></td><td><span class="stt">Protected</span><span class="sub">owner-only · 24 hours · 2 bypass paths</span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-host.html">Open</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">app.shadetree.hostilecity.net</b></td><td><span class="stt warn">Drifted</span><span class="sub">Plan #1290 found 2 differences · <a href="instance-v2-overview.html">Configuration</a></span></td><td><div class="rowacts"><a class="lk" href="services-v3-cf-access-host.html">Open</a></div></td></tr><tr><td><b style="font-weight:500" class="brk">admin.shadetree.hostilecity.net</b></td><td><span class="stt busy">Pending</span><span class="sub">Change #91, waiting for approval</span></td><td><div class="rowacts"><a class="lk" href="#">Change</a></div></td></tr></tbody></table></div>
+</section>
+<section class="sec" aria-labelledby="rr"><div class="sec-h"><h2 id="rr">Recent runs</h2><a class="aside" href="activity.html">All</a></div>
+<div class="row"><span class="dot warn"></span><div style="flex:1">Plan #1290: 2 Access differences on app.shadetree.hostilecity.net <span class="muted small">hourly</span></div><span class="muted small">14:02</span></div>
+<div class="row"><span class="dot"></span><div style="flex:1">Applied change #84: bypass /up on shadetree.hostilecity.net <span class="muted small">by you</span></div><span class="muted small">Tue 10:12</span></div>
+<div class="row"><span class="dot"></span><div style="flex:1">Applied change #77: allow list owner-only <span class="muted small">by you</span></div><span class="muted small">9 Dec</span></div>
+</section>
+</div>
+<div class="panel">
+<section class="sec" aria-labelledby="al"><div class="sec-h"><h2 id="al">Allow lists</h2><a class="aside" href="services-v3-cf-access-policy.html#new">New list</a></div>
+<div class="row"><div style="flex:1;min-width:0"><b style="font-weight:500" class="mono">owner-only</b><p class="small muted">1 address · used by 3 hostnames</p></div><a class="btn2 sm" href="services-v3-cf-access-policy.html#list">Edit</a></div>
+<p class="small muted" style="margin-top:6px">Addresses are kept in the console, not in git, and passed to Terraform as a sensitive variable at plan and apply; git names the list. Lists are shared by every VM with Cloudflare Access.</p>
+</section>
+<section class="sec" aria-labelledby="cf"><div class="sec-h"><h2 id="cf">Cloudflare</h2></div>
+<dl class="kv"><dt>Account</dt><dd>hostilecity</dd>
+<dt>Credential</dt><dd><span class="fixed"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Worker only</span><br><span class="small muted">The Cloudflare integration&#39;s token, which also has Access: Apps and Policies › Edit and Access: Identity Providers › Read</span></dd>
+<dt>Terraform</dt><dd><span class="mono">access_control_shadetree.tf</span> in tenant shadetree&#39;s root</dd></dl></section>
+<section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
+<dl class="kv"><dt>Service</dt><dd>cloudflare_access, version 1</dd><dt>Applied by</dt><dd>Terraform, in the tenant&#39;s plan and apply; nothing on the VM</dd></dl>
+<p class="small muted" style="margin-top:10px">Remove protection from every hostname first.</p>
+<div class="btnrow"><button class="btn2 sm danger" disabled>Remove Cloudflare Access</button></div></section>
+</div></div>
+</div>
+</main>
+</div>
+
+</div>
+</div>
+</body>
+</html>
