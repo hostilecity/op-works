@@ -429,6 +429,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     retry_button = page.at_css("#retry_services_restart")
     expect(retry_button.text).to eq("Retry")
     expect(retry_button.ancestors("form").first["action"]).to eq(restart_services_instance_path(fleet))
+    expect(retry_button.ancestors("form").first["data-turbo-confirm"]).to start_with("Restart Docker and the long-lived containers on fleet?")
     expect(page.text.squish).to include("Retry runs this restart of fleet's services again. A move it followed stays done.")
     expect { post restart_services_instance_path(fleet) }.to change(Run, :count).by(1)
     expect(response).to redirect_to(run_path(Run.last))

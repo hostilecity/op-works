@@ -22,10 +22,21 @@ systemctl enable systemd-timesyncd
 install -m 0644 /tmp/99-homelab.cfg /etc/cloud/cloud.cfg.d/99-homelab.cfg
 
 # Boot waits for the network card's DHCP lease (MOVE-RESTARTS-SERVICES): the installer's "allow-hotplug <nic>" becomes
-# "auto <nic>", which ifupdown-wait-online.service waits for, so network-online.target, and Docker after it, come
-# once the VM has its lease and nameservers. The docker role makes the same change on existing VMs.
-sed -i -E 's/^allow-hotplug[[:space:]]+([^[:space:]]+)[[:space:]]*$/auto \1/' /etc/network/interfaces
-systemctl enable ifupdown-wait-online.service
+# "auto <nic>" for each card with an "iface <nic> inet dhcp" stanza (never lo), which ifupdown-wait-online.service
+# waits for, so network-online.target, and Docker after it, come once the VM has its lease and nameservers. The docker
+# role makes the same change on existing VMs (tests/test_services_restart.py checks both on one sample file).
+# begin: auto DHCP cards
+interfaces=/etc/network/interfaces
+if [ -f "$interfaces" ]; then
+  awk '$1 == "iface" && $3 == "inet" && $4 == "dhcp" && $2 != "lo" { print $2 }' "$interfaces" | sort -u | while read -r nic; do
+    escaped=$(printf '%s' "$nic" | sed 's/[.[\*^$/]/\\&/g')
+    sed -i -E "s/^allow-hotplug[[:space:]]+${escaped}[[:space:]]*\$/auto ${nic}/" "$interfaces"
+  done
+fi
+# end: auto DHCP cards
+if systemctl list-unit-files --no-legend --plain ifupdown-wait-online.service | grep -q ifupdown-wait-online; then
+  systemctl enable ifupdown-wait-online.service
+fi
 
 # Passwordless sudo for the build user while the hardening role runs (P3-HARDEN); generalize.sh removes it.
 install -d -m 0755 /etc/sudoers.d

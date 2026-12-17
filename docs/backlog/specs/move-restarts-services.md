@@ -26,9 +26,10 @@ The root cause was the move restarting the VM before the tenant's DHCP served it
 Where the items above left a choice, the build took the simplest reading; each is for the owner's review:
 
 - **A runner job** is detected by its `Runner.Worker` process alone: the `github_runner` role sets no label on job containers, and a job's containers aren't long-lived, so none is restarted.
-- **Retry after a stop part way.** The run keeps the containers it stopped in `/var/lib/op-works/services-restart.json` on the VM until it has started them, so a Retry after dockerd failed to come back starts them too (a stopped `unless-stopped` container doesn't come back with the daemon).
+- **Retry after a stop part way.** The run keeps the containers it stopped in `/var/lib/op-works/services-restart.json` on the VM (root's alone: 0600 in a 0700 folder, never written through a link) until each has started, and keeps those whose start failed, so a Retry starts them (a stopped `unless-stopped` container doesn't come back with the daemon). When dockerd is down at the start (a Retry after it didn't come back), nothing is listed or stopped: it's restarted first, then the saved containers and those that came back with it are started in order.
 - **A legacy tenant's VM** (Restart services by hand) has no pool to check an address against: it's reached by its DNS name, as other runs reach it. A move never targets a legacy tenant, so the run after a move always reads the guest's address.
-- **The name `getent` looks up** is the VM's own DNS name, the inventory's.
+- **The name `getent` looks up** is the VM's own DNS name, the inventory's. A container that isn't running after its start fails its check without a `docker exec`.
+- **Which card becomes `auto`** (item 7): only those with an `iface <nic> inet dhcp` stanza, never `lo`; the role and `base.sh` do nothing when `/etc/network/interfaces` or `ifupdown-wait-online.service` is missing.
 - **Restart services** asks to confirm (the expected outage), opens the run's page, and isn't offered on the console's own VM, whose Docker runs the worker (CONSOLE-MOVE-RUNBOOK restarts it by hand).
 
 ## Out of scope

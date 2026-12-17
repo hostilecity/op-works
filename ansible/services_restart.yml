@@ -5,9 +5,11 @@
 # started before the VM had its DHCP lease keeps resolving through nothing until it's restarted.
 #
 # A runner job is waited for first (its Runner.Worker process, up to 30 minutes): restarting Docker would end its job
-# containers. Still running then, nothing is restarted. Then roles/docker/files/services_restart.py stops the
-# long-lived containers in reverse order, restarts docker.service, checks dockerd is active, starts them in order
-# (dependencies, then apps, kamal-proxy last) and checks each one's resolvers. Each container is down briefly, and so is
+# containers. Still running then, nothing is restarted. The check and the restart are separate tasks, so a job the
+# runner starts in between (seconds) can still be cut: the window is narrowed, not closed, as in runner_restart.yml.
+# Then roles/docker/files/services_restart.py stops the long-lived containers in reverse order, restarts
+# docker.service, checks dockerd is active, starts them in order (dependencies, then apps, kamal-proxy last) and checks
+# each one's resolvers. Each container is down briefly, and so is
 # every connection through kamal-proxy. Prints one line the worker reads back: OP_WORKS_SERVICES_RESTART {...}.
 - name: Restart Docker and its long-lived containers
   hosts: docker

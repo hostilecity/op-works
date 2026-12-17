@@ -10,7 +10,8 @@ OPNsense's Unbound answers through the tenant's DNS rule, so the check needs no 
 
 1. Lists the long-lived containers: running ones with a restart policy of always or unless-stopped, or Kamal's labels
    (service, and role for an app), never one started with --rm. Those an earlier run stopped and didn't start again
-   (it stopped part way) are kept in STATE and added, so a Retry starts them.
+   (it stopped part way, or a start failed) are kept in STATE and added, so a Retry starts them. When dockerd is down,
+   nothing is listed or stopped: it is restarted first, and the list is taken once it runs.
 2. Stops them in reverse order: kamal-proxy, then the apps, then their dependencies.
 3. Restarts docker.service and waits until systemd says it's active and docker info answers. If it doesn't within
    DOCKER_WAIT seconds, it starts no container and reports the service's state and its last journal lines.
@@ -141,8 +142,13 @@ def load_state():
 
 
 def save_state(names):
-    os.makedirs(os.path.dirname(STATE), mode=0o700, exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as handle:
+    """Root's alone: the directory 0700, the file 0600, never written through a link."""
+    folder = os.path.dirname(STATE)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
         json.dump(names, handle)
 
 
@@ -175,6 +181,9 @@ def journal():
 def check(container, name, host_text):
     """The container's resolvers and getent, as the report's fields."""
     found = {"resolvers": [], "getent": "skipped", "problem": None}
+    if not (container.get("State") or {}).get("Running"):
+        found["problem"] = "it isn't running after its start"
+        return found
     mode = (container.get("HostConfig") or {}).get("NetworkMode") or ""
     path = container.get("ResolvConfPath") or ""
     if mode == "none" or mode.startswith("container:") or not path:
@@ -198,15 +207,24 @@ def check(container, name, host_text):
     return found
 
 
+def listed(ids, saved):
+    """The long-lived containers among those running (ids) and those an earlier run stopped and didn't start (saved),
+    in order."""
+    current = [c for c in inspect(ids) if long_lived(c)]
+    left = [c for c in inspect(saved) if long_lived(c) and c["Id"] not in {x["Id"] for x in current}]
+    return ordered(current + left)
+
+
 def main(argv):
     name = argv[1]
+    saved = load_state()
     running = sh(["docker", "ps", "--quiet", "--no-trunc"])
-    if running.returncode != 0:
-        return {"error": "docker ps failed: " + running.stderr.strip()[:300]}
-    current = [c for c in inspect(running.stdout.split()) if long_lived(c)]
-    left = [c for c in inspect(load_state()) if long_lived(c) and c["Id"] not in {x["Id"] for x in current}]
-    containers = ordered(current + left)
-    save_state([c["Id"] for c in containers])
+    # dockerd down (an earlier run's restart that never came back, say): nothing to list or stop now. The daemon is
+    # restarted, and the containers are listed once it runs, from the saved list and what came back with it.
+    down = running.returncode != 0
+    containers = [] if down else listed(running.stdout.split(), saved)
+    if not down:
+        save_state([c["Id"] for c in containers])
 
     stopped = {}
     for container in reversed(containers):
@@ -219,7 +237,12 @@ def main(argv):
     docker = {"active": up, "state": state or "unknown", "restart_status": restart.returncode}
     if not up:
         docker["journal"] = journal()
-        return {"docker": docker, "containers": [{"name": name_of(c), "tier": tier(c), "action": "not started"} for c in containers]}
+        names = [{"name": name_of(c), "tier": tier(c), "action": "not started"} for c in containers] if containers else \
+            [{"name": i[:12], "action": "not started"} for i in saved]
+        return {"docker": docker, "containers": names}
+    if down:
+        now_running = sh(["docker", "ps", "--quiet", "--no-trunc"])
+        containers = listed(now_running.stdout.split() if now_running.returncode == 0 else [], saved)
 
     try:
         with open("/etc/resolv.conf", encoding="utf-8") as handle:
@@ -228,6 +251,7 @@ def main(argv):
         host_text = ""
 
     report = []
+    failed = []
     for container in containers:
         now = inspect_one(container["Id"])
         entry = {"name": name_of(container), "tier": tier(container)}
@@ -243,11 +267,16 @@ def main(argv):
             entry["down_seconds"] = round(time.monotonic() - stopped[container["Id"]], 1)
         if done.returncode != 0:
             entry["problem"] = "docker " + verb + " failed: " + done.stderr.strip()[:200]
+            failed.append(container["Id"])
             report.append(entry)
             continue
         entry.update(check((inspect_one(container["Id"]) or now)[0], name, host_text))
         report.append(entry)
-    clear_state()
+    # Those that didn't start are kept for a Retry; the list goes once every one has.
+    if failed:
+        save_state(failed)
+    else:
+        clear_state()
     return {"docker": docker, "containers": report}
 
 

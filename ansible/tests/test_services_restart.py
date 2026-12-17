@@ -1,8 +1,11 @@
 """services_restart.yml and roles/docker/files/services_restart.py (MOVE-RESTARTS-SERVICES): which containers are
 restarted and in what order, the resolver check, the daemon restart before any container starts, and the report the
 worker reads back. Docker and systemd are stand-ins; nothing here touches this machine's Docker."""
+import base64
 import importlib.util
 import json
+import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -74,15 +77,19 @@ class ResolverTest(unittest.TestCase):
 class Docker:
     """A stand-in for docker and systemctl: records each command, and answers as a host with these containers."""
 
-    def __init__(self, containers, active=True, getent=0):
+    def __init__(self, containers, active=True, getent=0, down=False, failing=()):
         self.containers = {c["Id"]: c for c in containers}
         self.active = active
         self.getent = getent
+        self.down = down  # dockerd not running until systemctl restarts it (and it comes up)
+        self.failing = set(failing)  # containers whose start or restart fails
         self.calls = []
 
     def __call__(self, argv, timeout=120):
         self.calls.append(argv)
         ok = subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "docker" and self.down and argv[1] != "info":
+            return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon")
         if argv[:2] == ["docker", "ps"]:
             return subprocess.CompletedProcess(argv, 0, "\n".join(i for i, c in self.containers.items() if c["State"]["Running"]), "")
         if argv[:2] == ["docker", "inspect"]:
@@ -91,8 +98,11 @@ class Docker:
         if argv[:2] == ["docker", "stop"]:
             self.containers[argv[-1]]["State"]["Running"] = False
         if argv[:2] in (["docker", "start"], ["docker", "restart"]):
+            if argv[-1] in self.failing:
+                return subprocess.CompletedProcess(argv, 1, "", "Error response from daemon: failed to start")
             self.containers[argv[-1]]["State"]["Running"] = True
         if argv[:2] == ["systemctl", "restart"]:
+            self.down = not self.active
             for c in self.containers.values():
                 if c["HostConfig"]["RestartPolicy"]["Name"] == "always":
                     c["State"]["Running"] = True
@@ -166,6 +176,95 @@ class RunTest(unittest.TestCase):
         self.assertEqual({c["getent"] for c in self.run_with(Docker(self.containers(), getent=127))["containers"]}, {"none"})
         failed = self.run_with(Docker(self.containers(), getent=2))["containers"]
         self.assertEqual(failed[0]["problem"], "getent hosts web-vm.example.net found nothing")
+
+
+class RetryTest(RunTest):
+    def stopped(self):
+        found = self.containers()
+        for c in found:
+            c["State"]["Running"] = False
+        return found
+
+    def test_a_failed_start_keeps_its_container_for_retry(self):
+        docker = Docker(self.containers(), failing={"w"})
+        report = self.run_with(docker)
+        self.assertEqual(report["containers"][1]["problem"], "docker start failed: Error response from daemon: failed to start")
+        self.assertEqual(json.loads(Path(restart.STATE).read_text()), ["w"])
+
+        docker.failing.clear()
+        report = self.run_with(docker)
+        self.assertEqual([(c["name"], c["action"], c["problem"]) for c in report["containers"]],
+                         [("postgres", "restarted", None), ("app-web-1", "started", None), ("kamal-proxy", "started", None)])
+        self.assertTrue(docker.containers["w"]["State"]["Running"])
+        self.assertFalse(Path(restart.STATE).exists())
+
+    def test_retry_while_dockerd_is_down_restarts_it_and_starts_the_saved_containers(self):
+        restart.save_state(["d", "w", "p"])
+        docker = Docker(self.stopped(), down=True)
+        report = self.run_with(docker)
+        self.assertFalse(any(c[:2] == ["docker", "stop"] for c in docker.calls))
+        verbs = [c[:2] + [c[-1]] for c in docker.calls if c[:2] in (["docker", "start"], ["docker", "restart"], ["systemctl", "restart"])]
+        self.assertEqual(verbs, [["systemctl", "restart", "docker"], ["docker", "restart", "d"], ["docker", "start", "w"], ["docker", "start", "p"]])
+        self.assertEqual([(c["name"], c["problem"]) for c in report["containers"]], [("postgres", None), ("app-web-1", None), ("kamal-proxy", None)])
+        self.assertFalse(Path(restart.STATE).exists())
+
+    def test_dockerd_still_down_keeps_the_list_and_names_it(self):
+        restart.save_state(["d", "w"])
+        docker = Docker(self.stopped(), down=True, active=False)
+        report = self.run_with(docker)
+        self.assertFalse(report["docker"]["active"])
+        self.assertEqual(report["containers"], [{"name": "d", "action": "not started"}, {"name": "w", "action": "not started"}])
+        self.assertEqual(json.loads(Path(restart.STATE).read_text()), ["d", "w"])
+
+    def test_a_container_not_running_is_not_execed(self):
+        found = restart.check(container("x", "x", running=False, resolv=self.good), "web-vm.example.net", HOST)
+        self.assertEqual(found["problem"], "it isn't running after its start")
+
+    def test_the_state_file_is_roots_alone_and_never_written_through_a_link(self):
+        restart.save_state(["a"])
+        self.assertEqual(os.stat(restart.STATE).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.dirname(restart.STATE)).st_mode & 0o777, 0o700)
+        target = Path(self.dir.name, "elsewhere")
+        target.write_text("kept")
+        os.remove(restart.STATE)
+        os.symlink(target, restart.STATE)
+        with self.assertRaises(OSError):
+            restart.save_state(["a"])
+        self.assertEqual(target.read_text(), "kept")
+
+
+class InterfacesTest(unittest.TestCase):
+    """The docker role's tasks and the image's base.sh make the same change to the same sample file."""
+
+    SAMPLE = ("source /etc/network/interfaces.d/*\n\nauto lo\niface lo inet loopback\nallow-hotplug lo\n\n"
+              "allow-hotplug ens192\niface ens192 inet dhcp\n\nallow-hotplug ens224\niface ens224 inet static\n  address 10.0.0.2/24\n")
+    EXPECTED = SAMPLE.replace("allow-hotplug ens192", "auto ens192")
+
+    def test_the_role_changes_only_the_dhcp_card(self):
+        tasks = yaml.safe_load((ROOT / "roles/docker/tasks/main.yml").read_text())[0]["block"]
+        task = next(t for t in tasks if t["name"].startswith("Bring the DHCP cards up"))
+        content = base64.b64encode(self.SAMPLE.encode()).decode()
+        nics = Templar(loader=DataLoader(), variables={**task["vars"], "docker_interfaces": {"content": content}}).template(trust_as_template(task["loop"]))
+        self.assertEqual(nics, ["ens192"])
+        self.assertEqual(Templar(loader=DataLoader(), variables={**task["vars"], "docker_interfaces": {"failed": True}}).template(trust_as_template(task["loop"])), [])
+        text = self.SAMPLE
+        for nic in nics:
+            templar = Templar(loader=DataLoader(), variables={"item": nic})
+            replace = task["ansible.builtin.replace"]
+            text = re.sub(templar.template(trust_as_template(replace["regexp"])), templar.template(trust_as_template(replace["replace"])), text, flags=re.M)
+        self.assertEqual(text, self.EXPECTED)
+
+    def test_base_sh_makes_the_same_change(self):
+        script = (ROOT.parent / "images/scripts/base.sh").read_text()
+        block = re.search(r"^# begin: auto DHCP cards\n(.*?)^# end: auto DHCP cards", script, re.S | re.M).group(1)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "interfaces")
+            path.write_text(self.SAMPLE)
+            block = block.replace("interfaces=/etc/network/interfaces", "interfaces=" + str(path))
+            subprocess.run(["sh", "-eu", "-c", block], check=True)
+            self.assertEqual(path.read_text(), self.EXPECTED)
+            path.unlink()
+            subprocess.run(["sh", "-eu", "-c", block], check=True)  # no file: nothing to do
 
 
 class ReportTest(unittest.TestCase):
