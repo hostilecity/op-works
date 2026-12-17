@@ -1,16 +1,16 @@
 # CLOUDFLARE-TUNNEL-SERVICE: Cloudflare tunnel as a marketplace app, with routes in the console
 
-Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2, FR-6.3, FR-6.8). Decisions: [ADR 0001](../../decisions/0001-git-is-the-source-of-truth.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md), [ADR 0024](../../decisions/0024-tenant-postures-explicit-egress.md); the amendments this issue proposes are in ADRs 0003 and 0009. Rules model: [ACCESS-PORTS](access-ports.md). Mockups: [`services-v3-tunnel-marketplace.html`](../../mockups/console/services-v3-tunnel-marketplace.html), [`services-v3-tunnel-install.html`](../../mockups/console/services-v3-tunnel-install.html), [`services-v3-tunnel.html`](../../mockups/console/services-v3-tunnel.html), [`services-v3-tunnel-route.html`](../../mockups/console/services-v3-tunnel-route.html), [`access-v4-tenant-tunnel.html`](../../mockups/console/access-v4-tenant-tunnel.html), [`access-v4-vm-tunnel.html`](../../mockups/console/access-v4-vm-tunnel.html).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2, FR-6.8). Decisions: [ADR 0001](../../decisions/0001-git-is-the-source-of-truth.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md); the amendment this issue proposes is in ADR 0003. Mockups: [`services-v3-tunnel-marketplace.html`](../../mockups/console/services-v3-tunnel-marketplace.html), [`services-v3-tunnel-install.html`](../../mockups/console/services-v3-tunnel-install.html), [`services-v3-tunnel.html`](../../mockups/console/services-v3-tunnel.html), [`services-v3-tunnel-route.html`](../../mockups/console/services-v3-tunnel-route.html).
 
 ## Scope
 
-A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One install is one tunnel.** Its routes (hostname → VM · exposed port) are configured in the console.
+A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One install is one tunnel.** Its routes (hostname → VM and port) are configured in the console.
 
 ## Decisions (owner, 2026-12-17)
 
 - **Routes live in the console.** Each route is a service input in the tunnel VM's services file in git. Ansible renders cloudflared's local configuration from the routes on main (a locally managed tunnel). The VM holds only the tunnel's credential.
 - **DNS by the worker.** The worker creates and removes each route's DNS record, a proxied `CNAME` to `<tunnel id>.cfargotunnel.com`, with a scoped Cloudflare token only the worker can open (ADR 0003's amendment).
-- **A route opens the matching inbound rule.** Each route adds its VM port as a target of the rule whose source is the tunnel VM's tenant, in the target's tenant (ACCESS-PORTS: one rule per source, 1:1 targets). A target in the tunnel VM's own tenant needs no rule.
+- **Access rules don't change with the tunnel** (owner, 2026-12-17). A route never creates, changes or removes an inbound rule or an exposure; access is managed on the Access tabs exactly as for any other VM.
 
 - **The worker creates the tunnel** (owner, 2026-12-17) through Cloudflare's API (`config_src: local`, with a secret it generates), and seals the credential to itself. Nobody sees the credential, and Remove deletes the tunnel.
 - **The token's scope** (owner, 2026-12-17): Zone › DNS › Edit and Zone › Zone › Read on the zones routes may use, and Account › Cloudflare Tunnel › Edit on the one account.
@@ -26,7 +26,7 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
   - `ports: []`, since its metrics listen on `127.0.0.1` only.
 - **Inputs:**
   - `tunnel_name`;
-  - `routes`, a list of `{ hostname, vm, port, scheme }`. `port` is the name of one of `vm`'s exposures. `scheme` is `https` (the default, which verifies the origin's certificate) or `http`.
+  - `routes`, a list of `{ hostname, vm, port, scheme }`. `vm` is a VM's name and `port` a port number. `scheme` is `https` (the default, which verifies the origin's certificate) or `http`.
 - One install per VM.
 
 ### Install
@@ -84,25 +84,21 @@ A read-only worker run, every 5 minutes and from Refresh:
 
 ### Routes
 
-Each add, edit or remove of a route is **one change**: the services file and the target tenant's access file together (ADR 0009's amendment), approved with a second factor like any change. It applies in this order:
+Each add, edit or remove of a route is a services change to the tunnel VM's services file only, approved with a second factor like any change. It applies in this order:
 
-1. **Add:** the rule, then cloudflared's configuration (`service_apply`), then DNS (`tunnel_dns apply` creates the proxied CNAME, with comment `op-works tunnel <tunnel id>`).
-2. **Remove:** DNS first (`tunnel_dns remove` deletes the record only while it is this tunnel's), then the configuration, then the rule.
-3. **Edit** (target or scheme): the rule adds the new target, then the configuration, then the rule drops the old target. DNS doesn't change. To change a hostname, add a new route and remove the old one.
+1. **Add:** cloudflared's configuration (`service_apply`), then DNS (`tunnel_dns apply` creates the proxied CNAME, with comment `op-works tunnel <tunnel id>`).
+2. **Remove:** DNS first (`tunnel_dns remove` deletes the record only while it is this tunnel's), then the configuration.
+3. **Edit** (target or scheme): the configuration only. DNS doesn't change. To change a hostname, add a new route and remove the old one.
 
 **An existing record is refused.** If the hostname already has a DNS record that isn't this tunnel's, Add route is refused: "<hostname> already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first." The dialog checks this when you add the route, and `tunnel_dns apply` checks again and fails, changing nothing, if a record appeared in between. Nothing ever overwrites a record.
 
 Add route also refuses:
 - a hostname another route has (it opens that route's Edit);
-- a zone the token can't edit;
-- a VM with no exposed port;
-- a VM whose tenant's posture doesn't take the tunnel VM's tenant (ADR 0024).
-
-Removing a port a route uses, or unticking it in the rule's Edit, is refused, and the refusal names the route.
+- a zone the token can't edit.
 
 ## Failure
 
-- **A step fails part-way:** the change stops there and says which step. Retry resumes from that step; Revert opens the inverse change. A rule without configuration, or configuration without DNS, serves nothing new.
+- **A step fails part-way:** the change stops there and says which step. Retry resumes from that step; Revert opens the inverse change. Configuration without DNS serves nothing new.
 - **cloudflared is down or misconfigured:** the connections tile drops, and the hostnames fail at Cloudflare. Reverting the last route change restores the previous configuration.
 - **The token lacks a permission:** `tunnel_dns` fails and names the permission. No record changes.
 

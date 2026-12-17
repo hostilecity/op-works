@@ -1246,18 +1246,17 @@
 
 - key: CLOUDFLARE-TUNNEL-SERVICE
   title: "FR-6.8, FR-4.1: Cloudflare tunnel as a marketplace app, with routes configured in the console"
-  milestone: 8
+  milestone: 7
   labels:
   - "area:console"
   - "area:worker"
   - "area:ansible"
-  - "area:network"
   - "security"
-  covers: [FR-4.1, FR-4.2, FR-6.3, FR-6.8]
+  covers: [FR-4.1, FR-4.2, FR-6.8]
   spec: specs/cloudflare-tunnel-service.md
-  goal: "A Cloudflare tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git, each opening its target's inbound rule and getting its DNS record from the worker."
+  goal: "A Cloudflare tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git and rendered into cloudflared's config, and each route's DNS record created by the worker."
   done:
-  - "The owner has approved the services-v3-tunnel* and access-v4-*-tunnel mockups; the built tab and dialogs match them at 1400 and 390 px."
-  - "The role installs the pinned, checked release as its own user; the tunnel credential is never in git, a log, Activity or a command line; a route change writes the services file and the target's rule in one change."
-  - "The worker creates a route's record and removes only its own; adding a hostname that already has another record is refused; the ADR 0003 and 0009 amendments are merged."
-  blocked_by: [SERVICES-MARKETPLACE, ACCESS-PORTS]
+  - "The owner has approved the services-v3-tunnel* mockups; the built tab and dialogs match them at 1400 and 390 px."
+  - "The worker creates the tunnel; the role installs cloudflared from Cloudflare's apt repository with a pinned key and version; the credential is never in git, a log, Activity or a command line."
+  - "A route change writes only the services file and never touches access rules; the worker creates its record and removes only its own; a hostname with another record is refused; the ADR 0003 amendment is merged."
+  blocked_by: [SERVICES-MARKETPLACE]
