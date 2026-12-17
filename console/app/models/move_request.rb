@@ -85,7 +85,14 @@ class MoveRequest
       return "The tidy change of move ##{tidy.move_change_request_id} (##{tidy.id}) is still open: apply it first."
     end
 
-    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal
+    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal || rules_refusal
+  end
+
+  # ACCESS-PORTS: its tenant's rules that target it, on main or in an open change. The move doesn't rewrite its tenant's
+  # file yet, so they go first (the spec's Move card lists and removes them: a later step). Its exposed ports go with it.
+  def rules_on_it
+    tenant = placed? ? Tenant.by_key(instance.tenant)&.network_tenant : nil
+    tenant ? TenantAccessRequest.held(tenant.key).then { [ _1.main, _1.after ] }.compact.flat_map { _1["rules"] }.uniq { _1["id"] }.select { |r| r["targets"].any? { _1["vm"] == instance.name } } : []
   end
 
   # Why it can't move into the target picked, or nil.
@@ -104,7 +111,7 @@ class MoveRequest
       return "A VM named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
     end
 
-    open_refusal([ target.key ]) || posture_refusal
+    open_refusal([ target.key ]) || posture_refusal || rules_target_refusal
   end
 
   # Its own egress (its access file's), which becomes the target tenant's.
@@ -138,8 +145,12 @@ class MoveRequest
 
   # Grants from its current tenant on other VMs, which no longer cover it once it moves (a new tenant's VM only).
   def grants_from_source
-    ChangeRequest.access_states.filter_map do |name, states|
+    files = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
+    end
+    # And other tenants' rules from it (ACCESS-PORTS).
+    files.sort + ChangeRequest.tenant_access_states.filter_map do |key, states|
+      "tenant #{key}'s rules" if key != instance.tenant && states.any? { |state| state["rules"].any? { _1["from"] == "tenant" && _1["source"] == instance.tenant } }
     end.sort
   end
 
@@ -228,10 +239,30 @@ class MoveRequest
     granting = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end
+    # And tenants' rules from it (ACCESS-PORTS).
+    granting += ChangeRequest.tenant_access_states.filter_map do |key, states|
+      "tenant #{key}'s rules" if states.any? { |state| state["rules"].any? { _1["from"] == "instance" && _1["source"] == instance.name } }
+    end
     return nil if granting.empty?
 
     "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its current address and would stop once it moves: " \
       "grant from its new tenant on each, revoke these, then move it."
+  end
+
+  # Rules of its tenant that target it (rules_on_it), which would follow its old address.
+  def rules_refusal
+    rules = rules_on_it
+    return nil if rules.empty?
+
+    "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it."
+  end
+
+  # A VM with its own access file moving into a tenant whose rules are in the tenant's file (ACCESS-PORTS): the move
+  # would write an access file of its own there. Its rules go into the tenant's by hand first (a later step converts them).
+  def rules_target_refusal
+    return nil unless access_before && (ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
+
+    "#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet."
   end
 
   # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,

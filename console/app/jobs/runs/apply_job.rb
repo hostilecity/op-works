@@ -89,6 +89,7 @@ module Runs
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
+      exposures_retired(change, log)
     end
 
     private
@@ -203,6 +204,16 @@ module Runs
 
       log.console("Tenant #{Tenant.by_key(change.root)&.network_tenant&.name || Tenants::Roots.name_of(change.root)} loses egress to #{RetireRequest.egress_words(lost)} when #{instance.name}'s access file is removed: " \
                   "add it on another of its VMs once that's applied.")
+    end
+
+    # A retired VM's exposed ports go once the retire is applied (ACCESS-PORTS): its tenant's rules lost it in the change
+    # opened beside the retire.
+    def exposures_retired(change, log)
+      return unless change.kind == "retire" && change.applied?
+
+      instance = Instance.find_by(tenant: change.root, name: change.instance_name) or return
+      gone = instance.port_exposures.delete_all
+      log.console("#{instance.name}'s #{gone == 1 ? 'exposed port is' : "#{gone} exposed ports are"} removed with it.") if gone.positive?
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021

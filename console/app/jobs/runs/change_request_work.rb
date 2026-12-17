@@ -114,6 +114,7 @@ module Runs
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
+      return refuse_migration_plan!(plan) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
@@ -140,7 +141,8 @@ module Runs
     # An access change writes one access file, so its plan changes only access files' objects (module.access_<name>),
     # never a tenant's or anything else in the network project (review of #230): other changes there are main's, to
     # apply by hand first, and a tenant object's removal is refused outright, whatever on main asks for it.
-    ACCESS_OBJECTS = /\Amodule\.access_[a-z0-9-]+\./
+    # A tenant's file's module is access_tenant_<name> (ACCESS-PORTS).
+    ACCESS_OBJECTS = /\Amodule\.access_(?:tenant_)?[a-z0-9-]+\./
 
     def refuse_access_plan!(plan)
       removed = plan.removing(TENANT_OBJECTS)
@@ -151,6 +153,19 @@ module Runs
 
       raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: apply main's network project first " \
                                          "(tf-config/bin/tf network), then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # A migration of a tenant's VMs' access files into its own (ACCESS-PORTS, AccessMigration) moves every object the old
+    # files had, keyed as before, and updates descriptions in place: its plan may only move and update, never create or
+    # destroy a filter, NAT rule or alias, and only access files' objects. A move alone is no change (resource_actions
+    # leaves no-ops out); anything else refuses the change before approval, and the owner approves the rest like any change.
+    def refuse_migration_plan!(plan)
+      refuse_access_plan!(plan)
+      other = plan.resource_actions.reject { |_, actions| actions == [ "update" ] }
+      return if other.empty?
+
+      named = other.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }
+      raise Runs::Failure.new("refused", "a migration may only move and update in place, but the plan would #{named.to_sentence}: nothing was changed")
     end
 
     # A tenant's port group (host root) and its objects in OPNsense (module.tenant) are removed only by deleting the

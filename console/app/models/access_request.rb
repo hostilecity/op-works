@@ -73,6 +73,10 @@ class AccessRequest
   # Why access can't be changed here at all, or nil.
   def refusal
     return "#{instance.name} has no DNS record yet: change its access once main is applied." if instance.dns_name.blank? || !instance.in_state
+    # ACCESS-PORTS: once its tenant's rules are in the tenant's own file (AccessMigration), or moving there, its own file is gone.
+    if in_tenant? && tenant && (ChangeRequest.tenant_access_state(tenant.key) || ChangeRequest.pending_tenant_access(tenant.key))
+      return "#{instance.name}'s rules are tenant #{tenant.name}'s now: change them on the tenant's Access tab."
+    end
     return pending_refusal if pending_change && !joining?
     # A move stops matching its egress and the grants from it (MoveRequest), so neither is added while one is on its way.
     return "Change ##{pending_move.id} moves #{instance.name} into tenant #{pending_move.target_label}: change its access once it's applied." if pending_move
@@ -345,7 +349,8 @@ class AccessRequest
     holds = ->(s) { s["grants"].to_a.any? { _1["from"] == "internet" && _1["wan_port"] == port } }
     return instance.name if holds.(state)
 
-    ChangeRequest.access_states.find { |name, states| name != instance.name && states.any?(&holds) }&.first
+    ChangeRequest.access_states.find { |name, states| name != instance.name && states.any?(&holds) }&.first ||
+      ChangeRequest.tenant_access_states.find { |_, states| states.any? { |s| s["rules"].any? { |r| r["from"] == "internet" && r["targets"].any? { _1["wan_port"] == port } } } }&.then { "tenant #{_1.first}'s rules" }
   end
 
   def after_revoke(state)

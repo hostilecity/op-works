@@ -35,6 +35,34 @@ RSpec.describe "Access change jobs" do
                                      "first (tf-config/bin/tf network), then Plan again; nothing was changed")
   end
 
+  # ACCESS-PORTS: a tenant's migration writes its file and deletes its VMs', and its plan may only move and update.
+  it "plans a migration of a tenant's VMs' access files, refusing any plan that would create or destroy" do
+    new_tenant!("shadetree")
+    vm = placed_vm!("shadetree", "stg-shadetree")
+    vm_state = state.merge("network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net",
+                           "grants" => [ { "id" => "g000001", "exposure" => "postgres", "from" => "network", "source" => "public" } ])
+    vm_file!("stg-shadetree", vm_state)
+    fake.join("files/tf-config/projects/network/access_stg-shadetree.tf").write(Generated::AccessFile.new(name: "stg-shadetree", state: vm_state).content)
+    change_of = ->(address, actions) { { "address" => address, "module_address" => address[/\Amodule\.[^.]+/], "mode" => "managed", "type" => "opnsense_firewall_filter", "change" => { "actions" => actions } } }
+    moved = [ change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"g000001\"]", [ "update" ]),
+              change_of.("module.access_tenant_shadetree.opnsense_firewall_alias.hosts[\"stg-shadetree\"]", [ "no-op" ]) ]
+    plan_json(opnsense_plan.merge("resource_changes" => moved))
+    change = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+    expect(vm.port_exposures.sole.name).to eq("postgres")
+    run = Run.where(job_type: "propose").order(:id).last
+    expect(lines(run)).to include("Created tf-config/projects/network/access_tenant_shadetree.tf", "Deleted tf-config/projects/network/access_stg-shadetree.tf")
+
+    change.update_columns(state: "rejected")
+    plan_json(opnsense_plan.merge("resource_changes" => moved + [ change_of.("module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"]", [ "create" ]),
+                                                                  change_of.("module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]", [ "delete" ]) ]))
+    again = AccessMigration.new(tenant: Tenant.find_by!(key: "shadetree")).submit!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    expect(again.reload.failure).to eq("a migration may only move and update in place, but the plan would create module.access_tenant_shadetree.opnsense_firewall_filter.targets[\"t000009\"] " \
+                                       "and delete module.access_stg-shadetree.opnsense_firewall_filter.egress[\"e000001\"]: nothing was changed")
+  end
+
   # Change #13 (#264): its plan refused because main's network project wasn't applied, the owner saw no Plan again and
   # made a new request, leaving the pull request open. Now the refusal keeps the pushed head, and Plan again plans that
   # head again; a pull request gone, conflicting or moved ends the change for good, and a worker run closes it.

@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert
+- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception proposed by ACCESS-PORTS (owner's decision of 2026-12-16, option A; for the owner's approval in its pull request): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports")
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 
@@ -22,3 +22,12 @@ Rejected: the console as the source of truth with state written directly (loses 
 - Requests take as long as a plan plus a merge; that is accepted.
 - The worker needs a GitHub credential limited to this repository (NFR-1).
 - If someone pushes to `main` between plan and apply, the plan is re-run (FR-S.2).
+
+## Exception: exposed ports (ACCESS-PORTS, proposed)
+
+The owner chose on 2026-12-16 (option A of `docs/backlog/specs/access-ports.md`) that a VM's exposed ports are desired configuration kept only in the console's database (`port_exposures`), not in git:
+
+- Exposing or removing a port is saved at once, audited (`exposure.added`, `exposure.removed`), with no pull request and no approval, because it changes no firewall rule: only a tenant's rules reach OPNsense, through its generated access file and a reviewed change, and each rule copies in the ports it targets, so the file stands alone.
+- What is lost working without the console: which ports a VM exposes beyond those a rule targets. Everything that reaches the firewall stays in git.
+- Recovery: the console database's backup and restore (the console VM's runbook, ADR 0018).
+- Rejected (option B): exposures in a per-tenant `ports_<tenant>.auto.tfvars`, each expose a pull request the worker merges without an approval when its plan is empty: git would keep everything, at the cost of a pull request and a plan per expose and an auto-merge this ADR doesn't allow.

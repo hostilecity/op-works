@@ -338,7 +338,8 @@ module Runs
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
-                 "services" => %i[created updated], "access" => %i[created updated deleted], "tenant" => [ :updated ] }.freeze
+                 "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
+                 "tenant" => [ :updated ] }.freeze
 
     # A tenant's root files (TENANT-CREATE): written new by change 1 or Write its root, deleted by its deletion's last
     # change. Raises when a root file isn't as its step expects; true when the result is the expected one; false for the
@@ -365,6 +366,7 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
+        "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its VMs' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
     end

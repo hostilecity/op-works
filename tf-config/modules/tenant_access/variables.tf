@@ -1,0 +1,118 @@
+variable "tenant" {
+  description = "The tenant (its name, a ready new tenant's) whose rules these are."
+  type        = string
+}
+
+variable "tenants" {
+  description = "Each ready tenant by name: its OPNsense interface (optN), its /28's alias and its posture (the network project's local.tenant_access)."
+  type = map(object({
+    interface = string
+    alias     = string
+    posture   = string
+  }))
+  validation {
+    condition     = alltrue(concat([contains(keys(var.tenants), var.tenant)], [for r in var.rules : contains(keys(var.tenants), coalesce(r.source, "-")) if r.from == "tenant"]))
+    error_message = "A tenant these rules use isn't ready: it has no interface in tf-config/generated/tenants.tfvars."
+  }
+  # The posture's limits (ADR 0024, amending ADR 0021 section 2), enforced here as well as by the console's form and the
+  # generated file: a protected tenant takes no rule from the internet, and a private one takes rules only from
+  # protected tenants (never a public or private tenant, a legacy network, a VM on one or the internet).
+  validation {
+    condition = (try(var.tenants[var.tenant].posture, "") == "private" ? alltrue([for r in var.rules : r.from == "tenant" && try(var.tenants[coalesce(r.source, "-")].posture, "") == "protected"]) : (
+      try(var.tenants[var.tenant].posture, "") == "protected" ? length([for r in var.rules : r.id if r.from == "internet"]) == 0 : true
+    ))
+    error_message = "This tenant's posture refuses these rules: a protected tenant takes none from the internet, a private one only rules from protected tenants."
+  }
+}
+
+variable "interfaces" {
+  description = "OPNsense's interface for each legacy network (network_interfaces in the network project's networks.auto.tfvars)."
+  type        = map(string)
+  validation {
+    condition     = alltrue([for r in var.rules : can(regex("^[a-z][a-z0-9_]*$", lookup(var.interfaces, coalesce(r.from == "network" ? r.source : r.source_network, "-"), ""))) if contains(["network", "instance"], r.from)])
+    error_message = "Set network_interfaces in tf-config/projects/network/networks.auto.tfvars: OPNsense's interface (lan, opt1, ...) for each network these rules use."
+  }
+}
+
+variable "wan_interface" {
+  description = "OPNsense's WAN interface, where rules from the internet come in."
+  type        = string
+  default     = "wan"
+}
+
+variable "sequence" {
+  description = "Where the console's rules go among OPNsense's: after the owner's own, before any block that follows."
+  type        = number
+  default     = 5000
+}
+
+variable "vms" {
+  description = "The tenant's VMs a rule targets, by name: DNS name, host alias, and the exposed ports targeted (alias, ports such as 5432 or 8000:8010, and TCP, UDP or TCP/UDP), copied in so the file stands alone."
+  type = map(object({
+    host       = string
+    host_alias = string
+    ports = map(object({
+      alias    = string
+      ports    = list(string)
+      protocol = string
+    }))
+  }))
+  default = {}
+  validation {
+    condition     = alltrue([for v in values(var.vms) : can(regex("^opw_[A-Za-z0-9_]{1,27}$", v.host_alias)) && alltrue([for p in values(v.ports) : contains(["TCP", "UDP", "TCP/UDP"], p.protocol) && length(p.ports) > 0 && can(regex("^opw_[A-Za-z0-9_]{1,27}$", p.alias))])])
+    error_message = "Each VM needs an opw_ host alias, and each port at least one port, a protocol of TCP, UDP or TCP/UDP, and an opw_ alias."
+  }
+}
+
+variable "rules" {
+  description = "Inbound rules: a source (a tenant, a legacy network, a VM on one with its DNS name and network, or the internet) and its targets, each one VM's exposed port, keyed by a stable id; a legacy VM's targets name their source alias, an internet rule's their own WAN port."
+  type = list(object({
+    id             = string
+    from           = string
+    source         = optional(string)
+    source_host    = optional(string)
+    source_network = optional(string)
+    targets = list(object({
+      id           = string
+      vm           = string
+      port         = string
+      source_alias = optional(string)
+      wan_port     = optional(number)
+    }))
+  }))
+  default = []
+  validation {
+    condition     = alltrue([for r in var.rules : contains(["instance", "network", "tenant", "internet"], r.from) && length(r.targets) > 0])
+    error_message = "A rule is from a tenant, a network, a VM or the internet, and has at least one target."
+  }
+  validation {
+    condition     = alltrue(flatten([for r in var.rules : [for t in r.targets : contains(keys(try(var.vms[t.vm].ports, {})), t.port)]]))
+    error_message = "Every target is a port the file declares on one of its VMs."
+  }
+  validation {
+    condition     = length(flatten([for r in var.rules : [for t in r.targets : t.id]])) == length(distinct(flatten([for r in var.rules : [for t in r.targets : t.id]])))
+    error_message = "A target's id is used twice."
+  }
+  validation {
+    condition = alltrue(flatten([for r in var.rules : [for t in r.targets : (
+      r.from == "internet" ? try(t.wan_port >= 1 && t.wan_port <= 65535, false) :
+      (r.from == "instance" ? can(regex("^opw_[A-Za-z0-9_]{1,27}$", t.source_alias)) && r.source_host != null : true)
+    )]]))
+    error_message = "A target from the internet takes a WAN port, 1 to 65535; one from a VM on a legacy /24 an opw_ source alias, and its rule the VM's DNS name."
+  }
+  validation {
+    condition     = length(flatten([for r in var.rules : [for t in r.targets : t.wan_port] if r.from == "internet"])) == length(distinct(flatten([for r in var.rules : [for t in r.targets : t.wan_port] if r.from == "internet"])))
+    error_message = "Each target from the internet takes a WAN port of its own."
+  }
+}
+
+variable "egress" {
+  description = "Aliases made in OPNsense the tenant's VMs may reach outbound, with ports and protocol (ACCESS-EGRESS)."
+  type = list(object({
+    id       = string
+    alias    = string
+    ports    = string
+    protocol = string
+  }))
+  default = []
+}
