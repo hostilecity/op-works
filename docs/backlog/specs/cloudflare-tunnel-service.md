@@ -1,10 +1,10 @@
-# CLOUDFLARE-TUNNEL-SERVICE: Cloudflare tunnel as a marketplace app, with routes in the console
+# CLOUDFLARE-TUNNEL-SERVICE: Cloudflare Tunnel as a marketplace app, with routes in the console
 
 Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2, FR-6.8). Decisions: [ADR 0001](../../decisions/0001-git-is-the-source-of-truth.md), [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md); the amendment this issue proposes is in ADR 0003. Mockups: [`services-v3-tunnel-marketplace.html`](../../mockups/console/services-v3-tunnel-marketplace.html), [`services-v3-tunnel-install.html`](../../mockups/console/services-v3-tunnel-install.html), [`services-v3-tunnel.html`](../../mockups/console/services-v3-tunnel.html), [`services-v3-tunnel-route.html`](../../mockups/console/services-v3-tunnel-route.html).
 
 ## Scope
 
-A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One install is one tunnel.** Its routes (hostname → VM and port) are configured in the console.
+Cloudflare Tunnel is a marketplace app installed on a VM, in any tenant. **One install is one tunnel.** Its routes (hostname → VM and port) are configured in the console.
 
 ## Decisions (owner, 2026-12-17)
 
@@ -21,7 +21,7 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
 `ansible/roles/cloudflare_tunnel`, catalog entry `meta/console.yml` (ADR 0009):
 
 - **Catalog fields:**
-  - `name: cloudflare_tunnel`, title "Cloudflare tunnel", category `networking`, icon `tunnel`;
+  - `name: cloudflare_tunnel`, title "Cloudflare Tunnel" (the marketplace card), category `networking`, icon `tunnel`;
   - `installed_by: ansible`, `depends_on: []`;
   - `ports: []`, since its metrics listen on `127.0.0.1` only.
 - **Inputs:**
@@ -63,9 +63,11 @@ The tunnel credential is the credentials JSON: account tag, tunnel ID and tunnel
   - every task that touches it is `no_log: true`;
   - the role writes it with `ansible.builtin.copy` `content:` to `/etc/cloudflared/credentials.json`, 0600 `root:root`;
   - systemd hands it to the service.
-- **Logs.** Logs shown on the tab are redacted on the worker (query strings, authorization and cookie values, token-shaped strings) and are never written to `run_log_lines`.
+- **Logs.** Logs shown on the Tunnel tab are redacted on the worker (query strings, authorization and cookie values, token-shaped strings) and are never written to `run_log_lines`.
 
-### The tab (`tunnel_read`)
+### The Tunnel tab (`tunnel_read`)
+
+On the VM, the app's tab is labelled **Tunnel**; the marketplace card stays **Cloudflare Tunnel** (owner, 2026-12-17).
 
 A read-only worker run, every 5 minutes and from Refresh:
 
