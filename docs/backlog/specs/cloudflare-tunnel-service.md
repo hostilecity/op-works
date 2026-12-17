@@ -12,15 +12,9 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
 - **DNS by the worker.** The worker creates and removes each route's DNS record, a proxied `CNAME` to `<tunnel id>.cfargotunnel.com`, with a scoped Cloudflare token only the worker can open (ADR 0003's amendment).
 - **A route opens the matching inbound rule.** Each route adds its VM port as a target of the rule whose source is the tunnel VM's tenant, in the target's tenant (ACCESS-PORTS: one rule per source, 1:1 targets). A target in the tunnel VM's own tenant needs no rule.
 
-## Open for the owner
-
-1. **Who creates the tunnel.**
-   - **(a) The worker** creates it through Cloudflare's API (`config_src: local`, with a secret it generates) and seals the credential to itself. Nobody sees the credential, and Remove deletes the tunnel. The token also needs Account › Cloudflare Tunnel › Edit.
-   - **(b) The owner** runs `cloudflared tunnel create <name>`, then pastes the tunnel ID and the credentials file's one line into a secret field. The token keeps DNS only.
-2. **The token's exact scope.** Zone › DNS › Edit and Zone › Zone › Read on the zones routes may use, plus Account › Cloudflare Tunnel › Edit only under (a).
-3. **The package source.**
-   - A pinned `.deb` from cloudflared's GitHub releases, with its SHA-256 pinned in the role.
-   - Or Cloudflare's apt repository (`pkg.cloudflare.com`), with its pinned signing key and a version pin.
+- **The worker creates the tunnel** (owner, 2026-12-17) through Cloudflare's API (`config_src: local`, with a secret it generates), and seals the credential to itself. Nobody sees the credential, and Remove deletes the tunnel.
+- **The token's scope** (owner, 2026-12-17): Zone › DNS › Edit and Zone › Zone › Read on the zones routes may use, and Account › Cloudflare Tunnel › Edit on the one account.
+- **Package source: Cloudflare's apt repository** (owner, 2026-12-17), `pkg.cloudflare.com`, with its signing key pinned in the role and a pinned version.
 
 ## The app
 
@@ -32,7 +26,6 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
   - `ports: []`, since its metrics listen on `127.0.0.1` only.
 - **Inputs:**
   - `tunnel_name`;
-  - under (b), `tunnel_id` and `credential` (`type: secret`, naming the service secret);
   - `routes`, a list of `{ hostname, vm, port, scheme }`. `port` is the name of one of `vm`'s exposures. `scheme` is `https` (the default, which verifies the origin's certificate) or `http`.
 - One install per VM.
 
@@ -42,8 +35,9 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
   - Cloudflare, 7844 tcp and udp: the tunnel's connections;
   - Cloudflare, 443/tcp: its API;
   - the Debian mirrors;
-  - the package source, at install.
-- **Package.** The role installs the pinned release and checks it before installing: the SHA-256 or the repository signature, per decision 3. A version bump is a reviewed pull request. cloudflared's own updater is off (`no-autoupdate: true`).
+  - `pkg.cloudflare.com`, 443/tcp: the apt repository.
+- **Package.** The role adds Cloudflare's apt repository with its signing key pinned in the role (a `signed-by` keyring the role writes, never fetched at run time) and installs `cloudflared` at the version pinned in the role's defaults, held so unattended-upgrades doesn't move it. A version bump is a reviewed pull request. cloudflared's own updater is off (`no-autoupdate: true`).
+- **The tunnel.** The install change's apply runs `tunnel_create` before Ansible; the tunnel ID (not a secret) is recorded in the services file, as the fleet host ID is stored by FLEET-AGENT-SERVICE.
 - **User and unit.** A `cloudflared` system user with no shell. The role writes its own systemd unit:
   - `User=cloudflared`;
   - `ExecStart=/usr/bin/cloudflared --no-autoupdate --config /etc/cloudflared/config.yml --metrics 127.0.0.1:20241 tunnel run`;
@@ -62,16 +56,13 @@ A Cloudflare tunnel is a marketplace app installed on a VM, in any tenant. **One
 
 The tunnel credential is the credentials JSON: account tag, tunnel ID and tunnel secret. It is handled like the fleet agent's enrollment token:
 
-- **Where it never appears:** git, the services file (which names the secret only), a pull request, the run log, Activity, a page after saving, or a command line.
-- **How it is sealed:**
-  - under (a), the worker generates the secret, creates the tunnel and seals the credential to itself;
-  - under (b), the pasted value is sealed to the worker as it is typed (`ServiceSecret.put!`).
+- **Where it never appears:** git, the services file, a pull request, the run log, Activity, a page after saving, or a command line.
+- **How it is sealed:** the worker generates the secret, creates the tunnel and seals the credential to itself (`CredentialBox`). Nobody, the web app included, can read it.
 - **How it reaches the VM:**
   - the worker passes it to Ansible only in the environment, masked in the log first;
   - every task that touches it is `no_log: true`;
   - the role writes it with `ansible.builtin.copy` `content:` to `/etc/cloudflared/credentials.json`, 0600 `root:root`;
   - systemd hands it to the service.
-- **Checked before approval.** Under (b), the change's check confirms that the credential's tunnel ID matches the input and that the tunnel is locally managed. A tunnel managed from Cloudflare's dashboard is refused, because its own routes would override the console's.
 - **Logs.** Logs shown on the tab are redacted on the worker (query strings, authorization and cookie values, token-shaped strings) and are never written to `run_log_lines`.
 
 ### The tab (`tunnel_read`)

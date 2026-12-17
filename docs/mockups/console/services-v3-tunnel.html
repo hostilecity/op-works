@@ -20,7 +20,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); each route's DNS state is read from Cloudflare by the worker. Routes live in the services file on main; adding one also adds its target to <a href="access-v4-tenant-tunnel.html">tenant apps's rule</a> in the target's tenant, and the worker creates its DNS record. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>. Drawn as if the worker created the tunnel and the package is a checksum-pinned .deb; both are open decisions.</p>
+<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); each route's DNS state is read from Cloudflare by the worker. Routes live in the services file on main; adding one also adds its target to <a href="access-v4-tenant-tunnel.html">tenant apps's rule</a> in the target's tenant, and the worker creates its DNS record. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / cloudflared</nav>
 <div class="head">
  <div>
@@ -40,7 +40,7 @@
 <div class="tile"><span class="l">Connections</span><span class="v"><span class="stt">4 of 4</span></span><span class="s">QUIC, to ewr08 and iad03</span></div>
 <div class="tile"><span class="l">Routes</span><span class="v">4</span><span class="s">3 in place, 1 pending</span></div>
 <div class="tile"><span class="l">Requests, last hour</span><span class="v">18.2 k</span><span class="s">0.3% errors at the origin</span></div>
-<div class="tile"><span class="l">cloudflared</span><span class="v">2026.11.1</span><span class="s">Pinned on main · up 6 days</span></div>
+<div class="tile"><span class="l">cloudflared</span><span class="v">2026.11.1</span><span class="s">Version pinned on main · up 6 days</span></div>
 </div>
 <div class="cols">
 <div class="panel">
@@ -70,7 +70,7 @@
 <div class="row"><span class="dot"></span><div style="flex:1">Applied change #79: route stg-shadetree <span class="muted small">by you</span></div><span class="muted small">Tue 10:05</span></div>
 </section>
 <section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
-<dl class="kv"><dt>Service</dt><dd>cloudflare_tunnel, version 1</dd><dt>Package</dt><dd>cloudflared 2026.11.1, SHA-256 checked</dd><dt>Ansible check</dt><dd>In step, 13:40</dd></dl>
+<dl class="kv"><dt>Service</dt><dd>cloudflare_tunnel, version 1</dd><dt>Package</dt><dd>cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned</dd><dt>Ansible check</dt><dd>In step, 13:40</dd></dl>
 <p class="small muted" style="margin-top:10px">Remove its routes first; Remove then stops cloudflared. A tunnel the worker created is deleted in Cloudflare with it.</p>
 <div class="btnrow"><button class="btn2 sm danger" disabled>Remove Cloudflare tunnel</button></div></section>
 </div></div>

@@ -1257,7 +1257,7 @@
   spec: specs/cloudflare-tunnel-service.md
   goal: "A Cloudflare tunnel installs on a VM from the marketplace, one tunnel per install, with its hostname routes kept in git, each opening its target's inbound rule and getting its DNS record from the worker."
   done:
-  - "The owner has approved the services-v3-tunnel* and access-v4-*-tunnel mockups and decided the spec's open points; the built tab and dialogs match them at 1400 and 390 px."
+  - "The owner has approved the services-v3-tunnel* and access-v4-*-tunnel mockups; the built tab and dialogs match them at 1400 and 390 px."
   - "The role installs the pinned, checked release as its own user; the tunnel credential is never in git, a log, Activity or a command line; a route change writes the services file and the target's rule in one change."
   - "The worker creates a route's record and removes only its own; adding a hostname that already has another record is refused; the ADR 0003 and 0009 amendments are merged."
   blocked_by: [SERVICES-MARKETPLACE, ACCESS-PORTS]
