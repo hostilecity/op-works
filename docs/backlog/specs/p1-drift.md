@@ -42,3 +42,5 @@ The instance page follows the redesign mockups (`docs/mockups/console/instance-v
 - **Settings:** Resize and Retire.
 
 The fleet agent signal says only that the agent was provisioned; liveness stays fleet-cmdb's (FR-1.3, FLEET-STATE).
+
+**Amended:** Backups and Fleet agent signals removed, consolidated into Services (owner, 2026-12-17). As built, the Services signal (`InstancesHelper#services_signal`) shows the first that applies: the services file (not recorded, edited by hand, none); then the worst of a drifted or failed services check, a backup check that is waiting, a problem or failed, and an installed agent offline or stale in fleet-cmdb (read once FLEET-AGENT-SERVICE lands), failure before warning and ties in that order; then no check yet, or N services in sync. The rail is Configuration, Services and Disk.

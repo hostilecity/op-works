@@ -134,10 +134,10 @@ module NeedsYouHelper
              href: instance_path(instance, tab: "postgres", anchor: "backups"), action: "Backups")
   end
 
-  # A row of Instances needing attention, without its Backups chip, which the Backups group lists: a row needing attention
-  # for that alone isn't repeated. Its state shows as a chip when at warning or failure.
+  # A row of Instances needing attention, without a Services chip's backup reason, which the Backups group lists: the
+  # chip shows its other reasons, if any (service_summary), and a row needing attention for backups alone isn't repeated. Its state shows as a chip when at warning or failure.
   def needs_you_instance_item(row)
-    signals = row.chips.reject { _1.label == "Backups" }
+    signals = row.chips.filter_map { _1.cause ? service_summary(_1.reasons.reject { |reason| reason.cause == :backups }) : _1 }
     state_kind, state_words = row.state
     chips = (state_kind.in?(%i[warn fail]) ? [ [ state_kind, state_words ] ] : []) + signals.map { [ _1.level, "#{_1.label}: #{_1.value}" ] }
     return if chips.empty?

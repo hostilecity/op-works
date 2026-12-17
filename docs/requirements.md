@@ -142,7 +142,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Services, Backups, Activity; Projects became Tenants, DEC-23), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -213,6 +213,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - The activity page lists every run, filterable by type, instance and state, with its log.
+- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
 - The bell lists what waits on the owner on every page: approvals, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version

@@ -139,7 +139,7 @@
           <h2 id="agent_heading" class="text-base font-medium">Fleet agent</h2>
           <%# FLEET-AGENT-SERVICE: a service like the others, installed and removed from the Services tab. %>
           <% if InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>
-            <p><%= status(@instance.fleet_liveness == "online" ? :ok : :warn, fleet_liveness_words(@instance)) %></p>
+            <p><%= status({ "online" => :ok, "offline" => :fail }.fetch(instance_fleet_liveness(@instance), :warn), fleet_liveness_words(@instance)) %></p>
             <p class="hint">Installed by Ansible as a service. <%= @instance.fleet_read_at ? "Read from fleet-cmdb #{time_ago_in_words(@instance.fleet_read_at)} ago." : "" %></p>
             <% if (url = fleet_cmdb_host_url(@instance)) %>
               <p><%= fleet_cmdb_link("Find #{@instance.name} in fleet-cmdb", url) %></p>

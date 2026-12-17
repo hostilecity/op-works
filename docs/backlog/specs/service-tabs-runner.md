@@ -8,6 +8,8 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 - **From GitHub** (the GitHub integration's existing Actions read; no Administration permission): the repository's recent workflow runs and their jobs, kept where `runner_name` matches. Each links to GitHub.
 - Status: Online (service active, idle), Busy (a job runs), Offline (service not active, or the VM unreachable, saying which).
 
+- **Activity** (owner, 2026-12-17, FR-1.4): reads stay every 5 minutes, but those the schedule starts are left out of Activity, Overview and a tenant's runs while queued, running or once succeeded; a failed or cancelled one is listed, a read someone started with Refresh is listed like any run, and the tab links its latest read ("read by run #n"). PostgreSQL's hourly `postgres_read` follows the same rule (`Run.listed`). Every run is kept: a retention period for these runs would be a separate owner decision.
+
 ## Actions
 
 - **Restart runner** (on the Runner card; no Actions card, and Refresh is the tab's own): a worker run, confirmed and audited, that waits for the current job to end (up to a timeout, then fails with Retry) and restarts the service. It never cuts a running job.
