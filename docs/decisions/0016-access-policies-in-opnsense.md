@@ -1,6 +1,6 @@
 # ADR 0016: Access policies are OPNsense rules the console writes through Terraform
 
-- Status: Proposed (owner decisions of 2026-12-06)
+- Status: Proposed (owner decisions of 2026-12-06); **"Generated files" and two consequences amended by ACCESS-PORTS** (owner's decisions of 2026-12-16; proposed, for the owner's approval in its pull request): one file per tenant, exposures in the console's database
 - Decision issue: DEC-16 (ACCESS-PROVIDER)
 - Requirements: `FR-6.1`, `FR-6.2`, `FR-6.3`, `FR-6.4`, `FR-S.2`, `NFR-1`
 - Amends: [ADR 0004](0004-generated-terraform-and-vm-module.md) and [ADR 0013](0013-console-owned-settings-file.md) (one more kind of generated file), [ADR 0003](0003-web-and-worker-split.md) (one more credential)
@@ -25,9 +25,11 @@ Rejected:
 - **Importing today's hand-made rules:** the owner keeps them by hand (2026-12-06).
 - **Egress to OPNsense's aliases (owner, 2026-12-06).** An instance can also be allowed outbound to an alias the owner made in OPNsense, such as a URL table of Fastly's published ranges. The console lists those aliases read-only, as the worker last synced them, and refers to them by name. Making, changing and deleting them stays in OPNsense (FR-6.5).
 
+- **Amended by ACCESS-PORTS (proposed).** One generated file per tenant, `tf-config/projects/network/access_tenant_<name>.tf` (`modules/tenant_access`), instead of one per exposing instance. It holds the tenant's inbound rules, each a source and its targets (each one VM's exposed port, picked explicitly: no port-name or "every VM" target), and its outbound rules. A port is in the file only when a rule targets it, copied in with its VM's DNS name. Which ports a VM exposes is the console's database's ([ADR 0001](0001-git-is-the-source-of-truth.md)'s exception). Each target is its own filter, keyed by a stable id kept on edits, so adding or removing one target creates or destroys only its own; an internet target is a port forward with its own WAN port. A VM still on a legacy /24 keeps its `access_<name>.tf` (`modules/access`), read-only in the console. A tenant's VMs' files move into its file in one change per tenant, whose plan may only move objects (`moved` blocks from the old addresses, each grant keeping its id) and update them in place, never create or destroy a filter, NAT rule or alias.
+
 ## Consequences
 
-- Access between VMs becomes reviewable in pull requests, and a VM's page can list what it exposes and who may reach it.
-- A retired VM's exposures and grants must be removed in the same change, or the network project's plan keeps aliases of a name that no longer resolves.
+- Access between VMs becomes reviewable in pull requests, and a VM's page can list what it exposes and who may reach it. Since ACCESS-PORTS (proposed), its Network card reads its exposed ports from the console and who reaches each from its tenant's rules.
+- A retired VM's exposures and grants must go with it, or the network project's plan keeps aliases of a name that no longer resolves: a legacy VM's file is deleted in a change opened beside its retire. Since ACCESS-PORTS (proposed): retiring a VM in a tenant opens, beside the retire, a change of its tenant's file that takes it out of every rule's targets and removes a rule left with none; its exposed ports are deleted when the retire is applied (the run warns while that change isn't applied). A rule whose source was a retired legacy VM shows "Source gone" on the tenant's Access tab (ACCESS-PORTS part 2).
 - The OPNsense provider is pre-1.0; its schema may change on upgrade, so it is pinned and upgraded by hand.
 - Rules within one subnet never cross OPNsense, so OPNsense alone can't separate VMs that share one. Amended 2026-12-08 (OQ-9): enforcement is OPNsense only, and each project becomes a tenant with its own VLAN ([ADR 0021](0021-tenants-one-vlan-each.md)).

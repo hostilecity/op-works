@@ -1,73 +1,45 @@
 # What a tenant's rail counts on its Access signal (PROJECT-PAGES, TENANT-RENAME): read-only, from main's access files in
-# the network project (the last merged access change of each file). The Access tab itself lists rules (AccessRules,
-# ACCESS-V3).
+# the network project. The Access tab itself lists rules.
 #
-# In: each port the tenant's VMs expose and who may reach it. Out: other tenants' VMs whose grants name this tenant (a
-# new one) or one of its VMs still on a legacy /24 as a source; and the tenant's outbound aliases (egress).
+# In: the targets of the tenant's own rules (ACCESS-PORTS, its access_tenant_<name>.tf), and the grants in its VMs' own
+# access files not migrated yet (ACCESS-POLICIES). Out: its outbound rules (egress), and the rules or grants on other
+# tenants' VMs that name this tenant (a new one), or one of its VMs still on a legacy /24, as their source.
 class TenantAccess
-  # One port a VM of the tenant exposes: the exposure's name, its ports and protocol, and the grants on it.
-  Inbound = Data.define(:instance, :exposure, :ports, :protocol, :grants)
-  # A grant on another tenant's VM that names this tenant or one of its VMs (instance: that other VM), or an alias the
-  # tenant may reach (instance: the VM whose file holds it). change: the change that last wrote that file.
-  Outbound = Data.define(:instance, :name, :exposure, :ports, :protocol, :grant, :egress, :change)
-
   attr_reader :tenant
 
-  # tenant: the Tenant. A grant names a new tenant as a source by its key; a legacy tenant is never one.
+  # tenant: the Tenant. A rule names a new tenant as a source by its key; a legacy tenant is never one.
   def initialize(tenant:, instances:)
     @tenant = tenant
     @instances = instances
   end
 
-  def inbound
-    @inbound ||= @instances.flat_map do |vm|
-      state = states.dig(vm.name, :state) or next []
-      state["exposures"].sort.map do |exposure, e|
-        Inbound.new(instance: vm, exposure:, ports: Array(e["ports"]).join(", "), protocol: e["protocol"].to_s.downcase,
-                    grants: state["grants"].select { _1["exposure"] == exposure })
-      end
+  def grants_in = names.sum { states.dig(_1, "grants").to_a.size } + own.to_h["rules"].to_a.sum { _1["targets"].size }
+
+  def grants_out
+    old = states.sum do |name, state|
+      names.include?(name) ? state["egress"].to_a.size : state["grants"].to_a.count { from_here?(_1["from"], _1["source"]) }
     end
-  end
+    rules = tenant_files.sum do |key, state|
+      next 0 if key == tenant.key
 
-  def outbound_grants
-    @outbound_grants ||= begin
-      names = @instances.map(&:name)
-      others = Instance.current.where.not(name: names).index_by(&:name)
-      states.sort.flat_map do |name, held|
-        next [] if names.include?(name)
-
-        held[:state]["grants"].select { (_1["from"] == "tenant" && !tenant.legacy? && _1["source"] == tenant.key) || (_1["from"] == "instance" && names.include?(_1["source"])) }.map do |grant|
-          e = held[:state]["exposures"].fetch(grant["exposure"], {})
-          Outbound.new(instance: others[name], name:, exposure: grant["exposure"], ports: Array(e["ports"]).join(", "), protocol: e["protocol"].to_s.downcase,
-                       grant:, egress: nil, change: held[:change])
-        end
-      end
+      state["rules"].select { from_here?(_1["from"], _1["source"]) }.sum { _1["targets"].size }
     end
+    old + rules + own.to_h["egress"].to_a.size
   end
-
-  def egress
-    @egress ||= @instances.flat_map do |vm|
-      held = states[vm.name] or next []
-      held[:state]["egress"].map do |e|
-        Outbound.new(instance: vm, name: vm.name, exposure: nil, ports: e["ports"].to_s, protocol: e["protocol"].to_s.downcase, grant: nil, egress: e, change: held[:change])
-      end
-    end
-  end
-
-  def grants_in = inbound.sum { _1.grants.size }
-
-  def grants_out = outbound_grants.size + egress.size
 
   private
 
-  # Each VM's access file as main has it, by VM name: its state and the change that wrote it, the newest merged change of
-  # each file, read in one query. A file the last change deleted has none.
-  def states
-    latest = ChangeRequest.select("DISTINCT ON (target_path) change_requests.*").where(kind: "access").where.not(merged_at: nil)
-                          .order(:target_path, merged_at: :desc, id: :desc)
-    @states ||= latest.each_with_object({}) do |change, held|
-      state = change.files.first["access"]&.fetch("state")
-      held[change.instance_name] = { state:, change: } if state
-    end
+  def names = (@names ||= @instances.map(&:name))
+
+  def from_here?(from, source) = (from == "tenant" && !tenant.legacy? && source == tenant.key) || (from == "instance" && names.include?(source))
+
+  def own = tenant.legacy? ? nil : tenant_files[tenant.key]
+
+  # Each VM's access file as main has it, by VM name.
+  def states = (@states ||= ChangeRequest.access_states_on_main)
+
+  # Each tenant's file as main has it, by tenant.
+  def tenant_files
+    @tenant_files ||= ChangeRequest.tenant_access_states_on_main
   end
 end

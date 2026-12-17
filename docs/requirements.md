@@ -375,7 +375,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-6.2 Exposures
 
-- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing writes `tf-config/projects/network/access_<name>.tf` through a change request. Exposing alone allows nothing.
+- An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing alone allows nothing.
+- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): a VM in a tenant only exposes ports, saved at once in the console's database with no approval and no firewall change, audited ([ADR 0001](decisions/0001-git-is-the-source-of-truth.md)'s exception for exposures). A port a rule targets can't be removed. A VM on a legacy /24 is read-only, its `access_<name>.tf` as it is.
 
 ### FR-6.3 Access grants
 
@@ -383,6 +384,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): public all of them; protected no internet; private only protected tenants, never a public or private tenant, a legacy network, a VM on one or the internet. Only public takes the internet (a port forward). A grant from its own tenant is refused as already allowed, and a grant the posture refuses is refused by the console, the generated access file and the network project's plan, never silently dropped.
 - A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
+- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
 
 ### FR-6.4 Addresses
 

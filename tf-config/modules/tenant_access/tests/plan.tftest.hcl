@@ -1,0 +1,261 @@
+# The module's plan with a stand-in provider: no OPNsense is reached (ACCESS-PORTS).
+mock_provider "opnsense" {}
+
+variables {
+  tenant     = "shadetree"
+  interfaces = { public = "opt1", protected = "lan", private = "opt2" }
+  tenants = {
+    shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "public" }
+    fleet     = { interface = "opt9", alias = "opw_t_fleet", posture = "protected" }
+  }
+  vms = {
+    "stg-shadetree" = {
+      host       = "stg-shadetree-vm.hostilecity.net"
+      host_alias = "opw_stg_shadetree_2bca4a"
+      ports = {
+        https    = { alias = "opw_stg_shadetree_https_f41029", ports = ["443"], protocol = "TCP" }
+        postgres = { alias = "opw_stg_shadetree_postgr_c611de", ports = ["5432"], protocol = "TCP" }
+      }
+    }
+    "prod-shadetree" = {
+      host       = "prod-shadetree-vm.hostilecity.net"
+      host_alias = "opw_prod_shadetree_3c4d5e"
+      ports = {
+        https = { alias = "opw_prod_shadetree_https_4d5e6f", ports = ["443"], protocol = "TCP" }
+      }
+    }
+  }
+  rules = [
+    { id = "r1", from = "instance", source = "lb", source_host = "lb.hostilecity.net", source_network = "protected", targets = [{ id = "g7554d1", vm = "stg-shadetree", port = "https", source_alias = "opw_stg_shadetree_g7554d_03713f" }, { id = "t2", vm = "prod-shadetree", port = "https", source_alias = "opw_prod_shadetree_t2_aaaaaa" }] },
+    { id = "r2", from = "tenant", source = "fleet", note = "Health checks", targets = [{ id = "t3", vm = "stg-shadetree", port = "postgres" }] },
+    { id = "r3", from = "network", source = "public", targets = [{ id = "t4", vm = "prod-shadetree", port = "https" }] },
+    { id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "https", wan_port = 8443 }, { id = "t6", vm = "prod-shadetree", port = "https", wan_port = 9443 }] },
+  ]
+  egress = [
+    { id = "e28b23c", alias = "Sentry", ports = "443", protocol = "TCP", note = "Error reporting" },
+    { id = "e2", alias = "ntp_pool", ports = "8000:8010", protocol = "UDP" },
+  ]
+}
+
+run "rules" {
+  command = plan
+
+  assert {
+    condition     = opnsense_firewall_alias.hosts["stg-shadetree"].name == "opw_stg_shadetree_2bca4a" && opnsense_firewall_alias.hosts["stg-shadetree"].content == toset(["stg-shadetree-vm.hostilecity.net"])
+    error_message = "Each targeted VM is a host alias of its DNS name."
+  }
+  assert {
+    condition     = opnsense_firewall_alias.ports["stg-shadetree/https"].name == "opw_stg_shadetree_https_f41029" && opnsense_firewall_alias.ports["stg-shadetree/https"].type == "port"
+    error_message = "Each targeted port is a port alias, keyed by VM and port."
+  }
+  assert {
+    condition     = length(opnsense_firewall_filter.targets) == 4 && length(opnsense_firewall_filter.internet) == 2
+    error_message = "Each target is one filter of its own, an internet target a filter and a port forward."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.targets["g7554d1"].interface.interface == toset(["lan"]) && opnsense_firewall_filter.targets["g7554d1"].filter.source.net == "opw_stg_shadetree_g7554d_03713f"
+    error_message = "A legacy VM's target is on its network's interface, from its own source alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.targets["g7554d1"].filter.destination.net == "opw_stg_shadetree_2bca4a" && opnsense_firewall_filter.targets["g7554d1"].filter.destination.port == "opw_stg_shadetree_https_f41029"
+    error_message = "A target goes to its VM's host alias on its port's alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.targets["t3"].interface.interface == toset(["opt9"]) && opnsense_firewall_filter.targets["t3"].filter.source.net == "opw_t_fleet"
+    error_message = "A tenant's target is on the source tenant's interface, from its /28's alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.targets["t4"].interface.interface == toset(["opt1"]) && opnsense_firewall_filter.targets["t4"].filter.source.net == "opt1"
+    error_message = "A legacy network's target is from the network's interface net."
+  }
+  assert {
+    condition     = opnsense_firewall_nat_port_forward.internet["t5"].destination.port == "8443" && opnsense_firewall_nat_port_forward.internet["t5"].target.port == "443" && opnsense_firewall_nat_port_forward.internet["t6"].destination.port == "9443"
+    error_message = "Each internet target forwards its own WAN port to its port."
+  }
+  assert {
+    condition     = opnsense_firewall_nat_port_forward.internet["t5"].description == "opw shadetree rule r4 target t5 stg shadetree https from the internet"
+    error_message = "A port forward's description keeps to letters, digits, spaces and dots."
+  }
+  assert {
+    condition     = alltrue([for r in values(opnsense_firewall_filter.targets) : startswith(r.description, "opw shadetree rule ")])
+    error_message = "Every rule is described as the console's, naming the tenant."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.egress["e28b23c"].interface.interface == toset(["opt10"]) && opnsense_firewall_filter.egress["e28b23c"].filter.source.net == "opw_t_shadetree"
+    error_message = "Egress is the tenant's: on its interface, from its /28's alias."
+  }
+  assert {
+    condition     = opnsense_firewall_filter.egress["e2"].filter.destination.port == "8000-8010"
+    error_message = "A rule's port range uses a dash."
+  }
+  assert {
+    condition     = length(opnsense_firewall_alias.sources) == 2
+    error_message = "Each legacy VM target has its own source alias."
+  }
+}
+
+run "egress_only" {
+  command = plan
+  variables {
+    vms   = {}
+    rules = []
+  }
+
+  assert {
+    condition     = length(opnsense_firewall_alias.hosts) == 0 && length(opnsense_firewall_filter.egress) == 2
+    error_message = "A tenant with outbound rules only declares no VM."
+  }
+}
+
+run "target_not_declared" {
+  command = plan
+  variables {
+    rules = [{ id = "r2", from = "tenant", source = "fleet", targets = [{ id = "t3", vm = "stg-shadetree", port = "metrics" }] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "target_id_twice" {
+  command = plan
+  variables {
+    rules = [
+      { id = "r2", from = "tenant", source = "fleet", targets = [{ id = "t3", vm = "stg-shadetree", port = "https" }] },
+      { id = "r3", from = "network", source = "public", targets = [{ id = "t3", vm = "prod-shadetree", port = "https" }] },
+    ]
+  }
+  expect_failures = [var.rules]
+}
+
+run "rule_without_targets" {
+  command = plan
+  variables {
+    rules = [{ id = "r2", from = "tenant", source = "fleet", targets = [] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "internet_target_without_wan_port" {
+  command = plan
+  variables {
+    rules = [{ id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "https" }] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "wan_port_twice" {
+  command = plan
+  variables {
+    rules = [{ id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "https", wan_port = 8443 }, { id = "t6", vm = "prod-shadetree", port = "https", wan_port = 8443 }] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "tenant_not_ready" {
+  command = plan
+  variables {
+    tenants = { fleet = { interface = "opt9", alias = "opw_t_fleet", posture = "protected" } }
+    rules   = []
+  }
+  expect_failures = [var.tenants]
+}
+
+run "source_tenant_not_ready" {
+  command = plan
+  variables {
+    rules = [{ id = "r2", from = "tenant", source = "homealert", targets = [{ id = "t3", vm = "stg-shadetree", port = "https" }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "protected_tenant_takes_no_internet_rule" {
+  command = plan
+  variables {
+    tenants = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "protected" } }
+    rules   = [{ id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "https", wan_port = 8443 }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+# A private tenant takes rules only from protected tenants (ADR 0024).
+run "private_tenant_takes_a_protected_tenant" {
+  command = plan
+  variables {
+    tenants = {
+      shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "private" }
+      fleet     = { interface = "opt9", alias = "opw_t_fleet", posture = "protected" }
+    }
+    rules = [{ id = "r2", from = "tenant", source = "fleet", targets = [{ id = "t3", vm = "stg-shadetree", port = "postgres" }] }]
+  }
+
+  assert {
+    condition     = opnsense_firewall_filter.targets["t3"].filter.source.net == "opw_t_fleet"
+    error_message = "A private tenant takes a rule from a protected tenant."
+  }
+}
+
+run "private_tenant_takes_no_legacy_network" {
+  command = plan
+  variables {
+    tenants = { shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "private" } }
+    rules   = [{ id = "r3", from = "network", source = "public", targets = [{ id = "t4", vm = "prod-shadetree", port = "https" }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "private_tenant_takes_no_public_tenant" {
+  command = plan
+  variables {
+    tenants = {
+      shadetree = { interface = "opt10", alias = "opw_t_shadetree", posture = "private" }
+      lb        = { interface = "opt11", alias = "opw_t_lb", posture = "public" }
+    }
+    rules = [{ id = "r2", from = "tenant", source = "lb", targets = [{ id = "t3", vm = "stg-shadetree", port = "postgres" }] }]
+  }
+  expect_failures = [var.tenants]
+}
+
+run "network_without_interface" {
+  command = plan
+  variables {
+    interfaces = { protected = "lan" }
+  }
+  expect_failures = [var.interfaces]
+}
+
+run "bad_host_alias" {
+  command = plan
+  variables {
+    vms = {
+      "stg-shadetree" = { host = "stg-shadetree-vm.hostilecity.net", host_alias = "op-works:stg", ports = {} }
+    }
+    rules = []
+  }
+  expect_failures = [var.vms]
+}
+
+run "internet_target_on_a_range" {
+  command = plan
+  variables {
+    vms = {
+      "stg-shadetree" = { host = "stg-shadetree-vm.hostilecity.net", host_alias = "opw_stg_shadetree_2bca4a", ports = { app = { alias = "opw_stg_shadetree_app_aaaaaa", ports = ["8000:8010"], protocol = "TCP" } } }
+    }
+    rules = [{ id = "r4", from = "internet", targets = [{ id = "t5", vm = "stg-shadetree", port = "app", wan_port = 8443 }] }]
+  }
+  expect_failures = [var.rules]
+}
+
+run "egress_to_the_consoles_own_alias" {
+  command = plan
+  variables {
+    egress = [{ id = "e3", alias = "opw_t_fleet", ports = "443", protocol = "TCP" }]
+  }
+  expect_failures = [var.egress]
+}
+
+run "egress_on_a_bad_port" {
+  command = plan
+  variables {
+    egress = [{ id = "e3", alias = "Sentry", ports = "https", protocol = "ICMP" }]
+  }
+  expect_failures = [var.egress]
+}

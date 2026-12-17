@@ -134,7 +134,7 @@
     <% end %>
   </ul>
 <% end %>
-<% access_pending = ChangeRequest.pending.where(kind: "access", target_path: (page.instances + page.namesake_vms).map { Generated::AccessFile.path_for(_1.name) }).count %>
+<% access_pending = tenant.legacy? ? 0 : TenantRules.new(tenant:).changes.size %>
 <% counts = { "vms" => [ @rows.count(&:attention?), "needs attention", "need attention" ], "access" => [ access_pending, "pending", "pending" ],
               "activity" => [ page.changes_needing_you.size, "needs you", "need you" ] } %>
 <nav class="tab-bar" aria-label="Tenant">

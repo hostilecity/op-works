@@ -44,6 +44,9 @@ module Audit
     # (terraform state rm of exactly its addresses, ADR 0001's one exception).
     MOVE_RESUMED = "move.resumed"
     MOVE_ABANDONED = "move.abandoned"
+    # ACCESS-PORTS (ADR 0001's exception): a VM's exposed port, saved at once in the console's database, changing no rule.
+    EXPOSURE_ADDED = "exposure.added"
+    EXPOSURE_REMOVED = "exposure.removed"
 
     LABELS = {
       OPERATOR_SIGNED_IN => "Signed in",
@@ -83,7 +86,9 @@ module Audit
       SERVICE_SECRET_SET => "Service secret set",
       SERVICE_SECRET_REMOVED => "Service secret removed",
       MOVE_RESUMED => "Move resumed",
-      MOVE_ABANDONED => "Move's import abandoned"
+      MOVE_ABANDONED => "Move's import abandoned",
+      EXPOSURE_ADDED => "Port exposed",
+      EXPOSURE_REMOVED => "Port no longer exposed"
     }.freeze
 
     ALL = LABELS.keys.freeze

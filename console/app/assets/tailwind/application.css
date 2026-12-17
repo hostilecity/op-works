@@ -285,6 +285,60 @@
   .seg { @apply inline-flex overflow-hidden rounded-lg border border-line; }
   .seg label { @apply cursor-pointer border-l border-line px-3.5 py-[7px] text-[13px] font-medium first:border-l-0 has-checked:bg-primary-soft has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-primary; }
   .seg input { @apply absolute opacity-0; }
+
+  /* ACCESS-PORTS (mockups access-v4*.html): inbound rows read source → targets, each target one VM's exposed port; the
+     VM page's Network card; dialogs, the drawer's parts centred and narrower. */
+  .rules.r4 td.r-src-cell { @apply w-[24%]; }
+  .rules.r4 td.r-note { @apply w-[20%]; }
+  .rules td.r-arr { @apply w-[22px] pr-2 text-[#9aa3ad]; }
+  .rules td.r-arr svg { @apply mt-0.5; }
+  .rules.r4o td.r-src-cell { @apply w-[30%]; }
+  .rules.r4o td.r-port { @apply w-[130px]; }
+  .rules tr.built .r-src { @apply text-muted; }
+  .tgs { @apply m-0 flex list-none flex-col gap-[5px] p-0; }
+  .tg { @apply flex flex-wrap items-baseline gap-x-[5px] leading-5; }
+  .tg b { @apply font-medium; }
+  .tg .dot-sep { @apply text-[#9aa3ad]; }
+  .tg i { @apply w-3 font-mono font-bold not-italic; }
+  .tg.add { @apply text-[#6b4700]; }
+  .tg.add i { @apply text-[#b07d00]; }
+  .tg.rm b, .tg.rm .pn, .tg.rm .pt { @apply text-muted line-through; }
+  .tg.rm i { @apply text-fail; }
+  .tg.flat b { @apply text-muted; }
+  .pt { @apply font-mono text-[12.5px] text-muted; }
+  .legacy-note { @apply flex items-start gap-2 rounded-lg bg-[#f1f4f7] px-3 py-2.5 text-[13px] text-[#3a424c]; }
+  .legacy-note svg { @apply mt-px flex-none; }
+  .net-ports { @apply w-full border-collapse text-[13.5px]; }
+  .net-ports th { @apply border-b border-line py-1.5 pr-3 text-left text-[12.5px] font-medium text-muted; }
+  .net-ports td { @apply border-b border-[#eceff2] py-2.5 pr-3 align-top leading-5; }
+  .net-ports tr:last-child td { @apply border-b-0; }
+  .net-ports td.np-port { @apply w-[34%] whitespace-nowrap; }
+  .net-ports td.np-port b { @apply font-semibold; }
+  .net-ports td.np-act { @apply w-9 pr-0 text-right; }
+  .net-ports td.np-act .row-menu-button { @apply -mt-1.5; }
+  .np-sources { @apply m-0 flex list-none flex-col gap-1 p-0; }
+  .np-sources li { @apply flex items-center gap-[7px]; }
+  .np-sources li > svg { @apply flex-none text-muted; }
+  .np-source { @apply font-medium text-primary no-underline hover:underline; }
+  .drawer.modal { @apply inset-x-0 top-[84px] bottom-auto mx-auto h-auto max-h-[calc(100dvh-120px)] w-[540px] rounded-xl shadow-[0_12px_40px_rgba(27,31,36,.28)]; }
+  .drawer.modal .drawer-head { @apply border-b-0; }
+  .drawer.modal .drawer-body { @apply gap-3.5 pb-[18px]; }
+  .drawer.modal .drawer-foot { @apply justify-end; }
+  .drawer .refuse { @apply m-0 flex items-start gap-2 rounded-lg bg-[#fdecec] px-3 py-2.5 text-[13.5px] leading-[1.45] text-[#7f1d1d]; }
+  .drawer .refuse svg { @apply mt-0.5 flex-none; }
+  .drawer .refuse a { @apply font-medium text-inherit; }
+  .drawer .btn-outline.danger { @apply mr-auto border-[#f0c2c2] text-fail; }
+  .drawer .note2:empty { @apply hidden; }
+  .presets.presets-3 { @apply grid-cols-3; }
+  .preset.off { @apply cursor-not-allowed bg-[#fafbfc] text-muted; }
+  .preset.off .ex { @apply static mt-0.5 self-start rounded-full bg-[#eef1f4] px-1.5 text-[11px] text-muted; }
+  .pick-opt.t4 { @apply grid-cols-[20px_minmax(0,1fr)_auto]; }
+  .pick-opt.t4 .nm .font-mono { @apply ml-1 text-xs font-normal text-muted; }
+  .pick-opt.adding { @apply bg-[#fffaf0] shadow-[inset_3px_0_0_#d29b00]; }
+  .pick-opt.adding small { @apply text-[#8a5a00] font-medium; }
+  .pick-opt .wanf input:disabled { @apply bg-[#f6f8fa] text-muted; }
+  .pick-opt .nm small a { @apply text-primary; }
+  .fixed-src { @apply rounded-lg border border-line bg-[#fafbfc] px-3 py-[9px] text-[13.5px]; }
   @media (width < 760px) {
     .rules-head .rules-add { @apply ml-0; }
     .rules thead { @apply hidden; }
@@ -309,6 +363,24 @@
     .pick-opt { @apply grid-cols-[20px_20px_minmax(0,1fr)]; }
     .pick-opt .meta { @apply col-start-3; }
     .drawer-foot .btn, .drawer-foot .btn-outline { @apply flex-auto; }
+    .rules.r4 tr { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "src st act" "tg tg tg" "note note note"; }
+    .rules.r4 td.r-arr { @apply hidden; }
+    .rules.r4 td.r-tgc { grid-area: tg; @apply pl-6!; }
+    .rules.r4 td.r-tgc::before { content: "→ to"; @apply block text-xs text-muted; }
+    .rules.r4 td.r-note, .rules.r4o td.r-note { @apply pl-6!; }
+    .rules.r4o tr { grid-template-areas: "src st act" "port port port" "note note note"; }
+    .rules.r4o td.r-port { @apply pl-6!; }
+    .rules td.r-src-cell { grid-area: src; }
+    .net-ports thead { @apply hidden; }
+    .net-ports, .net-ports tbody { @apply block; }
+    .net-ports tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "port act" "who who"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] py-2.5; }
+    .net-ports tr:last-child { @apply border-b-0; }
+    .net-ports td { @apply block w-auto! border-0 p-0; }
+    .net-ports td.np-port { grid-area: port; }
+    .net-ports td.np-who { grid-area: who; }
+    .net-ports td.np-act { grid-area: act; }
+    .drawer.modal { @apply inset-0 max-h-none w-full rounded-none shadow-none; }
+    .presets.presets-3 { @apply grid-cols-3; }
   }
 
   /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step

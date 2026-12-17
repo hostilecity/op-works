@@ -86,12 +86,30 @@ Owner, 2026-12-16:
 - Inbound rules target explicit VM ports only (1:1); no tenant-wide port-name targets. An opt-in "also add this VM to sibling rules" shortcut may be revisited later.
 - The built-in rows (same tenant; SSH from management) stay shown on the tenant tab for now.
 
-Still for the owner:
+- Removing a rule's last target removes the rule in the same change: unticking every target in Edit turns Save into Remove rule.
+- One rule per source in a tenant: picking a source that has a rule opens its Edit.
+- Legacy tenants and VMs are read-only.
+- An internet rule's targets each take their own WAN port.
+- Exposing or removing a port is console-only and saved at once, never a change; removing a port a rule uses is refused in a short line linking the rules.
+- Expose's presets are HTTPS, SSH and Custom only. The VM page has no Access tab, only the Network card (no subtext, no outbound summary). Outbound rules stay tenant-level, alias rows showing only an "alias" tag.
+- The migration plans only moves and in-place updates (no create or destroy of a filter, NAT rule or alias), keyed by the old grant ids.
 
-1. Removing a rule's last target removes the rule in the same change.
-2. One rule per source in a tenant.
-3. Legacy tenants and VMs read-only.
-4. An internet rule's targets each take their own WAN port.
+## As built
+
+Part 1 (data model, file and migration):
+
+- `port_exposures` (`PortExposure`, `ExposeRequest`); a VM on a legacy /24, or a retired one, is refused.
+- `Generated::TenantAccessFile` writes `access_tenant_<name>.tf`, calling the new `modules/tenant_access` (legacy VMs keep `modules/access`). A target's id keys its filter: `t1a2b3c` for a new one, the grant's `g1a2b3c` for a migrated one, unique in the file (not `<rule id>-<target id>`, so a migrated filter keeps its old key). A migration's file declares every port alias and host alias the old files had, so nothing is destroyed; the next write of the file drops the ports no rule targets, and the moved blocks. `tf-config/test-tenant-access/example/` is the generator's output, checked by Infra CI's fmt and validate.
+- `TenantAccessRequest`: add_rule, edit_rule (none ticked removes it), remove_rule, allow_from (another tenant's outbound rule to one of this tenant's ports), note, egress, unegress; each opens a change of the tenant's file or joins its open one.
+- `AccessMigration` (kind `access_migrate`): one change per tenant; the plan check refuses anything but moves and `update`. Egress is kept per id, not de-duplicated: dropping a duplicate would destroy its filter, which the migration may not do; a duplicate can be removed by a later change.
+- A retire takes the VM out of its tenant's rules in a change beside the retire; its exposures go when the retire is applied. A move of a VM that a rule targets is refused until it's taken out of the rules (the Move card's automatic removal is a later step), and a VM with its own access file isn't moved into a tenant whose rules are in its file.
+
+Part 2 (the screens):
+
+- The VM page has no Access tab. Its Overview's Network card (`NetworkCard`) lists each exposed port and the sources whose rules reach it (main and an open change), each linking to the rule on the tenant's Access tab, or "Nobody outside <tenant>". Expose port is a dialog (HTTPS, SSH, Custom; a preset the VM exposes is off and tagged); each row's Remove is a dialog: "Stop exposing …?" at once, or the refusal naming each rule, linked to its Edit. A VM on a legacy /24 shows its own file's ports, read-only.
+- The tenant's Access tab (`TenantRules`): inbound rows read source → targets, statuses Active, Pending, Editing (targets marked + and −), Removing and Source gone (with Remove this rule); built-in rows last. Outbound: the tenant's aliases (an "alias" tag) and the VM ports it reaches in other tenants (that tenant's rule, linked). Drawers: Add inbound rule (a source that has a rule links to its Edit; targets are the tenant's exposed ports; from the internet each takes a WAN port), Edit rule (unticking every target turns Save into Remove rule), Remove rule's dialog, Edit note, Add outbound rule. Empty states: no exposed port (Add inbound rule off, linking the VMs) and no rules.
+- A tenant whose VMs still have their own files shows their rules as the migration would write them, read-only, with Move into <tenant>'s file. A legacy tenant shows its VMs' files the same way, read-only; it no longer lists what its VMs reach in other tenants.
+- The per-VM Access UI (`AccessRequest`, `AccessRules`, its drawers) is gone: legacy VMs are read-only, and a retire still deletes a legacy VM's file. The Retire card lists the rules a retire takes the VM out of.
 
 ## Out of scope
 

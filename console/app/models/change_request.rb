@@ -52,13 +52,13 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire agent_version services access tenant move tidy revert tenant_root].freeze
+  KINDS = %w[request resize retire agent_version services access access_migrate tenant move tidy revert tenant_root].freeze
   # The kinds that change the network project's file, never a tenant's root.
-  NETWORK_KINDS = %w[access tenant].freeze
+  NETWORK_KINDS = %w[access access_migrate tenant].freeze
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, or the version file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access access_migrate].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -133,6 +133,9 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
+      elsif file.key?("tenant_access")
+        values = file.fetch("tenant_access")
+        [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
@@ -484,9 +487,67 @@ class ChangeRequest < ApplicationRecord
 
   # The instance's access policies as main has them (ACCESS-POLICIES): its last merged access change's state, or nil
   # when it has none or the last one deleted the file. A pending one is the change open now.
+  #
+  # A migration into its tenant's file (ACCESS-PORTS, AccessMigration) deletes it: merged after that last change, there's
+  # nothing on main.
   def self.access_state(instance)
-    last = merged_newest_first.find_by(target_path: Generated::AccessFile.path_for(instance.name))
-    last && last.files.first["access"]&.fetch("state")
+    path = Generated::AccessFile.path_for(instance.name)
+    last = merged_newest_first.find_by(target_path: path)
+    return nil if last.nil? || migrated_paths.fetch(path, nil)&.then { _1 > last.merged_at }
+
+    last.files.first["access"]&.fetch("state")
+  end
+
+  # The VMs' access files merged migrations deleted (ACCESS-PORTS), with when: { path => merged_at }.
+  def self.migrated_paths
+    where(kind: "access_migrate").where.not(merged_at: nil).each_with_object({}) do |change, paths|
+      change.files.drop(1).each { |file| paths[file["delete"]] = [ paths[file["delete"]], change.merged_at ].compact.max }
+    end
+  end
+
+  # Every VM's own access file as main has it, by VM name, in one query: a file deleted since, by its last change or a
+  # merged migration (ACCESS-PORTS), has none.
+  def self.access_states_on_main
+    migrated = migrated_paths
+    vm_access.select("DISTINCT ON (target_path) change_requests.*").where.not(merged_at: nil).order(:target_path, merged_at: :desc, id: :desc)
+             .each_with_object({}) do |change, held|
+      next if migrated[change.target_path]&.then { _1 > change.merged_at }
+
+      state = change.files.first["access"]&.fetch("state")
+      held[change.instance_name] = state if state
+    end
+  end
+
+  # Per-VM access changes (ACCESS-POLICIES), not a tenant's file's (ACCESS-PORTS).
+  def self.vm_access = where(kind: "access").where.not("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
+
+  # A tenant's access file (ACCESS-PORTS) as main has it: its last merged change's state (a migration's or an access
+  # change's), or nil when it has none or the last one deleted it.
+  def self.tenant_access_state(key)
+    last = tenant_access.merged_newest_first.find_by(target_path: Generated::TenantAccessFile.path_for(key))
+    last && last.files.first["tenant_access"]&.fetch("state")
+  end
+
+  # Its open change, or one merged and not applied.
+  def self.pending_tenant_access(key) = pending.find_by(target_path: Generated::TenantAccessFile.path_for(key))
+
+  # Changes of tenants' access files (ACCESS-PORTS).
+  def self.tenant_access = where(kind: %w[access access_migrate]).where("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
+
+  # Every tenant's access file as main has it: { tenant => state }, one query.
+  def self.tenant_access_states_on_main
+    tenant_access.merged_newest_first.to_a.uniq(&:target_path).each_with_object({}) do |change, states|
+      state = change.files.first["tenant_access"]&.fetch("state")
+      states[state["tenant"]] = state if state
+    end
+  end
+
+  # Every tenant's access file as main has it, and as its open change would leave it: { tenant => [states] }.
+  def self.tenant_access_states
+    (tenant_access.merged_newest_first.to_a.uniq(&:target_path) + tenant_access.pending.to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
+      state = change.files.first["tenant_access"]&.fetch("state")
+      states[state["tenant"]] << state if state
+    end
   end
 
   # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, moves out of it (TENANT-MOVE), its network's (the network project's tenant
@@ -494,14 +555,21 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
+                   .or(where(kind: %w[access access_migrate], target_path: Generated::TenantAccessFile.path_for(key)))
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
+  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one waiting for approval, not merged,
+  # with its pull request open and planned (its branch's head known). Any other pending change is refused.
+  def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
+
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
+  # A file a merged migration deleted since is left out of main's.
   def self.access_states
-    merged = merged_newest_first.where(kind: "access").to_a.uniq(&:target_path)
-    (merged + pending.where(kind: "access").to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
+    migrated = migrated_paths
+    merged = vm_access.merged_newest_first.to_a.uniq(&:target_path).reject { |change| migrated[change.target_path]&.then { _1 > change.merged_at } }
+    (merged + vm_access.pending.to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
       state = change.files.first["access"]&.fetch("state")
       states[change.instance_name] << state if state
     end
@@ -679,7 +747,8 @@ class ChangeRequest < ApplicationRecord
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
-    return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
+    return errors.add(:files, "must write a tenant's access file, then delete its VMs' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)
     return root_deletion_matches(shape) if kind == "tenant_root"
 
@@ -791,7 +860,11 @@ class ChangeRequest < ApplicationRecord
       next unless operation == :delete # a tenant_root change's folder is checked with its kind (root_deletion_matches)
 
       if kind == "access"
-        errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s)
+        errors.add(:files, "can delete only access files") unless Generated::AccessFile::PATH.match?(target.to_s) || Generated::TenantAccessFile::PATH.match?(target.to_s)
+        next
+      end
+      if kind == "access_migrate"
+        errors.add(:files, "can delete only VMs' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
         next
       end
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)

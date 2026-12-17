@@ -44,13 +44,10 @@
   <% end %>
 </ul>
 <nav class="tab-bar" aria-label="<%= @instance.name %>">
-  <% access_pending = ChangeRequest.pending_access(@instance).present? %>
   <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
   <% service_tabs = instance_service_tabs %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
-    <%= link_to instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>
-      <%= label %><% if key == "access" && access_pending %><span class="tab-count" aria-hidden="true">1</span><span class="sr-only"> (1 pending)</span><% end %>
-    <% end %>
+    <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
     <% if key == "services" && service_tabs.any? %>
       <span class="tab-sep" aria-hidden="true"></span>
       <% service_tabs.each do |entry| %>
@@ -65,6 +62,7 @@
 <% when "overview" %>
   <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
     <div class="flex min-w-0 flex-col gap-4">
+        <%= render "network", instance: @instance %>
         <section class="card flex flex-col gap-3" aria-labelledby="drift_heading">
           <div class="flex flex-wrap justify-between gap-2">
             <h2 id="drift_heading" class="text-base font-medium">Configuration</h2>
@@ -167,8 +165,6 @@
     <%# With PostgreSQL, its tab charts the databases against the disk (SERVICE-TABS-POSTGRES). %>
     <% unless instance_service_tabs.any? { _1.name == "postgres" } %><div class="max-w-5xl"><%= render "sizes", instance: @instance %></div><% end %>
   </div>
-<% when "access" %>
-  <%= render "access", instance: @instance %>
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">
     <%= render "resize", instance: @instance, resize: @resize %>
