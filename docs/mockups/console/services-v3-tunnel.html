@@ -20,7 +20,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the Tunnel tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); each route's DNS state is read from Cloudflare by the worker. Routes live in the services file on main, and the worker creates each one's DNS record. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>.</p>
+<p class="note">CLOUDFLARE-TUNNEL-SERVICE: the Tunnel tab, laid out as the PostgreSQL and runner tabs. Connections and version are read on the VM from cloudflared's local metrics (<span class="mono">127.0.0.1:20241</span>); routes live in the services file on main, and each route's DNS record is Terraform in the tenant's root, so its state comes from that root's last plan and apply. Route dialogs: <a href="services-v3-tunnel-route.html">add, edit, remove</a>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / cloudflared</nav>
 <div class="head">
  <div>
@@ -35,7 +35,7 @@
  <div class="actions"><a class="btn2" href="instance-v2-settings.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
 </div>
 <nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-tunnel-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-tunnel.html" aria-current="page"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 18.5h9.75a3.75 3.75 0 0 0 .6-7.45A5.5 5.5 0 0 0 7.3 9.6 4.5 4.5 0 0 0 7.5 18.5z"/><path d="M10 14.5h5M13 12.5l2 2-2 2"/></svg></span>Tunnel</a><a class="tab" href="instance-v2-settings.html">Settings</a></nav>
-<div class="asof"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>As of 14:03 UTC: connections and version from the VM, DNS from Cloudflare. Refreshed every 5 min.</span><a class="btn2 sm" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</a></div>
+<div class="asof"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>As of 14:03 UTC: connections and version from the VM, DNS from plan #1291. Refreshed every 5 min.</span><a class="btn2 sm" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</a></div>
 <div class="tiles">
 <div class="tile"><span class="l">Connections</span><span class="v"><span class="stt">4 of 4</span></span><span class="s">QUIC, to ewr08 and iad03</span></div>
 <div class="tile"><span class="l">Routes</span><span class="v">4</span><span class="s">3 in place, 1 pending</span></div>
@@ -60,7 +60,7 @@
 <div class="panel">
 <section class="sec" aria-labelledby="tn"><div class="sec-h"><h2 id="tn">Tunnel</h2></div>
 <dl class="kv"><dt>Name</dt><dd class="mono">apps</dd><dt>Tunnel ID</dt><dd class="mono brk">6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10</dd>
-<dt>Created by</dt><dd>The worker, 9 Dec · <a href="activity.html">run #4502</a></dd>
+<dt>Created by</dt><dd>Terraform, 9 Dec · <a href="run.html">change #66</a></dd><dt>Defined in</dt><dd class="mono brk">tenants/apps/instance_cloudflared.tunnel.tf</dd>
 <dt>Routes from</dt><dd>The services file on main, rendered by Ansible</dd>
 <dt>DNS zone</dt><dd>hostilecity.net</dd>
 <dt>Runs as</dt><dd><span class="mono">cloudflared</span>, systemd unit <span class="mono">cloudflared.service</span></dd>
@@ -71,7 +71,7 @@
 </section>
 <section class="sec" aria-labelledby="ab"><div class="sec-h"><h2 id="ab">About</h2></div>
 <dl class="kv"><dt>Service</dt><dd>cloudflare_tunnel, version 1</dd><dt>Package</dt><dd>cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned</dd><dt>Ansible check</dt><dd>In step, 13:40</dd></dl>
-<p class="small muted" style="margin-top:10px">Remove its routes first; Remove then stops cloudflared. A tunnel the worker created is deleted in Cloudflare with it.</p>
+<p class="small muted" style="margin-top:10px">Remove its routes first. Remove then stops cloudflared, and Terraform destroys the tunnel in the same change.</p>
 <div class="btnrow"><button class="btn2 sm danger" disabled>Remove Cloudflare Tunnel</button></div></section>
 </div></div>
 </div>
