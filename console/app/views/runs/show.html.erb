@@ -7,6 +7,14 @@
 <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
 <div aria-live="polite"><%= render "runs/header", run: @run %></div>
 <%= render "runs/change", run: @run %>
+<%# A failed restart of an instance's services (MOVE-RESTARTS-SERVICES) is retried from here: the same run again. %>
+<% if (retry_instance = services_restart_retry(@run)) %>
+  <section class="card flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Retry">
+    <span>Retry runs this restart of <%= retry_instance.name %>'s services again. A move it followed stays done.</span>
+    <%= button_to "Retry", restart_services_instance_path(retry_instance), method: :post, id: "retry_services_restart", class: "btn-outline btn-sm2",
+                  form: { class: "inline", data: { turbo_confirm: "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+  </section>
+<% end %>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
     <% if @run.summary.present? %>

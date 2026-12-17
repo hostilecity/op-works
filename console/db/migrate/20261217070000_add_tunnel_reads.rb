@@ -4,7 +4,7 @@
 class AddTunnelReads < ActiveRecord::Migration[8.1]
   JOBS_BEFORE = %w[plan apply image_build service_check service_apply backup_apply restore_test integration_check propose fleet_preregister fleet_retire service_propose alias_sync
                    size_check backup_check restore tenant_assign tenant_unassign pull_close abandon pull_reconcile service_install
-                   postgres_read postgres_maintenance postgres_upgrade backup_now runner_read runner_restart].freeze
+                   postgres_read postgres_maintenance postgres_upgrade backup_now runner_read runner_restart services_restart].freeze
   JOBS_AFTER = [ *JOBS_BEFORE, "tunnel_read" ].freeze
 
   def up
