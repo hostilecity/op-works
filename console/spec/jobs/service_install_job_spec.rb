@@ -94,7 +94,7 @@ RSpec.describe Runs::ServiceInstallJob do
     run = install
     expect(run).to have_attributes(state: "failed", failure_reason: "needs_approval")
     expect(run.log_lines.pluck(:text)).to include("Failed: web's services file or Ansible roles on main aren't the ones its request approved: nothing was installed. " \
-                                                  "Open a services change from its Services tab")
+                                                  "Check and approve, on its Services tab, checks main as it is now and installs them once approved")
     expect(calls.map { _1["tool"] }).not_to include("ansible-playbook", "ansible-inventory")
   end
 

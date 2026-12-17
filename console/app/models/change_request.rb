@@ -207,6 +207,11 @@ class ChangeRequest < ApplicationRecord
   # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
   def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
 
+  # A services change that writes nothing (SERVICES-CHECK-APPROVE): Check and approve, on a VM's Services tab, checks
+  # main's services file and ansible/ tree as they are now, and once that check is approved applies them. It has no pull
+  # request and merges nothing: its file is main's already, as a merged change's is.
+  def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
+
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 

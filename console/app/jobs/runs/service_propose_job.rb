@@ -3,7 +3,8 @@ module Runs
   # services file on a new branch from main, pushes it, opens the pull request, then runs Ansible in check mode from that
   # branch against the instance, which changes nothing. The approval binds to the file's bytes (ServicesPlan). A role
   # that isn't installed yet often can't be checked past its first tasks, so a check that doesn't finish is shown, not
-  # refused. For a change merged but not applied, it checks main instead ("Plan again").
+  # refused. For a change merged but not applied, it checks main instead ("Plan again"), as it does for Check and approve,
+  # whose file is main's already (SERVICES-CHECK-APPROVE).
   class ServiceProposeJob < ProposeJob
     include AnsibleWork
 
@@ -26,7 +27,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         recover_merge(change) if !change.merged? && change.pr_number
-        next check_main(change, run, log) if change.merged?
+        next check_main(change, run, log) if change.merged? || change.checks_main?
 
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
@@ -56,7 +57,7 @@ module Runs
         run.update_columns(commit_sha: main)
         plan = check(change, run, log, workspace)
         change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
-        log.console("#{plan.summary} Main, with the change merged, waits for approval.")
+        log.console("#{plan.summary} #{change.checks_main? ? "Main's services file and Ansible roles, as they are now," : 'Main, with the change merged,'} waits for approval.")
       end
     end
 

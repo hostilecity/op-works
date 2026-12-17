@@ -321,7 +321,7 @@ module Runs
     def await_checks!(change, run, log)
       earlier = earlier_apply(change, run)
       return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title}, started earlier, to end first." }) if earlier
-      return ci_waited(run) if change.merged?
+      return ci_waited(run) if change.merged? || change.checks_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE)
 
       wait = run.ci_wait.to_h
       since = wait["since"]&.then { Time.zone.parse(_1) } || Time.current
