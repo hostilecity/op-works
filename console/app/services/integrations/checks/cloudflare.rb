@@ -4,7 +4,9 @@ module Integrations
     # cloudflare_zone data source needs: VM-DNS-ZONE), reads DNS in it, and sees no other zone. Each zone it reads DNS in
     # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare).
     #
-    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 3): in the zones' account, it lists Access applications
+    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 3): apart from the rest, so a token without the Access
+    # permissions still passes for DNS and Request instance keeps its zones; only Cloudflare Access is refused (its
+    # install dialog names the permission). In the zones' account, it lists Access applications
     # (Access: Apps and Policies) and identity providers (Access: Identity Providers Read), writing nothing. It records the
     # account, the applications' hostnames (for the Protect dialog to refuse one made outside op-works) and whether there
     # is a One-time PIN login method, for the install dialog. Listing can't tell Read from Edit without writing, so Apps
@@ -40,7 +42,7 @@ module Integrations
       # The two Access reads, in the account the allowed zones are in.
       def access_checks
         account = @accounts.values_at(*@settings["zones"]).compact.first
-        return failed("Can't tell the Cloudflare account: none of the zones was found") unless account
+        return failed_apart("Can't tell the Cloudflare account for Cloudflare Access: none of the zones was found") unless account
 
         passed("The zones are in account #{account['name']}", "account" => account)
         access = Integrations::CloudflareAccess.new(token: @credential, account_id: account["id"], beat: @beat)
@@ -58,7 +60,7 @@ module Integrations
       def access_read(permission, fallback: nil)
         yield
       rescue CloudflareAccess::Refused => e
-        failed("Can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
+        failed_apart("Can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
                "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}")
       end
 

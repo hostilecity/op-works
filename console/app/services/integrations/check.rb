@@ -50,6 +50,9 @@ module Integrations
 
     def failed(text) = record(false, text)
 
+    # A failure that gates only one feature, not the integration (Integration.passed?): Cloudflare Access's reads.
+    def failed_apart(text) = record(false, text, "blocking" => "no")
+
     # A failure later checks can't go on from.
     def stop(text)
       failed(text)

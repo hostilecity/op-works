@@ -84,8 +84,9 @@ class Integration < ApplicationRecord
     kept
   end
 
-  # Every check ran and passed; no checks is not a pass.
-  def self.passed?(results) = results.any? && results.all? { _1["ok"] }
+  # Every check ran and passed; no checks is not a pass. A result marked "blocking" => "no" (Cloudflare Access's reads,
+  # CLOUDFLARE-ACCESS-SERVICE) gates only its own feature: its failure is shown, but the integration still passes.
+  def self.passed?(results) = results.any? && results.all? { _1["ok"] || _1["blocking"] == "no" }
 
   # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested.
   def status(now: Time.current)

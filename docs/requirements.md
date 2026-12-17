@@ -126,7 +126,7 @@ docs/
 - Settings holds one integration per provider: vSphere, GitHub, Cloudflare, the state bucket, fleet-cmdb, and each backup target. Each shows its status, last successful check and credential age.
 - Credentials are encrypted at rest, decrypted only in the worker, and never returned to the browser after saving.
 - Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
-- Cloudflare's test also lists the zones' account's Access applications and identity providers, writing nothing, which proves the token's two Access permissions for Cloudflare Access (FR-6.9, ADR 0025); it records the account, the applications' hostnames and whether there is a One-time PIN login method.
+- Cloudflare's test also lists the zones' account's Access applications and identity providers, writing nothing, which proves the token's two Access permissions for Cloudflare Access (FR-6.9, ADR 0025); it records the account, the applications' hostnames and whether there is a One-time PIN login method. These reads are apart: their failure refuses only Cloudflare Access, never the integration's other uses.
 - fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister` and `hosts:retire`, and not `hosts:reenroll`, without writing anything. (ADR 0015)
 
 ### FR-S.7 Tenants

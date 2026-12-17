@@ -13,7 +13,7 @@
           <td class="font-mono text-xs"><%= integration_summary(integration) %></td>
           <td>
             <%= integration_status(integration, state) %>
-            <% if state == :failed && (first = integration.check_results.find { !_1["ok"] }) %>
+            <% if state == :failed && (first = integration.check_results.find { !_1["ok"] && _1["blocking"] != "no" }) %>
               <div class="hint"><%= first["text"] %></div>
             <% end %>
           </td>

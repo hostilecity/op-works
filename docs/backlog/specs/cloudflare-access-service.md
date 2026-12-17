@@ -30,6 +30,7 @@ The build's two confirmations and its simplest readings, recorded in ADR 0025's 
 - **The account ID** is `cloudflare_account_id` in `tf-config/shared.tfvars`, set by the owner; plans of a root with Access are refused until it is.
 - **Install** asks for the first allow list only while the console has none; lists are shared, so later installs ask for none.
 - **A list no hostname uses** is saved at once (New list, Edit, or its last address), audited as `access_list.saved`: no plan can show it. A list in use is saved by an `access_list` change, as above.
+- **The integration's Access reads don't fail the integration:** a token without the Access permissions still passes for DNS (Request instance keeps its zones); only Cloudflare Access's install is refused, naming the permission.
 - **Outside applications** are refused in the dialog against the hostnames the Cloudflare integration's last check listed, and at the plan against a fresh list.
 - **New allow list…** in the policy dialogs is a link to the New list dialog.
 

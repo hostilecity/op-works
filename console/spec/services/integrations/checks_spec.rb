@@ -149,13 +149,15 @@ RSpec.describe Integrations::Check do
                                       [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED ])
     end
 
-    it "fails each Access read the token lacks, naming the permission, and records no One-time PIN as a fact, not a failure" do
+    it "fails each Access read the token lacks apart, naming the permission, so the integration still passes for DNS; no One-time PIN is a fact" do
       zones("homealert.app", "hostilecity.com")
       stub_request(:get, %r{/access/apps}).to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       stub_request(:get, %r{/access/identity_providers}).to_return(status: 403, body: "<html>no</html>")
       expect(results.last(2)).to eq([ [ false, "Can't list Access applications (HTTP 403: Authentication error): give the token Access: Apps and Policies › Edit" ],
                                       [ false, "Can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read (or, if Cloudflare refuses that for this list, " \
                                                  "Access: Organizations, Identity Providers, and Groups › Read)" ] ])
+      expect(outcome.results.last(2).map { _1["blocking"] }).to eq(%w[no no])
+      expect(Integration.passed?(outcome.results)).to be(true) # Request instance keeps its zones
       stub_request(:get, %r{/access/apps}).to_return(json({ result: [] }))
       stub_request(:get, %r{/access/identity_providers}).to_return(json({ result: [ { id: "idp-gh", type: "github" } ] }))
       expect(results.last).to eq([ true, "Lists identity providers (Access: Identity Providers › Read): no One-time PIN login method" ])
@@ -164,7 +166,7 @@ RSpec.describe Integrations::Check do
 
     it "can't tell the account when no zone was found" do
       stub_request(:get, "#{api}/zones?per_page=50&page=1").to_return(json({ result: [ { name: "homealert.app", id: "id-homealert.app" } ] }))
-      expect(results.last).to eq([ false, "Can't tell the Cloudflare account: none of the zones was found" ])
+      expect(results.last).to eq([ false, "Can't tell the Cloudflare account for Cloudflare Access: none of the zones was found" ])
     end
 
     it "stops at an inactive token, and at zones it can't list" do

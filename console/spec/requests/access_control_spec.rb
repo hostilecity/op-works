@@ -34,13 +34,14 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
   # The Cloudflare integration's last test, as the worker records it (Integrations::Checks::Cloudflare).
   def checked!(missing: [], one_time_pin: true, apps: [])
     results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "The zones are in account hostilecity", "account" => { "id" => account, "name" => "hostilecity" } } ]
-    results << if missing.include?(:apps) then { "ok" => false, "text" => "Can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit" }
+    results << if missing.include?(:apps) then { "ok" => false, "blocking" => "no", "text" => "Can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit" }
     else { "ok" => true, "text" => "Lists Access applications (Access: Apps and Policies › Edit)", "access_apps" => { "domains" => apps.join(",") } }
     end
-    results << if missing.include?(:idp) then { "ok" => false, "text" => "Can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read" }
+    results << if missing.include?(:idp) then { "ok" => false, "blocking" => "no", "text" => "Can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read" }
     else { "ok" => true, "text" => "Lists identity providers (Access: Identity Providers › Read)", "access_login" => { "onetimepin" => one_time_pin ? "yes" : "no" } }
     end
-    Integration.for("cloudflare").update_columns(last_checked_at: Time.current, last_check_state: results.all? { _1["ok"] } ? "passed" : "failed", check_results: results)
+    run = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+    Integration.for("cloudflare").update_columns(last_checked_at: Time.current, last_check_state: Integration.passed?(results) ? "passed" : "failed", check_results: results, last_check_run_id: run.id)
   end
 
   def list!(name, *emails) = AccessAllowList.create!(name:).tap { |list| emails.each { list.members.create!(email: _1) } }
@@ -72,6 +73,9 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       dump("access-install-missing")
       expect(dialog.at_css("#access_token_check").text.squish).to include("token lacks Access: Apps and Policies › Edit", "then check again")
       expect(dialog.at_css(".svc-pill").text).to eq("Missing")
+      expect(Integrations::Cloudflare.checked?(Integration.for("cloudflare"))).to be(true) # apart: the zones stay offered
+      get edit_integration_path("cloudflare")
+      expect(Nokogiri::HTML(response.body).at_css("#check_heading").parent.parent.text).to include("give the token Access: Apps and Policies › Edit")
       post install_access_control_instance_path(vm), params: { access_control: { list_name: "owner-only", email: "owner@example.com" } }
       expect(response).to have_http_status(:unprocessable_content)
       expect(alert).to include("The Cloudflare integration's token lacks Access: Apps and Policies › Edit")
