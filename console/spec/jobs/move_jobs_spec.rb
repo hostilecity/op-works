@@ -266,6 +266,7 @@ RSpec.describe "Move jobs" do
                              "Restarting sandbox so it asks the tenant's DHCP for an address.", "sandbox has 10.27.192.3 on tenant ci's 10.27.192.0/28.", "Applied sandbox's DNS record.")
       expect(log.join("\n")).to include("Update anything that still holds 10.28.0.22: fleet-cmdb's host record", "Step 5 done: sandbox's instance, services, backup policy and history")
       expect(Run.where(job_type: "plan").pluck(:root)).to contain_exactly("ci", "legacy/shadetree")
+      expect(Run.where(job_type: "services_restart")).to be_empty # its services file lists no docker (MOVE-RESTARTS-SERVICES)
 
       tidy = change.tidy_change
       expect(tidy).to have_attributes(kind: "tidy", root: "ci", source_root: "legacy/shadetree", move_change_request: change, state: "proposing",
@@ -308,6 +309,30 @@ RSpec.describe "Move jobs" do
       expect(change.state).to eq("applied")
       expect(lines(change.apply_run)).to include("Couldn't take the move's next step (RecordInvalid); the change's page offers it again.")
       expect(change.tidy_due?).to be(true)
+    end
+
+    # MOVE-RESTARTS-SERVICES: a done move of a VM with docker starts a services_restart run in the target, in its own
+    # rescue, so a tidy change that couldn't be opened never skips it, and a restart that can't start leaves the move done.
+    it "starts a restart of the moved VM's services when it has docker, whatever became of the tidy change" do
+      InstanceService.where(name: "sandbox").update_all(services: { "docker" => {}, "postgres" => {} })
+      show("ci", 3, move_dns_plan)
+      allow_any_instance_of(ChangeRequest).to receive(:propose_tidy!).and_raise(ActiveRecord::RecordInvalid)
+      change = approved
+      expect(change).to have_attributes(state: "applied", move_step: "done")
+      restart = Run.find_by!(job_type: "services_restart")
+      expect(restart).to have_attributes(root: "ci", parameters: { "tenant" => "ci", "instance" => "sandbox" }, started_by_type: "operator", started_by_id: operator.id)
+      expect(lines(change.apply_run)).to include("Couldn't take the move's next step (RecordInvalid); the change's page offers it again.",
+                                                 "Restarting sandbox's Docker and its long-lived containers so they take tenant ci's network settings: run ##{restart.id}.")
+
+      # Already on its way, or refused: logged, and the move stays done.
+      log = RunLog.new(change.apply_run)
+      job = Runs::ApplyJob.new
+      job.send(:restart_services, change, change.apply_run, log)
+      expect(lines(change.apply_run).last).to eq("A restart of sandbox's services is already on its way.")
+      allow(Runs).to receive(:restart_services!).and_raise(Runs::Refused.new("tenant" => "is not a tenant"))
+      job.send(:moved_on, change, change.apply_run, log)
+      expect(lines(change.apply_run).last).to eq("Couldn't start the restart of sandbox's services (Refused): start it from its Services tab.")
+      expect(change.reload.state).to eq("applied")
     end
 
     it "waits for a new approval when the merged commit's plans aren't the approved ones, holding the roots" do

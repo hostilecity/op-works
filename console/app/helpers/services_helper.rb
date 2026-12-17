@@ -22,6 +22,19 @@ module ServicesHelper
     tile ? tag.span(svg, class: [ "svc-ico", "svc-ico-#{entry.icon}", ("sm" if small) ]) : svg
   end
 
+  # Whether the instance's services file on main lists docker, so its Services tab offers Restart services and a failed
+  # restart's page offers Retry (MOVE-RESTARTS-SERVICES). Never the console's own instance: restarting its Docker would
+  # stop the worker running the restart, part way (docs/runbooks/move-console-to-tenant.md restarts it by hand).
+  def restarts_services?(instance) = InstanceService.for(instance)&.services.to_h.key?("docker") && !MoveRequest.console_vm?(instance)
+
+  # The instance a services_restart run restarted, while it's current and still has docker, for its page's Retry.
+  def services_restart_retry(run)
+    return unless run.job_type == "services_restart" && run.failed?
+
+    instance = Instance.current.find_by(tenant: run.root, name: run.parameters["instance"])
+    instance if instance && restarts_services?(instance)
+  end
+
   # What a field for an input says under it, by the input's type.
   def service_input_hint(spec)
     { "identifiers" => "Names separated by commas.", "labels" => "Labels separated by commas.", "secret" => "The name of a service secret (Settings, Service secrets), never the value.",
