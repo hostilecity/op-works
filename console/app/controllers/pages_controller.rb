@@ -15,7 +15,7 @@ class PagesController < ApplicationController
   # wait for Phase 5.
   def overview
     @tenant = tenant = helpers.tenant_filter
-    runs = tenant ? Run.where(root: tenant) : Run.all
+    runs = tenant ? Run.listed.where(root: tenant) : Run.listed
     @instances = (tenant ? Instance.current.where(tenant:) : Instance.current).to_a
     @waiting = (tenant ? ChangeRequest.where(root: tenant) : ChangeRequest.all).waiting.order(:id).to_a
     @recent = runs.order(created_at: :desc, id: :desc).limit(RECENT_RUNS)

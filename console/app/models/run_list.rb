@@ -38,9 +38,10 @@ class RunList
     end
   end
 
-  # Every matching run, in no particular order.
+  # Every matching run, in no particular order. The system's scheduled reads are left out unless they failed
+  # (Run.listed, owner 2026-12-17): each VM's tab links its own.
   def scope
-    scope = Run.all
+    scope = Run.listed
     scope = scope.where(root: tenant) if tenant
     scope = scope.where(job_type: type) if type
     scope = scope.where(state:) if state

@@ -22,6 +22,27 @@ class Run < ApplicationRecord
 
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
+  # The reads the worker starts on a schedule for a VM's service tab: each runner every 5 minutes (RunnerReadsJob), each
+  # PostgreSQL server hourly (PostgresReadsJob). Owner, 2026-12-17: they stay out of Activity and the run lists unless
+  # one fails; a read someone started (Refresh) is listed as any run. Each VM's tab still links its latest read.
+  SCHEDULED_READS = %w[runner_read postgres_read].freeze
+  # Successful scheduled reads are kept this long, then pruned with their log lines (prune_scheduled_reads!).
+  SCHEDULED_READS_KEPT = 7.days
+  PRUNE_BATCH = 1000
+
+  # The runs Activity, Overview and a tenant's page list: all but the system's scheduled reads that didn't fail.
+  scope :listed, -> { where.not(job_type: SCHEDULED_READS, started_by_type: "system").or(where(state: "failed")) }
+
+  # Removes the system's successful scheduled reads of job_type finished before now - SCHEDULED_READS_KEPT, a batch at a
+  # time, with their log lines (the foreign key cascades; a read row naming one keeps its data, its run_id nullified).
+  # Returns how many were removed.
+  def self.prune_scheduled_reads!(job_type, now: Time.current)
+    raise ArgumentError, "#{job_type} isn't a scheduled read" unless SCHEDULED_READS.include?(job_type)
+
+    ids = where(job_type:, started_by_type: "system", state: "succeeded").where(finished_at: ...(now - SCHEDULED_READS_KEPT)).order(:id).limit(PRUNE_BATCH).pluck(:id)
+    ids.empty? ? 0 : where(id: ids).delete_all
+  end
+
   # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes
   # (the hourly plans: create, claim, finish) reaches open pages as one refresh (review R83-3).
   after_create_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:runs) }
