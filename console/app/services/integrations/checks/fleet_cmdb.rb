@@ -20,8 +20,8 @@ module Integrations
       def http = @http ||= Http.new(pin: @settings["certificate_sha256"], pinnable: true, beat: @beat)
 
       def checks
-        stop("The API address is fleet-cmdb's public dashboard name: use its private agent hostname") if Catalog.public_dashboard?(@settings["url"])
-        failed("Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then requests with the agent are refused") unless Catalog.public_dashboard_host
+        stop("The API address is fleet-cmdb's public dashboard name: use its private agent hostname") if Catalog.public_dashboard?(@settings["url"], @settings["dashboard_url"])
+        failed("Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then the fleet agent can't be installed") unless Catalog.public_dashboard_host(@settings)
         response = http.get("#{api}/hosts?hostname=#{PROBE}", headers: auth)
         case response.status
         when 200 then passed("Reads hosts through fleet-cmdb's operator API#{', its certificate the pinned one' if @settings['certificate_sha256']}")

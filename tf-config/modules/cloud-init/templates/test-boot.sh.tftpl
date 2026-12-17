@@ -29,7 +29,7 @@ disk=ok
 
 agent=ok
 if [ -z "${agent_version}" ]; then
-  agent="no fleet agent version is set (Settings, Fleet agent)"
+  agent="no fleet agent release was given to the test boot"
 elif ! out="$(/root/fleet-verify.sh 2>&1)"; then
   agent="$(clean "$(printf '%s' "$out" | tail -n 1)")"
 fi

@@ -162,9 +162,6 @@ Rails.application.routes.draw do
     get "sizes" => "sizes#show", as: :sizes
     patch "sizes/host" => "sizes#update", as: :host_capacity
     resources :instance_types, path: "sizes/types", only: %i[create update destroy]
-    # Settings → Fleet agent (FR-1.5, mockup fleet-agent.html): the version new VMs install; proposing one opens a change.
-    get "fleet-agent" => "fleet_agents#show", as: :fleet_agent
-    post "fleet-agent" => "fleet_agents#create"
     # Settings → Service secrets (P4-INSTALL, AC-4.3): values a service's secret inputs name, sealed to the worker.
     resources :service_secrets, path: "service-secrets", only: %i[index create destroy], param: :name, constraints: { name: /[A-Z][A-Z0-9_]{0,62}/ }
   end

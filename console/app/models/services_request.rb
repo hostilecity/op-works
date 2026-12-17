@@ -7,6 +7,9 @@
 # The fleet agent (FLEET-AGENT-SERVICE) is a service like the others, with two differences: it is added only where its
 # image family has an agent release and fleet-cmdb is set up, and taking it out really uninstalls it (the catalog's
 # removes: uninstall), which the change records, so its apply plays the uninstall and retires the host in fleet-cmdb.
+# Its install chooses the release (its version input), the latest fleet-cmdb serves unless another is picked, and is
+# refused while fleet-cmdb's releases can't be read (owner, 2026-12-17). It has no settings to edit afterwards:
+# fleet-cmdb's rollouts upgrade and roll back an enrolled agent.
 #
 # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) has its tunnel and routes' DNS records in a generated Terraform file
 # beside the services file (Generated::TunnelFile): its install writes both (the tunnel, no routes), a change of its
@@ -201,14 +204,28 @@ class ServicesRequest
     entry = catalog&.entries&.dig(ServiceCatalog::FLEET_AGENT) or return nil
     family = entry.family_refusal(instance.family)
     return "#{family}." if family
-    return "The fleet agent needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml." unless Integrations::FleetCmdb.ready?
+    return "The fleet agent needs fleet-cmdb set up in Settings, Integrations." unless Integrations::FleetCmdb.ready?
 
     # The latest Remove of it whose apply got as far as the uninstall: its retire not started (nil), under way or failed.
     changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: %w[applied failed])
     removal = changes.order(id: :desc).find(&:removes_agent?)
-    return nil unless removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
+    if removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
+      return "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
+    end
 
-    "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
+    self.class.release_refusal(agent_releases, services.dig(ServiceCatalog::FLEET_AGENT, "version"))
+  end
+
+  # The fleet agent releases its install offers (Integrations::FleetReleases), read once.
+  def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: instance.family))
+
+  # Why the fleet agent can't be installed at version, or nil: fleet-cmdb's releases can't be read, or it doesn't serve
+  # that one for the family (VmRequest's Services step asks the same).
+  def self.release_refusal(offer, version)
+    return "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: #{offer.problem}. Try again." if offer.problem
+    return nil if offer.include?(version)
+
+    "Fleet agent #{version.presence || '(none)'} isn't a release fleet-cmdb offers for this instance: choose one of #{offer.versions.join(', ')}."
   end
 
   # The tunnel file the change writes or deletes beside the services file (CLOUDFLARE-TUNNEL-SERVICE): the tunnel with no
@@ -293,11 +310,19 @@ class ServicesRequest
 
   def install_services
     added = (added_dependencies + [ service ]).index_with { self.class.parse_inputs(catalog, _1, @inputs) }
+    added[service] = agent_inputs(added[service]) if entry.agent?
     found = current.merge(added)
     return found unless backup_part?
 
     backup = self.class.backup_inputs(backups, found[service])
     backup ? found.merge(BACKUP_ROLE => backup) : found
+  end
+
+  # The fleet agent's inputs: the release chosen, else the latest fleet-cmdb serves (none while they can't be read, which
+  # agent_refusal then refuses).
+  def agent_inputs(inputs)
+    latest = agent_releases.latest
+    inputs["version"].blank? && latest ? inputs.merge("version" => latest) : inputs
   end
 
   # Whether the service's backups are part of it (the backup role's part_of), so its install sets them.
@@ -309,6 +334,7 @@ class ServicesRequest
     installed = current.key?(service)
     return errors.add(:base, "#{entry.title} is already on #{instance.name}.") if operation == "install" && installed
     return errors.add(:base, "#{entry.title}'s routes are changed on its Tunnel tab; its name is the tunnel's in Cloudflare.") if operation == "edit" && entry.tunnel?
+    return errors.add(:base, "#{entry.title} has no settings to change: its release is chosen at install, and fleet-cmdb upgrades and rolls it back.") if operation == "edit" && entry.agent?
     return errors.add(:base, "#{entry.title} isn't on #{instance.name}.") if operation != "install" && !installed
     return unless operation == "remove" && dependents.any?
 

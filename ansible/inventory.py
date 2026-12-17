@@ -69,6 +69,8 @@ ENV_NAME = re.compile(r"\A[A-Z][A-Z0-9_]{0,62}\Z")
 LABEL = re.compile(r"\A[a-z][a-z0-9-]{0,62}\Z")
 REPOSITORY = re.compile(r"\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\Z")
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
+# A fleet agent release (the fleet_agent role's version input, chosen at install): X.Y.Z, as the role checks it.
+RELEASE = re.compile(r"\A\d{1,4}\.\d{1,4}\.\d{1,4}\Z")
 # A tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a top-level domain, no wildcard. Its target
 # is an instance's name, as instance files are named (Generated::InstanceFile::NAME).
 HOSTNAME = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
@@ -150,6 +152,8 @@ def value(path, role, key, spec, given):
     if kind == "choice" and isinstance(given, str) and given in (spec.get("choices") or []):
         return given
     if kind == "time" and isinstance(given, str) and TIME.match(given):
+        return given
+    if kind == "release" and isinstance(given, str) and RELEASE.match(given):
         return given
     if kind == "count" and isinstance(given, int) and not isinstance(given, bool) and 1 <= given <= 3650:
         return given

@@ -104,7 +104,7 @@ The plan can only show no changes after the owner actions under "Before acceptan
 | Step | Result |
 |---|---|
 | Sign in with an address not on the allowlist: refused with "That Google account is not allowed to sign in.", and `[sign_in] refused` in `kamal app logs --roles web` | |
-| Each of the six VMs shows "With agent", and "Find … in fleet-cmdb" opens fleet-cmdb's list filtered to that host (needs `fleet_cmdb_dashboard_url`) | |
+| Each of the six VMs shows "With agent", and "Find … in fleet-cmdb" opens fleet-cmdb's list filtered to that host (needs the fleet-cmdb integration's public dashboard address) | |
 
 ## NFR-5: pages load in under a second at homelab scale
 
@@ -151,6 +151,6 @@ The other half of NFR-5, a plan for one generated file in under two minutes, bel
 2. **First deploy:** Run workflow with "skip pause". Then run `bin/rails operators:allow EMAIL=…` in the web container.
 3. **Commit the plain tfvars** for each project (ADR 0012), and the `.terraform.lock.hcl` files.
 4. **Pin the ESXi host's certificate** in the vSphere integration.
-5. **Set `fleet_cmdb_dashboard_url`** in `console/config/console.yml`, and confirm that the six imported VMs' hostnames in fleet-cmdb contain their instance names.
+5. **Set fleet-cmdb's public dashboard address** in Settings → Integrations → fleet-cmdb (owner, 2026-12-17: it was `fleet_cmdb_dashboard_url` in `console/config/console.yml`), and confirm that the six imported VMs' hostnames in fleet-cmdb contain their instance names.
 6. **Decide AC-1.4** (above).
 7. **Run the checklists above** and fill in each Result. Then tick #27 and close it.

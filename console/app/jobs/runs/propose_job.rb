@@ -338,7 +338,7 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated], "agent_version" => [ :updated ],
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
@@ -365,7 +365,6 @@ module Runs
         "request" => "#{path} is already on main: #{name} exists or was requested before",
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
         "retire" => "#{path} isn't on main: #{name} was already retired",
-        "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => operation == :delete ? "#{path} isn't on main: nothing to delete" : "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",

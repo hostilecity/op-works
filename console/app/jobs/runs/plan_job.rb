@@ -16,9 +16,7 @@ module Runs
     def execute(run, log)
       in_workspace(run) do |workspace|
         commit = clone(log, workspace)
-        version_file = workspace.join("repo", Generated::AgentVersionFile::PATH)
-        # The fleet agent version on main as this plan found it: what Settings, Fleet agent shows (FR-1.5).
-        run.update_columns(commit_sha: commit, agent_version: version_file.file? ? Generated::AgentVersionFile.read(version_file.read) : nil)
+        run.update_columns(commit_sha: commit)
         root = root_dir(workspace, run.root)
         refuse_bound_values!(workspace, root)
         plan = terraform_plan(log, workspace, root, record_settings: true) # main's head

@@ -5,7 +5,7 @@
 # retires the host in fleet-cmdb. Not offered on an image family no agent release supports (family_gate, ADR 0020).
 name: fleet_agent
 title: Fleet agent
-version: 2
+version: 3
 description: "fleet-cmdb's agent: inventory and posture for this instance, reported to fleet-cmdb."
 installed_by: ansible
 category: agents
@@ -16,11 +16,19 @@ egress:
   - raw.githubusercontent.com
   - fleet-cmdb's agent API
 depends_on: []
-inputs: {}
+# The release is chosen when the agent is installed, the latest fleet-cmdb serves by default (owner, 2026-12-17): the
+# console offers the releases and writes the choice here, so the play reads it as fleet_agent_version. It is only the
+# install's: an enrolled agent is left as it is, and fleet-cmdb's rollouts upgrade and roll it back.
+inputs:
+  version:
+    label: Release
+    type: release
+    required: false
+    description: The release to install, the latest by default. fleet-cmdb's rollouts upgrade and roll back an enrolled agent; a rerun never changes it.
 ports: []
 check: >-
   An enrolled agent is left as it is, so a rerun changes nothing; the check fails unless fleet-agent.service is active. A
-  token file an earlier first-boot enrollment left is removed. Updates come from fleet-cmdb's rollouts.
+  token file an earlier first-boot enrollment left is removed. Upgrades and rollbacks come from fleet-cmdb's rollouts.
 uninstall: >-
   Ansible runs fleet-agent uninstall, which stops the agent and removes its service, binaries, credential and state.
   The worker then retires the host in fleet-cmdb, if the console pre-registered it; otherwise retire it there by hand.

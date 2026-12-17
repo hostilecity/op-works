@@ -144,14 +144,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
   end
 
   describe "agent (P1-AGENTS, FR-1.3, mockup instances.html and instance.html)" do
-    around do |example|
-      settings = Rails.configuration.x.console
-      saved = settings[:fleet_cmdb_dashboard_url]
-      settings[:fleet_cmdb_dashboard_url] = "https://fleet.example.net/"
-      example.run
-    ensure
-      settings[:fleet_cmdb_dashboard_url] = saved
-    end
+    before { fleet_cmdb_dashboard!("https://fleet.example.net/") }
 
     def agent!(name, **attributes)
       instance(name:, address: "module.#{name}", **attributes).tap do
@@ -189,8 +182,8 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.text).not_to match(/curl|install\.sh|--token/)
     end
 
-    it "shows no fleet-cmdb links until the dashboard's address is set" do
-      Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = nil
+    it "shows no fleet-cmdb links until the integration's public dashboard address is saved" do
+      fleet_cmdb_dashboard!(nil)
       shown = agent!("fleet")
       get instances_path
       expect(rows.first[6]).to eq("Installed")

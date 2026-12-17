@@ -386,11 +386,10 @@ RSpec.describe Runs::ApplyJob do
   it "retires the VM's host in fleet-cmdb in a run of its own once the retire is applied, or says to do it by hand (ADR 0015)" do
     approve
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up (Settings, Integrations, and fleet_cmdb_dashboard_url"))
+    expect(change.reload).to have_attributes(state: "applied", fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up in Settings, Integrations, so the console couldn't retire"))
     expect(Run.where(job_type: "fleet_retire")).to be_empty
 
-    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
-    stub_fleet_cmdb_dashboard
+    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
     change.update_columns(state: "applying", fleet_state: nil, fleet_note: nil, merge_sha: nil)
     run.update_columns(state: "queued")
     described_class.perform_now(run.id)
@@ -471,32 +470,6 @@ RSpec.describe Runs::ApplyJob do
       described_class.perform_now(run.id)
       expect(run.reload.state).to eq("succeeded")
       expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
-    end
-  end
-
-  describe "a fleet agent version change (FR-1.5, review R106-2)" do
-    let(:change) do
-      ChangeRequest.create!(root: ChangeRequest.agent_version_root, title: "Fleet agent 0.2.0 for new instances", state: "waiting_for_approval", plan_hash: plan.fingerprint,
-                            head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", files: [ { "agent_version" => "0.2.0" } ],
-                            kind: "agent_version", **ChangeRequest.requested_by(operator))
-    end
-
-    it "merges it and applies nothing, carrying nothing else on main along" do
-      approve
-      described_class.perform_now(run.id)
-      expect(change.reload).to have_attributes(state: "applied", merge_sha:)
-      expect(merge).to have_been_made
-      expect(fake.join("calls")).not_to exist # no clone, no terraform
-      expect(lines(run).join("\n")).to include("Merged: instances requested and images built from now on use fleet agent 0.2.0. Nothing to apply: no instance changes.")
-      expect(Run.where(job_type: "plan")).to be_empty # no instance changed
-    end
-
-    it "settles one merged before, whose apply stopped, without merging again" do
-      change.update!(merge_sha:, merged_at: Time.current)
-      approve
-      described_class.perform_now(run.id)
-      expect(change.reload.state).to eq("applied")
-      expect(merge).not_to have_been_made
     end
   end
 end

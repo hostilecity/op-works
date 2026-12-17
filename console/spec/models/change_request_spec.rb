@@ -80,13 +80,10 @@ RSpec.describe ChangeRequest do
 
     it "matches the files to the kind (review R91-7)" do
       delete = { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }
-      [ [ "request", [ delete ] ], [ "request", [ { "write" => write["write"].except("image_ovf") } ] ], [ "resize", [ delete ] ], [ "retire", [ write ] ],
-        [ "agent_version", [ write ] ], [ "request", [ { "agent_version" => "0.2.0" } ] ] ].each do |kind, files|
+      [ [ "request", [ delete ] ], [ "request", [ { "write" => write["write"].except("image_ovf") } ] ], [ "resize", [ delete ] ], [ "retire", [ write ] ] ].each do |kind, files|
         expect { described_class.propose!(root: "legacy/fleet", title: "x", files:, actor: operator, kind:) }.to raise_error(ActiveRecord::RecordInvalid, /Files must/), [ kind, files ].inspect
       end
       expect(described_class.propose!(root: "legacy/fleet", title: "x", files: [ delete ], actor: operator, kind: "retire").target_path).to eq(delete["delete"])
-      expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ { "agent_version" => "v1" } ], actor: operator, kind: "agent_version") }
-        .to raise_error(ActiveRecord::RecordInvalid, /Files aren't generated files/) # FR-1.5: a bare release only
     end
 
     it "approves a plan that needs the VM off only with the confirmation" do
@@ -96,19 +93,9 @@ RSpec.describe ChangeRequest do
       expect(change.approve!(actor: operator, plan_hash: "f" * 64, power_off: true)).to be(true)
     end
 
-    it "knows only its kinds" do
+    it "knows only its kinds, and no longer agent_version, which went with the version file (owner, 2026-12-17)" do
       expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ write ], actor: operator, kind: "rename") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
+      expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ write ], actor: operator, kind: "agent_version") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
     end
-  end
-
-  it "lets only one fleet agent change be pending, as the database enforces (FR-1.5, review R106-5)" do
-    files = [ { "agent_version" => "0.2.0" } ]
-    first = described_class.propose!(root: described_class.agent_version_root, title: "a", files:, kind: "agent_version", actor: operator)
-    expect { described_class.create!(root: described_class.agent_version_root, title: "b", files: [ { "agent_version" => "0.3.0" } ], kind: "agent_version", **described_class.requested_by(operator)) }
-      .to raise_error(ActiveRecord::RecordNotUnique)
-    first.update!(state: "rejected")
-    expect(described_class.propose!(root: described_class.agent_version_root, title: "c", files:, kind: "agent_version", actor: operator).agent_version).to eq("0.2.0")
-    expect(first.agent_version).to eq("0.2.0")
-    expect(described_class.new(kind: "retire").agent_version).to be_nil
   end
 end

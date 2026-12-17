@@ -13,6 +13,7 @@
           <td class="font-mono text-xs"><%= integration_summary(integration) %></td>
           <td>
             <%= integration_status(integration, state) %>
+            <% if (missing = integration_missing(integration)) %><div class="hint"><%= missing %></div><% end %>
             <% if state == :failed && (first = integration.check_results.find { !_1["ok"] && !_1["optional"] }) %>
               <div class="hint"><%= first["text"] %></div>
             <% end %>

@@ -30,7 +30,11 @@ class Integration < ApplicationRecord
   # A missing optional field is blank: one added since the integration was saved doesn't unset it (review R100-1). A
   # renamed field saved under its former name is saved: the state bucket's prefix before TENANT-CREATE, read through
   # Integrations::Checks::StateBucket.prefixes.
-  def set_up? = credential? && catalog.fields.all? { _1.saved?(settings) || _1.optional }
+  def set_up? = credential? && missing_fields.empty?
+
+  # The required fields with no saved value: on an integration saved before a field was added (fleet-cmdb's public
+  # dashboard address, owner 2026-12-17), what to add before it counts as set up again.
+  def missing_fields = catalog.fields.reject { _1.saved?(settings) || _1.optional }
 
   # Saves what an operator typed: settings, and a credential if one was given (blank keeps the saved one). Refuses with
   # Integrations::Invalid carrying errors by field, and saves nothing then. Audited with the secret by name only.

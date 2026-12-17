@@ -50,10 +50,11 @@
           <% if gated %><p class="pk-h"><%= gated %>.</p><% end %>
           <% if entry.egress.any? && !gated %><p class="pk-h" id="service_<%= entry.name %>_egress">Needs outbound to <%= entry.egress.to_sentence %> from a protected or private tenant: add them on its Access tab first.</p><% end %>
           <% backups_part = @request.catalog&.parts_of(entry.name)&.any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
-          <% if entry.inputs.any? || backups_part %>
+          <% if (entry.inputs.any? || backups_part) && !gated %>
             <div class="pk-x">
               <% if entry.inputs.any? %>
-                <%= render "instances/service_inputs", entry:, values: entry.inputs.keys.index_with { @request.typed(entry.name, _1) }.compact, scope: "vm_request", compact: true %>
+                <%= render "instances/service_inputs", entry:, values: entry.inputs.keys.index_with { @request.typed(entry.name, _1) }.compact, scope: "vm_request", compact: true,
+                                                       releases: (@request.agent_releases if entry.agent?) %>
               <% end %>
               <% if backups_part %>
                 <% backups = @request.backups %>
@@ -70,5 +71,5 @@
         </div>
       <% end %>
     </div>
-  <p class="hint text-[12.5px]">The fleet agent installs with the other services once the instance is created: the worker pre-registers the host in fleet-cmdb then, and its one-time token goes only to that Ansible run, never into git, the plan, logs or this page.</p>
+  <p class="hint text-[12.5px]">The fleet agent installs with the other services once the instance is created, at the release chosen in its card (the latest by default): the worker pre-registers the host in fleet-cmdb then, and its one-time token goes only to that Ansible run, never into git, the plan, logs or this page. fleet-cmdb's rollouts upgrade and roll it back after that.</p>
 </section>

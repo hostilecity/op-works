@@ -49,7 +49,7 @@ fi
 # not added to the VM's store. They protect the connection; the signature below is what proves the release.
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
   if ! fetch --max-filesize 64k "$raw/trust/$root" >> fleet-server-ca.pem; then
-    echo "fleet-agent-fetch: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version, and the tenant's egress to raw.githubusercontent.com" >&2
+    echo "fleet-agent-fetch: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check the release chosen at install, and the tenant's egress to raw.githubusercontent.com" >&2
     exit 1
   fi
 done

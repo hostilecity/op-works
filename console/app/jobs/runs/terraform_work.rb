@@ -160,8 +160,7 @@ module Runs
 
     # A committed value for a credential-bound variable fails the run before any credential is used.
     def refuse_bound_values!(workspace, root)
-      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"),
-                *root.glob("*.tfvars.json") ].select(&:file?)
+      files = [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::TenantsFile::PATH), *root.glob("*.tfvars"), *root.glob("*.tfvars.json") ].select(&:file?)
       pattern = /^\s*"?(#{self.class::BOUND_VARIABLES.join('|')})"?\s*[=:]/
       found = files.filter_map { |file| (name = file.read[pattern, 1]) && "#{name} in #{file.relative_path_from(workspace.join('repo'))}" }
       return if found.empty?
@@ -412,15 +411,15 @@ module Runs
       terraform_tool(log).run(%w[terraform apply -input=false -no-color -lock-timeout=5m -auto-approve plan.tfplan], env: terraform_env(workspace, root_key(workspace, root)), chdir: root.to_s)
     end
 
-    # Shared values first, then the fleet agent version the console sets (ADR 0013), the tenants file for the roots that
-    # read it (ADR 0021: the host and network roots make tenants from it, and a new tenant's root finds its port group in
-    # it; a legacy root only while it still declares the tenants variable, the exception of ADR 0023 point 1, as
-    # tf-config/bin/tf has it), then the root's own again so they win (review R76-2). The worker's -var flags come after.
+    # Shared values first, then the tenants file for the roots that read it (ADR 0021: the host and network roots make
+    # tenants from it, and a new tenant's root finds its port group in it; a legacy root only while it still declares the
+    # tenants variable, the exception of ADR 0023 point 1, as tf-config/bin/tf has it), then the root's own again so they
+    # win (review R76-2). The worker's -var flags come after. The fleet agent version file went on 2026-12-17 (owner).
     def var_files(workspace, root)
       key = root_key(workspace, root).to_s
       reads = Tenants::Roots.reads_tenants?(key) || Tenants::Roots.declares_tenants?(root.join("variables.tf"))
       tenants = workspace.join("repo", Generated::TenantsFile::PATH) if reads
-      [ workspace.join("repo/tf-config/shared.tfvars"), workspace.join("repo", Generated::AgentVersionFile::PATH), tenants, root.join("terraform.auto.tfvars") ]
+      [ workspace.join("repo/tf-config/shared.tfvars"), tenants, root.join("terraform.auto.tfvars") ]
         .compact.select(&:file?).map { "-var-file=#{_1}" }
     end
 

@@ -4,7 +4,6 @@ require "rails_helper"
 # already: whatever happens here leaves the change applied. Only the host the console pre-registered for this VM is
 # retired, by the id its request stored (review R107-B1).
 RSpec.describe Runs::FleetRetireJob do
-  before { stub_fleet_cmdb_dashboard }
   let(:operator) { create(:operator) }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
   let(:api) { "https://fleet.example.lan/api/operator/v1" }
@@ -20,7 +19,7 @@ RSpec.describe Runs::FleetRetireJob do
   let(:run) { change.reload.fleet_run }
 
   before do
-    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: credential, actor: operator) }
+    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: credential, actor: operator) }
     change.retire_fleet_host!(actor: operator)
   end
 

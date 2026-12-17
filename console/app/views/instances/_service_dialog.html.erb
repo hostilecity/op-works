@@ -11,6 +11,10 @@
 <% choice = form.backups || ServicesRequest::BACKUP_DEFAULTS %>
 <% back = operation == "install" ? instance_path(instance, tab: "services", q: params[:q].presence, show: params[:show].presence, category: params[:category].presence) : instance_path(instance, tab: entry.name) %>
 <% refusal = form.refusal %>
+<%# The fleet agent's install chooses a release from fleet-cmdb's, and is refused, before anything is typed, while they
+    can't be read or anything else stops it (owner, 2026-12-17). %>
+<% releases = form.agent_releases if operation == "install" && entry.agent? %>
+<% refusal ||= form.agent_refusal if releases %>
 <% title = operation == "install" ? "Install #{entry.title} on #{instance.name}" : "#{entry.title}'s settings on #{instance.name}" %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
@@ -38,14 +42,15 @@
       <% end %>
       <% with_inputs = [ *added.map { catalog.fetch(_1) }, entry ].select { _1.inputs.any? } %>
       <% if with_inputs.empty? %>
-        <p><%= operation == "install" && entry.agent? ? "Adds the fleet agent to #{instance.name}. The worker gets a one-time token from fleet-cmdb when it applies. " : "" %>No settings.</p>
+        <p>No settings.</p>
       <% else %>
         <h3>Settings</h3>
         <% with_inputs.each do |shown| %>
           <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
           <% values = form.services[shown.name].to_h %>
           <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
-          <%= render "service_inputs", entry: shown, values: %>
+          <% if shown.agent? %><p class="text-[13px]">Adds the fleet agent to <%= instance.name %>. The worker gets a one-time token from fleet-cmdb when it applies. fleet-cmdb's rollouts upgrade and roll it back after that.</p><% end %>
+          <%= render "service_inputs", entry: shown, values:, releases: (releases if shown.agent?) %>
         <% end %>
       <% end %>
       <%# Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): the outbound its tenant needs, read from the tenant's rules. %>

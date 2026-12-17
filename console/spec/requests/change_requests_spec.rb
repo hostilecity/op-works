@@ -224,10 +224,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
                             **ChangeRequest.requested_by(operator))
     end
 
-    before do
-      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
-      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
-    end
+    before { fleet_cmdb_dashboard! }
 
     it "shows each outcome, links the host, and retires it again only after a failure, and only while the name is free (review R107-B1)" do
       retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
@@ -260,7 +257,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
       Instance.update_all(removed_at: Time.current)
 
-      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
       get change_request_path(retire)
       expect(page.text).to include("Couldn't retire in fleet-cmdb", "The instance is retired either way.", "Retire in fleet-cmdb again")
@@ -274,7 +271,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     # FLEET-AGENT-SERVICE: the agent's Remove retires the host by the id the VM stores, and again only while it still does.
     it "retires the host of a Remove of the fleet agent again only while the VM still stores it" do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
-      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       removal = ChangeRequest.create!(root: "legacy/fleet", title: "Remove Fleet agent from web in fleet (Legacy)", kind: "services", state: "applied", fleet_host_id: 245,
                                       fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again",
                                       files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n", "uninstall" => [ "fleet_agent" ] } } ],

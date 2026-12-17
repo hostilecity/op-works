@@ -17,7 +17,7 @@ module Runs
   # hands it to the agent's stdin from a task with no_log: never git, a services file, a log, Activity or a command line.
   module FleetEnrollment
     AGENT = ServiceCatalog::FLEET_AGENT
-    NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations (with fleet_cmdb_dashboard_url in config/console.yml)".freeze
+    NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations".freeze
     # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says so when it
     # finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID). An offline host is only a warning here: an agent that
     # is installed but down (crashed, the VM was off) is left as it is, and the apply must go on.

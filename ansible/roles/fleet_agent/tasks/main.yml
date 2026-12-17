@@ -1,17 +1,18 @@
 ---
-# The fleet agent (FLEET-AGENT-SERVICE, FR-1.3, FR-4.1; ADR 0008 and 0015 as amended): the pinned release, downloaded
-# and checked against fleet-cmdb's release key at that release's tag (fetched each time, never pinned here), installed
-# and enrolled with a one-time token the worker got from fleet-cmdb for this host. The token reaches the agent only on
-# its stdin, from a task with no_log. An enrolled agent (by this role, or by cloud-init's first-boot enrollment before
-# it) is left as it is: a rerun changes nothing, and fleet-cmdb's rollouts update it.
+# The fleet agent (FLEET-AGENT-SERVICE, FR-1.3, FR-4.1; ADR 0008 and 0015 as amended): the release chosen at install
+# (the service's version input), downloaded and checked against fleet-cmdb's release key at that release's tag (fetched
+# each time, never pinned here), installed and enrolled with a one-time token the worker got from fleet-cmdb for this
+# host. The token reaches the agent only on its stdin, from a task with no_log. An enrolled agent (by this role, or by
+# cloud-init's first-boot enrollment before it) is left as it is: a rerun changes nothing, whatever the input says, and
+# fleet-cmdb's rollouts upgrade and roll it back.
 - name: Check the release and the server
   ansible.builtin.assert:
     that:
-      - fleet_agent_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - fleet_agent_version is match('^([0-9]+[.][0-9]+[.][0-9]+)?$')
       - fleet_agent_server is match('^https://[a-z0-9.-]+(:[0-9]{1,5})?$')
       - fleet_agent_host_id is match('^[0-9]{0,18}$')
     fail_msg: >-
-      fleet_agent_version must be a release such as 0.1.1 (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent),
+      fleet_agent_version (the service's version input) must be a release such as 0.1.1, or empty on an enrolled agent,
       the server an https:// address with no path, and fleet_agent_host_id (OP_WORKS_FLEET_HOST_ID) empty or a host id.
     quiet: true
 
@@ -58,6 +59,14 @@
                  ('The agent is not enrolled on this host and the run has no enrollment token. The console worker gets one from fleet-cmdb '
                   ~ 'when it applies; a run from a laptop sets OP_WORKS_FLEET_TOKEN.') }}
           when: fleet_agent_token | length == 0
+
+        # A services file written before the version input names no release, and an install needs one.
+        - name: Refuse without a release
+          ansible.builtin.fail:
+            msg: >-
+              This instance's services file names no fleet agent release (it was written before the release was chosen at
+              install): remove the fleet agent and install it again, which offers fleet-cmdb's releases.
+          when: fleet_agent_version | length == 0
 
         - name: Make the folder for the download-and-check script
           ansible.builtin.file:

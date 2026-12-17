@@ -219,9 +219,11 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-1.5 Fleet agent version
 
-- Settings shows the fleet agent release the fleet_agent role installs from now on (FLEET-AGENT-SERVICE), and that image builds record, with the change that set it and its history. (#104, ADR 0013)
-- An operator proposes a new version with a second factor; the console checks that fleet-cmdb serves the release and that its GitHub release exists, then opens a change that writes only `tf-config/generated/fleet_agent.tfvars`. One such change at a time.
-- Agents already running are updated by fleet-cmdb's rollouts, not by this setting.
+- *(Owner, 2026-12-17: these replace Settings, Fleet agent and the version file `tf-config/generated/fleet_agent.tfvars` of #104 and ADR 0013, which are gone.)*
+- The release is chosen when the fleet agent is installed: the install dialog, and the agent's card in Request instance's Services step, offer the releases fleet-cmdb serves (its `agent-v` tags on GitHub that its agent API serves, and that the instance's image family supports), the latest preselected. The choice is the service's version input in the instance's services file. (ADR 0008 and 0015 as amended)
+- While fleet-cmdb's releases can't be read, the install is refused and says why.
+- Upgrades and rollbacks of running agents are fleet-cmdb's: a rerun never changes an enrolled agent's version, and the console has no downgrade guard.
+- Image builds verify, and record, the latest release fleet-cmdb serves when the build starts.
 
 ### Phase 1 acceptance criteria
 

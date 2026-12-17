@@ -18,8 +18,9 @@ module Runs
   #   the worker starts (R93-4); the README says how to find a build VM left on the host.
   # - **Gates** (P3-GATES, FR-3.2, ADR 0014). The OVA is then test-booted on a throwaway VM, test-<version>, created with
   #   Terraform from tf-config/test-boot in this run's workspace, with local state, and destroyed whatever the result.
-  #   It must boot, finish cloud-init, grow its root filesystem to the test disk, and download and verify the pinned
-  #   agent release without enrolling; it reports through guestinfo, read over the vSphere API. Only an image that
+  #   It must boot, finish cloud-init, grow its root filesystem to the test disk, and download and verify the latest
+  #   agent release fleet-cmdb serves (Integrations::FleetReleases, read when the build starts; owner, 2026-12-17)
+  #   without enrolling; it reports through guestinfo, read over the vSphere API. Only an image that
   #   passes every gate is built; one that fails is failed with the gate named, and Alerts::CheckJob raises an alert.
   class ImageBuildJob < RunJob
     include TerraformWork
@@ -90,6 +91,7 @@ module Runs
         image.update!(os_version: iso[:version], iso_url: iso[:url], iso_sha256: iso[:sha256])
         log.console("Debian #{iso[:version]}: #{iso[:url]}, SHA-256 #{iso[:sha256]} (from Debian's SHA256SUMS).")
         prune_iso_cache(iso[:version])
+        agent_release!(image, log)
         in_workspace(run) do |workspace|
           commit = clone(log, workspace)
           image.update!(commit_sha: commit)
@@ -253,13 +255,17 @@ module Runs
 
       packages = output.join("packages.txt")
       list = packages.file? ? packages.read.lines.map(&:strip).grep(/\A[a-z0-9][a-z0-9+.:-]* \S+\z/).join("\n") : ""
-      image.update!(ova_path: ova.to_s, ova_sha256: actual, packages: list, package_count: list.lines.size, agent_version: agent_version(workspace))
+      image.update!(ova_path: ova.to_s, ova_sha256: actual, packages: list, package_count: list.lines.size)
     end
 
-    # The release the build records: the console's version file (ADR 0013), else shared.tfvars as before it existed.
-    def agent_version(workspace)
-      [ Generated::AgentVersionFile::PATH, "tf-config/shared.tfvars" ].lazy.map { workspace.join("repo", _1) }.select(&:file?)
-        .map { Generated::AgentVersionFile.read(_1.read) }.find(&:itself)
+    # The release the test boot verifies and the build records: the latest fleet-cmdb serves, for any family (the gate
+    # installs nothing, ADR 0020). Read before Packer starts, so a build that couldn't pass the agent gate stops at once.
+    def agent_release!(image, log)
+      version = Integrations::FleetReleases.versions.first
+      image.update!(agent_version: version)
+      log.console("Fleet agent #{version}: the latest release fleet-cmdb serves, which the test boot verifies.")
+    rescue Integrations::FleetReleases::Unreadable => e
+      raise Runs::Failure.new("refused", "the test boot verifies the latest fleet agent release, and fleet-cmdb's releases can't be read: #{e.message}")
     end
 
     # In chunks, with a heartbeat between them: hashing a multi-GB OVA takes longer than a run may go silent (R93-8).
@@ -300,7 +306,7 @@ module Runs
       refuse_bound_values!(workspace, root)
       name = "test-#{image.version}"
       vsphere = @integrations["vsphere"].settings
-      vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
+      vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}", "-var=fleet_agent_version=#{image.agent_version}",
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)

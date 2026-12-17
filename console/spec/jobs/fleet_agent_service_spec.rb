@@ -64,10 +64,9 @@ RSpec.describe "The fleet agent as a service" do
     job.send(:fleet_env, RunLog.new(run), "legacy/shadetree", "stg-shadetree", content)
   end
 
-  def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: credential, actor: operator) }
+  def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: credential, actor: operator) }
 
   before do
-    stub_fleet_cmdb_dashboard
     StoredCatalog.record!(catalog:, commit_sha: main_sha)
     Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: ssh_key, actor: operator) }
     fleet_cmdb!
@@ -207,6 +206,7 @@ RSpec.describe "The fleet agent as a service" do
     expect(lines(change.apply_run)).to include("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
     # Recorded outside the transaction that rolled back: the page offers the way out, and a reinstall waits for it.
     expect(change).to have_attributes(fleet_state: "retire_failed", fleet_host_id: 245, fleet_retire_again?: true)
+    stub_fleet_releases # an install reads the releases it offers (owner, 2026-12-17)
     expect(ServicesRequest.install(instance:, service: "fleet_agent").agent_refusal).to start_with("Change ##{change.id} removed the fleet agent")
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_call_original
     expect(change.retire_fleet_host!(actor: operator, again: true)).to be(true)
