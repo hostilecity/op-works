@@ -36,4 +36,6 @@ inputs:
     description: A /24 the app trusts as its proxy network. If the network exists with another subnet, the run stops.
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check --diff.
-uninstall: The container and its data in /opt/postgres stay on the VM. The databases are the app's data; back them up and retire the VM instead of deleting them.
+uninstall: >-
+  The container and its data in /opt/postgres stay on the VM. The databases are the app's data; back them up and retire
+  the VM instead of deleting them.
