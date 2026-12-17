@@ -161,24 +161,29 @@ RSpec.describe Tenants do
 
   # Each layout is built here, never read from main's tf-config: the owner deletes legacy roots through the console, so a
   # spec that read them would break on the next deletion (as it did on shadetree's, change #24).
-  it "checks each legacy tenant's root folder where the repository is checked out, unless it's deleted, and nothing without a database" do
+  it "warns of each current legacy tenant with no root folder where the repository is checked out, never refusing boot" do
     none = { deleted_legacy_tenants: [] }
+    allow(Rails.logger).to receive(:warn)
     Dir.mktmpdir do |dir|
       repo = Pathname(dir)
-      expect(described_class.check_roots!(repo:, console: none)).to be(true) # no tf-config: the web image
+      expect(described_class.check_roots!(repo:, console: none)).to eq([]) # no tf-config: the web image
       Tenant::LEGACY_NAMES.each { FileUtils.mkdir_p(repo.join("tf-config/projects", _1)) }
-      expect(described_class.check_roots!(repo:, console: none)).to be(true)
+      expect(described_class.check_roots!(repo:, console: none)).to eq([])
+      expect(Rails.logger).not_to have_received(:warn)
       FileUtils.rm_rf(repo.join("tf-config/projects/platform"))
-      expect { described_class.check_roots!(repo:, console: none) }.to raise_error(ArgumentError, "legacy tenant platform has no root folder (tf-config/projects/platform)")
-      # Deleted in config/console.yml (a development database seeded before the deletion keeps the row current) or marked deleted.
-      expect(described_class.check_roots!(repo:, console: { deleted_legacy_tenants: %w[platform] })).to be(true)
+      expect(described_class.check_roots!(repo:, console: none)).to eq(%w[platform])
+      expect(Rails.logger).to have_received(:warn).with("legacy tenant platform has no root folder in this checkout (tf-config/projects/platform): deleted on main?")
+      # Deleted in config/console.yml or marked deleted: not warned of.
+      expect(described_class.check_roots!(repo:, console: { deleted_legacy_tenants: %w[platform] })).to eq([])
       Tenant.find_by!(key: "legacy/platform").update!(deleted_at: Time.current)
-      expect(described_class.check_roots!(repo:, console: none)).to be(true)
+      expect(described_class.check_roots!(repo:, console: none)).to eq([])
+      FileUtils.rm_rf(repo.join("tf-config/projects")) # every legacy root deleted from main: it still boots
+      expect(described_class.check_roots!(repo:, console: none)).to eq(%w[fleet homealert shadetree])
     end
     allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::ConnectionNotEstablished)
     Dir.mktmpdir do |dir|
       FileUtils.mkdir_p(File.join(dir, "tf-config"))
-      expect(described_class.check_roots!(repo: Pathname(dir))).to be(true)
+      expect(described_class.check_roots!(repo: Pathname(dir))).to eq([])
     end
   end
 
@@ -211,13 +216,17 @@ RSpec.describe Tenants do
     end
   end
 
+  # The image (no tf-config/) with no deletions in config/console.yml: every legacy tenant is one to seed. Main's own
+  # checkout isn't read, since it may hold no legacy root at all.
   it "refuses to boot on a database with no legacy tenants, except for a rake task" do
-    expect(described_class.check_rows!).to be(true)
+    allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(deleted_legacy_tenants: []))
+    image = Pathname("/nonexistent")
+    expect(described_class.check_rows!(repo: image)).to be(true)
     Tenant.where(legacy: true).delete_all
-    expect { described_class.check_rows!(tasks: []) }.to raise_error(ArgumentError, /no legacy tenants: run bin\/rails db:seed/)
-    expect(described_class.check_rows!(tasks: %w[db:prepare])).to be(true)
-    expect(described_class.check_rows!(tasks: %w[tailwindcss:build])).to be(true)
+    expect { described_class.check_rows!(tasks: [], repo: image) }.to raise_error(ArgumentError, /no legacy tenants: run bin\/rails db:seed/)
+    expect(described_class.check_rows!(tasks: %w[db:prepare], repo: image)).to be(true)
+    expect(described_class.check_rows!(tasks: %w[tailwindcss:build], repo: image)).to be(true)
     allow(Tenant).to receive(:table_exists?).and_raise(ActiveRecord::NoDatabaseError)
-    expect(described_class.check_rows!(tasks: [])).to be(true)
+    expect(described_class.check_rows!(tasks: [], repo: image)).to be(true)
   end
 end
