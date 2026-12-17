@@ -97,7 +97,10 @@
         <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
       <% end %>
     <% elsif @change.plan_again? %>
-      <p><%= if @change.merged? then "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan."
+      <%# A Remove of the fleet agent whose uninstall ran before the rest failed (FLEET-AGENT-SERVICE): that part is done. %>
+      <% uninstalled = @change.removes_agent? && @change.fleet_state.present? %>
+      <p><%= if uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
+             elsif @change.merged? then "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan."
              elsif @change.replan? then "Nothing was merged or applied. Once what refused its plan is dealt with, Plan again plans pull request ##{@change.pr_number}'s head again. Reject it instead, and the console closes the pull request."
              else "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so."
              end %></p>
@@ -115,7 +118,7 @@
         <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Its apply stops, and nothing is merged or applied." } } %>
       <% end %>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (if @change.superseded_by_id then "Nothing was merged: change ##{@change.superseded_by_id}, a later change of its file, took its place. A worker run closes its pull request on GitHub." elsif @change.kind == "move" then "Merged, then reverted: its files are back as they were." else "Merged, then replaced by its tenant's deletion, which wrote the tenants file again." end), "failed" => "Nothing was merged or applied. #{'A worker run closes its pull request on GitHub. ' if @change.pr_number}#{@change.kind == 'agent_version' ? 'Propose it again in Settings, Fleet agent.' : 'Make a new request to try again.'}" }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (if @change.superseded_by_id then "Nothing was merged: change ##{@change.superseded_by_id}, a later change of its file, took its place. A worker run closes its pull request on GitHub." elsif @change.kind == "move" then "Merged, then reverted: its files are back as they were." else "Merged, then replaced by its tenant's deletion, which wrote the tenants file again." end), "failed" => "#{@change.removes_agent? && @change.fleet_state.present? ? 'Ansible uninstalled the fleet agent before the rest failed: its host in fleet-cmdb is below.' : 'Nothing was merged or applied.'} #{'A worker run closes its pull request on GitHub. ' if @change.pr_number}#{@change.kind == 'agent_version' ? 'Propose it again in Settings, Fleet agent.' : 'Make a new request to try again.'}" }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
   </section>

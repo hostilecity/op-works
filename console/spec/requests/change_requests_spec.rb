@@ -293,6 +293,15 @@ RSpec.describe "Changes", :signed_in, type: :request do
       other = ChangeRequest.create!(root: "legacy/fleet", title: "Services on web", kind: "services", state: "applied", fleet_state: "retire_failed",
                                     files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n" } } ], **ChangeRequest.requested_by(operator))
       expect([ other.removes_agent?, other.fleet_retire_again?, other.retire_fleet_host!(actor: operator) ]).to eq([ false, false, false ])
+
+      # Failed after its uninstall: that part is done, and the page says so rather than "nothing was applied".
+      removal.update_columns(state: "failed", merge_sha: "c" * 40, fleet_state: "retire_failed")
+      get change_request_path(removal)
+      expect(page.text).to include("The pull request was merged and Ansible uninstalled the fleet agent", "Retire in fleet-cmdb again")
+      removal.update_columns(merge_sha: nil)
+      get change_request_path(removal)
+      expect(page.text).to include("Ansible uninstalled the fleet agent before the rest failed")
+      expect(page.text).not_to include("Nothing was merged or applied")
     end
   end
 

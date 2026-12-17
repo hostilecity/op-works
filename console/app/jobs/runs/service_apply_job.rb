@@ -7,13 +7,16 @@ module Runs
   #
   # The fleet agent (FLEET-AGENT-SERVICE): when main's file lists it, the worker gets its one-time token from fleet-cmdb
   # first (Runs::FleetEnrollment). A change that removes it plays fleet_agent_remove.yml before the services, which really
-  # uninstalls it, and once applied retires its host in fleet-cmdb in a fleet_retire run of its own.
+  # uninstalls it, and as soon as that has finished retires its host in fleet-cmdb in a fleet_retire run of its own,
+  # whatever the rest of the apply does.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
     include FleetEnrollment
 
     job_type "service_apply"
     NEEDED = %w[github vm_access].freeze
+    # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
+    READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[applying]
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
@@ -46,6 +49,7 @@ module Runs
 
           remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
           recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
+          drop_unused_host(run, log, change.root, change.instance_name)
           unless recap&.finished?
             raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
           end
@@ -86,7 +90,11 @@ module Runs
       change.update!(fleet_host_id: id)
       log.console("Retiring #{change.instance_name}'s host in fleet-cmdb (##{id}) in a run of its own.") if change.retire_fleet_host!(actor: run.starter)
     rescue StandardError => e
-      log.console("Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again.")
+      # Its own write, outside the transaction that rolled back: the change's page then shows the host and offers to
+      # retire it again, and a reinstall waits for that (review of #313).
+      note = "Couldn't start retiring the host in fleet-cmdb (#{e.class.name.demodulize}); the change's page offers it again."
+      ChangeRequest.where(id: change.id, fleet_state: nil).update_all(fleet_state: "retire_failed", fleet_note: note, updated_at: Time.current)
+      log.console(note)
     end
 
     # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,

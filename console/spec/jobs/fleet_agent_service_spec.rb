@@ -76,8 +76,9 @@ RSpec.describe "The fleet agent as a service" do
     recap
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
-      # recap_main, when there, is playbook.yml's alone: the uninstall finished, the services didn't.
-      "ansible-playbook" => %(echo "PLAY RECAP ****"; if [ "$1" = playbook.yml ] && [ -f "#{fake}/recap_main" ]; then cat "#{fake}/recap_main"; else cat "#{fake}/recap"; fi; echo) }.each do |tool, body|
+      # recap_main, when there, is playbook.yml's alone: the uninstall finished, the services didn't. report, when there,
+      # is what the play printed before its recap.
+      "ansible-playbook" => %(cat "#{fake}/report" 2>/dev/null; echo "PLAY RECAP ****"; if [ "$1" = playbook.yml ] && [ -f "#{fake}/recap_main" ]; then cat "#{fake}/recap_main"; else cat "#{fake}/recap"; fi; echo) }.each do |tool, body|
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
       fake.join(tool).chmod(0o755)
     end
@@ -204,6 +205,44 @@ RSpec.describe "The fleet agent as a service" do
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
     expect(change.state).to eq("applied")
     expect(lines(change.apply_run)).to include("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+    # Recorded outside the transaction that rolled back: the page offers the way out, and a reinstall waits for it.
+    expect(change).to have_attributes(fleet_state: "retire_failed", fleet_host_id: 245, fleet_retire_again?: true)
+    expect(ServicesRequest.install(instance:, service: "fleet_agent").agent_refusal).to start_with("Change ##{change.id} removed the fleet agent")
+    allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_call_original
+    expect(change.retire_fleet_host!(actor: operator, again: true)).to be(true)
+    expect(change.reload).to have_attributes(fleet_state: "retiring", fleet_run: have_attributes(job_type: "fleet_retire"))
+  end
+
+  # Review of #313: a VM whose agent was enrolled before the console stored ids, maybe under another hostname. The worker
+  # pre-registers a host by the VM's name and gives a token; the role finds the agent and says so; the worker retires the
+  # host it made and keeps nothing.
+  it "retires the host it pre-registered when the role finds an agent enrolled already, and keeps no id" do
+    preregisters.to_return(issued(245))
+    answer("report", %(ok: [#{host_name}] => {\n    "msg": "#{Runs::FleetEnrollment::ENROLLED_ALREADY}"\n}\n))
+    retire = stub_request(:post, "#{api}/hosts/245/retire").with(body: { hostname: "stg-shadetree" }.to_json).to_return(json({ host: host(245, state: "retired") }))
+    change = apply!({ "fleet_agent" => {} })
+    expect(change.state).to eq("applied")
+    expect(retire).to have_been_made.once
+    expect(instance.reload).to have_attributes(fleet_host_id: nil, fleet_liveness: nil)
+    expect(tool_calls("ansible-playbook").sole["env"]["ANSIBLE_DISPLAY_OK_HOSTS"]).to eq("True") # the report is an ok result
+    expect(lines(change.apply_run)).to include("stg-shadetree's agent was enrolled already, under a host the console didn't record: fleet-cmdb host #245, which this run " \
+                                               "pre-registered, is retired again and not kept. Remove of the agent on stg-shadetree leaves its real host to retire in fleet-cmdb by hand.")
+
+    instance.update!(fleet_host_id: 245)
+    reads(245, state: "pending")
+    stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(issued(245))
+    retire.to_return(json({ error: { code: "internal_error" } }, status: 500))
+    change.update_columns(state: "rejected")
+    change = apply!({ "fleet_agent" => {} })
+    expect(instance.reload.fleet_host_id).to be_nil
+    expect(lines(change.apply_run).join("\n")).to include("isn't kept; retiring it failed (fleet-cmdb answered HTTP 500 (internal_error)): retire it in fleet-cmdb by hand.")
+
+    # Enrolled already with no token given (the worker made no host): nothing to retire.
+    reads(246, state: "active", liveness: "online")
+    instance.update!(fleet_host_id: 246)
+    change.update_columns(state: "rejected")
+    apply!({ "fleet_agent" => {} })
+    expect(instance.reload.fleet_host_id).to eq(246)
   end
 
   it "retires the host as soon as the uninstall finished, even when the services then fail" do

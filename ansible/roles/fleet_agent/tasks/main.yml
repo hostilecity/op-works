@@ -12,7 +12,7 @@
       - fleet_agent_host_id is match('^[0-9]{0,18}$')
     fail_msg: >-
       fleet_agent_version must be a release such as 0.1.1 (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent),
-      and the server an https:// address with no path.
+      the server an https:// address with no path, and fleet_agent_host_id (OP_WORKS_FLEET_HOST_ID) empty or a host id.
     quiet: true
 
 - name: Install and enroll the fleet agent
@@ -22,6 +22,13 @@
       ansible.builtin.stat:
         path: "{{ fleet_agent_config }}"
       register: fleet_agent_config_file
+
+    # A token for this run means the worker pre-registered a host (or renewed one) for this VM; an agent enrolled already
+    # is under another host the console didn't record. This line tells the worker, which retires the host it made.
+    - name: Report an agent enrolled already
+      ansible.builtin.debug:
+        msg: "op-works-fleet-agent: enrolled already"
+      when: fleet_agent_config_file.stat.exists and fleet_agent_token | length > 0
 
     # First-boot enrollment (before FLEET-AGENT-SERVICE) shredded it after the install; one left means that install
     # stopped part-way, and its token is spent either way.

@@ -49,7 +49,7 @@ RSpec.describe AddFleetAgentService do
       INSERT INTO change_requests (root, title, kind, files, state, fleet_state, requested_by_type, requested_by_label, target_path, created_at, updated_at)
       VALUES ('legacy/fleet', 'Request web', 'request', '[]'::jsonb, 'proposing', 'registering', 'system', 'system', 'tf-config/projects/fleet/instance_web.tf', now(), now())
     SQL
-    %w[queued succeeded].each do |state|
+    %w[queued running succeeded].each do |state|
       connection.execute("INSERT INTO runs (job_type, state, parameters, started_by_type, started_by_label, created_at, updated_at) " \
                          "VALUES ('fleet_preregister', '#{state}', '{}'::jsonb, 'system', 'system', now(), now())")
     end
@@ -61,7 +61,7 @@ RSpec.describe AddFleetAgentService do
     # A request still pre-registering can't go on: it fails, saying why, and its run ends.
     expect(connection.select_rows("SELECT state, fleet_state, failure FROM change_requests WHERE title = 'Request web'"))
       .to eq([ [ "failed", "register_failed", described_class::STOPPED ] ])
-    expect(connection.select_rows("SELECT state, failure_reason FROM runs WHERE job_type = 'fleet_preregister' ORDER BY id")).to eq([ %w[failed refused], [ "succeeded", nil ] ])
+    expect(connection.select_rows("SELECT state, failure_reason FROM runs WHERE job_type = 'fleet_preregister' ORDER BY id")).to eq([ %w[failed refused], %w[failed refused], [ "succeeded", nil ] ])
     expect(connection.column_exists?(:change_requests, :token_box)).to be(false)
 
     migration.migrate(:down)

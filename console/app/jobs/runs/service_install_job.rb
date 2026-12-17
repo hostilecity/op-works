@@ -15,6 +15,8 @@ module Runs
 
     job_type "service_install"
     NEEDED = %w[github vm_access].freeze
+    # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
+    READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[applied]
     validate_parameters do |values|
@@ -47,6 +49,7 @@ module Runs
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
         recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content)), check: false)
+        drop_unused_host(run, log, change.root, name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 
         read_liveness(log, change.root, name) if listed?(content)

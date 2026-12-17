@@ -21,6 +21,8 @@ module Runs
     # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says so when it
     # finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID). An offline host is only a warning here: an agent that
     # is installed but down (crashed, the VM was off) is left as it is, and the apply must go on.
+    # What the role prints when it was given a token but found an agent enrolled already (AnsibleWork#play_messages).
+    ENROLLED_ALREADY = "op-works-fleet-agent: enrolled already".freeze
     OFFLINE = "fleet-cmdb has host #%<id>d offline: if its agent is installed, it is left as it is; if not, the play says to retire " \
               "#%<id>d in fleet-cmdb first".freeze
 
@@ -84,6 +86,7 @@ module Runs
         return enrolled(log, instance, stored)
       when "pending"
         log.console("fleet-cmdb's host ##{stored.id} for #{instance.name} is pending: asking for a new one-time token for it.")
+        @fleet_issued = stored.id
         return [ @fleet.enrollment_token(stored.id).token, nil ]
       end
       preregister(log, instance)
@@ -118,6 +121,7 @@ module Runs
         return existing(log, instance, e.host_id)
       end
       instance.update_columns(fleet_host_id: issued.host.id)
+      @fleet_issued = issued.host.id
       log.console("fleet-cmdb host ##{issued.host.id} is pending; its one-time token goes to this run alone (it expires #{issued.expires_at.utc.iso8601}).")
       [ issued.token, nil ]
     end
@@ -145,7 +149,25 @@ module Runs
       log.console("fleet-cmdb already has a pending host named #{instance.name} (##{id}) the console pre-registered: asking for a new token for it.")
       issued = @fleet.enrollment_token(id)
       instance.update_columns(fleet_host_id: id)
+      @fleet_issued = id
       [ issued.token, nil ]
+    end
+
+    # After the play, when the worker issued a token for this run but the role found an agent enrolled already (under a
+    # host the console didn't record, such as one enrolled before the console stored ids, maybe under another hostname):
+    # the pending host it made or renewed is retired in fleet-cmdb and forgotten on the instance, so no phantom host is
+    # left or taken for the VM's (review of #313). The VM's real host stays unrecorded: Remove leaves it to retire by hand.
+    def drop_unused_host(run, log, tenant, name)
+      id = @fleet_issued
+      return unless id && play_messages(run, ENROLLED_ALREADY).any?
+
+      Instance.where(tenant:, name:, fleet_host_id: id).update_all(fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil)
+      @fleet.retire(id, hostname: name)
+      log.console("#{name}'s agent was enrolled already, under a host the console didn't record: fleet-cmdb host ##{id}, which this run pre-registered, " \
+                  "is retired again and not kept. Remove of the agent on #{name} leaves its real host to retire in fleet-cmdb by hand.")
+    rescue Integrations::Http::Unreachable, Integrations::FleetCmdb::Refused => e
+      log.console("#{name}'s agent was enrolled already, so fleet-cmdb host ##{id}, which this run pre-registered, isn't kept; retiring it failed " \
+                  "(#{e.message}): retire it in fleet-cmdb by hand.")
     end
 
     # After a run that installed or checked the agent: whether fleet-cmdb has the host online, for its card. A failure
