@@ -35,7 +35,7 @@ class AgentVersionRequest
     @checks = [ Thread.new { fleet_cmdb_serves(settings) }, Thread.new { tag_exists } ].map(&:value)
     return nil unless @checks.all?(&:ok)
 
-    ChangeRequest.propose!(root: ChangeRequest.agent_version_root, title: "Fleet agent #{version} for new VMs",
+    ChangeRequest.propose!(root: ChangeRequest.agent_version_root, title: "Fleet agent #{version} for new instances",
                            files: [ { "agent_version" => version } ], kind: "agent_version", actor:,
                            audit: { "fleet_agent_version" => [ current_version, version ] })
   rescue ActiveRecord::RecordNotUnique # another proposal won the race for the file's one pending change
@@ -74,7 +74,7 @@ class AgentVersionRequest
 
     response = Integrations::Http.new(pin: settings["certificate_sha256"], timeout: TIMEOUT).get("#{settings['url']}/api/v1/releases/#{version}/manifest")
     return Check.new(true, "fleet-cmdb serves release #{version}") if response.ok?
-    return Check.new(false, "fleet-cmdb doesn't serve #{version}: import the release in fleet-cmdb first, or new VMs would fail to enroll") if response.status == 404
+    return Check.new(false, "fleet-cmdb doesn't serve #{version}: import the release in fleet-cmdb first, or new instances would fail to enroll") if response.status == 404
 
     Check.new(false, "fleet-cmdb answered HTTP #{response.status} for release #{version}: nothing was opened, try again")
   rescue Integrations::Http::Unreachable => e

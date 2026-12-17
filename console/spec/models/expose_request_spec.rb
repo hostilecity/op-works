@@ -24,7 +24,7 @@ RSpec.describe ExposeRequest do
     exposed!(stg, "https")
     taken = request("expose", { name: "https", ports: "8443", protocol: "TCP" })
     expect(taken.submit!(actor: operator)).to be_nil
-    expect(taken.errors.full_messages).to eq([ "Name is exposed already on this VM" ])
+    expect(taken.errors.full_messages).to eq([ "Name is exposed already on this instance" ])
     expect(request("expose", { name: "Web", ports: "0", protocol: "ICMP" }).tap(&:valid?).errors.full_messages)
       .to eq([ "Name must be lowercase letters, digits and -, starting with a letter, 31 at most", "Protocol is not included in the list", "Ports must be ports or ranges, such as 5432 or 8000-8010" ])
     expect(request("expose", { name: "web", ports: "9000-8000", protocol: "TCP" }).tap(&:valid?).errors.full_messages).to eq([ "Ports must be ports or ranges, such as 5432 or 8000-8010" ])

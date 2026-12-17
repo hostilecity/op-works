@@ -35,7 +35,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     expect { propose }.to change(ChangeRequest, :count).by(1).and change(Run, :count).by(1)
     change = ChangeRequest.last
     expect(change).to have_attributes(kind: "agent_version", root: ChangeRequest.agent_version_root, files: [ { "agent_version" => "0.2.0" } ],
-                                      target_path: "tf-config/generated/fleet_agent.tfvars", title: "Fleet agent 0.2.0 for new VMs", agent_version: "0.2.0")
+                                      target_path: "tf-config/generated/fleet_agent.tfvars", title: "Fleet agent 0.2.0 for new instances", agent_version: "0.2.0")
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to start_with("Proposed fleet agent 0.2.0.")
     expect(AuditEvent.find_by!(action: "change_request.proposed").changeset)
@@ -84,7 +84,7 @@ RSpec.describe "Fleet agent", :signed_in, type: :request do
     stub_request(:get, tag).to_return(status: 404)
     expect { propose }.not_to change(ChangeRequest, :count)
     expect(page.at_css("[role=alert]").text).to include("Nothing was opened.", "fleet-cmdb doesn't serve 0.2.0")
-    expect(checks).to eq([ "fleet-cmdb doesn't serve 0.2.0: import the release in fleet-cmdb first, or new VMs would fail to enroll",
+    expect(checks).to eq([ "fleet-cmdb doesn't serve 0.2.0: import the release in fleet-cmdb first, or new instances would fail to enroll",
                            "No tag agent-v0.2.0 in hostilecity/fleet-cmdb on GitHub: publish the release there first" ])
     stub_request(:get, manifest).to_return(status: 502)
     stub_request(:get, tag).to_return(status: 500)

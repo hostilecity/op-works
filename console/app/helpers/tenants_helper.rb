@@ -46,10 +46,10 @@ module TenantsHelper
   # Why none of a legacy tenant's VMs can move out now, or nil (TENANT-MOVE): none left, or no new tenant ready with its
   # root written to take them.
   def tenant_move_refusal(page)
-    return "#{page.tenant.label} has no VMs left to move." if page.instances.empty?
+    return "#{page.tenant.label} has no instances left to move." if page.instances.empty?
     return nil if Tenant.current.networked.exists?(state: "ready", root_written: true)
 
-    "No new tenant can take its VMs yet: create one on Tenants, and move them once it's ready with its root written."
+    "No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written."
   end
 
   def tenant_move_out_path(page)
@@ -79,7 +79,7 @@ module TenantsHelper
 
   def tenant_vms_signal(page)
     legacy = page.to_move.size
-    TenantSignal.new(label: "VMs", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
+    TenantSignal.new(label: "Instances", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
                      detail: legacy.positive? ? "#{legacy} still on a legacy /24" : "All in the tenant")
   end
 

@@ -17,7 +17,7 @@ module RunnerHelper
     case read.state
     when "online" then [ "Online", "", runner_since(vm) ]
     when "busy" then [ "Busy", "info", runner_since(vm) ]
-    when "unreachable" then [ "Offline", "bad", "The VM couldn't be reached" ]
+    when "unreachable" then [ "Offline", "bad", "The instance couldn't be reached" ]
     when "failed" then [ "Not known", "warn", "The last read failed" ]
     else [ "Offline", "bad", runner_offline_reason(vm) ]
     end

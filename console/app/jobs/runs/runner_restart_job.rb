@@ -29,7 +29,7 @@ module Runs
         fail!(run, "refused", "A job was still running after 30 minutes, so the runner wasn't restarted. Retry once it ends.") if report["busy"] || !report["restarted"]
 
         unless report["active"] == "active"
-          fail!(run, "check_failed", "#{name}'s runner was restarted, but its service is #{report['active'].presence || 'in an unknown state'}, not active: read its journal on the VM.")
+          fail!(run, "check_failed", "#{name}'s runner was restarted, but its service is #{report['active'].presence || 'in an unknown state'}, not active: read its journal on the instance.")
         end
 
         summary = "Restarted #{name}'s runner: its service is active."

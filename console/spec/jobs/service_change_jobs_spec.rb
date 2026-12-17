@@ -98,7 +98,7 @@ RSpec.describe "Services change jobs" do
       Integration.for("vm_access").destroy!
       change = propose
       described_class.perform_now(Run.where(job_type: "service_propose").last.id)
-      expect(change.reload).to have_attributes(state: "failed", failure: "VM access (SSH) is not set up in Settings, Integrations")
+      expect(change.reload).to have_attributes(state: "failed", failure: "Instance access (SSH) is not set up in Settings, Integrations")
     end
   end
 

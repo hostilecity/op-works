@@ -197,12 +197,12 @@ RSpec.describe "Move jobs" do
       expect(lines(change.plan_run || Run.where(job_type: "propose").last)).to include("sandbox's guest tools don't say whether it uses DHCP: make sure it does, or the move stops waiting for its tenant address.")
 
       fake.join("state_shadetree.json").write(source_state.merge("resources" => source_state["resources"].first(1)).to_json)
-      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no DNS record at module.sandbox: refresh, and move a VM the console sees in its state")
+      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no DNS record at module.sandbox: refresh, and move an instance the console sees in its state")
       bad_id = source_state.deep_dup.tap { _1["resources"].last["instances"].first["attributes"]["zone_id"] = "nope" }
       fake.join("state_shadetree.json").write(bad_id.to_json)
       expect(proposed.failure).to eq("sandbox's DNS record in shadetree (Legacy)'s state has no zone and record ID to import")
       fake.join("state_shadetree.json").write("")
-      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no VM at module.sandbox: refresh, and move a VM the console sees in its state")
+      expect(proposed.failure).to eq("shadetree (Legacy)'s state has no instance at module.sandbox: refresh, and move an instance the console sees in its state")
       fake.join("state_shadetree.json").write("{")
       expect(proposed.failure).to eq("terraform state pull gave no JSON state")
 

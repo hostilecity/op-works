@@ -28,7 +28,7 @@ The owner protects hosted applications in the Cloudflare Zero Trust dashboard: a
 - **Sessions:** 30 minutes, 6 hours, 24 hours (default), 7 days or 30 days.
 - **Bypass is for everyone;** no IP or other rules.
 - **Removing protection** asks for the hostname typed and a fresh authenticator code before its change opens. The change's approval then asks again, as every approval does.
-- **The token:** the existing Cloudflare integration's token gains the two Access permissions (ADR 0025 point 3).
+- **The token:** the existing Cloudflare integration's token gains the two Access permissions (ADR 0025 point 3). One Cloudflare token for every root, with the union of what the console's Cloudflare features need: Zone › Zone › Read and Zone › DNS › Edit on its zones (VM-DNS-ZONE), Account › Cloudflare Tunnel › Edit (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment), and Account › Access: Apps and Policies › Edit and Account › Access: Identity Providers › Read (CLOUDFLARE-ACCESS-SERVICE, ADR 0025).
 
 ## Terraform
 

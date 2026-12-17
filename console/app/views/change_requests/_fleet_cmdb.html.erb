@@ -15,16 +15,16 @@
   <% if change.fleet_state == "registered" %>
     <p class="hint">
       <% if change.token_box %>
-        Its one-time token is sealed to the worker until the apply and goes only into the VM's user data.<% if change.open? && change.approve_by %> Approve before <%= clock(change.approve_by) %>.<% end %>
+        Its one-time token is sealed to the worker until the apply and goes only into the instance's user data.<% if change.open? && change.approve_by %> Approve before <%= clock(change.approve_by) %>.<% end %>
       <% elsif change.applied? %>
-        The VM has its token in its user data; the console holds none now.
+        The instance has its token in its user data; the console holds none now.
       <% else %>
         The console no longer holds its token. The host stays pending in fleet-cmdb and counts toward the console's cap of pending hosts (25 by default):
         retire it there, or request the name again to reuse it.
       <% end %>
     </p>
   <% elsif change.fleet_state == "retire_failed" %>
-    <p class="hint">The VM is retired either way.</p>
+    <p class="hint">The instance is retired either way.</p>
   <% end %>
   <% if %w[retire_failed unchecked].include?(change.fleet_state) && change.name_in_use? %>
     <p class="hint"><%= change.instance_name %> is an instance or a change again, so the console won't retire this host from here: its new host isn't this one. Retire the old host in fleet-cmdb.</p>

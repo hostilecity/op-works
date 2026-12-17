@@ -167,7 +167,7 @@ module SecondFactors
       factor.destroy!
       operator.operator_sessions.update_all(CLEARED_SESSION_STATE)
       Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::SECOND_FACTOR_RESET, target: operator,
-                   changes: { "second_factor" => [ METHOD, nil ], "source" => "bin/rails second_factor:reset on the console VM" })
+                   changes: { "second_factor" => [ METHOD, nil ], "source" => "bin/rails second_factor:reset on the console instance" })
     end
     operator
   end

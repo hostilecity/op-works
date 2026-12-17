@@ -270,7 +270,7 @@ module Runs
       return if passing.empty?
 
       raise Runs::Failure.new("refused", "#{passing.map { "#{_1.root}/providers.tf" }.to_sentence} still #{passing.one? ? 'passes' : 'pass'} tenant #{tenant.name}'s port group " \
-                                         "(var.tenants[\"#{tenant.name}\"]): move its VMs out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
+                                         "(var.tenants[\"#{tenant.name}\"]): move its instances out, then remove the lines by hand in a reviewed pull request; nothing was deleted")
     end
 
     # A legacy tenant's deletion (LEGACY-TENANT-DELETE), on main as the workspace has it: its folder holds no instance_,
@@ -330,7 +330,7 @@ module Runs
 
     def refuse_root_contents!(tenant, contents)
       files = contents[:root_files].grep(LegacyTenantDeletion::VM_FILES)
-      raise Runs::Failure.new("refused", "#{tenant.root} still holds #{files.first(3).to_sentence} on main: retire or move its VMs, and tidy their moves, first; nothing was deleted") if files.any?
+      raise Runs::Failure.new("refused", "#{tenant.root} still holds #{files.first(3).to_sentence} on main: retire or move its instances, and tidy their moves, first; nothing was deleted") if files.any?
 
       groups = contents[:root_port_groups]
       return if groups.empty?

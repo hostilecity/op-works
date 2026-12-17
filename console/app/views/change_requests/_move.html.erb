@@ -78,7 +78,7 @@
         <% end %>
       </div>
     <% elsif change.move_step_number >= 2 %>
-      <p class="hint text-sm">Revert and Abandon aren't offered: they're only for a failed step 1, and tenant <%= change.target_label %>'s root holds <%= name %> now. Resume finishes the move. <%= Tenants::Roots.legacy?(change.source_root) ? "A legacy tenant takes no VMs back, so to take #{name} out of tenant #{change.target_label} afterwards, move it on into another new tenant with a new move." : "To put #{name} back afterwards, move it back with a new move." %></p>
+      <p class="hint text-sm">Revert and Abandon aren't offered: they're only for a failed step 1, and tenant <%= change.target_label %>'s root holds <%= name %> now. Resume finishes the move. <%= Tenants::Roots.legacy?(change.source_root) ? "A legacy tenant takes no instances back, so to take #{name} out of tenant #{change.target_label} afterwards, move it on into another new tenant with a new move." : "To put #{name} back afterwards, move it back with a new move." %></p>
     <% end %>
   </section>
 <% end %>

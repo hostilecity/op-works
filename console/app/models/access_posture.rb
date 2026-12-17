@@ -84,9 +84,9 @@ class AccessPosture
   # What every VM of its tenant reaches with no rule of the owner's, for the outbound list's empty state.
   def outbound_summary
     return nil if legacy?
-    return "Every VM in #{tenant.name} reaches DNS, time and the web. Anything else needs a rule." if web_egress?
+    return "Every instance in #{tenant.name} reaches DNS, time and the web. Anything else needs a rule." if web_egress?
 
-    "Every VM in #{tenant.name} reaches DNS and time only. #{outbound_line}: add one per destination."
+    "Every instance in #{tenant.name} reaches DNS and time only. #{outbound_line}: add one per destination."
   end
 
   # The one line under a protected or private tenant's outbound rules (owner, 2026-12-16: the lists show only what is
@@ -109,7 +109,7 @@ class AccessPosture
                     detail: entry["net"], note: "Management network: SSH for services, backups and deploys")
       end
     end
-    [ Builtin.new(ports: "Any", service: "all ports", kind: :tenant, label: tenant.name, detail: "same tenant", note: "VMs in one tenant reach each other"), *ssh ]
+    [ Builtin.new(ports: "Any", service: "all ports", kind: :tenant, label: tenant.name, detail: "same tenant", note: "Instances in one tenant reach each other"), *ssh ]
   end
 
   # The outbound rows every VM of a tenant has (modules/tenant), in its rules' order: DNS to its gateway and time (NTP,

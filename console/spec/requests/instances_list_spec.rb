@@ -176,9 +176,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     new_tenant!("fleet")
     get instances_path
     expect(page.css("select#instance_tenant option").map(&:text).first(3)).to eq([ "All tenants", "fleet", "fleet (Legacy)" ])
-    expect(page.at_css("a.btn[href='#{new_vm_request_path}']").text).to eq("Request VM")
+    expect(page.at_css("a.btn[href='#{new_vm_request_path}']").text).to eq("Request instance")
     get instances_path(tenant: "fleet")
-    expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request VM")
+    expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request instance")
   end
 
   it "sorts by name, status or size when a header is chosen, saying so with aria-sort on that header only" do

@@ -84,13 +84,13 @@ RSpec.describe AccessMigration do
     expect(ChangeRequest.tenant_access_state("shadetree")["rules"].size).to eq(3)
     expect(ChangeRequest.tenant_access_states["shadetree"].size).to eq(1)
     expect(ChangeRequest.for_tenant("shadetree", [])).to include(change)
-    expect(migration.refusal).to eq("No VM in shadetree has an access file of its own: nothing to move.")
+    expect(migration.refusal).to eq("No instance in shadetree has an access file of its own: nothing to move.")
     expect(TenantAccessRequest.new(tenant: shadetree).refusal).to be_nil
     expect(TenantAccess.new(tenant: shadetree, instances: [ stg, prod ]).then { [ _1.grants_in, _1.grants_out ] }).to eq([ 4, 2 ])
   end
 
   it "says why it can't: a legacy tenant, one not ready, an open VM change, its own file already, a port the console has otherwise" do
-    expect(described_class.new(tenant: Tenant.find_by!(key: "legacy/fleet")).refusal).to eq("fleet is a legacy tenant: its VMs' access files stay as they are.")
+    expect(described_class.new(tenant: Tenant.find_by!(key: "legacy/fleet")).refusal).to eq("fleet is a legacy tenant: its instances' access files stay as they are.")
     shadetree.update!(state: "awaiting_assignment")
     expect(migration.refusal).to eq("Tenant shadetree isn't ready yet.")
     shadetree.update!(state: "ready")
@@ -120,7 +120,7 @@ RSpec.describe AccessMigration do
     gone = placed_vm!("shadetree", "old-shadetree")
     vm_file!("old-shadetree", stg_state.merge("host" => "old-shadetree-vm.hostilecity.net", "grants" => [], "exposures" => {}))
     gone.update!(removed_at: Time.current)
-    expect(migration.refusal).to eq("old-shadetree has an access file naming tenant shadetree on main, but isn't one of its VMs: remove that file first, so no rule is left behind.")
+    expect(migration.refusal).to eq("old-shadetree has an access file naming tenant shadetree on main, but isn't one of its instances: remove that file first, so no rule is left behind.")
   end
 
   it "refuses files the tenant's file can't hold, saying why" do

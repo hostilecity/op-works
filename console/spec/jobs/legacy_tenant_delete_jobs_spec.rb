@@ -169,7 +169,7 @@ RSpec.describe "Legacy tenant deletion jobs" do
       read_root!
       change = LegacyTenantDeletion.new(tenant: tenant.reload).submit!(actor: operator)
       fake.join("files", folder, "removed_security.tf").write("removed {}\n")
-      expect(propose(change).failure).to eq("#{folder} still holds removed_security.tf on main: retire or move its VMs, and tidy their moves, first; nothing was deleted")
+      expect(propose(change).failure).to eq("#{folder} still holds removed_security.tf on main: retire or move its instances, and tidy their moves, first; nothing was deleted")
       fake.join("files", folder, "removed_security.tf").delete
 
       fake.join("files", folder, "providers.tf").write(%(  tenant_port_group = try(var.tenants["homealert"].interface, null)\n))

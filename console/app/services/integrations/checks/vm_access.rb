@@ -39,7 +39,7 @@ module Integrations
           stop("A #{bits}-bit RSA key is too weak: use Ed25519, or RSA of #{MIN_RSA_BITS} bits or more")
         end
         passed("An unencrypted #{TYPES.fetch(type)} key, for the user #{@settings['user']}")
-        passed("Its public key, for admin_ssh_public_keys and each VM's authorized_keys: #{type} #{body} homelab-console-worker")
+        passed("Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{type} #{body} homelab-console-worker")
       end
 
       # The RSA modulus's bits, from the public key's wire format: string type, mpint e, mpint n.

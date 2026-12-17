@@ -277,8 +277,8 @@ class TenantAccessRequest
       rule["source"] = name
     when "instance"
       vm = Instance.current.where.not(dns_name: [ nil, "" ]).find_by(name: name.to_s)
-      raise ArgumentError, "#{name.presence || 'that'} isn't a VM a rule can come from" unless vm
-      raise ArgumentError, "#{vm.name} is in a tenant: pick its tenant, since OPNsense can't tell one VM in a tenant from another" if Tenant.placed?(vm)
+      raise ArgumentError, "#{name.presence || 'that'} isn't an instance a rule can come from" unless vm
+      raise ArgumentError, "#{vm.name} is in a tenant: pick its tenant, since OPNsense can't tell one instance in a tenant from another" if Tenant.placed?(vm)
 
       network = MoveRequest.network_of(vm)
       raise ArgumentError, "the console doesn't know which legacy /24 #{vm.name} is on" unless Generated::InstanceFile.networks.key?(network.to_s)
@@ -314,7 +314,7 @@ class TenantAccessRequest
 
   # A new target must be a current VM of the tenant, with a DNS record, exposing that port.
   def exposed!(vm_name, port)
-    vm = vms.find { _1.name == vm_name } or raise ArgumentError, "#{vm_name.presence || 'that VM'} isn't a VM in tenant #{tenant.name}"
+    vm = vms.find { _1.name == vm_name } or raise ArgumentError, "#{vm_name.presence || 'that instance'} isn't an instance in tenant #{tenant.name}"
     raise ArgumentError, "#{vm.name} has no DNS record yet: add rules to it once main is applied" if vm.dns_name.blank? || !vm.in_state
     raise ArgumentError, "#{vm.name} doesn't expose #{port.presence || 'that port'}: expose it on its page first" unless vm.port_exposures.exists?(name: port.to_s)
   end

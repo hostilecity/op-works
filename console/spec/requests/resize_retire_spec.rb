@@ -30,13 +30,13 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(page.at_css("input#resize_request_disk_gb")).to have_attributes(attributes: include("value" => have_attributes(value: "40"), "min" => have_attributes(value: "40")))
     expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
                                  "tf-config/projects/fleet/instance_sandbox.tf", "the console retires its host in fleet-cmdb too", "the change's page says which")
-    expect(page.text).not_to include("Needs the VM off")
+    expect(page.text).not_to include("Needs the instance off")
   end
 
   it "checks without opening anything: power-off notice and the capacity net of the size it has" do
     resize(check: true, disk_gb: "60")
     expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Needs the VM off", "Fits", "Adds 1 vCPU, 2 GB memory, 20 GB disk")
+    expect(page.text).to include("Needs the instance off", "Fits", "Adds 1 vCPU, 2 GB memory, 20 GB disk")
     expect(ChangeRequest.count).to eq(1)
   end
 

@@ -752,17 +752,17 @@ class ChangeRequest < ApplicationRecord
 
     shape = files.map(&:keys)
     # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
-    return errors.add(:files, "must be the VM's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
+    return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
-    return errors.add(:files, "must write a tenant's access file, then delete its VMs' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
+    return errors.add(:files, "must write a tenant's access file, then delete its instances' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)
     return root_deletion_matches(shape) if kind == "tenant_root"
 
-    errors.add(:files, "must create a VM from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
+    errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
   end
 
@@ -779,17 +779,17 @@ class ChangeRequest < ApplicationRecord
   def move_files_match
     shapes = MOVE_SHAPES.fetch(kind)
     return errors.add(:files, "aren't a #{kind}'s files") unless files.all? { shapes.include?(_1.keys) }
-    return errors.add(:files, "must all be for one VM") unless paths.map { File.basename(_1)[/\A(?:instance|import|removed|access)_([a-z0-9-]+)\./, 1] }.uniq.size == 1
+    return errors.add(:files, "must all be for one instance") unless paths.map { File.basename(_1)[/\A(?:instance|import|removed|access)_([a-z0-9-]+)\./, 1] }.uniq.size == 1
 
     case kind
     when "move"
       write = files.first["write"].to_h
-      errors.add(:files, "must start with the VM's file") unless files.first.keys == [ "write" ]
-      errors.add(:files, "must put the VM on its tenant's port group for a move") unless write["network"] == Generated::InstanceFile::TENANT
+      errors.add(:files, "must start with the instance's file") unless files.first.keys == [ "write" ]
+      errors.add(:files, "must put the instance on its tenant's port group for a move") unless write["network"] == Generated::InstanceFile::TENANT
       errors.add(:files, "must write the imported shape for a move: no image, disk label Hard disk 1") unless write["image_ovf"].nil? && write["disk_label"] == "Hard disk 1"
-      errors.add(:files, "must import the VM and remove it from its source") unless files.count { _1.key?("import") } == 1 && files.count { _1.key?("removed") } == 1
+      errors.add(:files, "must import the instance and remove it from its source") unless files.count { _1.key?("import") } == 1 && files.count { _1.key?("removed") } == 1
     when "tidy" then errors.add(:files, "must delete the move's import and removed files") unless paths.sort == [ Generated::MoveFiles::ImportFile.path_for(root, instance_name), Generated::MoveFiles::RemovedFile.path_for(source_root, instance_name) ].sort
-    else errors.add(:files, "must write the VM's file back in its source first") unless files.first["tenant"] == source_root
+    else errors.add(:files, "must write the instance's file back in its source first") unless files.first["tenant"] == source_root
     end
   end
 
@@ -874,7 +874,7 @@ class ChangeRequest < ApplicationRecord
         next
       end
       if kind == "access_migrate"
-        errors.add(:files, "can delete only VMs' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
+        errors.add(:files, "can delete only instances' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
         next
       end
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)

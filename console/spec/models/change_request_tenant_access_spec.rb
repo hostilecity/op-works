@@ -16,10 +16,10 @@ RSpec.describe ChangeRequest do
     expect(change("access", [ write ]).tap(&:valid?).target_path).to eq("tf-config/projects/network/access_tenant_shadetree.tf")
     expect(change("access", [ { "delete" => "tf-config/projects/network/access_tenant_shadetree.tf" } ])).to be_valid
     expect(change("access_migrate", [ write, { "delete" => "tf-config/projects/network/access_stg-shadetree.tf" } ])).to be_valid
-    expect(change("access_migrate", [ write ]).tap(&:valid?).errors[:files]).to eq([ "must write a tenant's access file, then delete its VMs' access files, for a migration" ])
+    expect(change("access_migrate", [ write ]).tap(&:valid?).errors[:files]).to eq([ "must write a tenant's access file, then delete its instances' access files, for a migration" ])
     expect(change("access_migrate", [ { "delete" => "tf-config/projects/network/access_stg-shadetree.tf" }, write ]).tap(&:valid?).errors[:files])
-      .to eq([ "must write a tenant's access file, then delete its VMs' access files, for a migration" ])
-    expect(change("access_migrate", [ write, { "delete" => "tf-config/projects/network/access_tenant_fleet.tf" } ]).tap(&:valid?).errors[:files]).to eq([ "can delete only VMs' access files in a migration" ])
+      .to eq([ "must write a tenant's access file, then delete its instances' access files, for a migration" ])
+    expect(change("access_migrate", [ write, { "delete" => "tf-config/projects/network/access_tenant_fleet.tf" } ]).tap(&:valid?).errors[:files]).to eq([ "can delete only instances' access files in a migration" ])
     expect(change("access", [ { "delete" => "tf-config/projects/network/main.tf" } ]).tap(&:valid?).errors[:files]).to eq([ "can delete only access files" ])
     expect(change("access_migrate", [ write ]).root).to eq("network")
     expect(described_class::NETWORK_KINDS).to include("access_migrate")
