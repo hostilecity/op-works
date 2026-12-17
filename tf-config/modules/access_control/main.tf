@@ -18,8 +18,10 @@
 terraform {
   required_providers {
     cloudflare = {
-      # As every root has it; the module's own terraform test needs it too.
-      source = "cloudflare/cloudflare"
+      # As every root has it (4.52.8, pinned by each root's lock): reusable policies and the zero_trust names need 4.52.
+      # The module's own terraform test, which has no lock, needs it too.
+      source  = "cloudflare/cloudflare"
+      version = "~> 4.52"
     }
   }
 }
