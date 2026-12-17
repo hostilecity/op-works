@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
@@ -189,6 +189,24 @@ class InstancesController < ApplicationController
 
     run = Runs.check_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
+  end
+
+  # Restart services (MOVE-RESTARTS-SERVICES, FR-6.7), on the Services tab of an instance with docker and as Retry on a
+  # failed restart's page: its Docker daemon and long-lived containers restarted so they take its current network
+  # settings, after a change of its tenant's DNS, gateway or DHCP. A worker run; its page shows how it goes.
+  def restart_services
+    back = instance_path(@instance, tab: "services")
+    missing = %w[vm_access vsphere].map { Integration.for(_1) }.reject(&:set_up?).map(&:label)
+    return redirect_to(back, alert: "Set up #{missing.to_sentence} in Settings, Integrations first.") if missing.any?
+    if MoveRequest.console_vm?(@instance)
+      return redirect_to(back, alert: "#{@instance.name} runs the console: restarting its Docker would stop the worker doing it. Restart it by hand, as the console's move runbook says.")
+    end
+    return redirect_to(back, alert: "#{@instance.name} has no Docker on main.") unless helpers.restarts_services?(@instance)
+
+    run = Runs.restart_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    return redirect_to(back, notice: "A restart of #{@instance.name}'s services is already on its way.") unless run
+
+    redirect_to run_path(run), notice: "Restarting #{@instance.name}'s Docker and its long-lived containers."
   end
 
   # The GitHub runner tab's Refresh and Restart runner (SERVICE-TABS-RUNNER, FR-4.2): a read of the runner, which changes
