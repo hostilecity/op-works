@@ -1,9 +1,9 @@
 ---
 # The fleet agent (FLEET-AGENT-SERVICE, FR-1.3, FR-4.1; ADR 0008 and 0015 as amended): the pinned release, downloaded
-# and checked against fleet-cmdb's release key at that release's tag (fetched each time, never pinned here), installed and enrolled with a one-time token the worker got from
-# fleet-cmdb for this host. The token reaches the agent only on its stdin, from a task with no_log. An enrolled agent
-# (by this role, or by cloud-init's first-boot enrollment before it) is left as it is: a rerun changes nothing, and
-# fleet-cmdb's rollouts update it.
+# and checked against fleet-cmdb's release key at that release's tag (fetched each time, never pinned here), installed
+# and enrolled with a one-time token the worker got from fleet-cmdb for this host. The token reaches the agent only on
+# its stdin, from a task with no_log. An enrolled agent (by this role, or by cloud-init's first-boot enrollment before
+# it) is left as it is: a rerun changes nothing, and fleet-cmdb's rollouts update it.
 - name: Check the release and the server
   ansible.builtin.assert:
     that:
