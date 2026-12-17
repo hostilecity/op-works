@@ -21,3 +21,52 @@ Since FLEET-AGENT-SERVICE, whether a VM has the fleet agent is whether its servi
 ## Not in scope
 
 The services files and the agents on those VMs: nothing changes there.
+
+## As built
+
+**No console path rewrote these files.** Each plan reads `fleet_agent = true|false` back into the instance's recorded values (`Runs::TerraformPlan#declared`), and Resize and Move render from those values, so both keep the line, and there is no "regenerate" button. So this issue follows VM-DNS-ZONE's and VM-ONE-SHAPE's conversions.
+
+**First pull request: a rake task,** `bin/rails vms:drop_fleet_agent` (`Generated::FleetAgentConversion`), run on a checkout like `vms:convert_one_shape`:
+
+- It renders each current instance file in a VM root that still sets `fleet_agent` again, with the console's generator, from the instance's last values without the line. So each checksum stays the console's.
+- Only the `fleet_agent` line, the alignment of the other arguments (it was the longest name, and the generator aligns as `terraform fmt` does) and the checksum change.
+- It also takes `fleet_agent` out of every recorded change's and instance's values, so a later Resize or Move doesn't write the line back.
+- It refuses, and writes nothing, in these cases:
+  - while a change of an instance file (request, resize, retire, move) is open;
+  - a symlinked file;
+  - a file with no recorded values;
+  - a file that isn't exactly the console's from its values and its own `fleet_agent` line;
+  - a file in a form from before VM-DNS-ZONE or VM-ONE-SHAPE.
+- It's idempotent. `modules/vm` has ignored the variable since FLEET-AGENT-SERVICE, so every root plans no change.
+
+**The owner's steps,** once that pull request is merged and the console deployed. They follow the console move runbook (`docs/runbooks/move-console-to-tenant.md`, step 5), with `C` and `WEB` set as it sets them:
+
+1. **Refresh** on Instances, so each instance's values are recorded from main. Finish or close any open request, resize, retire or move.
+2. **Main's `tf-config` into the web container** as a scratch repository:
+   ```sh
+   git fetch origin
+   git archive origin/main tf-config | ssh "$C" "docker exec -i $WEB sh -c 'rm -rf /tmp/fleet-var && mkdir /tmp/fleet-var && tar -C /tmp/fleet-var -xf - && cd /tmp/fleet-var && git init -q && git add -A && git -c user.name=fleet-var -c user.email=fleet-var@localhost commit -qm main'"
+   ```
+3. **Rewrite:**
+   ```sh
+   ssh "$C" "docker exec -e ROOT=/tmp/fleet-var $WEB bin/rails vms:drop_fleet_agent"
+   ```
+   It prints `Wrote tf-config/.../instance_<name>.tf.` for each of the seven (fleet, sandbox, security, console, lb, shadetree, stg-shadetree), wherever each now lives. `Refused: ...` means nothing was written: fix what it says, then repeat steps 2 and 3.
+4. **Bring the files back** on a new branch:
+   ```sh
+   ssh "$C" "docker exec $WEB sh -c 'cd /tmp/fleet-var && git add -A && git diff --cached --binary'" > fleet-var.patch
+   git switch -c fleet-agent-var-rewrite origin/main
+   git apply --index fleet-var.patch
+   ```
+   `git diff --cached -w` must show, in each of the seven files, only the checksum line and the removed `fleet_agent = …` line. `git grep -n "fleet_agent *=" tf-config` then finds only comments and the tenant/access modules' `fleet_agent = { … }` rule maps.
+5. **Plan each root by hand** on that branch:
+   - `tf-config/bin/tf fleet plan`
+   - `tf-config/bin/tf homealert plan`
+   - `tf-config/bin/tf platform plan`, or `tenants/platform` if the console has moved
+   - `tf-config/bin/tf tenants/shadetree plan`
+
+   Each must say "No changes".
+6. **Commit, push and open a pull request,** and merge it by hand once Infra CI passes. It applies nothing: a no-change plan needs no apply.
+7. **Refresh** in the console, then repeat steps 2 and 3 on the new main, to clean anything recorded since. It prints `Nothing to rewrite.`, or how many recorded values it cleaned, and writes no file.
+
+**Second pull request: the variable,** opened as a draft from main at the same time. It drops `variable "fleet_agent"` from `tf-config/modules/vm/variables.tf` and updates FLEET-AGENT-SERVICE's "As built". Infra CI's `terraform validate` of every root is its guard: it fails on the unknown argument while any instance file still sets `fleet_agent`, so the draft goes green only once the rewrite above is on main (update its branch from main, then mark it ready).
