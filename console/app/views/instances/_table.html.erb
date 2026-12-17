@@ -58,7 +58,7 @@
                       data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
               <ul id="actions_<%= instance.id %>" class="row-menu-list" hidden data-disclosure-target="menu">
                 <li><%= link_to(instance.protected ? "Resize (grow only)" : "Resize", instance_path(instance, tab: "settings", anchor: "resize_heading")) %></li>
-                <li><%= link_to "Change services", instance_path(instance, tab: "services", anchor: "change_services_heading") %></li>
+                <li><%= link_to "Services", instance_path(instance, tab: "services") %></li>
                 <% if instance.in_git && !instance.protected %>
                   <li><%= link_to "Retire", instance_path(instance, tab: "settings", anchor: "retire_heading"), class: "text-fail" %></li>
                 <% end %>

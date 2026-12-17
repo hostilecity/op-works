@@ -65,6 +65,7 @@ module Runs
     {
       "plan" => Runs::PlanJob, "propose" => Runs::ProposeJob, "apply" => Runs::ApplyJob, "image_build" => Runs::ImageBuildJob,
       "service_check" => Runs::ServiceCheckJob, "service_propose" => Runs::ServiceProposeJob, "service_apply" => Runs::ServiceApplyJob,
+      "service_install" => Runs::ServiceInstallJob,
       "restore_test" => Runs::RestoreTestJob, "size_check" => Runs::SizeCheckJob, "backup_check" => Runs::BackupCheckJob, "restore" => Runs::RestoreJob,
       "integration_check" => Runs::IntegrationCheckJob,
       "fleet_preregister" => Runs::FleetPreregisterJob, "fleet_retire" => Runs::FleetRetireJob, "alias_sync" => Runs::AliasSyncJob,
@@ -132,6 +133,10 @@ module Runs
       busy ? nil : start!(job_type: "service_check", parameters: { tenant:, instance: name }, actor:)
     end
   end
+
+  # A requested VM's first install of its services (SERVICES-MARKETPLACE), after the apply that created it, or again
+  # from its Services tab, unless one is already queued or running.
+  def install_services!(tenant:, name:, actor:) = start_once!("service_install", tenant:, name:, actor:)
 
   # A size check of one instance (P5-SIZES), unless one is already queued or running.
   def check_sizes!(tenant:, name:, actor:) = start_once!("size_check", tenant:, name:, actor:)

@@ -149,7 +149,7 @@ module Runs
     end
 
     def recap(host)
-      lines = @run.log_lines.where(stream: "out").order(position: :desc).limit(50).pluck(:text)
+      lines = @run.log_lines.where(stream: "out").reorder(position: :desc).limit(50).pluck(:text) # the latest recap: log_lines is in order
       found = lines.lazy.filter_map { RECAP.match(_1.strip) }.find { _1[:host] == host }
       found && Recap.new(ok: found[:ok].to_i, changed: found[:changed].to_i, unreachable: found[:unreachable].to_i, failed: found[:failed].to_i)
     end

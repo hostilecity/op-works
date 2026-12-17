@@ -10,6 +10,11 @@
 #
 # Its record's DNS zone is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
 # passing check reached (Integrations::Cloudflare), and kept for the VM's life: resizes and moves never offer it.
+#
+# Its Services step (SERVICES-MARKETPLACE; mockup services-v3-request.html) picks any catalog service Ansible installs,
+# with its inputs, and adds what each needs (locked, with the reason). They are written to the VM's services file in the
+# same change, checked with the catalog like any services file, and installed after the apply creates the VM
+# (Runs::ServiceInstallJob). The fleet agent is its card too, still installed by cloud-init at first boot (ADR 0008).
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -34,7 +39,9 @@ class VmRequest
   validate :name_is_free
   validate :dns_zone_is_offered
   validate :size_is_known
-  validate :fleet_cmdb_set_up_for_agent
+  validate :fleet_agent_offered
+  validate :fleet_cmdb_set_up_for_agent, if: -> { errors[:fleet_agent].none? }
+  validate :services_fit
   validate :image_is_set
   validate :fits_capacity
 
@@ -48,6 +55,79 @@ class VmRequest
   end
 
   def self.image_set? = image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
+
+  # The Services step's fields: selected ({ role => "1" }), inputs ({ role => { input => text } }) and backups (method,
+  # interval, at), as ServicesRequest takes them.
+  def services=(form)
+    form = form.to_h.stringify_keys
+    @service_selected = form["selected"].to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)
+    @service_inputs = form["inputs"].to_h
+    backups = form["backups"].to_h.stringify_keys
+    # The step's one select says the method and, for pg_dump, how often ("pg_dump:weekly").
+    method, interval = backups.delete("choice").to_s.split(":", 2)
+    @service_backups = backups.slice(*ServicesRequest::BACKUP_DEFAULTS.keys).merge({ "method" => method.presence, "interval" => interval.presence }.compact)
+  end
+
+  # The catalog as the worker last recorded it from main, or nil before a plan has recorded one.
+  def catalog
+    return @catalog if defined?(@catalog)
+
+    @catalog = begin
+      StoredCatalog.catalog
+    rescue ServiceCatalog::Invalid
+      nil
+    end
+  end
+
+  # The cards the step offers: every catalog entry that isn't part of another, in the marketplace's order. Before a plan
+  # has recorded the catalog, the fleet agent's alone: cloud-init installs it, so it needs no catalog (ADR 0008).
+  def service_cards
+    return [ FLEET_AGENT ] unless catalog
+
+    catalog.cards.sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
+  end
+
+  FLEET_AGENT = ServiceCatalog::Entry.new(name: "fleet_agent", title: "Fleet agent", version: 1, description: "fleet-cmdb's agent, installed on first boot by cloud-init.",
+                                          installed_by: "cloud-init", depends_on: [], inputs: {}, ports: [], check: "", uninstall: "", category: "agents", icon: "agent", part_of: nil)
+
+  # The services ticked, which Ansible installs.
+  def chosen = catalog ? Array(@service_selected).select { catalog.entries[_1]&.card? && catalog.entries[_1].ansible? } : []
+
+  # The dependencies the services ticked add: { role => the title of the first service that needs it }.
+  def locked
+    chosen.each_with_object({}) do |name, found|
+      ServicesRequest.dependencies(catalog, [ name ]).each { found[_1] ||= catalog.fetch(name).title unless chosen.include?(_1) }
+    end
+  end
+
+  def picked?(name) = chosen.include?(name) || locked.key?(name)
+
+  # The backup choice as the step shows it: pg_dump weekly at 03:00 unless chosen otherwise.
+  def backups = ServicesRequest::BACKUP_DEFAULTS.merge(@service_backups.to_h.compact_blank)
+
+  # An input's value as typed, for the step's fields.
+  def typed(service, input) = @service_inputs.to_h.dig(service, input)
+
+  # { role => inputs } for the services file: the services ticked with what they need, and PostgreSQL's backups.
+  def services
+    return {} if chosen.empty?
+
+    names = ServicesRequest.dependencies(catalog, chosen) | chosen
+    found = names.index_with { ServicesRequest.parse_inputs(catalog, _1, @service_inputs) }
+    found.keys.each do |name|
+      next unless catalog.parts_of(name).map(&:name).include?(ServicesRequest::BACKUP_ROLE)
+
+      backup = ServicesRequest.backup_inputs(backups, found[name])
+      found[ServicesRequest::BACKUP_ROLE] = backup if backup
+    end
+    found
+  end
+
+  # Why the image family's VMs can't have the fleet agent, or nil (ADR 0020): no agent release supports it yet.
+  def self.fleet_agent_refusal(family = FAMILY)
+    found = ImageFamilies[family]
+    "No agent release supports #{found&.label || family} yet." if found.nil? || found.fleet_agent_since.nil?
+  end
 
   def name = super.to_s.strip.downcase
 
@@ -79,7 +159,10 @@ class VmRequest
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "fleet_agent" => fleet_agent, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL } # created from the image (VM-ONE-SHAPE)
-      ChangeRequest.propose!(root: tenant, title: "Request #{name} in #{Tenants::Roots.label(tenant)}", files: [ { "write" => values } ], actor:)
+      files = [ { "write" => values } ]
+      files << { "services" => { "name" => name, "services" => services } } if services.any?
+      title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}"
+      ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:)
     end
   end
 
@@ -166,6 +249,28 @@ class VmRequest
 
     errors.add(:fleet_agent, "needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml: the console " \
                              "pre-registers the host through its operator API")
+  end
+
+  def fleet_agent_offered
+    reason = self.class.fleet_agent_refusal if fleet_agent
+    errors.add(:fleet_agent, "isn't offered: #{reason}") if reason
+  end
+
+  # The services chosen fit the catalog, their secrets are set, and the worker can reach the VM to install them.
+  def services_fit
+    return if Array(@service_selected).empty?
+    return errors.add(:services, "can be chosen once a plan has recorded the catalog from main: Refresh on Instances") if catalog.nil?
+    return if chosen.empty?
+    return errors.add(:services, "need VM access to be installed: set it up in Settings, Integrations") unless Integration.for("vm_access").set_up?
+
+    if services.key?(ServicesRequest::BACKUP_ROLE) && !Integration.for("backup_bucket").set_up?
+      return errors.add(:services, "backups need the Backup bucket: set it up in Settings, Integrations, or choose None")
+    end
+    Generated::ServicesFile.new(tenant:, name:, services:, catalog:) if Generated::InstanceFile::NAME.match?(name) && Tenants::Roots.vm.include?(tenant)
+    problem = ServicesRequest.secret_problem(services)
+    errors.add(:services, problem) if problem
+  rescue ServiceCatalog::Invalid => e
+    errors.add(:services, "don't fit the catalog: #{e.message}")
   end
 
   def image_is_set

@@ -86,6 +86,7 @@ module Runs
         end
       end
       refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
+      install_services(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -238,6 +239,18 @@ module Runs
       result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
       log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
                                        "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
+    end
+
+    # A request with services (SERVICES-MARKETPLACE): once the VM is created, the worker installs them with Ansible from
+    # main (Runs::ServiceInstallJob). The VM stays created whatever it finds; a failure to start it is only logged, and
+    # the VM's Services tab retries it.
+    def install_services(change, log)
+      return unless change.kind == "request" && change.applied? && change.services_file
+
+      Runs.install_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      log.console("Installing #{change.instance_name}'s services with Ansible, in a run of its own.")
+    rescue StandardError => e
+      log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")
     end
 
     def settle_agent_version(change, log)

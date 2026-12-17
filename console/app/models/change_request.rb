@@ -202,6 +202,9 @@ class ChangeRequest < ApplicationRecord
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access|import|removed)_/, "")
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
+  # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
+  def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
+
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
 
   # A one-time fleet-cmdb token works for 24 hours after it is issued (ADR 0008): counted from when it was saved here,
@@ -216,7 +219,7 @@ class ChangeRequest < ApplicationRecord
   def token_variable
     return nil unless kind == "request"
 
-    file_operations.filter_map { |operation, file| file.token_variable if operation == :write }.first
+    file_operations.filter_map { |operation, file| file.token_variable if operation == :write && file.is_a?(Generated::InstanceFile) }.first
   end
 
   # The worker got the host's token from fleet-cmdb (Runs::FleetPreregisterJob): sealed here (CredentialBox), so it is
@@ -641,7 +644,7 @@ class ChangeRequest < ApplicationRecord
   # A services change keeps its file's bytes, rendered against the catalog once, when it is made (review R152-2): any
   # content given is replaced, so the bytes are always the catalog's rendering of the services.
   def render_services_files
-    return unless kind == "services" && files_shaped?
+    return unless %w[services request].include?(kind) && files_shaped?
 
     self.files = files.map do |file|
       next file unless file["services"].is_a?(Hash)
@@ -653,6 +656,9 @@ class ChangeRequest < ApplicationRecord
   rescue ServiceCatalog::Invalid, ArgumentError, NoMethodError, TypeError => e
     @services_error = e
   end
+
+  # A request's services file names the VM it creates.
+  def request_services_match = files.last["services"].is_a?(Hash) && files.last["services"]["name"] == files.first["write"].to_h["name"]
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
@@ -667,6 +673,9 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     shape = files.map(&:keys)
+    # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
+    return errors.add(:files, "must be the VM's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
+    shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted

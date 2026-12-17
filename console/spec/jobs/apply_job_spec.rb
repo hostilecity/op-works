@@ -451,6 +451,30 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).join("\n")).not_to include(token)
   end
 
+  # SERVICES-MARKETPLACE: a request with services installs them once the VM is created, in a run of its own.
+  it "starts the install of a requested VM's services once it is applied, and keeps the apply when it can't" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
+              "fleet_agent" => false, "image_ovf" => "/rails/storage/images/d.ova" }
+    change.update!(kind: "request", files: [ { "write" => write }, { "services" => { "name" => "stg-fleet", "services" => { "docker" => {} } } } ])
+    requested = fleet_plan_with("stg-fleet", "create")
+    plan_json(requested)
+    change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload.state).to eq("applied")
+    install = Run.find_by!(job_type: "service_install")
+    expect(install).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "stg-fleet" }, started_by_type: "system")
+    expect(lines(run)).to include("Installing stg-fleet's services with Ansible, in a run of its own.")
+
+    allow(Runs).to receive(:install_services!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    change.update_columns(state: "applying", merge_sha: nil)
+    run.update_columns(state: "queued")
+    described_class.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
+  end
+
   describe "a fleet agent version change (FR-1.5, review R106-2)" do
     let(:change) do
       ChangeRequest.create!(root: ChangeRequest.agent_version_root, title: "Fleet agent 0.2.0 for new VMs", state: "waiting_for_approval", plan_hash: plan.fingerprint,

@@ -1,0 +1,40 @@
+<%# One service's card (SERVICES-MARKETPLACE; mockups services-v3-marketplace.html, services-v3-remove.html): its icon,
+    title, category, the catalog's one-line description, what it needs, and its state with the one action that state
+    has. Nothing else: inputs and live figures are in the dialog and the service's tab (owner, 2026-12-16). %>
+<%# locals: (instance:, marketplace:, card:) %>
+<% entry = card.entry %>
+<% css, pill, note = service_card_state(card, marketplace) %>
+<% needs = entry.depends_on.filter_map { marketplace.catalog.entries[_1] } %>
+<article class="svc-card <%= { installed: 'inst', installing: 'pend', removing: 'pend', failed: 'fail', not_offered: 'off' }[card.state] %>" aria-labelledby="service_<%= entry.name %>_title">
+  <div class="svc-card-h">
+    <%= service_icon(entry) %>
+    <div class="svc-card-t"><b id="service_<%= entry.name %>_title"><%= entry.title %></b><% if entry.category_label %><span><%= entry.category_label %></span><% end %></div>
+  </div>
+  <p class="svc-desc"><%= entry.description %></p>
+  <div class="svc-meta"><% if needs.any? %><span>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></span><% end %></div>
+  <div class="svc-foot">
+    <span class="svc-pill <%= css %>"><%= pill %></span>
+    <% if note %><span class="note"><%= note %></span><% end %>
+    <span class="act">
+      <% case card.state %>
+      <% when :installed %>
+        <% if entry.ansible? %>
+          <%= link_to "Open tab", instance_path(instance, tab: entry.name), class: "btn-outline btn-sm2" %>
+        <% elsif (url = fleet_cmdb_host_url(instance)) %>
+          <%= fleet_cmdb_link("Open in fleet-cmdb", url) %>
+        <% end %>
+      <% when :available %>
+        <%= link_to instance_path(instance, tab: "services", install: entry.name, q: params[:q].presence, show: params[:show].presence, category: params[:category].presence),
+                    id: "install_#{entry.name}", class: "btn btn-sm2", "aria-label": "Install #{entry.title}" do %><%= icon(:plus, size: 15) %>Install<% end %>
+      <% when :installing, :removing %>
+        <% if card.change %><%= link_to "Open change", change_request_path(card.change), class: "btn-outline btn-sm2" %><% elsif card.run %><%= link_to "Open run", run_path(card.run), class: "btn-outline btn-sm2" %><% end %>
+      <% when :failed %>
+        <% if card.run.job_type == "service_install" %>
+          <%= button_to "Retry", install_services_instance_path(instance), method: :post, class: "btn-outline btn-sm2", form: { class: "inline" } %>
+        <% elsif (failed_change = ChangeRequest.find_by(id: card.run.parameters["change_request"])) %>
+          <%= link_to "Open change", change_request_path(failed_change), class: "btn-outline btn-sm2" %>
+        <% end %>
+      <% end %>
+    </span>
+  </div>
+</article>

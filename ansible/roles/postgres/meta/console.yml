@@ -4,8 +4,10 @@
 name: postgres
 title: PostgreSQL
 version: 1
-description: A PostgreSQL 17 container with the app's user and databases. The data stays in /opt/postgres on the VM.
+description: A PostgreSQL 17 container with the app's user and databases, and their backups. The data stays in /opt/postgres on the VM.
 installed_by: ansible
+category: databases
+icon: database
 depends_on: [docker]
 inputs:
   app_user:
@@ -34,4 +36,4 @@ inputs:
     description: A /24 the app trusts as its proxy network. If the network exists with another subnet, the run stops.
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check --diff.
-uninstall: Not offered. The databases are the app's data; back them up and retire the VM instead.
+uninstall: The container and its data in /opt/postgres stay on the VM. The databases are the app's data; back them up and retire the VM instead of deleting them.
