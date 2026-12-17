@@ -49,7 +49,7 @@ class RetireRequest
   # The rules it leaves that keep no target, and so are removed.
   def rules_removed = rules_losing.select { |rule| rule["targets"].all? { _1["vm"] == instance.name } }
 
-  # The tenant's egress this VM holds in its access file (AccessRequest#tenant_egress): retiring it removes that egress
+  # The tenant's egress this VM holds in its access file (MoveRequest.tenant_egress_of): retiring it removes that egress
   # for every VM of the tenant, so the card and the run say so (a warning: the same egress can't be added on another VM
   # while this one holds it, so it's added again once the removal is applied).
   def tenant_egress = Tenant.placed?(instance) ? ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a : []
@@ -71,6 +71,9 @@ class RetireRequest
     end
   end
 
+  # Its tenant (a new one) when it's placed there, whose file holds its rules.
+  def rules_tenant = (defined?(@rules_tenant) ? @rules_tenant : (@rules_tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
+
   private
 
   def pending_access
@@ -88,9 +91,6 @@ class RetireRequest
     ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Remove #{instance.name}'s access (retired)", kind: "access",
                            files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
   end
-
-  # Its tenant (a new one) when it's placed there, whose file holds its rules.
-  def rules_tenant = (defined?(@rules_tenant) ? @rules_tenant : (@rules_tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
 
   def pending_rules = rules_tenant && ChangeRequest.pending_tenant_access(rules_tenant.key)
 

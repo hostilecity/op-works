@@ -1,6 +1,6 @@
 # What a VM's place on the network means for its access (ACCESS-V3; mockups access-v3*.html): which sources its inbound
 # rules may come from, and the rows OPNsense has for it whatever its access file says (built in). The one place the
-# console says it (ADR 0024, amending ADR 0021 section 2; owner, 2026-12-15): AccessRequest, the generated access file
+# console says it (ADR 0024, amending ADR 0021 section 2; owner, 2026-12-15): TenantAccessRequest, the generated access files
 # and a move into a tenant read it here; modules/access and modules/tenant enforce the same in the network project.
 #
 #   public     takes any tenant, the legacy /24s and VMs on them, and the internet (port forwards); HTTP/HTTPS out built in
@@ -17,7 +17,7 @@ class AccessPosture
   # the icon), a short line under it, and its note.
   Builtin = Data.define(:ports, :service, :kind, :label, :detail, :note)
 
-  # The kinds of source (AccessRequest's from) a tenant of each posture takes grants from.
+  # The kinds of source (a rule's from) a tenant of each posture takes grants from.
   ACCEPTED = { "public" => %w[tenant network instance internet], "protected" => %w[tenant network instance], "private" => %w[tenant] }.freeze
 
   # The postures a tenant source must have, where a posture limits them: private takes protected tenants only.
@@ -61,7 +61,7 @@ class AccessPosture
 
   def posture = tenant&.posture
 
-  # Whether its inbound rules may come from this kind of source (AccessRequest's from: tenant, network, instance,
+  # Whether its inbound rules may come from this kind of source (a rule's from: tenant, network, instance,
   # internet), and for a tenant source, from that tenant. A VM on a legacy /24 takes every kind, as before tenants.
   def accepts?(from, source_tenant: nil) = legacy? || self.class.takes?(posture, from, source_posture: source_tenant&.posture)
 

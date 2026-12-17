@@ -28,14 +28,14 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
     expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] })
       .to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(fleet, tab: "services", anchor: "change_services_heading") ] ])
-    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Backups", nil ], [ "Settings", nil ] ])
+    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Backups", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
     expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "access" => %w[inbound_heading outbound_heading], "backups" => %w[backups_heading],
+    { "services" => %w[services_heading sizes_heading], "backups" => %w[backups_heading],
       "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)

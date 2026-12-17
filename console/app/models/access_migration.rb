@@ -55,21 +55,24 @@ class AccessMigration
   def pending = (defined?(@pending) ? @pending : (@pending = ChangeRequest.pending_tenant_access(tenant.key)))
 
   # The tenant's file as the migration writes it.
-  def state
-    @state ||= begin
-      vms = files.to_h do |vm, s|
-        [ vm.name, { "host" => s["host"], "ports" => s["exposures"].to_h.transform_values { { "ports" => Array(_1["ports"]), "protocol" => _1["protocol"] } } } ]
-      end
-      { "tenant" => tenant.key, "vms" => vms, "rules" => rules, "egress" => files.flat_map { |_, s| s["egress"].to_a }.uniq { _1["id"] }, "moved" => moved }
+  def state = (@state ||= self.class.convert(tenant.key, files.map { |vm, s| [ vm.name, s ] }).merge("moved" => moved))
+
+  # VMs' own files ([[name, state]]) as one tenant's: every port they declare, their grants as rules (rules), their
+  # egress. Also how a legacy tenant's Access tab reads its VMs' files, read-only.
+  def self.convert(key, files)
+    vms = files.to_h do |name, s|
+      [ name, { "host" => s["host"], "ports" => s["exposures"].to_h.transform_values { { "ports" => Array(_1["ports"]), "protocol" => _1["protocol"] } } } ]
     end
+    { "tenant" => key, "vms" => vms, "rules" => rules(files), "egress" => files.flat_map { |_, s| s["egress"].to_a }.uniq { _1["id"] } }
   end
 
-  # The grants of every file, one rule per source, each grant a target keeping its id. A rule's note is its grants'.
-  def rules
-    grants = files.flat_map { |vm, s| s["grants"].to_a.map { [ vm.name, _1 ] } }
+  # The grants of every file, one rule per source, each grant a target keeping its id. A rule's note is its grants', its
+  # id its first grant's.
+  def self.rules(files)
+    grants = files.flat_map { |name, s| s["grants"].to_a.map { [ name, _1 ] } }
     grants.group_by { |_, g| [ g["from"], g["from"] == "internet" ? nil : g["source"] ] }.map do |(from, source), held|
       first = held.first.last
-      rule = { "id" => Generated::TenantAccessFile.new_id("r"), "from" => from }
+      rule = { "id" => "r#{first['id'].to_s[1..]}", "from" => from } # its first grant's hex, so a rule reads the same each time
       rule["source"] = source if source
       rule.merge!(first.slice("source_host", "source_network")) if from == "instance"
       reason = held.filter_map { |_, g| g["reason"].presence }.uniq.join("; ").first(Generated::AccessFile::REASON)

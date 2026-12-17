@@ -45,17 +45,15 @@
   <% end %>
 </ul>
 <nav class="tab-bar" aria-label="<%= @instance.name %>">
-  <% access_pending = ChangeRequest.pending_access(@instance).present? %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
-    <%= link_to instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) do %>
-      <%= label %><% if key == "access" && access_pending %><span class="tab-count" aria-hidden="true">1</span><span class="sr-only"> (1 pending)</span><% end %>
-    <% end %>
+    <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
   <% end %>
 </nav>
 <% case tab %>
 <% when "overview" %>
   <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
     <div class="flex min-w-0 flex-col gap-4">
+        <%= render "network", instance: @instance %>
         <section class="card flex flex-col gap-3" aria-labelledby="drift_heading">
           <div class="flex flex-wrap justify-between gap-2">
             <h2 id="drift_heading" class="text-base font-medium">Configuration</h2>
@@ -157,8 +155,6 @@
     <%= render "services", instance: @instance %>
     <%= render "sizes", instance: @instance %>
   </div>
-<% when "access" %>
-  <%= render "access", instance: @instance %>
 <% when "backups" %>
   <%= render "backups", instance: @instance %>
 <% when "settings" %>

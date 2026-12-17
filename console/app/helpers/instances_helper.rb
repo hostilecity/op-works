@@ -139,8 +139,9 @@ module InstancesHelper
 
   # The instance page's tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). A refused form renders the page again on
   # the tab it came from, and a redirect names its tab.
-  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "access" => "Access", "backups" => "Backups", "settings" => "Settings" }.freeze
-  ACTION_TABS = { "change_services" => "services", "change_access" => "access", "change_backups" => "backups", "resize" => "settings",
+  # No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's Network card, its rules its tenant's.
+  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "backups" => "Backups", "settings" => "Settings" }.freeze
+  ACTION_TABS = { "change_services" => "services", "change_backups" => "backups", "resize" => "settings",
                   "retire" => "settings", "move" => "settings" }.freeze
 
   def instance_tab = INSTANCE_TABS.key?(params[:tab]) ? params[:tab] : ACTION_TABS.fetch(action_name, "overview")

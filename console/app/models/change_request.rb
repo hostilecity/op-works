@@ -502,6 +502,19 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Every VM's own access file as main has it, by VM name, in one query: a file deleted since, by its last change or a
+  # merged migration (ACCESS-PORTS), has none.
+  def self.access_states_on_main
+    migrated = migrated_paths
+    vm_access.select("DISTINCT ON (target_path) change_requests.*").where.not(merged_at: nil).order(:target_path, merged_at: :desc, id: :desc)
+             .each_with_object({}) do |change, held|
+      next if migrated[change.target_path]&.then { _1 > change.merged_at }
+
+      state = change.files.first["access"]&.fetch("state")
+      held[change.instance_name] = state if state
+    end
+  end
+
   # Per-VM access changes (ACCESS-POLICIES), not a tenant's file's (ACCESS-PORTS).
   def self.vm_access = where(kind: "access").where.not("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
 
@@ -543,6 +556,10 @@ class ChangeRequest < ApplicationRecord
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
+
+  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one waiting for approval, not merged,
+  # with its pull request open and planned (its branch's head known). Any other pending change is refused.
+  def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
   # A file a merged migration deleted since is left out of main's.

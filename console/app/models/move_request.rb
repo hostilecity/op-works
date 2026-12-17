@@ -162,8 +162,16 @@ class MoveRequest
   def target_egress
     return [ [], [] ] unless target
 
-    held = AccessRequest.tenant_egress_of(target, except: instance).map(&:last)
+    held = self.class.tenant_egress_of(target, except: instance).map(&:last)
     egress.partition { |e| held.none? { _1.values_at("alias", "ports", "protocol") == e.values_at("alias", "ports", "protocol") } }
+  end
+
+  # The egress of a tenant's VMs' own access files (before its migration, ACCESS-PORTS) but except's, on main or in
+  # their open changes: [[vm, egress]]. A tenant whose rules are in its own file holds its egress there.
+  def self.tenant_egress_of(tenant, except:)
+    states = ChangeRequest.access_states
+    Tenant.placed_among(Instance.current.where(tenant: tenant&.placement_keys.to_a).where.not(id: except.id).order(:name))
+          .flat_map { |vm| states[vm.name].flat_map { Array(_1["egress"]) }.uniq { _1.values_at("alias", "ports", "protocol") }.map { [ vm, _1 ] } }
   end
 
   # Whether it loses HTTP and HTTPS out by moving (ADR 0024): the target is protected or private, which reach out by rule

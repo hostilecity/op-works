@@ -1,0 +1,37 @@
+<%# One outbound rule (ACCESS-PORTS; mockup access-v4-tenant.html): an alias the owner made in OPNsense (tagged
+    "alias"), or a VM's exposed port in another tenant, which that tenant's rule from this one holds; port, note, status
+    and its menu. %>
+<%# locals: (row:, tenant:, actionable:) %>
+<% usable = actionable && !row.builtin? && row.status != :removing %>
+<tr id="out-<%= row.id || "built-#{row.label.parameterize}-#{row.ports.parameterize}" %>" class="<%= { builtin: "built", pending: "pending", removing: "pending removing" }[row.status] %><%= ' warnrow' if row.warning %>">
+  <td class="r-src-cell">
+    <div class="r-ent"><%= rule_icon(row.kind) %><div class="r-txt">
+      <span class="r-src"><%= row.label %><% if row.kind == :alias %><span class="sr-only"> </span><span class="pill off r-tag">alias</span><% end %></span>
+      <small class="r-sub"><% if row.tenant %><%= row.detail %> · <%= link_to "#{row.tenant.name}'s rule", tenant_access_url(row.tenant, anchor: "rule-#{row.rule['id']}") %><% else %><%= row.detail %><% end %></small>
+      <% if row.warning %><div class="r-why"><span><%= row.warning %></span></div><% end %>
+    </div></div>
+  </td>
+  <td class="r-port"><b><%= row.ports %></b> <span><%= row.service %></span></td>
+  <td class="r-note"><%= row.note %></td>
+  <td class="r-status"><div class="r-st">
+    <% if row.status == :builtin %><span class="r-lock"><%= icon(:lock, size: 14) %>Built in</span>
+    <% elsif row.status == :active %><span class="pill <%= row.warning ? 'bad' : 'ok' %>"><%= row.warning ? "Alias missing" : "Active" %></span>
+    <% else %><span class="pill pd"><%= row.status.to_s.humanize %></span><% if row.change %> <%= link_to "##{row.change.id}", change_request_path(row.change), class: "text-xs text-primary", "aria-label": "Change ##{row.change.id}" %><% end %>
+    <% end %>
+  </div></td>
+  <td class="r-act">
+    <% if usable %>
+      <% key = row.id.parameterize %>
+      <div class="relative inline-block" data-controller="disclosure">
+        <button type="button" id="menu_button_<%= key %>" class="row-menu-button" aria-label="Actions for <%= row.label %>" aria-expanded="false" aria-haspopup="true" aria-controls="menu-<%= key %>"
+                data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
+        <div id="menu-<%= key %>" class="row-menu-list" hidden data-disclosure-target="menu">
+          <% unless row.tenant %><%= link_to "Edit note", tenant_access_url(tenant, drawer: "note", rule: row.id), class: "block px-4 py-2 text-ink no-underline hover:bg-hover" %><% end %>
+          <% owner, values = row.remove %>
+          <%= rule_button(owner, values, "Remove", origin: tenant, class: "block w-full cursor-pointer px-4 py-2 text-left text-fail hover:bg-hover",
+                          form: { data: { turbo_confirm: "Remove the rule to #{row.label}? It opens a change, or joins the open one." } }) %>
+        </div>
+      </div>
+    <% end %>
+  </td>
+</tr>

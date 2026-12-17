@@ -1,28 +1,95 @@
-<%# A tenant's Access tab (ACCESS-V3; mockup access-v3-tenant.html): the same rule lists as a VM's, for all its VMs, each
-    inbound rule naming its VM, and what it may reach in other tenants. Add inbound rule asks for the VM first; outbound
-    rules are the tenant's, held in its first VM's access file. A legacy tenant's VMs each keep their own outbound rules. %>
+<%# A tenant's Access tab (ACCESS-PORTS; mockups access-v4-tenant.html, access-v4-tenant-states.html): its inbound
+    rules, each a source and the VM ports it reaches, and its outbound rules, from its access file
+    (access_tenant_<name>.tf) as main has it and as its open change would leave it. A rule added, edited or removed
+    opens a change, or joins the one waiting for approval. A legacy tenant is read-only; a tenant whose VMs still have
+    their own access files shows them as the migration would write them, and offers it. %>
 <%# locals: (page:, tenant:, name:) %>
-<% access_page = AccessHelper::AccessPage.new(instance: nil, tenant:) %>
-<% rules = AccessRules.new(tenant_page: page) %>
-<% vms = (page.instances + page.namesake_vms).uniq(&:name).sort_by(&:name) %>
-<% holder = rules.egress_holder %>
-<% add_refusal = vms.empty? ? "#{name} has no VMs yet: a rule is about one of them." : nil %>
-<% outbound_refusal = if tenant.legacy? then "Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab."
-                      elsif holder.nil? then "None of #{name}'s VMs is on its network yet: add outbound rules once one is."
-                      else AccessRequest.new(instance: holder).refusal end %>
+<% rules = TenantRules.new(tenant:) %>
+<% refusal = rules.refusal %>
+<% attempt = @access_attempt %>
+<% if tenant.legacy? %>
+  <p class="legacy-note"><%= icon(:info, size: 16) %><span><%= name %> is a legacy tenant: read-only.</span></p>
+<% elsif rules.unmigrated? %>
+  <% migration = rules.migration %>
+  <div class="pend-bar" role="status" id="migration">
+    <%= icon(:branch, size: 18) %>
+    <span><b>These rules are still in <%= rules.form.unmigrated.to_sentence %>'s own access <%= rules.form.unmigrated.one? ? "file" : "files" %>.</b>
+      Move them into <%= name %>'s file: one change whose plan only moves and updates in place.<% if (why = migration.refusal) %> <span class="block"><%= why %></span><% end %></span>
+    <% unless migration.refusal %><%= button_to "Move into #{name}'s file", migrate_tenant_access_path(tenant.name), class: "btn btn-sm ml-auto", form_class: "ml-auto" %><% end %>
+  </div>
+<% end %>
+<% if attempt&.errors&.any? && access_drawer.nil? %>
+  <div class="notice-alert" role="alert">Nothing was opened. <%= attempt.errors.full_messages.to_sentence %></div>
+<% end %>
 <%= render "access/pending", changes: rules.changes %>
-<% drawer = capture do %>
-<% if access_drawer == "inbound" %>
-  <% vm = vms.find { _1.name == (params[:vm].presence || @access_attempt&.instance&.name) } || vms.first %>
-  <% if vm %><%= render "access/drawer_inbound", form: AccessRequest.new(instance: vm), page: access_page, vms: %><% end %>
-<% elsif access_drawer == "outbound" %>
-  <% if outbound_refusal.nil? %><%= render "access/drawer_outbound", form: AccessRequest.new(instance: holder), page: access_page, rules: %><% end %>
-<% elsif access_drawer == "note" %>
-  <% vm = Instance.current.find_by(name: params[:vm].to_s) %>
-  <% rule = vm && (rules.inbound + rules.outbound + rules.into_others).find { _1.vm == vm && _1.edit == params[:rule].to_s } %>
-  <% if rule %><%= render "access/drawer_note", form: AccessRequest.new(instance: vm), page: access_page, rule: %><% end %>
+<% exposed = rules.exposed %>
+<% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s VMs first." : nil) %>
+<div class="rules-panel">
+  <section class="rules-sec" aria-labelledby="inbound_heading">
+    <div class="rules-head">
+      <h2 id="inbound_heading">Inbound rules</h2>
+      <% unless tenant.legacy? %>
+        <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound", primary: true %>
+      <% end %>
+    </div>
+    <% if rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
+      <div class="rules-empty">
+        <h3>No exposed ports</h3>
+        <p id="add_inbound_refused_why">
+          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading")) }, last: " or ") %> first.
+          <% else %><%= name %> has no VMs yet.<% end %>
+        </p>
+      </div>
+    <% elsif rules.inbound.empty? %>
+      <div class="rules-empty"><h3>No inbound rules</h3> <p>Only VMs in <%= name %><%= ", and SSH from the management network," unless tenant.legacy? %> reach its VMs.</p></div>
+    <% else %>
+      <div class="overflow-x-auto md:overflow-visible">
+        <table class="rules r4">
+          <thead><tr><th scope="col">Source</th><th scope="col"><span class="sr-only">to</span></th><th scope="col">Targets</th><th scope="col">Note</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            <% (rules.inbound + rules.inbound_builtins).each do |row| %><%= render "access/inbound_row", row:, tenant:, actionable: refusal.nil? %><% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+  <section class="rules-sec" aria-labelledby="outbound_heading">
+    <div class="rules-head">
+      <h2 id="outbound_heading">Outbound rules</h2>
+      <% unless tenant.legacy? %>
+        <%= render "access/add_button", label: "Add outbound rule", href: tenant_access_url(tenant, drawer: "outbound"), refusal:, id: "add_outbound" %>
+      <% end %>
+    </div>
+    <% if rules.outbound.empty? && rules.outbound_builtins.empty? %>
+      <p class="text-sm text-muted">None.</p>
+    <% else %>
+      <div class="overflow-x-auto md:overflow-visible">
+        <table class="rules r4o">
+          <thead><tr><th scope="col">Destination</th><th scope="col">Port</th><th scope="col">Note</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            <% (rules.outbound + rules.outbound_builtins).each do |row| %><%= render "access/outbound_row", row:, tenant:, actionable: refusal.nil? %><% end %>
+          </tbody>
+        </table>
+      </div>
+      <% if (line = rules.posture.outbound_line) %><p class="mt-2 text-sm text-muted" id="outbound_by_rule"><%= line %>.</p><% end %>
+    <% end %>
+    <% unless tenant.legacy? %>
+      <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
+        <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %> ·</span>
+        <%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "cursor-pointer text-primary underline", form: { class: "inline" } %>
+      </div>
+    <% end %>
+  </section>
+  <div class="rules-sec flex items-center gap-1.5 text-xs text-muted"><%= icon(:branch, size: 14) %>Each change opens a pull request. OPNsense changes only after you approve it.</div>
+</div>
+<% if refusal.nil? %>
+  <% drawer = access_drawer %>
+  <% id = (params[:rule].presence || attempt.try(:params)&.fetch("id", nil)).to_s %>
+  <% row = rules.inbound.find { _1.id == id && _1.status != :removing } %>
+  <% if drawer == "inbound" %><%= render "access/drawer_add_rule", rules:, attempt: %>
+  <% elsif drawer == "edit" && row %><%= render "access/drawer_edit_rule", rules:, row:, attempt: %>
+  <% elsif drawer == "remove" && row %><%= render "access/dialog_remove_rule", rules:, row:, attempt: %>
+  <% elsif drawer == "note" && (row ||= rules.outbound.find { _1.id == id && _1.status != :removing && _1.tenant.nil? }) %><%= render "access/drawer_note", rules:, row:, attempt: %>
+  <% elsif drawer == "outbound" %><%= render "access/drawer_outbound", rules:, attempt: %>
+  <% end %>
 <% end %>
-<% end %>
-<%= render "access/panel", rules:, page: access_page, subject: "#{name}'s VMs", inbound_sub: "Into #{name}'s VMs",
-                           outbound_sub: tenant.legacy? ? "From #{name}'s VMs, each its own" : "From #{name}, for all its VMs#{" · kept in #{holder.name}'s access file" if holder}", add_refusal:, outbound_refusal:, drawer_shown: drawer.present? %>
-<%= drawer %>

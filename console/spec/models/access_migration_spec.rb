@@ -75,13 +75,12 @@ RSpec.describe AccessMigration do
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("tenant" => "shadetree", "moved" => 13)
     expect(migration.refusal).to eq("Change ##{change.id} for shadetree's rules is still open: finish it first.")
     expect(TenantAccessRequest.new(tenant: shadetree).refusal).to eq("Change ##{change.id} moves shadetree's rules into its own file: change them once it's applied.")
-    expect(AccessRequest.new(instance: stg).refusal).to eq("stg-shadetree's rules are tenant shadetree's now: change them on the tenant's Access tab.")
 
     # Merged: the VMs' files are gone from main, the tenant's is there.
     change.update!(state: "applied", merge_sha: "f" * 40, merged_at: Time.current)
     expect(ChangeRequest.access_state(stg)).to be_nil
     expect(ChangeRequest.access_states.keys).not_to include("stg-shadetree")
-    expect(AccessRules.files.keys).not_to include("stg-shadetree")
+    expect(ChangeRequest.access_states_on_main.keys).not_to include("stg-shadetree")
     expect(ChangeRequest.tenant_access_state("shadetree")["rules"].size).to eq(3)
     expect(ChangeRequest.tenant_access_states["shadetree"].size).to eq(1)
     expect(ChangeRequest.for_tenant("shadetree", [])).to include(change)

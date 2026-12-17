@@ -193,7 +193,7 @@ module Runs
       log.console("Move ##{move.id} is reverted: #{change.instance_name} stays in #{change.source_label}, and the holds on its three roots are lifted.")
     end
 
-    # A retired VM in a tenant may hold some of its tenant's egress (AccessRequest#tenant_egress): its access file's
+    # A retired VM in a tenant may hold some of its tenant's egress (MoveRequest.tenant_egress_of): its access file's
     # removal, opened beside the retire, takes that egress from the whole tenant. Said here and on the Retire card.
     def tenant_egress_lost(change, log)
       return unless change.kind == "retire" && change.applied?

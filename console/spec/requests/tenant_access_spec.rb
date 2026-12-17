@@ -1,102 +1,218 @@
 require "rails_helper"
 
-# A tenant's Access tab (ACCESS-SEGMENTS; ACCESS-V3, mockup access-v3-tenant.html): the rule lists for all its VMs, each
-# inbound rule naming its VM, what it may reach in other tenants, and the drawers, Add inbound rule asking for the VM.
+# A tenant's Access tab (ACCESS-PORTS; mockups access-v4-tenant.html, access-v4-add-inbound.html, access-v4-edit-rule.html,
+# access-v4-tenant-states.html): inbound rules read source → targets, each a VM's exposed port; outbound rules; and the
+# drawers and dialogs, each change of the tenant's file opening a change or joining the open one.
 RSpec.describe "Tenant access", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   let!(:shadetree) { new_tenant!("shadetree", posture: "protected", subnet: "10.27.192.0/28", interface_identifier: "opt9") }
-  let!(:fleet_tenant) { new_tenant!("fleet", posture: "protected", subnet: "10.27.192.16/28", interface_identifier: "opt10") }
-  let!(:stg) { Instance.create!(tenant: "legacy/shadetree", name: "stg-shadetree", address: "module.stg-shadetree", in_git: true, in_state: true, network: "tenant", dns_name: "stg-shadetree-vm.hostilecity.net") }
-  let!(:prod) { Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true, network: "public", dns_name: "shadetree-vm.hostilecity.net") }
-  let!(:lb) { Instance.create!(tenant: "legacy/platform", name: "lb", address: "module.lb", in_git: true, in_state: true, network: "protected", dns_name: "lb-vm.hostilecity.net") }
+  let!(:fleet) { new_tenant!("fleet", posture: "protected", subnet: "10.27.192.16/28", interface_identifier: "opt10") }
+  let!(:stg) { placed_vm!("shadetree", "stg-shadetree") }
+  let!(:prod) { placed_vm!("shadetree", "prod-shadetree") }
+  let!(:lb) { legacy_vm!("lb") }
+  let(:vms) do
+    { "stg-shadetree" => { "host" => "stg-shadetree-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } },
+      "prod-shadetree" => { "host" => "prod-shadetree-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } }
+  end
+  let(:lb_rule) { { "id" => "r000001", "from" => "instance", "source" => "lb", "source_host" => "lb.hostilecity.net", "source_network" => "protected", "reason" => "Cloudflare tunnel", "targets" => [ { "id" => "g7554d1", "vm" => "stg-shadetree", "port" => "https" } ] } }
+  let(:fleet_rule) { { "id" => "r000002", "from" => "tenant", "source" => "fleet", "reason" => "Health checks", "targets" => [ { "id" => "t000001", "vm" => "stg-shadetree", "port" => "https" }, { "id" => "t000002", "vm" => "prod-shadetree", "port" => "https" } ] } }
+  let(:egress) { [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP", "reason" => "Error reporting" } ] }
 
   def page = Nokogiri::HTML(response.body)
 
-  def rows(heading) = page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td").first(4).map { _1.text.squish } }
+  def rows(heading) = page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td:not(.r-act)").map { _1.text.squish }.reject(&:empty?) }
 
-  def access(name, state, state_name: "applied", **attributes)
-    merged = state_name == "applied" ? { merge_sha: "c" * 40, merged_at: Time.current } : { pr_number: 71, head_sha: "b" * 40 }
-    ChangeRequest.create!(root: "network", title: "Allow lb on 443/tcp into #{name}", kind: "access", state: state_name, **merged,
-                          files: [ { "access" => { "name" => name, "state" => state } } ], **ChangeRequest.requested_by(operator), **attributes)
+  def tab(**query) = get(tenant_path("shadetree", tab: "access", **query))
+
+  before do
+    OpnsenseAlias.create!(name: "Sentry", alias_type: "host", seen_at: 1.minute.ago)
+    exposed!(stg, "https")
+    exposed!(stg, "postgres", "5432")
+    exposed!(prod, "https")
   end
 
-  def https = { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } }
-
-  let(:stg_state) do
-    { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net", "exposures" => https,
-      "grants" => [ { "id" => "g000001", "exposure" => "https", "from" => "network", "source" => "public", "reason" => "tunnel" } ],
-      "egress" => [ { "id" => "e000001", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP", "reason" => "rubygems" } ] }
+  it "lists inbound rules as source → targets, built-in rows last, and outbound rules with their alias tag" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule, fleet_rule ], "egress" => egress })
+    tab
+    expect(response).to have_http_status(:ok)
+    expect(rows("inbound_heading")).to eq([
+      [ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Cloudflare tunnel", "Active" ],
+      [ "Tenant fleet protected · 10.27.192.16/28", "to stg-shadetree · https 443/tcp prod-shadetree · https 443/tcp", "Health checks", "Active" ],
+      [ "shadetree same tenant", "to Every VM all ports", "Built in" ],
+      [ "Management network not read yet", "to Every VM · ssh 22/tcp", "Built in" ]
+    ])
+    expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Error reporting", "Active" ])
+    expect(page.css("#rule-r000001 .row-menu-list a").map(&:text)).to eq([ "Edit", "Edit note", "Remove" ])
+    expect(page.at_css("#add_inbound")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "inbound"))
+    expect(page.at_css("#outbound_by_rule").text).to eq("Protected tenants reach the internet by rule only.")
   end
 
-  before { OpnsenseAlias.create!(name: "fastly_public", alias_type: "urltable", seen_at: 1.minute.ago) }
-
-  it "lists every VM's rules, naming each, the tenant's outbound rules, and what it may reach in other tenants" do
-    access("stg-shadetree", stg_state)
-    access("lb", { "network" => "protected", "host" => "lb-vm.hostilecity.net", "exposures" => https, "egress" => [],
-                   "grants" => [ { "id" => "g000009", "exposure" => "https", "from" => "tenant", "source" => "shadetree", "reason" => "health" } ] })
-    change = access("stg-shadetree", stg_state.merge("grants" => []), state_name: "waiting_for_approval")
-    get tenant_path("shadetree", tab: "access")
+  it "marks rules an open change adds, edits or removes, and a rule whose source was retired" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule, fleet_rule ], "egress" => egress })
+    gone = legacy_vm!("sandbox")
+    edited = lb_rule.merge("targets" => lb_rule["targets"] + [ { "id" => "t000009", "vm" => "prod-shadetree", "port" => "https" } ])
+    runner = { "id" => "r000003", "from" => "network", "source" => "public", "targets" => [ { "id" => "t000003", "vm" => "stg-shadetree", "port" => "https" } ] }
+    change = ChangeRequest.create!(root: "network", title: "Edit lb's rule in shadetree", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40,
+                                   files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms, "rules" => [ edited, runner ], "egress" => [] } } } ],
+                                   **ChangeRequest.requested_by(operator))
+    tab
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
-    expect(page.at_css(".posture-strip")).to be_nil # removed from both Access tabs (owner, 2026-12-16)
-    expect(rows("inbound_heading")).to eq([ [ "443/tcphttps · on stg-shadetree", "Legacy public /24 10.28.0.0/24", "tunnel", "Removing ##{change.id}" ],
-                                            [ "Anyall ports", "shadetree same tenant", "VMs in one tenant reach each other", "Built in" ],
-                                            [ "22/tcpssh · every VM", "Management network not read yet", "SSH for services, backups and deploys. The next plan of main's network project records where it comes from.", "Built in" ] ])
-    expect(rows("outbound_heading").first).to eq([ "443/tcphttps", "fastly_public alias", "rubygems", "Active" ])
-    expect(rows("others_heading")).to eq([ [ "443/tcphttps · on lb", "lb a VM's exposed port", "health", "Active" ] ])
-    expect(page.css("button.row-menu-button").map { _1["aria-label"] }).to eq([ "Actions for 443/tcp fastly_public on stg-shadetree", "Actions for 443/tcp lb on lb" ])
+    expect(page.at_css(".pend-bar").text.squish).to include("Change ##{change.id} is waiting for your approval")
+    expect(rows("inbound_heading").first(4)).to eq([
+      [ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp + prod-shadetree · https 443/tcp (adding)", "Cloudflare tunnel", "Editing ##{change.id}" ],
+      [ "Tenant fleet protected · 10.27.192.16/28", "to − stg-shadetree · https 443/tcp (removing) − prod-shadetree · https 443/tcp (removing)", "Health checks", "Removing ##{change.id}" ],
+      [ "Legacy public /24 10.28.0.0/24", "to stg-shadetree · https 443/tcp", "Pending ##{change.id}" ],
+      [ "shadetree same tenant", "to Every VM all ports", "Built in" ]
+    ])
+    expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Error reporting", "Removing ##{change.id}" ])
+    expect(page.css("#rule-r000002 .row-menu-button")).to be_empty # removing: no actions
 
-    get tenant_path("shadetree", tab: "access", add: "note", vm: "lb", rule: "g000009")
-    expect(page.at_css("dialog#edit_note_drawer input#access_request_reason")["value"]).to eq("health")
-    get tenant_path("shadetree", tab: "access", add: "note", vm: "ghost", rule: "g000009")
-    expect(page.at_css("dialog")).to be_nil
+    change.update!(state: "rejected")
+    gone_rule = { "id" => "r000004", "from" => "instance", "source" => "sandbox", "source_host" => "sandbox.hostilecity.net", "source_network" => "protected", "targets" => [ { "id" => "t000004", "vm" => "prod-shadetree", "port" => "https" } ] }
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ gone_rule ] })
+    gone.update!(removed_at: Time.current)
+    tab
+    expect(rows("inbound_heading").first).to eq([ "sandbox retired Remove this rule", "to prod-shadetree · https 443/tcp", "Source gone" ])
+    expect(page.at_css("#rule-r000004 .r-why a")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "remove", rule: "r000004"))
   end
 
-  it "asks for the VM first in Add inbound rule, and shows a refused one again on the tenant's page" do
-    get tenant_path("shadetree", tab: "access", add: "inbound")
-    drawer = page.at_css("dialog#add_inbound_drawer")
-    expect(drawer.css("select#inbound_vm option").map { [ _1["value"], _1["selected"] ] }).to eq([ [ "stg-shadetree", "selected" ] ]) # its VMs on its network, not the legacy namesake's others
-    expect(drawer.at_css("form[method=get]")["action"]).to eq(tenant_path("shadetree", tab: "access"))
-    get tenant_path("shadetree", tab: "access", add: "inbound", vm: "stg-shadetree")
-    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg))
-    expect(page.at_css("dialog input[name=origin]")["value"]).to eq("tenant:shadetree")
+  it "says why there's no rule yet: nothing exposed, or no rules" do
+    PortExposure.delete_all
+    tab
+    expect(page.at_css("#add_inbound").name).to eq("button")
+    expect(page.at_css("#add_inbound")["disabled"]).to be_present
+    expect(page.at_css(".rules-empty").text.squish).to eq("No exposed ports Expose a port on prod-shadetree or stg-shadetree first.")
+    exposed!(stg, "https")
+    tab
+    expect(page.at_css(".rules-empty").text.squish).to eq("No inbound rules Only VMs in shadetree, and SSH from the management network, reach its VMs.")
+    expect(page.at_css("#add_outbound")["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "outbound"))
+  end
 
-    post change_access_instance_path(stg), params: { add: "inbound", origin: "tenant:shadetree", access_request: { operation: "add_inbound", name: "https", ports: "443", protocol: "TCP", source_choice: "internet:", wan_port: "8443" } }
+  it "adds a rule from the drawer: a source and the ports picked, refusing a source that has a rule" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ] })
+    tab(drawer: "inbound")
+    drawer = page.at_css("#add_inbound_drawer")
+    expect(drawer.css(".pick-grp h3").map(&:text)).to eq([ "Tenants", "VMs on a legacy /24", "Networks" ])
+    expect(drawer.css("label.pick-opt").map { _1.text.squish }).to include("fleet protected · 10.27.192.16/28", "shadetree same tenant", "lb has a rule: edit it", "Internet not for a protected tenant")
+    expect(drawer.css("label.pick-opt a").sole["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "edit", rule: "r000001"))
+    expect(drawer.css("input[name='tenant_access_request[targets][]']").map { _1["value"] }).to eq(%w[prod-shadetree/https stg-shadetree/https stg-shadetree/postgres])
+    expect(drawer.at_css(".plan-box .ph").text.squish).to eq("New change · access_tenant_shadetree.tf")
+
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "add_rule", source: "tenant:fleet", targets: [ "stg-shadetree/postgres" ], reason: "db" } }
+    change = ChangeRequest.order(:id).last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(change.files.first.dig("tenant_access", "state", "rules").last).to include("source" => "fleet", "reason" => "db")
+
+    change.update!(state: "rejected")
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", drawer: "inbound", tenant_access_request: { operation: "add_rule", source: "instance:lb", targets: [ "prod-shadetree/https" ] } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("h1").text).to include("shadetree")
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access")
-    expect(page.at_css("dialog .notice-alert").text).to eq("Nothing was opened. Stg-shadetree is in a protected tenant, which takes no grants from the internet")
-    expect(page.at_css("dialog select#inbound_vm option[selected]")["value"]).to eq("stg-shadetree")
+    expect(page.at_css("#add_inbound_drawer [role=alert]").text.squish).to eq("Nothing was opened. Lb has a rule already: edit it")
+    expect(page.at_css("#add_inbound_drawer input[value='prod-shadetree/https'][checked]")).to be_present
   end
 
-  it "keeps the tenant's outbound rules in the file that holds them already, else its first VM's, and refuses them until one is on its network" do
-    api = Instance.create!(tenant: "legacy/shadetree", name: "api", address: "module.api", in_git: true, in_state: true, network: "tenant", dns_name: "api-vm.hostilecity.net")
-    get tenant_path("shadetree", tab: "access", add: "outbound")
-    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(api)) # none holds any: the first by name
-    access("stg-shadetree", stg_state)
-    get tenant_path("shadetree", tab: "access", add: "outbound")
-    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg)) # stg-shadetree's file holds them: they stay there
-    expect(page.at_css("section[aria-labelledby=outbound_heading] .sub").text).to eq("From shadetree, for all its VMs · kept in stg-shadetree's access file")
-    expect(page.at_css("dialog .plan-box").text.squish).to include("For every VM in shadetree; kept in stg-shadetree's access file")
-    get instance_path(api, tab: "access", add: "outbound") # from another VM of the tenant, too
-    expect(page.at_css("dialog form.drawer-form")["action"]).to eq(change_access_instance_path(stg))
-    api.update!(network: "protected")
-    expect(page.at_css("#add_outbound_drawer_sub").text).to eq("From tenant shadetree (protected), for all its VMs")
-    stg.update!(network: "protected")
-    get tenant_path("shadetree", tab: "access", add: "outbound")
-    expect(page.at_css("#add_outbound_refused").text).to eq("None of shadetree's VMs is on its network yet: add outbound rules once one is.")
-    expect(page.at_css("dialog")).to be_nil
+  it "edits a rule: current targets ticked, and Remove rule; removes one from its dialog; edits a note" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ], "egress" => egress })
+    tab(drawer: "edit", rule: "r000001")
+    drawer = page.at_css("#edit_rule_drawer")
+    expect(drawer.at_css("h2").text).to eq("Edit lb's rule")
+    expect(drawer.css("input[type=checkbox][checked]").map { _1["value"] }).to eq([ "stg-shadetree/https" ])
+    expect(drawer.css(".drawer-foot a, .drawer-foot button").map { _1.text.squish }).to eq([ "Remove rule", "Cancel", "Save and open change" ])
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "edit_rule", id: "r000001", targets: [ "stg-shadetree/https", "prod-shadetree/https" ] } }
+    expect(ChangeRequest.order(:id).last.files.first.dig("tenant_access", "state", "rules").sole["targets"].size).to eq(2)
+    ChangeRequest.order(:id).last.update!(state: "rejected")
+
+    tab(drawer: "remove", rule: "r000001")
+    dialog = page.at_css("#remove_rule_dialog")
+    expect(dialog.at_css("h2").text).to eq("Remove lb's rule?")
+    expect(dialog.at_css(".plan-box li").text.squish).to eq("− Remove rule lb → stg-shadetree · https")
+    expect(dialog.at_css("button[type=submit]").text).to eq("Remove and open change")
+
+    tab(drawer: "note", rule: "e000001")
+    expect(page.at_css("#edit_note_drawer input[name='tenant_access_request[reason]']")["value"]).to eq("Error reporting")
+    tab(drawer: "note", rule: "r000009")
+    expect(page.at_css("#edit_note_drawer")).to be_nil
+    tab(drawer: "edit", rule: "r000009")
+    expect(page.at_css("#edit_rule_drawer")).to be_nil
+    tab(drawer: "remove", rule: "r000009")
+    expect(page.at_css("#remove_rule_dialog")).to be_nil
   end
 
-  it "keeps a legacy tenant's outbound rules each its VM's, and says when a tenant has no VMs" do
-    access("shadetree", { "network" => "public", "host" => "shadetree-vm.hostilecity.net", "exposures" => {}, "grants" => [],
-                          "egress" => [ { "id" => "e000002", "alias" => "fastly_public", "ports" => "443", "protocol" => "TCP" } ] })
-    get legacy_tenant_path("shadetree", tab: "access")
-    expect(rows("outbound_heading")).to eq([ [ "443/tcphttps", "fastly_public alias from shadetree", "", "Active" ] ])
-    expect(page.at_css("#add_outbound_refused").text).to eq("Each VM on a legacy /24 keeps its own outbound rules: add one on its Access tab.")
-    expect(page.at_css(".rules-empty").text.squish).to start_with("No inbound rules Nothing reaches shadetree's VMs through OPNsense.")
+  it "adds an outbound rule to an alias, or to another tenant's VM port as that tenant's rule from this one" do
+    api = placed_vm!("fleet", "fleet-api")
+    exposed!(api, "https")
+    tab(drawer: "outbound")
+    drawer = page.at_css("#add_outbound_drawer")
+    expect(drawer.css("label.pick-opt").map { _1.text.squish }).to eq([ "Sentry Host", "fleet-api · https 443/tcp · tenant fleet" ])
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "outbound", destination: "alias:Sentry", ports: "443", protocol: "TCP" } }
+    expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_shadetree.tf", title: "Allow shadetree out to Sentry")
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "outbound", destination: "port:fleet:fleet-api/https", reason: "webhooks" } }
+    change = ChangeRequest.order(:id).last
+    expect(change).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Allow tenant shadetree to fleet-api https in fleet")
+    change.update!(state: "applied", merge_sha: "f" * 40, merged_at: Time.current)
+    ChangeRequest.where(target_path: "tf-config/projects/network/access_tenant_shadetree.tf").update_all(state: "rejected")
 
-    get tenant_path("fleet", tab: "access")
-    expect(page.at_css("#add_inbound_refused").text).to eq("fleet has no VMs yet: a rule is about one of them.")
+    tab
+    expect(rows("outbound_heading").first).to eq([ "fleet-api VM in tenant fleet · fleet's rule", "443/tcp https", "webhooks", "Active" ])
+    expect(page.at_css(".r4o .r-sub a")["href"]).to eq(tenant_path("fleet", tab: "access", anchor: "rule-#{change.files.first.dig('tenant_access', 'state', 'rules').sole['id']}"))
+    tab(drawer: "outbound")
+    expect(page.css("#add_outbound_drawer label.pick-opt").map { _1.text.squish }.last).to eq("fleet-api · https reached already")
+    form = page.css(".r4o form").first
+    post form["action"], params: Rack::Utils.parse_nested_query(form.css("input").map { "#{CGI.escape(_1['name'])}=#{CGI.escape(_1['value'].to_s)}" }.join("&"))
+    expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Remove tenant shadetree's rule in fleet")
+  end
+
+  it "refuses an outbound rule elsewhere on the page it came from, and knows no other tenant" do
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", drawer: "outbound", tenant_access_request: { operation: "outbound", destination: "port:nobody:x/y" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#add_outbound_drawer [role=alert]").text.squish).to start_with("Nothing was opened.")
+    post change_tenant_access_path("shadetree"), params: { tenant_access_request: { operation: "note", id: "r000009" } }
+    expect(page.at_css("[role=alert]").text.squish).to eq("Nothing was opened. That rule isn't there any more")
+    post change_tenant_access_path("nobody"), params: { tenant_access_request: { operation: "note" } }
+    expect(response).to have_http_status(:not_found)
+  end
+
+  it "shows a tenant's VMs' own files as the migration would write them, and opens the migration" do
+    vm_file!("stg-shadetree", { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree-vm.hostilecity.net", "exposures" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } },
+                                "grants" => [ { "id" => "g7554d1", "exposure" => "https", "from" => "instance", "source" => "lb", "source_host" => "lb.hostilecity.net", "source_network" => "protected", "reason" => "tunnel" } ],
+                                "egress" => egress })
+    tab
+    expect(page.at_css("#migration").text.squish).to start_with("These rules are still in stg-shadetree's own access file.")
+    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "tunnel", "Active" ])
+    expect(page.at_css("#add_inbound")["disabled"]).to be_present
+    expect(page.css("#rule-r7554d1 .row-menu-button")).to be_empty
+    post migrate_tenant_access_path("shadetree")
+    change = ChangeRequest.order(:id).last
+    expect(change.kind).to eq("access_migrate")
+    expect(response).to redirect_to(change_request_path(change))
+    tab
+    expect(page.at_css("#migration").text.squish).to include("Change ##{change.id} for shadetree's rules is still open: finish it first.")
+    post migrate_tenant_access_path("shadetree")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("[role=alert]").text.squish).to eq("Nothing was opened. Change ##{change.id} for shadetree's rules is still open: finish it first.")
+  end
+
+  it "is read-only for a legacy tenant, its VMs' own files read as rules" do
+    vm_file!("lb", { "network" => "protected", "host" => "lb.hostilecity.net", "exposures" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } },
+                     "grants" => [ { "id" => "g000005", "exposure" => "https", "from" => "network", "source" => "public", "reason" => "tunnel" } ], "egress" => [] })
+    get legacy_tenant_path("platform", tab: "access")
+    expect(page.at_css(".legacy-note").text.squish).to eq("platform is a legacy tenant: read-only.")
+    expect(rows("inbound_heading")).to eq([ [ "Legacy public /24 10.28.0.0/24", "to lb · https 443/tcp", "tunnel", "Active" ] ])
+    expect(page.css("#add_inbound, #add_outbound, .row-menu-button")).to be_empty
+    expect(page.at_css("section[aria-labelledby=outbound_heading] p").text).to eq("None.")
+    get legacy_tenant_path("platform", tab: "access", drawer: "inbound")
+    expect(page.at_css("#add_inbound_drawer")).to be_nil
+  end
+
+  it "reads OPNsense's aliases again from the tab, once OPNsense is set up" do
+    post sync_aliases_path, params: { tenant_key: "shadetree" }
+    expect(response).to redirect_to(tenant_path("shadetree", tab: "access"))
+    expect(flash[:alert]).to eq("Set up OPNsense in Settings, Integrations first.")
+    Integration.transaction { Integration.for("opnsense").change!(settings: { url: "https://opnsense.lan" }, secret: { "key" => "k" * 20, "secret" => "s" * 40 }, actor: operator) }
+    post sync_aliases_path
+    expect(response).to redirect_to(instances_path)
+    expect(flash[:notice]).to eq("Reading OPNsense's aliases.")
+    post sync_aliases_path
+    expect(flash[:notice]).to eq("A read of OPNsense's aliases is already on its way.")
   end
 end

@@ -1,0 +1,66 @@
+# A VM's Network card on its Overview (ACCESS-PORTS; mockups access-v4-vm.html, access-v4-vm-states.html): each port
+# it exposes and the sources whose rules reach it, from its tenant's rules as main has them and as an open change would
+# leave them. No outbound summary and no rules here: those are the tenant's Access tab's. A VM on a legacy /24 is
+# read-only, its own access file's ports shown as they are.
+class NetworkCard
+  # A port: its name, its ports as words, and the rules' sources reaching it ([TenantRules::Inbound]). exposed: a row of
+  # the console's (removable); a port only a rule names (before a migration saved it) is shown, never removed here.
+  Port = Data.define(:name, :ports, :sources, :exposed)
+
+  attr_reader :instance
+
+  def initialize(instance:)
+    @instance = instance
+  end
+
+  def form = (@form ||= ExposeRequest.new(instance:))
+
+  # Its tenant (a new one), or nil on a legacy /24.
+  def tenant = form.tenant
+
+  def refusal = form.refusal
+
+  def rules = (@rules ||= TenantRules.new(tenant:))
+
+  def ports
+    @ports ||= begin
+      rows = tenant ? rules.inbound.reject { _1.status == :removing } : legacy_rows
+      reaching = ->(name) { rows.select { |row| row.targets.any? { _1.vm == instance.name && _1.port == name && _1.mark != :rm } } }
+      own = instance.port_exposures.to_a
+      named = rows.flat_map(&:targets).select { _1.vm == instance.name && _1.mark != :rm }.uniq(&:port).reject { |t| own.any? { _1.name == t.port } }
+      own.map { Port.new(name: _1.name, ports: _1.label, sources: reaching.(_1.name), exposed: true) } +
+        named.map { Port.new(name: _1.port, ports: _1.ports, sources: reaching.(_1.port), exposed: false) } +
+        (tenant ? [] : legacy_unreached(rows))
+    end
+  end
+
+  # The tenant's name, for "Nobody outside <tenant>".
+  def scope = tenant&.name || instance.tenant_label
+
+  # Which presets it exposes already: Expose's preset is disabled and tagged.
+  def exposed_as(port, protocol) = instance.port_exposures.find { _1.ports == [ port ] && _1.protocol == protocol }&.name
+
+  private
+
+  # Its own access file, read as rules (AccessMigration.convert), on a legacy /24.
+  def legacy_state = (@legacy_state ||= ChangeRequest.access_state(instance)&.then { AccessMigration.convert(instance.tenant, [ [ instance.name, _1 ] ]) })
+
+  def legacy_rows
+    state = legacy_state or return []
+    state["rules"].map do |rule|
+      targets = rule["targets"].map do |t|
+        spec = state.dig("vms", t["vm"], "ports", t["port"]) || {}
+        TenantRules::Target.new(vm: t["vm"], port: t["port"], ports: "#{Array(spec['ports']).map { _1.tr(':', '-') }.join(', ')}/#{spec['protocol'].to_s.downcase}", wan_port: t["wan_port"], mark: nil)
+      end
+      TenantRules::Inbound.new(id: rule["id"], kind: rule["from"].to_sym, label: TenantAccessRequest.source_label(rule).upcase_first, detail: nil, targets:, note: rule["reason"], status: :active, change: nil, rule:)
+    end
+  end
+
+  # Its file's ports no grant reaches.
+  def legacy_unreached(rows)
+    targeted = rows.flat_map { _1.targets.map(&:port) }
+    legacy_state.to_h.dig("vms", instance.name, "ports").to_h.except(*targeted).map do |name, spec|
+      Port.new(name:, ports: "#{Array(spec['ports']).map { _1.tr(':', '-') }.join(', ')}/#{spec['protocol'].downcase}", sources: [], exposed: false)
+    end
+  end
+end

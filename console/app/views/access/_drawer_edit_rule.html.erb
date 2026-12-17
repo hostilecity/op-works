@@ -1,0 +1,29 @@
+<%# Edit rule (ACCESS-PORTS; mockup access-v4-edit-rule.html): the source fixed; the same target list, current targets
+    ticked and new ones marked; unticking every target turns Save into Remove rule (owner, 2026-12-16). %>
+<%# locals: (rules:, row:, attempt:) %>
+<% tenant = rules.tenant %>
+<% form = attempt.is_a?(TenantAccessRequest) && attempt.operation == "edit_rule" ? attempt : rules.form %>
+<% close_url = tenant_access_url(tenant) %>
+<% current = row.targets.reject { _1.mark == :rm }.map(&:key) %>
+<% ticked = Array(access_value("targets", current)) %>
+<% wan = form.params["wan_ports"].is_a?(Hash) ? form.params["wan_ports"] : row.targets.select(&:wan_port).to_h { [ _1.key, _1.wan_port.to_s ] } %>
+<% targets = (rules.exposed + row.targets.reject { |t| rules.exposed.any? { _1.key == t.key } }).uniq(&:key) %>
+<%= render layout: "access/drawer", locals: { id: "edit_rule_drawer", title: "Edit #{row.name}", sub: "Into tenant #{tenant.name}", close_url:, opener: "menu_button_#{row.id}" } do %>
+  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form",
+                data: { turbo: false, controller: "tenant-rule", tenant_rule_remove_label_value: "Remove rule", tenant_rule_current_value: current.to_json } do |f| %>
+    <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "edit", id: nil %><%= f.hidden_field :operation, value: "edit_rule" %><%= f.hidden_field :id, value: row.id %>
+    <div class="drawer-body">
+      <%= render "access/errors", attempt: (attempt if form == attempt) %>
+      <div><span class="lbl">Source</span>
+        <div class="fixed-src"><div class="r-ent"><%= rule_icon(row.kind) %><div class="r-txt"><span class="r-src"><%= row.label %></span> <small class="r-sub"><%= row.detail %></small></div></div></div></div>
+      <%= render "access/targets", targets:, ticked:, wan:, internet: row.kind == :internet, step: nil, adding: row.targets.select { _1.mark == :add }.map(&:key) %>
+      <div class="fld-label text-ink"><label for="tenant_access_request_reason" class="lbl">Note <span class="opt-t">(optional)</span></label>
+        <%= f.text_field :reason, value: access_value("reason", row.note.to_s), maxlength: 200, class: "fld w-full" %></div>
+      <div>
+        <span class="lbl">What changes</span>
+        <%= render "access/plan", form:, lines: [ tag.li(tag.span("~", class: "sg") + " " + tag.span(safe_join([ "Allow ", tag.b(row.label), " → ", tag.span(ticked.join(", ").tr("/", " ").presence || "nothing: the rule is removed", data: { tenant_rule_target: "targetNames" }) ])), class: "mod") ] %>
+      </div>
+    </div>
+    <%= render "access/foot", form:, close_url:, label: form.joining? ? form.submit_label : "Save and open change", remove_url: tenant_access_url(tenant, drawer: "remove", rule: row.id) %>
+  <% end %>
+<% end %>

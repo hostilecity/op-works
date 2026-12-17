@@ -63,7 +63,7 @@ class TenantAccessRequest
 
   def pending_change = held.change
 
-  def joining? = pending_change&.kind == "access" && AccessRequest.joinable?(pending_change)
+  def joining? = pending_change&.kind == "access" && ChangeRequest.joinable?(pending_change)
 
   # What the operation applies to: the joined change's file, or main's, or a fresh one.
   def base
@@ -76,7 +76,13 @@ class TenantAccessRequest
   def vms = (@vms ||= Tenant.placed_among(Instance.current.where(tenant: tenant.placement_keys).order(:name)))
 
   # Its VMs whose own access file is still on main or open (ACCESS-POLICIES): their rules move first (AccessMigration).
-  def unmigrated = (@unmigrated ||= vms.select { ChangeRequest.access_state(_1) || ChangeRequest.pending_access(_1) }.map(&:name))
+  def unmigrated
+    @unmigrated ||= begin
+      names = vms.map(&:name)
+      open = ChangeRequest.vm_access.pending.where(target_path: names.map { Generated::AccessFile.path_for(_1) }).map(&:instance_name)
+      names & (ChangeRequest.access_states_on_main.keys | open)
+    end
+  end
 
   # Why its rules can't be changed here at all, or nil.
   def refusal
@@ -122,11 +128,11 @@ class TenantAccessRequest
 
   private
 
-  # As AccessRequest#join!: the open change takes the new file, pushed as a new commit on its branch and planned again.
+  # The open change takes the new file, pushed as a new commit on its branch and planned again.
   def join!(files, actor)
     change = pending_change
     change.lock!
-    unless AccessRequest.joinable?(change)
+    unless ChangeRequest.joinable?(change)
       errors.add(:base, "Change ##{change.id} moved on just now: try again.")
       raise ActiveRecord::Rollback
     end
