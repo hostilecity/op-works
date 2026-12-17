@@ -5,9 +5,9 @@ module Runs
   #
   # mode new (the default): into a new database beside the original, never over one that exists, owned by the app's
   # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a fresh second factor): the copy is made beside it
-  # as <database>_restoring while the app runs; then the original refuses connections (the app is down), a full backup
-  # of the method in use is taken, and the original is renamed <database>_before_<time>, kept with connections refused,
-  # as the copy takes its name.
+  # as <database>_restoring while the app runs; then the original's connection limit goes to 0, which refuses every role
+  # but superusers without touching its grants (the app is down), a full backup of the method in use is taken, and the
+  # original is renamed <database>_before_<time>, kept refusing connections, as the copy takes its name.
   class RestoreJob < RunJob
     include BackupWork
 
@@ -30,11 +30,13 @@ module Runs
     STOPPED = "OP_WORKS_RESTORE_STOPPED".freeze
     NOT_REPLACED = "OP_WORKS_RESTORE_NOT_REPLACED".freeze
     # A Replace runs the restore, then the full backup (the play gives it 6 hours), then the swap, in one play: its
-    # timeout allows all three, so the worker never stops Ansible part-way with the app cut off; the lock outlasts it.
+    # timeout allows all three, and the play, told the deadline, cuts the app off only when the backup and the swap still
+    # fit before it, so the worker never stops Ansible part-way with the app cut off; the lock outlasts it.
     ANSIBLE_TIMEOUT = 5.hours
     REPLACE_TIMEOUT = ANSIBLE_TIMEOUT + 6.hours + 30.minutes
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: REPLACE_TIMEOUT + 1.hour
     BUSY = "OP_WORKS_RESTORE_BUSY ".freeze
+    NO_TIME = "OP_WORKS_RESTORE_NO_TIME".freeze
 
     def execute(run, log)
       tenant, name, database, into, time, mode = run.parameters.values_at("tenant", "instance", "database", "into", "time", "mode")
@@ -54,6 +56,8 @@ module Runs
         env = { "OP_WORKS_RESTORE_DATABASE" => database, "OP_WORKS_RESTORE_INTO" => into, "OP_WORKS_RESTORE_TIME" => time.to_s,
                 "OP_WORKS_RESTORE_MODE" => replace ? "replace" : "new", "OP_WORKS_RESTORE_KEEP" => keep.to_s }
         env["OP_WORKS_RESTORE_DUMPS"] = fetch_dumps(log, workspace, name, [ database ]).to_s if inputs["method"] == "pg_dump"
+        # The play's deadline is this command's: it refuses to cut the app off when the backup can't fit before it.
+        env["OP_WORKS_RESTORE_DEADLINE"] = (Time.current + REPLACE_TIMEOUT).to_i.to_s if replace
         recap = playbook(log, workspace, host, env, check: false, file: "restore.yml")
         refuse_for_room!(run) unless recap&.finished?
         raise Runs::Failure.new("check_failed", unfinished(run, recap, name, into, database, keep)) unless recap&.finished?
@@ -95,6 +99,10 @@ module Runs
         return "A database named #{into} or #{keep} exists on #{name}: drop it first. Nothing was made or changed." if keep
 
         return "A database named #{into} exists on #{name}: choose another name. Nothing was made or changed."
+      end
+      if play_messages(run, NO_TIME).any?
+        return "The restore took too long to leave time for the full backup before the run's deadline: nothing was replaced, " \
+               "#{database} was never cut off, and the restored copy is kept as #{into}."
       end
       return "Nothing was replaced#{reached}: #{database} takes connections as before, and the restored copy is kept as #{into}." if play_messages(run, NOT_REPLACED).any?
       if play_messages(run, STOPPED).any?
