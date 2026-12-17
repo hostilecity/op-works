@@ -9,7 +9,7 @@
   <%= icon(:refresh, size: 13) %>
   <span>
     <% if read %>
-      As of <%= clock(read.read_at) %>: status from the VM, jobs from GitHub.<% if read.stale? %> <b class="font-medium text-warn-text">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+      As of <%= clock(read.read_at) %>: status from the VM, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "text-primary", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="font-medium text-warn-text">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
     <% else %>
       Not read yet.
     <% end %>

@@ -115,7 +115,7 @@ class TenantPage
   # Its changes that wait on the owner: approvals, and failed applies to plan again (as the bell lists them).
   def changes_needing_you = (@changes_needing_you ||= changes.waiting.or(changes.plan_again).order(:id).to_a)
 
-  def recent_runs = (@recent_runs ||= Run.where(root: key).order(created_at: :desc, id: :desc).limit(RECENT).to_a)
+  def recent_runs = (@recent_runs ||= Run.listed.where(root: key).order(created_at: :desc, id: :desc).limit(RECENT).to_a)
 
   private
 
