@@ -1,0 +1,65 @@
+<%# Remove a service (SERVICES-MARKETPLACE; mockup services-v3-remove.html), from its tab's About card: the console stops
+    managing it, and the catalog's uninstall says what stays. Refused while another service needs it; a service with
+    parts that stop with it (PostgreSQL's backups) asks for the VM's name. %>
+<%# locals: (instance:, marketplace:, entry:) %>
+<% refused = @services_request if @services_request&.operation == "remove" && @services_request.service == entry.name %>
+<% form = refused || ServicesRequest.remove(instance:, service: entry.name) %>
+<% catalog = marketplace.catalog %>
+<% parts = catalog.parts_of(entry.name).select { marketplace.current.key?(_1.name) } %>
+<% confirm = catalog.parts_of(entry.name).any? %>
+<% dependents = form.dependents %>
+<% back = instance_path(instance, tab: entry.name) %>
+<% refusal = form.refusal %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="remove_<%= entry.name %>" data-action="cancel->drawer#cancel">
+  <% if dependents.any? %>
+    <div class="svc-dh">
+      <%= service_icon(entry, size: 16, small: true) %>
+      <h2 id="service_dialog_title"><%= entry.title %> can't be removed: <%= dependents.map(&:title).to_sentence %> <%= dependents.one? ? "needs" : "need" %> it</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <p><%= dependents.map(&:title).to_sentence %> <%= dependents.one? ? "needs" : "need" %> <%= entry.title %> on <%= instance.name %>. Remove <%= dependents.one? ? "it" : "them" %> first.</p>
+      <p class="text-[12.5px] text-muted"><%= entry.uninstall %></p>
+    </div>
+    <div class="svc-df"><%= link_to "OK", back, class: "btn", data: { action: "drawer#close" } %></div>
+  <% else %>
+    <%# The name typed keeps Open change off until it matches (FR-S.3, the confirm-name controller); the server checks it again. %>
+    <% error = @confirm_name_error if @confirm_name_action == "remove_service" %>
+    <%= form_with url: remove_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false, controller: ("confirm-name" if confirm), confirm_name_expected_value: (instance.name if confirm) } do %>
+      <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
+      <div class="svc-dh">
+        <%= service_icon(entry, size: 16, small: true) %>
+        <h2 id="service_dialog_title">Remove <%= entry.title %> from <%= instance.name %>?</h2>
+        <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+      </div>
+      <div class="svc-db">
+        <% if refused&.errors&.any? %>
+          <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+        <% elsif refusal %>
+          <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+        <% end %>
+        <% if parts.any? %>
+          <p class="svc-callout bad"><b><%= parts.map(&:title).to_sentence %> stop too.</b> <%= parts.one? ? "It is" : "They are" %> part of <%= entry.title %>.<%= " Backups already in the bucket stay until they expire." if parts.any? { _1.name == ServicesRequest::BACKUP_ROLE } %></p>
+        <% end %>
+        <p>The console stops managing <%= entry.title %>: the change removes it from the services file, and Ansible stops checking it.</p>
+        <p class="svc-callout">Ansible doesn't uninstall it. <%= entry.uninstall %></p>
+        <p class="text-[12.5px] text-muted">Opens a change for you to approve. The <%= entry.title %> tab goes once it is applied.</p>
+        <% if confirm %>
+          <div class="svc-f">
+            <label for="confirm_remove">Type <span class="font-mono"><%= instance.name %></span> to confirm</label>
+            <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_remove", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true,
+                  "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "confirm_remove_error" : nil), autofocus: (error ? true : nil),
+                  data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
+            <% if error %><div role="alert" id="confirm_remove_error"><%= status(:fail, error) %></div><% end %>
+          </div>
+        <% end %>
+      </div>
+      <div class="svc-df">
+        <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+        <button type="submit" class="btn-danger"<%= " disabled" if refusal %><% if confirm %> data-confirm-name-target="button"<% end %>>Open change</button>
+      </div>
+    <% end %>
+  <% end %>
+</dialog>

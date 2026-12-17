@@ -60,29 +60,35 @@ RSpec.describe "Services", :signed_in, type: :request do
   end
 
   describe "an instance's services" do
-    it "shows what main has, the latest check, and secret inputs by name only" do
+    it "shows what main has as installed cards, the latest check, and secret inputs by name only on the service's tab" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       record("fleet", services: { "docker" => {}, "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production", "cmdb_cache" ], "app_password" => { "secret" => "CMDB_DB" } } })
       check = checked("fleet", "failed")
       get instance_path(fleet, tab: "services")
-      card = page.at_css("section[aria-labelledby=services_heading]").text
-      expect(card).to include("Check failed", "checked less than a minute ago", "postgres", "cmdb_production, cmdb_cache", "secret CMDB_DB", "Checks need VM access")
+      section = page.at_css("section[aria-labelledby=services_heading]").text
+      expect(section).to include("Check failed", "Checks and installs need VM access")
       expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
+      expect(page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text ] })
+        .to eq([ %w[Docker Installed], %w[PostgreSQL Installed], [ "GitHub Actions runner", "Available" ], [ "Fleet agent", "Not offered" ] ])
+      get instance_path(fleet, tab: "postgres")
+      about = page.at_css("section[aria-labelledby=about_heading]").text.squish
+      expect(about).to include("postgres, version 1", "cmdb_production, cmdb_cache", "secret CMDB_DB", "Check failed")
     end
 
-    it "says when nothing is recorded, when the file isn't the console's, and when there are no services or checks" do
+    it "says when nothing is recorded, when the file isn't the console's, and when there are no checks" do
+      get instance_path(fleet, tab: "services")
+      expect(page.text).to include("Services can be added once a plan has recorded the catalog from main")
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       get instance_path(fleet, tab: "services")
       expect(page.text).to include("Not recorded yet: the next plan of fleet (Legacy) records what main says.")
       record("fleet", state: "edited", problem: "not a file the console generated, or edited since")
       get instance_path(fleet, tab: "services")
       expect(page.text).to include("Its services file isn't the console's", "instance_fleet.services.yml: not a file the console generated")
-      record("sandbox", state: "none")
-      get instance_path(sandbox, tab: "services")
-      expect(page.text).to include("No services on main.")
-      InstanceService.find_by(name: "sandbox").update!(state: "generated", services: { "docker" => {} })
+      record("sandbox", state: "generated", services: { "docker" => {} })
       vm_access!
       get instance_path(sandbox, tab: "services")
-      expect(page.text).to include("Not checked yet", "None")
-      expect(page.text).not_to include("Checks need VM access")
+      expect(page.text).to include("Not checked yet")
+      expect(page.text).not_to include("Checks and installs need VM access")
     end
 
     it "starts a check with Check now, once, and only with VM access set up and services to check" do
@@ -112,7 +118,7 @@ RSpec.describe "Services", :signed_in, type: :request do
 
     it "shows the policy main has, says when the bucket isn't set up, and opens a services change" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres })
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text).to include("No backup policy on main", "Backups need the Backup bucket")
       expect(card.at_css("#backup_policy_backup_method_none")["checked"]).to eq("checked")
@@ -124,13 +130,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(change))
       expect(change.title).to eq("Backups on fleet in fleet (Legacy): pg_dump weekly at 01:45 UTC")
 
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Change ##{change.id} for fleet's services is still open.")
     end
 
     it "shows the latest check and restore test, and starts either on demand once the integrations are set up (P5-RUNS)" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "interval" => "daily", "at" => "02:00", "restore_tables" => %w[jobs] } })
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text).to include("Not checked yet", "Restore test: no restore test yet")
       expect(card.at_css("#backup_policy_restore_tables")["value"]).to eq("jobs")
@@ -152,14 +158,14 @@ RSpec.describe "Services", :signed_in, type: :request do
       BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "problem", summary: "1 problem (pg_dump).", problems: [ "op-works-backup.timer isn't running." ],
                           details: { "restore_from" => "2026-11-01T02:00:00Z" }, checked_at: Time.current, run: status_run)
       BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "restore_test", state: "ok", summary: "Restored 1 database (pg_dump).", checked_at: Time.current, run: restore_run)
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Can restore to any moment since", "Restore test: Restored 1 database")
     end
 
     it "offers a restore into a new database, with a time for pgBackRest, and starts it or says why not (P5-RUNS)" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "02:00" } })
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       form = page.at_css("section[aria-labelledby=backups_heading] form[action$='/restore']")
       expect(form.css("#restore_database option").map(&:text)).to eq(%w[cmdb_production])
       expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "<database>_restored", "YYYY-MM-DD HH:MM:SS" ])
@@ -186,7 +192,7 @@ RSpec.describe "Services", :signed_in, type: :request do
 
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
-      get instance_path(fleet, tab: "backups")
+      get instance_path(fleet, tab: "postgres")
       expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("pgBackRest: full on Sundays, differential other days, at 03:00 UTC", "cmdb_production")
 
       bucket!
@@ -198,39 +204,16 @@ RSpec.describe "Services", :signed_in, type: :request do
       post change_backups_instance_path(fleet), params: { backup_policy: "x" }
       expect(response).to have_http_status(:unprocessable_content)
 
+      # Without PostgreSQL there is no PostgreSQL tab, so no Backups card: its address shows the Services tab.
       record("sandbox", services: { "docker" => {} })
-      get instance_path(sandbox, tab: "backups")
-      expect(page.at_css("section[aria-labelledby=backups_heading]").text).to include("Backups need the PostgreSQL service on sandbox")
+      get instance_path(sandbox, tab: "postgres")
+      expect(page.at_css("section[aria-labelledby=backups_heading]")).to be_nil
+      expect(page.at_css("#services_heading")).to be_present
     end
   end
 
-  describe "Change services" do
+  describe "a services change" do
     let(:catalog_record) { StoredCatalog.record!(catalog:, commit_sha: "c" * 40) }
-
-    it "offers the catalog's services with their inputs, and opens a change" do
-      catalog_record
-      ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
-      record("fleet", services: { "docker" => {} })
-      get instance_path(fleet, tab: "services")
-      card = page.at_css("section[aria-labelledby=change_services_heading]")
-      expect(card.at_css("#services_request_selected_docker")["checked"]).to eq("checked")
-      expect(card.at_css("#services_request_inputs_postgres_app_password")).to be_present
-      expect(card.text).to include("Unticking it stops the console managing it")
-      method = card.at_css("select#services_request_inputs_backup_agent_method")
-      expect(method.css("option").map { _1["value"] }).to eq([ "", "pg_dump", "pgbackrest" ]) # nothing chosen yet
-      expect(card.at_css("input#services_request_inputs_backup_agent_keep_full")["type"]).to eq("number")
-      expect(card.at_css("input#services_request_inputs_backup_agent_at")["placeholder"]).to eq("HH:MM")
-      expect(card.at_css("#services_request_inputs_backup_agent_at_hint").text).to start_with("UTC, as HH:MM.")
-
-      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1", postgres: "1" },
-                                                                                inputs: { postgres: { app_user: "cmdb", app_databases: "cmdb_production", app_password: "CMDB_DB" } } } }
-      change = ChangeRequest.last
-      expect(response).to redirect_to(change_request_path(change))
-      expect(change).to have_attributes(kind: "services", target_path: "tf-config/projects/fleet/instance_fleet.services.yml")
-
-      get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Change ##{change.id} for fleet's services is still open.")
-    end
 
     it "shows a services change's check and approval in Ansible's words, without a power-off box (R152-6)" do
       catalog_record
@@ -245,22 +228,6 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.text).to include("Ansible's check: 2 tasks would change.", "Ansible's check, which changes nothing, of commit bbbbbbb",
                                    "only if main's services file and Ansible roles are the ones checked here", "instance_fleet.services.yml")
       expect(page.at_css("input[name=power_off]")).to be_nil
-    end
-
-    it "shows why nothing was opened, refuses before a catalog is recorded, and takes malformed fields as nothing (R152-4)" do
-      get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Services can be changed once a plan has recorded the catalog from main")
-      catalog_record
-      post change_services_instance_path(fleet), params: { services_request: { selected: { postgres: "1" } } }
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(page.text).to include("Nothing was opened.", "Postgres.app_user is required")
-      post change_services_instance_path(fleet)
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(page.text).to include("Nothing was opened.")
-      post change_services_instance_path(fleet), params: { services_request: { selected: "docker", inputs: { docker: "x" } } }
-      expect(response).to have_http_status(:unprocessable_content)
-      post change_services_instance_path(fleet), params: { services_request: { selected: { docker: "1" }, inputs: { docker: "x" } } }
-      expect(response).to redirect_to(change_request_path(ChangeRequest.last))
     end
   end
 

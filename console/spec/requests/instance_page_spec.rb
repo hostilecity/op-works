@@ -26,17 +26,16 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.text).to include("Running", "Protected")
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
       .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
-    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ], [ "Change services", instance_path(fleet, tab: "services", anchor: "change_services_heading") ] ])
-    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Backups", nil ], [ "Settings", nil ] ])
+    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ] ])
+    # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied.
+    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Access", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
     expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "access" => %w[inbound_heading outbound_heading], "backups" => %w[backups_heading],
-      "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
+    { "services" => %w[services_heading sizes_heading], "access" => %w[inbound_heading outbound_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }
@@ -44,6 +43,9 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     end
     get instance_path(fleet, tab: "nope")
     expect(tabs.to_h.key("page")).to eq("Overview")
+    # The Backups tab's old address lands on PostgreSQL's Backups card.
+    get instance_path(fleet, tab: "backups")
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres", anchor: "backups"))
   end
 
   it "says what it doesn't know yet on the rail, linking each signal to its tab" do
@@ -51,7 +53,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Backups | No policy | Not backed up" ],
                          [ "none", "Services | Not recorded | The next plan records them" ], [ "ok", "Fleet agent | Provisioned | Liveness is in fleet-cmdb" ],
                          [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview backups services overview services])
+    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview postgres services overview services])
     expect(page.at_css(".signal-rail").text).not_to include("needs attention")
   end
 
@@ -129,34 +131,37 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.at_css("#updating")).to be_nil
     expect(page.css("turbo-cable-stream-source").size).to eq(1) # instances only
     plan = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
-    get instance_path(fleet, tab: "backups")
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40) # a service's tab is a role's name
+    get instance_path(fleet, tab: "settings")
     expect(rail.first.last).to eq("Configuration | In step | Planning now")
     # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
     expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere: Plan ##{plan.id} is reading fleet again. This page updates when it ends.")
     expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))
     File.write(File.join(ENV["RUN_DUMPS"], "instance-updating.html"), response.body) if ENV["RUN_DUMPS"]
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # instances and runs
-    expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=backups']")).to be_present
-    post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "backups")
-    expect(response).to redirect_to(instance_path(fleet, tab: "backups"))
+    expect(page.at_css("form[action^='#{refresh_instances_path}'][action*='tab=settings']")).to be_present
+    post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "postgres")
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres"))
     post refresh_instances_path(tenant: "legacy/fleet", instance_id: fleet.id, tab: "bogus")
     expect(response).to redirect_to(instance_path(fleet))
   end
 
   it "answers a refused form on its own tab, and sends redirects back to the tab they came from" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     post retire_instance_path(fleet), params: { confirm_name: "wrong" }
     expect(tabs.to_h.key("page")).to eq("Settings")
     post resize_instance_path(fleet), params: { check: "1", resize: { size: "custom" } }
     expect(tabs.to_h.key("page")).to eq("Settings")
-    post change_services_instance_path(fleet), params: { services_request: { selected: { "nope" => "1" } } }
+    post install_service_instance_path(fleet), params: { services_request: { service: "nope" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(tabs.to_h.key("page")).to eq("Services")
+    # PostgreSQL isn't applied on fleet, so a refused backups form shows the Services tab, where it can be installed.
     post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "none" } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(tabs.to_h.key("page")).to eq("Backups")
+    expect(tabs.to_h.key("page")).to eq("Services")
     post check_services_instance_path(fleet)
     expect(response).to redirect_to(instance_path(fleet, tab: "services"))
     post check_backups_instance_path(fleet)
-    expect(response).to redirect_to(instance_path(fleet, tab: "backups"))
+    expect(response).to redirect_to(instance_path(fleet, tab: "postgres", anchor: "backups"))
   end
 end

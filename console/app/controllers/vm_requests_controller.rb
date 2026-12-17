@@ -30,13 +30,21 @@ class VmRequestsController < ApplicationController
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Requested #{@request.name}. The worker is #{'pre-registering it in fleet-cmdb, then ' if @request.fleet_agent}opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Requested #{@request.name}. The worker is #{'pre-registering it in fleet-cmdb, then ' if @request.fleet_agent}opening the pull request and planning it.#{' Its services are installed once it is created.' if @request.services.any?}"
   end
 
   private
 
   def request_params
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    values = form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    # The Services step (SERVICES-MARKETPLACE): which services, and their inputs, keyed by the catalog's roles.
+    services = form[:services].is_a?(ActionController::Parameters) ? form[:services] : nil
+    return values unless services
+
+    values.to_h.merge("services" => { "selected" => hash_param(services[:selected]), "inputs" => hash_param(services[:inputs]),
+                                      "backups" => services[:backups].is_a?(ActionController::Parameters) ? services[:backups].permit(:choice, :method, :interval, :at).to_h : {} })
   end
+
+  def hash_param(value) = value.is_a?(ActionController::Parameters) ? value.permit!.to_h : {}
 end

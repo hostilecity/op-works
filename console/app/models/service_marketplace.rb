@@ -1,0 +1,143 @@
+# A VM's Services tab as a marketplace (SERVICES-MARKETPLACE, FR-4.1, FR-4.2; mockups services-v3-*.html): a card per
+# catalog entry that isn't part of another, each in one state, and the tabs of the services that are on main and
+# applied. Nothing here changes anything: Install, Edit and Remove are ServicesRequest's, and open a change.
+#
+# A card's state:
+#   installed    on main, and its latest Ansible apply didn't fail on it (the fleet agent: provisioned with the VM)
+#   available    not on main: Install opens a dialog
+#   installing   added by the open change of the VM's services file, or on main while a first install runs
+#   removing     taken out by the open change
+#   failed       on main, but the latest apply stopped at one of its tasks (or, for a VM's first install, at any)
+#   not_offered  a service Ansible doesn't install, which the VM didn't get when it was requested (the fleet agent until
+#                FLEET-AGENT-SERVICE)
+class ServiceMarketplace
+  Card = Data.define(:entry, :state, :change, :run, :task, :message) do
+    def initialize(change: nil, run: nil, task: nil, message: nil, **rest) = super
+    def installed_group? = %i[installed removing failed].include?(state)
+
+    # The words search matches: name, title, description and category.
+    def text = [ entry.name, entry.title, entry.description, entry.category_label ].compact.join(" ").downcase
+  end
+
+  # The latest Ansible apply of the VM's services that failed: its run, the task it stopped at, that task's role (nil
+  # when the task belongs to no role, such as reaching the VM), and why the run says it failed.
+  Failure = Data.define(:run, :task, :role, :message)
+
+  SHOWS = %w[installed available].freeze
+  # A failed task's line, and the task line before it, in Ansible's default output.
+  FAILED_LINE = '^(fatal|failed): \\['.freeze
+  TASK = /\ATASK \[(?:(?<role>[a-z_][a-z0-9_]*) : )?(?<task>[^\]]+)\]/
+
+  attr_reader :instance, :request
+
+  def initialize(instance, request: ServicesRequest.new(instance:))
+    @instance = instance
+    @request = request
+  end
+
+  def catalog = request.catalog
+
+  def current = request.current
+
+  def cards
+    @cards ||= (catalog ? catalog.cards : []).map { card_for(_1) }
+                                             .sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.entry.category) || 99, _1.entry.title ] }
+  end
+
+  def card(name) = cards.find { _1.entry.name == name }
+
+  # The services with a tab of their own: on main and installed by Ansible (the fleet agent has none), applied or whose
+  # install failed, so its settings can be edited and it can be removed there.
+  def tab_entries = cards.select { %i[installed failed].include?(_1.state) && _1.entry.ansible? }.map(&:entry)
+
+  # The cards that match a search (name, description or category), a show (installed or available) and a category.
+  def filtered(q: nil, show: nil, category: nil)
+    words = q.to_s.strip.downcase
+    cards.select do |card|
+      (words.empty? || card.text.include?(words)) && (show.nil? || card.installed_group? == (show == "installed")) && (category.nil? || card.entry.category == category)
+    end
+  end
+
+  # { category => count } for the chips: only categories that have a service, in the catalog's order.
+  def categories(cards)
+    counts = cards.filter_map { _1.entry.category }.tally
+    ServiceCatalog::CATEGORIES.keys.select { counts.key?(_1) }.index_with { counts[_1] }
+  end
+
+  # The VM's latest Ansible apply when it failed: a services change's apply, or the first install after a request.
+  def failure
+    return @failure if defined?(@failure)
+
+    run = latest_apply
+    @failure = run&.state == "failed" ? Failure.new(run:, **failed_task(run)) : nil
+  end
+
+  # The request change that created the VM, when it wrote its services file: what its first install is for.
+  def request_change
+    return @request_change if defined?(@request_change)
+
+    path = Generated::Writer.path_for(instance.tenant, instance.name)
+    found = ChangeRequest.where(kind: "request", root: instance.tenant, target_path: path, state: "applied").order(:id).last
+    @request_change = found&.services_file ? found : nil
+  end
+
+  # Whether Retry may run the first install again: it is what failed last, Ansible didn't refuse it for a changed file or
+  # roles, and no services change has been applied since (from then on, main's file is that change's, not the request's).
+  def retry_install?
+    run = failure&.run
+    return false unless run&.job_type == "service_install" && run.failure_reason != "needs_approval" && request_change&.services_plan_hash
+
+    !ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied").where("id > ?", request_change.id).exists?
+  end
+
+  # The first install after the VM's request, while it is queued or running.
+  def installing_run
+    run = latest_apply
+    run if run&.job_type == "service_install" && %w[queued running].include?(run.state)
+  end
+
+  private
+
+  def card_for(entry)
+    return cloud_init_card(entry) unless entry.ansible?
+
+    name = entry.name
+    change = request.pending_change
+    pending = change&.files&.first&.dig("services", "services")
+    on_main = current.key?(name)
+    if pending.is_a?(Hash) && pending.key?(name) != on_main
+      return Card.new(entry:, state: on_main ? :removing : :installing, change:)
+    end
+    return Card.new(entry:, state: :available) unless on_main
+    return Card.new(entry:, state: :installing, run: installing_run) if installing_run
+
+    failed = failure && (failure.role ? [ name, *catalog.parts_of(name).map(&:name) ].include?(failure.role) : failure.run.job_type == "service_install")
+    failed ? Card.new(entry:, state: :failed, run: failure.run, task: failure.task, message: failure.message) : Card.new(entry:, state: :installed)
+  end
+
+  # Only the fleet agent is installed by cloud-init, and only when the VM is requested with it (ADR 0008).
+  def cloud_init_card(entry)
+    state = entry.name == "fleet_agent" && instance.fleet_agent == true ? :installed : :not_offered
+    Card.new(entry:, state:)
+  end
+
+  def latest_apply
+    return @latest_apply if defined?(@latest_apply)
+
+    tenant = instance.tenant
+    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(tenant, instance.name)).pluck(:id).map(&:to_s)
+    # Only the first install of this VM's own request: an earlier VM of the same name had its own.
+    installs = Run.where(root: tenant, job_type: "service_install").where("parameters->>'change_request' = ?", request_change&.id.to_s)
+    applies = Run.where(root: tenant, job_type: "service_apply").where("parameters->>'change_request' IN (?)", changes.presence || [ "" ])
+    @latest_apply = installs.or(applies).order(id: :desc).first
+  end
+
+  def failed_task(run)
+    lines = run.log_lines.where(stream: "out")
+    failed = lines.where("text ~ ?", FAILED_LINE).reorder(:position).first
+    task = failed && lines.where("text LIKE 'TASK [%'").where(position: ...failed.position).reorder(position: :desc).first
+    match = task && TASK.match(task.text.strip)
+    said = run.log_lines.where(stream: "console").where("text LIKE 'Failed: %'").reorder(position: :desc).first&.text&.delete_prefix("Failed: ")
+    { task: match && match[:task].strip, role: match && match[:role], message: said.presence || run.summary.presence }
+  end
+end

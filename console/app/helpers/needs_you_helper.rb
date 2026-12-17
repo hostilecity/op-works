@@ -150,7 +150,7 @@ module NeedsYouHelper
 
     title = check.kind == "restore_test" ? "restore test failed" : BACKUP_TITLES.fetch(check.state)
     Item.new(level:, title: "#{instance.name}: #{title}", tenant: instance.tenant, detail: [ check.summary.presence, clock(check.checked_at) ].compact.join(", "),
-             href: instance_path(instance, tab: "backups"), action: "Backups")
+             href: instance_path(instance, tab: "postgres", anchor: "backups"), action: "Backups")
   end
 
   # A row of Instances needing attention, without its Backups chip, which the Backups group lists: a row needing attention

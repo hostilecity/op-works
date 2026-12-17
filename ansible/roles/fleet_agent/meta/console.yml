@@ -5,6 +5,8 @@ title: Fleet agent
 version: 1
 description: fleet-cmdb's agent, installed on first boot by cloud-init when the VM is requested with it.
 installed_by: cloud-init
+category: agents
+icon: agent
 depends_on: []
 inputs: {}
 ports: []

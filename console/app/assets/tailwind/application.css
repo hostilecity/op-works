@@ -310,4 +310,106 @@
     .pick-opt .meta { @apply col-start-3; }
     .drawer-foot .btn, .drawer-foot .btn-outline { @apply flex-auto; }
   }
+
+  /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
+     (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
+  .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
+  .tab-sep { @apply mx-1 my-2 w-px flex-none bg-line max-sm:hidden; }
+  .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
+  .mk-head h2 { @apply text-base font-medium; }
+  .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
+  .mk-top { @apply flex flex-wrap items-center gap-x-3 gap-y-2.5; }
+  .mk-search { @apply relative max-w-[380px] flex-[1_1_260px] max-sm:max-w-none; }
+  .mk-search svg { @apply absolute top-[9px] left-2.5 text-muted; }
+  .mk-search input { @apply box-border h-9 w-full rounded-md border border-line bg-white pr-3 pl-[34px]; }
+  .mk-seg { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
+  .mk-seg a { @apply border-l border-line px-3 py-[7px] text-[13px] whitespace-nowrap text-ink no-underline first:border-l-0; }
+  .mk-seg a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
+  .mk-cats { @apply flex flex-wrap gap-1.5; }
+  .mk-cat { @apply inline-flex h-[30px] items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] whitespace-nowrap text-ink no-underline; }
+  .mk-cat .c { @apply text-xs text-muted; }
+  .mk-cat[aria-current] { @apply border-ink bg-ink text-white; }
+  .mk-cat[aria-current] .c { @apply text-[#c9d1d9]; }
+  .mk-grp { @apply flex flex-col gap-2.5; }
+  .mk-grp-h { @apply flex items-baseline gap-2.5; }
+  .mk-grp-h h2 { @apply text-[15px] font-medium; }
+  .mk-grp-h span { @apply text-[12.5px] text-muted; }
+  .mk-cards { @apply grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3 max-sm:grid-cols-1; }
+  .svc-card { @apply relative flex flex-col gap-2.5 rounded-[10px] border border-line bg-white p-4; }
+  .svc-card.inst { @apply border-[#b9d3f7] shadow-[inset_0_3px_0_var(--color-primary)]; }
+  .svc-card.pend { @apply border-[#e9cf8a] shadow-[inset_0_3px_0_#d29b00]; }
+  .svc-card.fail { @apply border-[#f0c2c2] shadow-[inset_0_3px_0_var(--color-fail)]; }
+  .svc-card.off { @apply bg-[#fafbfc]; }
+  .svc-card-h { @apply flex items-start gap-3; }
+  .svc-card-t { @apply min-w-0 flex-1; }
+  .svc-card-t b { @apply block text-[15px] font-semibold; }
+  .svc-card-t span { @apply text-xs text-muted; }
+  .svc-desc { @apply text-[13px] leading-[1.45] text-[#3a424c]; }
+  .svc-meta { @apply flex flex-wrap gap-x-2.5 gap-y-1 text-[12.5px] text-muted empty:hidden; }
+  .svc-meta span { @apply inline-flex items-center gap-1; }
+  .svc-foot { @apply mt-auto flex flex-wrap items-center gap-2 border-t border-[#eceff2] pt-2.5; }
+  .svc-foot .note { @apply min-w-0 flex-[1_1_120px] text-[12.5px] text-muted; }
+  .svc-foot .act { @apply ml-auto; }
+  .svc-card.fail .svc-foot .note { @apply order-last basis-full; }
+  .svc-ico { @apply inline-flex size-10 flex-none items-center justify-center rounded-[10px] bg-[#455a64] text-white; }
+  .svc-ico.sm { @apply size-7 rounded-[7px]; }
+  .svc-ico-container { @apply bg-[#1d63b8]; }
+  .svc-ico-database { @apply bg-[#3b4a8f]; }
+  .svc-ico-runner { @apply bg-[#24292f]; }
+  .svc-ico-agent { @apply bg-[#1a7f37]; }
+  .svc-ico-network { @apply bg-[#7a4b00]; }
+  .svc-ico-monitor { @apply bg-[#00677d]; }
+  .svc-ico-storage { @apply bg-[#5d3a9b]; }
+  .svc-pill { @apply inline-block rounded-full bg-[#e9f6ec] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ok; }
+  .svc-pill.off { @apply bg-[#eef1f4] text-muted; }
+  .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }
+  .svc-pill.bad { @apply bg-[#fdecec] text-fail; }
+  .svc-pill.info { @apply bg-primary-soft text-primary-dark; }
+  .btn-sm2 { @apply px-3 py-1.5 text-[13px]; }
+  .svc-dl { @apply grid grid-cols-[minmax(0,40%)_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13.5px]; }
+  .svc-dl dt { @apply text-muted; }
+  .svc-dl dd { @apply min-w-0 break-words; }
+
+  /* Drawn open by the server, a dialog sits over a scrim on the whole page, which scrolls under it; once the drawer
+     controller opens it as a modal, it is fixed on the screen and scrolls inside, its backdrop takes the scrim's place,
+     and closed, it goes with it. */
+  body:has(.svc-scrim) { @apply relative; }
+  .svc-scrim { @apply absolute inset-0 z-30 hidden bg-[rgba(27,31,36,.42)]; }
+  .svc-scrim:has(+ dialog[open]:not(:modal)) { @apply block; }
+  .svc-dialog { @apply absolute inset-x-0 top-[84px] z-40 mx-auto box-border w-[560px] max-w-[calc(100%-16px)] rounded-xl border-0 bg-white p-0 text-[14px] text-ink shadow-[0_12px_40px_rgba(27,31,36,.28)] max-sm:top-[72px]; }
+  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
+  .svc-dialog:not([open]) { @apply hidden; }
+  .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
+  .svc-dh { @apply flex items-start gap-3 px-5 pt-[18px] pb-1.5; }
+  .svc-dh h2 { @apply text-[17px] leading-[1.35] font-semibold; }
+  .svc-dh .x { @apply -mt-1 ml-auto inline-flex size-8 flex-none items-center justify-center rounded-full text-muted hover:bg-hover; }
+  .svc-db { @apply flex flex-col gap-3.5 px-5 pt-2 pb-[18px]; }
+  .svc-db h3 { @apply text-[12.5px] font-semibold tracking-[.02em] text-muted; }
+  .svc-df { @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3; }
+  .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
+  .svc-dep .t { @apply min-w-0 flex-1; }
+  .svc-callout { @apply rounded-lg bg-[#fff4d6] px-3 py-2.5 text-[13px] text-[#3d2c00]; }
+  .svc-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
+  .svc-callout.info { @apply bg-primary-soft text-[#0b2e66]; }
+  .svc-grid2 { @apply grid grid-cols-2 gap-3 max-sm:grid-cols-1; }
+  .svc-f { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
+  .svc-f .fld, .pk-x .fld { @apply w-full; }
+  .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
+  .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
+  .svc-opt span { @apply text-[12.5px] text-muted; }
+
+  .pks { @apply grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] items-start gap-2.5 max-sm:grid-cols-1; }
+  .pk { @apply flex flex-col gap-1.5 rounded-[10px] border border-line bg-white px-3.5 py-3 has-[.pk-top_input:checked]:border-[#b9d3f7] has-[.pk-top_input:checked]:bg-[#f8fbff]; }
+  .pk.gated { @apply bg-[#fafbfc]; }
+  .pk[hidden] { @apply hidden; }
+  .pk-top { @apply flex cursor-pointer flex-wrap items-center gap-2.5; }
+  .pk-top input { @apply m-0 size-4 accent-primary; }
+  .pk-t { @apply flex min-w-0 flex-[1_1_150px] flex-col; }
+  .pk-t b { @apply text-[14px] font-semibold; }
+  .pk-t span { @apply text-xs text-muted; }
+  .pk-d { @apply text-[12.5px] text-[#3a424c]; }
+  .pk-h { @apply text-[12.5px] text-muted; }
+  .pk-x { @apply mt-0.5 hidden flex-col gap-2 border-t border-[#eceff2] pt-2.5; }
+  .pk:has(.pk-top input:checked) .pk-x { @apply flex; }
+  .pk-x .svc-f { @apply text-xs; }
 }
