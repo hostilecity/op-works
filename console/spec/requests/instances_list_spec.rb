@@ -50,10 +50,12 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     vm = troubled("zulu")
     instance("calm")
     get instances_path
-    expect(chips("zulu").map { _1.text.squish }).to eq([ "Warning: Backups: Waiting", "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
-    expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Warning: ", "Failure: ", "Warning: " ])
-    expect(chips("zulu").map { _1["class"] }).to eq(%w[warn fail warn].map { "attention-chip attention-#{_1}" })
-    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "postgres", anchor: "backups"), instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
+    # Backups have no chip of their own: they are in the Services signal (owner, 2026-12-17), whose failed check outranks
+    # the waiting backup.
+    expect(chips("zulu").map { _1.text.squish }).to eq([ "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
+    expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Failure: ", "Warning: " ])
+    expect(chips("zulu").map { _1["class"] }).to eq(%w[fail warn].map { "attention-chip attention-#{_1}" })
+    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
     expect(chips("calm")).to be_empty
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end

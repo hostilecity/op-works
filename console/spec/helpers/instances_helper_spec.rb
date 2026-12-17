@@ -26,4 +26,8 @@ RSpec.describe InstancesHelper do
     Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = "https://fleet.example.net"
     expect(helper.fleet_cmdb_host_url(Instance.new(name: "a b&c"))).to eq("https://fleet.example.net/?q=a+b%26c")
   end
+
+  it "has no fleet agent liveness to read yet: FLEET-AGENT-SERVICE (#313) brings it" do
+    expect(helper.instance_fleet_liveness(Instance.new(name: "fleet", fleet_agent: true))).to be_nil
+  end
 end
