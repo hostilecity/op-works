@@ -1245,18 +1245,18 @@
   blocked_by: []
 
 - key: CLOUDFLARE-ACCESS-SERVICE
-  title: "FR-6.9: Cloudflare Access as a marketplace service, allow lists kept out of git"
+  title: "FR-6.9: Cloudflare Access as a marketplace service in generated Terraform, allow lists kept out of git"
   milestone: 8
   labels:
   - "area:console"
   - "area:worker"
-  - "area:network"
+  - "area:terraform"
   - "security"
   covers: [FR-6.9, FR-S.2]
   spec: specs/cloudflare-access-service.md
-  goal: "A VM's hostnames get Cloudflare Access from its marketplace: an allow list by One-time PIN, a session and bypass paths, applied by the worker with its own token after approval, with addresses kept out of git."
+  goal: "A VM's hostnames get Cloudflare Access from its marketplace: generated Terraform with an allow list by One-time PIN, a session and bypass paths, addresses passed in at plan time and kept out of git."
   done:
-  - "The owner has approved the services-v3-cf-access* mockups and ADR 0025; the built tab and dialogs match them at 1400 and 390 px; no email address is in git, a pull request or a run log."
-  - "Changes apply only after approval, list saves with a fresh code; a hostname with an Access app made outside op-works is refused; drift is shown, never corrected by itself; a bypass of / or /* is refused."
-  - "Removing protection or a list's last address needs the name typed and a fresh code; every apply and list save is audited as run.started and run.finished; specs cover each state and a token lacking the permission."
+  - "The owner has approved the services-v3-cf-access* mockups and ADR 0025; access_control_<vm>.tf and modules/access_control plan and apply through changes; no address is in git, a pull request, a plan's text or a run log."
+  - "Lists reach Terraform only as a sensitive variable; saving one plans main with the new addresses, approved with a fresh code; a hostname with an Access app made outside op-works is refused; a bypass of / or /* is refused."
+  - "Removing protection or a list's last address needs the name typed and a fresh code; the One-time PIN ID is looked up, never asked; drift shows from the hourly plan; specs cover each state and a token lacking a permission."
   blocked_by: [SERVICES-MARKETPLACE]

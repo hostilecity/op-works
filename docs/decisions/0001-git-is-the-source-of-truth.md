@@ -36,5 +36,5 @@ The owner chose on 2026-12-16 (option A of `docs/backlog/specs/access-ports.md`)
 
 Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md), for the owner's approval; this ADR's decision is otherwise unchanged:
 
-- The email addresses on an allow list are kept only in the console's database; the services file names the list. The repository is to be published, and an address in git would stay in its history.
-- Saving a list needs a fresh second factor, is applied at once by a worker run and audited, with no pull request. Everything else about Access (protected hostnames, sessions, bypass paths) goes through a change as above.
+- Cloudflare Access is generated Terraform changed through pull requests as above, but the email addresses on an allow list are kept only in the console's database; the generated file names the list. The worker passes the addresses to Terraform as a sensitive variable at plan and apply, so they are in Terraform state, never in git. The repository is to be published, and an address in git would stay in its history.
+- Saving a list has no file to change: it is a change with no pull request whose plans are of main as it is with the new addresses, approved with a fresh second factor and applied like any other.
