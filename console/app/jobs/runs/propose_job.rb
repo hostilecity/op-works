@@ -338,7 +338,7 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => [ :deleted ], "agent_version" => [ :updated ],
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated], "agent_version" => [ :updated ],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 

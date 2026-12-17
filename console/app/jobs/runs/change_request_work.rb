@@ -55,7 +55,7 @@ module Runs
       return unless change.kind == "access_control"
 
       creating = plans.values.flat_map(&:managed_changes).filter_map do |resource|
-        next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource["name"] == "host" && resource.dig("change", "actions") == %w[create]
+        next unless resource["type"] == "cloudflare_zero_trust_access_application" && resource.dig("change", "actions") == %w[create]
 
         resource.dig("change", "after", "domain").to_s.downcase
       end.uniq
@@ -118,8 +118,7 @@ module Runs
 
     def refuse_unexpected_plan!(plan, change)
       return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
-      # Cloudflare Access (ADR 0025): its plans change only Access applications and policies, and outside apps are refused.
-      return if %w[access_control access_list].include?(change.kind)
+      return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
@@ -131,6 +130,24 @@ module Runs
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an
+    # access_control change may only change what its own instances' modules hold (module.access_control_<vm>: their
+    # applications and policies, the Bypass policy among them). Anything else on main is the owner's to apply first.
+    ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["[a-z][a-z0-9-]*"\]\z/
+
+    def refuse_access_control_plan!(plan, change)
+      own = AccessControl.entries(change).map { "module.access_control_#{AccessControl.owner(_1.first).last}." }
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions, address = resource.dig("change", "actions"), resource["address"].to_s
+        fits = change.kind == "access_list" ? actions == [ "update" ] && ACCESS_LIST_POLICY.match?(address) : own.any? { address.start_with?(_1) }
+        "#{actions.join(' and ')} #{address}" unless fits
+      end
+      return if wrong.empty?
+
+      what = change.kind == "access_list" ? "an allow list's save only updates its Allow policies" : "this change only changes its instances' Cloudflare Access"
+      raise Runs::Failure.new("refused", "#{what}, but the plan would also #{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
     end
 
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval

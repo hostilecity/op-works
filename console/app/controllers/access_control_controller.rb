@@ -46,13 +46,15 @@ class AccessControlController < ApplicationController
   def list
     form = list_fields
     emails = Array(form[:emails]).map { AccessAllowList.normalize(_1) }.reject(&:empty?).uniq
-    case params[:op].to_s
-    when "add" then add_address(form, emails)
-    when /\Aremove:(.+)\z/
-      left = emails - [ AccessAllowList.normalize(Regexp.last_match(1)) ]
+    # Remove names its address in access_list[remove_email], never in op: the log filter hides email fields (FR-S.4).
+    if form[:remove_email].present?
+      left = emails - [ AccessAllowList.normalize(form[:remove_email]) ]
       return redirect_to(instance_path(@instance, tab: AccessControl::SERVICE, dialog: "last", list: form[:name])) if left.empty?
 
-      list_dialog(form[:name], left)
+      return list_dialog(form[:name], left)
+    end
+    case params[:op].to_s
+    when "add" then add_address(form, emails)
     when "new" then save_list(AccessListRequest.new(operation: "new", name: form[:name], addresses: [ form[:new_email] ]), dialog: "new_list")
     else save_list(AccessListRequest.new(operation: "save", name: form[:name], addresses: emails), dialog: "list", list: form[:name], emails:)
     end
@@ -76,7 +78,7 @@ class AccessControlController < ApplicationController
 
   def list_fields
     form = params[:access_list].is_a?(ActionController::Parameters) ? params[:access_list] : ActionController::Parameters.new
-    form.permit(:name, :new_email, emails: []).to_h.symbolize_keys
+    form.permit(:name, :new_email, :remove_email, emails: []).to_h.symbolize_keys
   end
 
   def request_for(operation, *names) = AccessControlRequest.new(instance: @instance, operation:, **fields(*names))

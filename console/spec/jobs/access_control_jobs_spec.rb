@@ -114,9 +114,13 @@ RSpec.describe "Cloudflare Access runs" do
                              files: [ { "access_list" => { "name" => "owner-only", "addresses" => %w[owner@example.com helper@example.com], "roots" => [ "shadetree" ] } } ])
     end
 
+    # What a save plans: its list's Allow policy, updated in place.
+    def policy_plan = access_plan(%w[update]).tap { _1["resource_changes"].first.merge!("address" => %(module.access_control_shadetree.cloudflare_zero_trust_access_policy.allow["owner-only"]),
+                                                                                         "type" => "cloudflare_zero_trust_access_policy", "name" => "allow") }
+
     before do
       main!([ host("shadetree.example.com") ])
-      plan_json(access_plan(%w[update]))
+      plan_json(policy_plan)
     end
 
     it "plans main as it is with the new addresses, pushing nothing, then applies those plans and saves the list only then" do
@@ -144,12 +148,50 @@ RSpec.describe "Cloudflare Access runs" do
       expect(a_request(:put, %r{/merge})).not_to have_been_made
     end
 
+    it "refuses a save's plan that would do anything but update its lists' Allow policies" do
+      change
+      json = policy_plan
+      json["resource_changes"] << json["resource_changes"].first.merge("address" => %(module.access_control_shadetree.cloudflare_zero_trust_access_policy.bypass[0]),
+                                                                        "change" => { "actions" => %w[create], "after" => {} })
+      plan_json(json)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(change.reload.failure).to eq("an allow list's save only updates its Allow policies, but the plan would also create module.access_control_shadetree.cloudflare_zero_trust_access_policy.bypass[0]: " \
+                                          "apply main first, then Plan again; nothing was changed")
+    end
+
+    it "refuses the list's roots' plans while a save that reached its apply is unfinished, until Plan again finishes it" do
+      change
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(change.approve!(actor: operator, plan_hash: change.reload.plan_hash)).to be(true)
+      answer("apply_fails", "1")
+      Runs::ApplyJob.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(state: "failed", unfinished_save?: true, plan_again?: true)
+      expect(ChangeRequest.plan_again).to include(change)
+      expect(ChangeRequest.unfinished_saves).to eq("owner-only" => change)
+      expect(list.reload.addresses).to eq([ "owner@example.com" ])
+
+      hourly = Run.create!(job_type: "plan", parameters: { "root" => "shadetree" }, root: "shadetree", **Run.starter_columns(Audit::SYSTEM))
+      Runs::PlanJob.perform_now(hourly.id)
+      expect(hourly.reload).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(lines(hourly).join("\n")).to include("allow list owner-only's save, change ##{change.id}, didn't finish applying: Plan again on change ##{change.id}")
+
+      fake.join("apply_fails").delete
+      expect(change.plan_again!(actor: operator)).to be(true)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id) # its own plans pass the new addresses
+      expect(change.reload.state).to eq("waiting_for_approval")
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run.id)
+      expect(change.reload.state).to eq("applied")
+      expect(ChangeRequest.unfinished_saves).to be_empty
+      expect(list.reload.addresses).to eq(%w[helper@example.com owner@example.com])
+    end
+
     it "waits for a new approval when main's plan with the new addresses is no longer the approved one, and says so when the list is gone" do
       change
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
       expect(change.reload.state).to eq("waiting_for_approval"), change.failure.to_s
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
-      plan_json(access_plan(%w[update]).tap { _1["resource_changes"].first["change"]["after"]["session_duration"] = "6h" })
+      plan_json(policy_plan.tap { _1["resource_changes"].first["change"]["after"]["name"] = "op-works: other" })
       apply = change.reload.apply_run
       Runs::ApplyJob.perform_now(apply.id)
       expect(change.reload.state).to eq("waiting_for_approval")
@@ -164,6 +206,29 @@ RSpec.describe "Cloudflare Access runs" do
       expect(change.reload.state).to eq("applied") # its plans had the new addresses: only the console's list is gone
       expect(lines(apply)).to include("Allow list owner-only is gone: nothing to save.")
     end
+  end
+
+  it "refuses an access_control plan that changes anything outside its instances' modules, and an outside app on a bypass path" do
+    change = protect!
+    json = access_plan
+    json["resource_changes"] << { "address" => "module.shadetree.vsphere_virtual_machine.this", "module_address" => "module.shadetree", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                                  "change" => { "actions" => %w[update], "before" => {}, "after" => {} } }
+    plan_json(json)
+    Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
+    expect(change.reload.failure).to eq("this change only changes its instances' Cloudflare Access, but the plan would also update module.shadetree.vsphere_virtual_machine.this: " \
+                                        "apply main first, then Plan again; nothing was changed")
+
+    change.update!(state: "rejected")
+    change = protect!
+    json = access_plan
+    json["resource_changes"] << { "address" => %(module.access_control_shadetree.cloudflare_zero_trust_access_application.bypass["shadetree.example.com/status"]), "module_address" => "module.access_control_shadetree",
+                                  "mode" => "managed", "type" => "cloudflare_zero_trust_access_application", "name" => "bypass",
+                                  "change" => { "actions" => %w[create], "after" => { "domain" => "shadetree.example.com/status" } } }
+    plan_json(json)
+    remove_request_stub(apps)
+    stub_request(:get, "#{access}/apps?per_page=50&page=1").to_return(json([ { domain: "shadetree.example.com/status" } ]))
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to start_with("Cloudflare already has an Access application for shadetree.example.com/status, made outside op-works.")
   end
 
   it "saves an emptied list once the change removing its hostnames' protection is applied" do

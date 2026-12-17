@@ -21,6 +21,9 @@ module Runs
 
     def destroying = plans.values.flat_map(&:destroying)
 
+    # Every root's managed resource changes (Cloudflare Access's plan guard).
+    def managed_changes = plans.values.flat_map(&:managed_changes)
+
     # Every root's VMs (VM-ONE-SHAPE's disk check).
     def disk_refusals = plans.values.flat_map(&:disk_refusals)
 

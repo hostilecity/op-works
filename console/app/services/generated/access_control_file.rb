@@ -16,7 +16,8 @@ module Generated
     DEFAULT_SESSION = "24h".freeze
     # A path from /, of the characters a URL path takes; * matches the rest. The whole site is never one (ADR 0025).
     BYPASS = %r{\A/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,199}\z}
-    WHOLE_SITE = [ "/", "/*", "*" ].freeze
+    # The whole site: /, /*, * and any path made only of / and *.
+    WHOLE_SITE = %r{\A[/*]+\z}
 
     attr_reader :tenant, :name, :hostnames
 
@@ -24,7 +25,7 @@ module Generated
 
     # Why a bypass path can't be one, or nil.
     def self.bypass_refusal(path)
-      return "This would open the whole site. To do that, remove protection instead." if WHOLE_SITE.include?(path)
+      return "This would open the whole site. To do that, remove protection instead." if WHOLE_SITE.match?(path.to_s)
 
       "A path starts with / and has no spaces or quotes." unless BYPASS.match?(path.to_s)
     end

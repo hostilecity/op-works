@@ -91,6 +91,10 @@ class MoveRequest
       return "The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first."
     end
 
+    # Cloudflare Access is generated in its tenant's root and doesn't move with it (owner, 2026-12-17).
+    access = AccessControl.new(instance)
+    return "Remove Cloudflare Access first." if access.installed? || access.pending_change
+
     open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal || rules_refusal
   end
 

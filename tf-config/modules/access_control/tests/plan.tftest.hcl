@@ -104,6 +104,15 @@ run "bypass_of_the_root" {
   expect_failures = [var.hostnames]
 }
 
+run "bypass_of_slashes_and_stars" {
+  command = plan
+
+  variables {
+    hostnames = [{ hostname = "shadetree.example.com", allow = "owner-only", session = "24h", bypass = ["//**"] }]
+  }
+  expect_failures = [var.hostnames]
+}
+
 run "bypass_of_star" {
   command = plan
 

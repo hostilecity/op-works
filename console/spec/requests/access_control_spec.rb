@@ -251,12 +251,15 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
 
       get tab_path(hostname: "shadetree.example.com", dialog: "bypass")
       dump("access-bypass")
-      [ "/*", "/", "*" ].each do |path|
+      [ "/*", "/", "*", "//**" ].each do |path|
         post add_access_bypass_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com", path: } }
         expect(alert).to include("This would open the whole site. To do that, remove protection instead.")
       end
       post add_access_bypass_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com", path: "/up" } }
       expect(alert).to include("shadetree.example.com has the bypass path /up already.")
+      checked!(apps: [ "shadetree.example.com/status" ])
+      post add_access_bypass_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com", path: "/status" } }
+      expect(alert).to include("Cloudflare already has an Access application for shadetree.example.com/status, made outside op-works.")
       post add_access_bypass_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com", path: "/webhooks/*" } }
       bypass = ChangeRequest.last
       expect(bypass).to have_attributes(title: "Bypass /webhooks/* on shadetree.example.com")
@@ -313,6 +316,67 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     end
   end
 
+  # The owner's decision (2026-12-17), as for Cloudflare Tunnel: Retire takes Cloudflare Access with it, Move is refused.
+  describe "retire and move" do
+    let(:values) { { "name" => "shadetree", "network" => "tenant", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian12_64Guest", "dns_zone" => "example.com", "disk_label" => "disk0" } }
+
+    before do
+      checked!
+      list!("owner-only", "owner@example.com")
+      [ vm, staging ].each { _1.update!(file_values: values.merge("name" => _1.name), observed_at: Time.current) }
+    end
+
+    it "deletes the access-control file in the retire, with variables.tf for the root's last, and the plan guard lets its Access go" do
+      merged!(vm, [ host("shadetree.example.com") ])
+      merged!(staging, [])
+      change = RetireRequest.new(instance: vm).submit!(actor: operator)
+      expect(change.files).to eq([ { "delete" => "tf-config/tenants/shadetree/instance_shadetree.tf" }, { "delete" => "tf-config/tenants/shadetree/access_control_shadetree.tf" } ])
+      expect(change.paths.last).to eq("tf-config/tenants/shadetree/access_control_shadetree.tf")
+      expect(AccessControl.new(staging).others_in_root).to be_empty # the retire takes shadetree's away
+      change.update!(state: "rejected")
+
+      staging_change = AccessControl.changes_for("shadetree", "stg-shadetree").last
+      staging_change.update!(state: "applied", merge_sha: "f" * 40, merged_at: 1.minute.from_now)
+      merged!(staging, []).update!(merged_at: 1.minute.from_now)
+      ChangeRequest.propose!(root: "shadetree", kind: "access_control", title: "Remove", actor: operator, files: [ { "delete" => AccessControl.new(staging).path } ])
+                   .update!(state: "applied", merge_sha: "e" * 40, merged_at: 2.minutes.from_now)
+      change = RetireRequest.new(instance: vm).submit!(actor: operator)
+      expect(change.files.last).to eq("tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => false })
+      expect(change.file_operations.last.last.body).not_to include("access_allow_lists")
+      expect(AccessControl.new(vm).card_state).to eq(:removing)
+
+      # The plan guard: a retire may destroy its instance's Access resources with it.
+      plan = Runs::TerraformPlan.new("resource_changes" => [
+        { "address" => "module.shadetree.vsphere_virtual_machine.this", "module_address" => "module.shadetree", "mode" => "managed", "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[delete] } },
+        { "address" => %(module.access_control_shadetree.cloudflare_zero_trust_access_application.host["shadetree.example.com"]), "module_address" => "module.access_control_shadetree", "mode" => "managed",
+          "type" => "cloudflare_zero_trust_access_application", "change" => { "actions" => %w[delete] } }
+      ], "configuration" => { "root_module" => { "module_calls" => { "shadetree" => { "source" => "../../modules/vm" } } } },
+         "prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "address" => "module.shadetree", "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => {} } ] } ] } } })
+      expect { Runs::ApplyJob.new.send(:refuse_unexpected_plan!, plan, change) }.not_to raise_error
+
+      bad = ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files: [ { "delete" => "tf-config/tenants/shadetree/instance_shadetree.tf" }, { "delete" => "tf-config/tenants/shadetree/access_control_shadetree.tf" },
+                                                                                       { "tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => true } } ],
+                                **ChangeRequest.requested_by(operator))
+      expect(bad).not_to be_valid
+      expect(bad.errors[:files].join).to include("then its access-control file")
+      other = ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files: [ { "delete" => "tf-config/tenants/shadetree/instance_shadetree.tf" },
+                                                                                           { "delete" => "tf-config/tenants/shadetree/access_control_other.tf" } ], **ChangeRequest.requested_by(operator))
+      expect(other).not_to be_valid # another instance's file isn't a retire's to delete
+    end
+
+    it "refuses a retire while its Cloudflare Access has a change open, or the State bucket is missing for the root's last; and refuses a move" do
+      merged!(vm, [])
+      AccessControlRequest.new(instance: vm, operation: "protect", hostname: "x.example.com", allow: "owner-only", session: "24h").submit!(actor: operator)
+      expect(RetireRequest.new(instance: vm).refusal).to start_with("shadetree's Cloudflare Access has a change waiting")
+      expect(MoveRequest.new(instance: vm).refusal).to eq("Remove Cloudflare Access first.")
+      ChangeRequest.pending.update_all(state: "rejected")
+      Integration.for("state_bucket").update_columns(settings: {})
+      expect(RetireRequest.new(instance: vm).refusal).to start_with("Set up the State bucket")
+      expect(MoveRequest.new(instance: vm).refusal).to eq("Remove Cloudflare Access first.")
+      expect(MoveRequest.new(instance: staging).refusal).not_to eq("Remove Cloudflare Access first.")
+    end
+  end
+
   describe "allow lists" do
     before do
       checked!
@@ -330,9 +394,15 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       dump("access-list")
       expect(dialog.css("tbody tr").map { _1.text.squish }).to eq([ "owner@example.com Remove", "helper@example.com Added, not saved Remove" ])
       expect(dialog.css("input[name='access_list[emails][]']").map { _1["value"] }).to eq(%w[owner@example.com helper@example.com])
-      post access_list_instance_path(vm), params: { op: "remove:owner@example.com", access_list: { name: "owner-only", emails: %w[owner@example.com helper@example.com] } }
+      expect(dialog.css("button[name='access_list[remove_email]']").map { _1["value"] }).to eq(%w[owner@example.com helper@example.com])
+      expect(dialog.css("button[name=op]").map { _1["value"] }).to eq(%w[add add]) # never an address in op
+      logged = captured_log do
+        post access_list_instance_path(vm), params: { access_list: { name: "owner-only", emails: %w[owner@example.com helper@example.com], remove_email: "owner@example.com" } }
+      end
+      expect(logged).to include("[FILTERED]") # the request log's email filter hides every address (FR-S.4)
+      expect(logged).not_to include("example.com")
       expect(dialog.css("tbody tr").map { _1.text.squish }).to eq([ "helper@example.com Added, not saved Remove", "owner@example.com Removed, not saved" ])
-      post access_list_instance_path(vm), params: { op: "remove:helper@example.com", access_list: { name: "owner-only", emails: %w[helper@example.com] } }
+      post access_list_instance_path(vm), params: { access_list: { name: "owner-only", emails: %w[helper@example.com], remove_email: "helper@example.com" } }
       expect(response).to redirect_to(tab_path(dialog: "last", list: "owner-only"))
 
       post access_list_instance_path(vm), params: { access_list: { name: "owner-only", emails: %w[owner@example.com] } }

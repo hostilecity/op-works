@@ -103,7 +103,7 @@
         <tbody>
           <% emails.each do |email| %>
             <tr><td class="font-mono text-xs break-all"><%= email %></td>
-              <td class="text-right"><% if list.addresses.include?(email) %><button type="submit" name="op" value="remove:<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% else %><span class="hint text-[12.5px]">Added, not saved</span> <button type="submit" name="op" value="remove:<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% end %></td></tr>
+              <td class="text-right"><% if list.addresses.include?(email) %><button type="submit" name="access_list[remove_email]" value="<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% else %><span class="hint text-[12.5px]">Added, not saved</span> <button type="submit" name="access_list[remove_email]" value="<%= email %>" class="cursor-pointer text-[13px] font-medium text-primary" formnovalidate>Remove</button><% end %></td></tr>
           <% end %>
           <% (list.addresses - emails).each do |email| %>
             <tr><td class="font-mono text-xs break-all text-muted line-through"><%= email %></td>

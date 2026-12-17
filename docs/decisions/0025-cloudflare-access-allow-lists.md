@@ -54,10 +54,15 @@ Rejected:
 - **The check can't tell Read from Edit** for Apps and Policies without writing, which it never does: it proves the token lists applications, and the first apply proves Edit.
 - **Where it is offered:** an instance in a new tenant's root (`tf-config/tenants/<tenant>/`), whose generated `variables.tf` declares the three variables. The first install in a root writes `variables.tf` with them, and the last removal writes it back without, so a root without Access needs no allow lists. A legacy root's hand-written `variables.tf` is never edited (ADR 0004), so a legacy instance isn't offered it.
 - **The account ID** is `cloudflare_account_id` in `tf-config/shared.tfvars`; the worker refuses a plan of a root with Access until it is set. The integration's check records the zones' account, which the tab names.
-- **Outside applications** are refused in the Protect dialog against the hostnames the integration's last check listed, and at the plan by a fresh list from Cloudflare, for every hostname application the plan would create.
+- **The plan guard:** an `access_list` change's plans may only update its lists' Allow policies in place; an `access_control` change's may only change its instances' `module.access_control_<vm>`. Anything else on main is refused, for the owner to apply first.
+- **Retire and Move (owner, 2026-12-17):** a retire deletes the instance's access-control file in the same change (and the root's Access variables with its last), so its Access goes with it; a move is refused while Cloudflare Access is installed.
+- **The audit:** a save's addresses before and after are in its `access_list.saved` entry only; the change's own `change_request.proposed` entry names the list, not its addresses.
+- **Outside applications** are refused in the Protect and Add bypass path dialogs against the hostnames the integration's last check listed, and at the plan by a fresh list from Cloudflare, for every application the plan would create, a bypass path's included.
 
 ## Consequences
 
+- Every plan of a root with Access, the hourly one included, depends on the identity-provider read (point 4): while Cloudflare refuses it or is unreachable, those plans fail before Terraform runs.
+- A list save that applied in some roots and not others is unfinished: until it is planned again and applied, or the list is saved again, plans of the roots that use the list are refused, so no root goes back to the old addresses unseen.
 - No email address reaches git, a pull request, a plan's text or a run log. They are in Terraform state and the console's database.
 - The marketplace shows Cloudflare Access as a card though it is no Ansible role: it is installed when the VM's `access_control_<vm>.tf` exists.
 - Adding someone to a list takes a plan and an approval, like any change.

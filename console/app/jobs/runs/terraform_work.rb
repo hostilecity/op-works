@@ -260,8 +260,21 @@ module Runs
                                            "#{empty.one? ? 'has' : 'have'} no addresses in the console: an empty list lets no one in. Nothing was planned")
       end
 
+      refuse_unfinished_saves!(workspace, root, names)
       lists.values.flatten.each { log.add_secret("allow list address", _1) }
       { "TF_VAR_access_allow_lists" => lists.slice(*names).to_json, "TF_VAR_access_otp_idp_id" => access_otp_idp_id(workspace) }
+    end
+
+    # A list whose save didn't finish applying (ChangeRequest.unfinished_saves): some root may have its new addresses, so
+    # planning another with the console's old ones would take them back unseen. Refused, but for that save's own plans
+    # (or a newer save's), which pass the list's new addresses.
+    def refuse_unfinished_saves!(workspace, root, names)
+      stuck = ChangeRequest.unfinished_saves.slice(*names).except(*@access_list_override.to_h.keys)
+      return if stuck.empty?
+
+      name, change = stuck.first
+      raise Runs::Failure.new("refused", "allow list #{name}'s save, change ##{change.id}, didn't finish applying: Plan again on change ##{change.id} and approve it, or save the list again, " \
+                                         "before #{Tenants::Roots.label(root_key(workspace, root))} is planned. Nothing was planned")
     end
 
     # The account's One-time PIN login method's ID, looked up once per run (ADR 0025 point 4): never asked, never created.

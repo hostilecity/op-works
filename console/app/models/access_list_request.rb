@@ -34,17 +34,13 @@ class AccessListRequest
   # The tenant roots whose files use the list, in order.
   def roots = uses.map { AccessControl.owner(_1.first).first }.uniq
 
-  def added = addresses - list.addresses
-
-  def removed = list.addresses - addresses
-
   # A change, :saved when the console saved it at once, or nil with errors saying why.
   def submit!(actor:)
     RequestLock.hold(self) do
       next save_now!(actor) if operation == "new" || uses.empty?
 
       ChangeRequest.propose!(root: roots.first, kind: operation == "empty" ? "access_control" : "access_list", title: title.first(120), files:, actor:,
-                             audit: { "access_list" => name, "added" => (operation == "empty" ? [] : added), "removed" => (operation == "empty" ? list.addresses : removed) })
+                             audit: { "access_list" => name })
     end
   end
 

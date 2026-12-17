@@ -33,6 +33,9 @@ The build's two confirmations and its simplest readings, recorded in ADR 0025's 
 - **The integration's Access reads don't fail the integration:** a token without the Access permissions still passes for DNS (Request instance keeps its zones); only Cloudflare Access's install is refused, naming the permission.
 - **Outside applications** are refused in the dialog against the hostnames the Cloudflare integration's last check listed, and at the plan against a fresh list.
 - **New allow list…** in the policy dialogs is a link to the New list dialog.
+- **Retire and Move (owner's decision, 2026-12-17, as for Cloudflare Tunnel).** Retiring an instance with Cloudflare Access deletes its `access_control_<vm>.tf` in the same retire change, so the apply destroys its Access applications and policies with the instance (the plan guard allows those deletes for a retire); when it was the root's last access-control file, the change also writes the root's `variables.tf` without Cloudflare Access's variables. A retire is refused while a change of its Cloudflare Access is open. Move is refused while Cloudflare Access is installed: "Remove Cloudflare Access first."
+- **The plan guard.** An `access_list` change's plans may only update its lists' Allow policies in place; an `access_control` change's may only change its instances' `module.access_control_<vm>`.
+- **An unfinished save.** A list save whose apply ran but didn't finish refuses plans of the roots that use the list until Plan again on it (or a new save) finishes, so no root goes back to the old addresses unseen.
 
 ## Defaults (change them in review if wanted)
 

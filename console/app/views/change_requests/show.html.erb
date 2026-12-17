@@ -120,7 +120,8 @@
     <% elsif @change.plan_again? %>
       <%# A Remove of the fleet agent whose uninstall ran before the rest failed (FLEET-AGENT-SERVICE): that part is done. %>
       <% uninstalled = @change.removes_agent? && @change.fleet_state.present? %>
-      <p><%= if uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
+      <p><%= if @change.unfinished_save? then "The apply didn't finish: a root may have the new addresses while the console still has the old ones, so plans of the roots that use the list are refused until this save finishes. Plan again plans main with the new addresses, then approve the new plans."
+             elsif uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
              elsif @change.merged? then "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan."
              elsif @change.replan? then "Nothing was merged or applied. Once what refused its plan is dealt with, Plan again plans pull request ##{@change.pr_number}'s head again. Reject it instead, and the console closes the pull request."
              else "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so."

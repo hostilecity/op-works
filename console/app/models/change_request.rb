@@ -556,7 +556,19 @@ class ChangeRequest < ApplicationRecord
   # refused for something outside it, main's network project not applied (replan?): its pull request's head is planned
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
-  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?))) && !(kind == "move" && merged?)
+  # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
+  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
+
+  # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
+  # the console still has the old ones.
+  def unfinished_save? = kind == "access_list" && apply_run_id.present? && !applied?
+
+  # Each allow list whose latest save to reach its apply didn't finish: { name => change }. Until it does, a plan of a
+  # root that uses the list is refused (Runs::TerraformWork#access_env), so no root goes back to the old addresses
+  # unseen; Plan again on the change, or a new save, finishes it.
+  def self.unfinished_saves
+    where(kind: "access_list").where.not(apply_run_id: nil).order(:id).group_by { _1.access_list["name"] }.transform_values(&:last).select { _2.unfinished_save? }
+  end
 
   # Plan again plans its pull request's head again: nothing merged or approved, and its plan refused for something
   # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
@@ -639,7 +651,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL))") }
+  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
 
   def plan_again!(actor:)
     self.class.transaction do
@@ -721,6 +733,7 @@ class ChangeRequest < ApplicationRecord
     # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
     return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
+    return retire_access_matches(shape) if kind == "retire" && shape.size > 1
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
@@ -733,6 +746,16 @@ class ChangeRequest < ApplicationRecord
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
+  end
+
+  # A retire of an instance with Cloudflare Access (owner, 2026-12-17): its file, then its access-control file, then its
+  # root's variables.tf without Cloudflare Access's variables when that was the root's last.
+  def retire_access_matches(shape)
+    access = Generated::AccessControlFile.path_for(root, instance_name)
+    root_file = files[2]&.fetch("tenant_root", nil)
+    fits = [ [ [ "delete" ], [ "delete" ] ], [ [ "delete" ], [ "delete" ], [ "tenant_root" ] ] ].include?(shape) && files[1]["delete"] == access &&
+           (root_file.nil? || (root_file.is_a?(Hash) && root_file.slice("tenant", "file", "access") == { "tenant" => root, "file" => "variables.tf", "access" => false }))
+    errors.add(:files, "must delete the instance's file, then its access-control file and, for the root's last, write its variables.tf without Access, for a retire") unless fits
   end
 
   # An allow list's save (ADR 0025): one list, its new addresses, and the roots whose files use it.
@@ -870,6 +893,7 @@ class ChangeRequest < ApplicationRecord
         errors.add(:files, "can delete only instances' access files in a migration") unless Generated::AccessFile::PATH.match?(target.to_s)
         next
       end
+      next if kind == "retire" && target.to_s == Generated::AccessControlFile.path_for(root, instance_name) # its Cloudflare Access (owner, 2026-12-17)
       if kind == "access_control"
         match = Generated::AccessControlFile::PATH.match(target.to_s)
         errors.add(:files, "can delete only instances' access-control files in a new tenant's root") unless match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))

@@ -42,10 +42,11 @@ variable "hostnames" {
     condition     = alltrue([for h in var.hostnames : contains(["30m", "6h", "24h", "168h", "720h"], h.session)])
     error_message = "A session is one of 30m, 6h, 24h, 168h or 720h."
   }
-  # A bypass path starts with / and is never the whole site (/, /* or *): to open the whole site, remove protection.
+  # A bypass path starts with / and is never the whole site (/, /*, * or any path made only of / and *): to open the
+  # whole site, remove protection.
   validation {
-    condition     = alltrue(flatten([for h in var.hostnames : [for p in h.bypass : startswith(p, "/") && !contains(["/", "/*"], p)]]))
-    error_message = "A bypass path must start with / and can't be / or /*: that would open the whole site."
+    condition     = alltrue(flatten([for h in var.hostnames : [for p in h.bypass : startswith(p, "/") && !can(regex("^[/*]+$", p))]]))
+    error_message = "A bypass path must start with / and can't be made only of / and *: that would open the whole site."
   }
   validation {
     condition     = alltrue([for h in var.hostnames : length(distinct(h.bypass)) == length(h.bypass)])

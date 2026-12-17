@@ -35,7 +35,8 @@ class AccessControlRequest
   # Install asks for the first allow list only while the console has none.
   def first_list? = !AccessAllowList.exists?
 
-  # The change, or nil with errors saying why none was opened.
+  # The change, or nil with errors saying why none was opened. Install's first list and the change are made in the one
+  # transaction RequestLock.hold opens: both or neither.
   def submit!(actor:)
     RequestLock.hold(self) do
       if operation == "install" && first_list?
@@ -104,21 +105,14 @@ class AccessControlRequest
     tenant = instance.tenant
     file = operation == "remove" ? { "delete" => control.path } : { "access_control" => { "tenant" => tenant, "name" => instance.name, "hostnames" => hostnames } }
     variables = case operation
-    when "install" then { "access" => true } if others_in_root.empty?
-    when "remove" then { "access" => false } if others_in_root.empty?
+    when "install" then { "access" => true } if control.others_in_root.empty?
+    when "remove" then { "access" => false } if control.others_in_root.empty?
     end
     root_file = { "tenant_root" => { "tenant" => tenant, "file" => "variables.tf", "bucket" => bucket }.merge(variables) } if variables
     [ file, root_file ].compact
   end
 
-  # The other access-control files in the instance's root, on main or in an open change.
-  def others_in_root
-    root = Tenants::Roots.path(instance.tenant)
-    pending = ChangeRequest.pending.where(kind: "access_control").flat_map { AccessControl.entries(_1) }.map(&:first)
-    (AccessControl.on_main.keys + pending).uniq.select { File.dirname(_1) == root } - [ control.path ]
-  end
-
-  def bucket = Integration.for("state_bucket").settings.to_h["bucket"]
+  def bucket = AccessControl.bucket
 
   def install_refusal
     reason = token_refusal
@@ -175,7 +169,10 @@ class AccessControlRequest
     reason = Generated::AccessControlFile.bypass_refusal(path.to_s)
     return errors.add(:base, reason) if reason
 
-    errors.add(:base, "#{hostname} has the bypass path #{path} already.") if current.bypass.include?(path)
+    return errors.add(:base, "#{hostname} has the bypass path #{path} already.") if current.bypass.include?(path)
+
+    # A bypass path is an application of its own: one Cloudflare already has, made outside op-works, is refused too.
+    errors.add(:base, "Cloudflare already has an Access application for #{hostname}#{path}, made outside op-works. Remove it in Cloudflare first, then try again.") if check&.app_domains&.include?("#{hostname}#{path}")
   end
 
   def check_remove_bypass

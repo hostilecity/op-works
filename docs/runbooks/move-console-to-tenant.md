@@ -291,6 +291,8 @@ The web role keeps answering until the target's apply.
 
 ### 7. Merge, then save and read the three plans
 
+If a root you plan by hand has an `access_control_*.tf` (Cloudflare Access, ADR 0025), its allow lists are never in git: just before planning it, copy them from the console's **Access Control** tab into the ignored `tf-config/terraform.tfvars` as `access_allow_lists`, with `access_otp_idp_id`, as the README says. Its Access resources must then plan "No changes."; anything else means a list differs from the console's, so stop. Take the addresses out of `terraform.tfvars` afterwards.
+
 1. Merge the pull request from step 5.
 2. Save each root's plan from main, before applying any:
    ```sh

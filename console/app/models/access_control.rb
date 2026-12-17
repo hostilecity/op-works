@@ -40,7 +40,7 @@ class AccessControl
   # The changes that write or delete name's file in tenant's root.
   def self.changes_for(tenant, name)
     path = Generated::AccessControlFile.path_for(tenant, name)
-    ChangeRequest.where(kind: "access_control")
+    ChangeRequest.where(kind: %w[access_control retire])
                  .where("files @> ?::jsonb OR files @> ?::jsonb", [ { "access_control" => { "tenant" => tenant, "name" => name } } ].to_json, [ { "delete" => path } ].to_json)
   end
 
@@ -57,7 +57,7 @@ class AccessControl
 
   # Every access-control file as main has it: { path => hostnames }, files deleted since left out.
   def self.on_main
-    ChangeRequest.where(kind: "access_control").where.not(merged_at: nil).order(:merged_at, :id)
+    ChangeRequest.where(kind: %w[access_control retire]).where.not(merged_at: nil).order(:merged_at, :id)
                  .each_with_object({}) { |change, files| entries(change).each { |path, hostnames| files[path] = hostnames } }.compact
   end
 
@@ -141,6 +141,27 @@ class AccessControl
   # The rows for one hostname's resources: its application, keyed by the hostname, and its bypass paths', by hostname
   # and path.
   def drift_for(hostname) = drift.select { _1["resource"].include?("[#{hostname.to_json}]") || _1["resource"].include?("[#{hostname.to_json.delete_suffix('"')}/") }
+
+  def self.bucket = Integration.for("state_bucket").settings.to_h["bucket"]
+
+  # The other access-control files in the instance's root, on main or in an open change: none, and the root's
+  # variables.tf loses Cloudflare Access's variables with this one.
+  def others_in_root
+    root = Tenants::Roots.path(instance.tenant)
+    pending = ChangeRequest.pending.where(kind: %w[access_control retire]).flat_map { self.class.entries(_1) }
+    kept = self.class.on_main.keys + pending.select(&:last).map(&:first) - pending.reject(&:last).map(&:first)
+    kept.uniq.select { File.dirname(_1) == root } - [ path ]
+  end
+
+  # What a retire deletes beside the instance's file (owner, 2026-12-17, as for Cloudflare Tunnel): its access-control
+  # file, so the apply destroys its Access applications and policies with the instance, and the root's variables.tf
+  # written without Cloudflare Access's variables when it was the root's last.
+  def retire_files
+    return [] unless installed?
+
+    last = others_in_root.empty?
+    [ { "delete" => path }, *([ { "tenant_root" => { "tenant" => instance.tenant, "file" => "variables.tf", "bucket" => self.class.bucket, "access" => false } } ] if last) ]
+  end
 
   # Whether every hostname is gone from main and no change adds one: Remove is offered.
   def removable? = installed? && hosts.empty? && pending_change.nil?
