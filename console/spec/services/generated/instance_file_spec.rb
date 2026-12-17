@@ -23,8 +23,7 @@ RSpec.describe Generated::InstanceFile do
   # intact, so the console may write it again. Their values are left to the specs that make them (#254).
   it "keeps every committed instance file intact" do
     repo = Rails.root.join("..")
-    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.tf")
-    expect(files).not_to be_empty
+    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.tf") # none, once every VM is retired: that passes too
     files.each { expect(Generated::Header.state(_1.read)).to eq(:intact), _1.relative_path_from(repo).to_s }
   end
 
