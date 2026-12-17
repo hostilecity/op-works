@@ -16,8 +16,13 @@
     <h2 id="services_heading">Services on <%= instance.name %></h2>
     <% if row&.any? %>
       <span class="aside">
-        <% if check %><span><%= link_to "Ansible check #{check.checked_at.utc.strftime('%H:%M')}", run_path(check.run), class: "text-primary" %>:</span><% end %>
-        <%= service_check_status(check) %> ·
+        <%# While a check is on its way, its run and Checking, not the result it replaces; the page refreshes when it ends. %>
+        <% if (running = service_check_run(instance)) %>
+          <span><%= link_to run_path(running), class: "text-primary", id: "services_check_run" do %>Ansible check started <%= time_ago(running.started_at || running.created_at) %><% end %>:</span>
+        <% elsif check %>
+          <span><%= link_to run_path(check.run), class: "text-primary", id: "services_check_run" do %>Ansible check <%= time_ago(check.checked_at) %><% end %>:</span>
+        <% end %>
+        <%= service_check_status(check, running:) %> ·
         <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
         <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed card offers it itself. %>
         <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>

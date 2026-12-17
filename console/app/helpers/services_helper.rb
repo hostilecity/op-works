@@ -96,13 +96,24 @@ module ServicesHelper
   end
 
   def service_card_check(marketplace)
+    return "Checking" if service_check_run(marketplace.instance)
+
     check = ServiceCheck.latest_for(marketplace.instance)
     return "Not checked yet" unless check
 
     { "in_sync" => "In step", "drifted" => "Drifted" }.fetch(check.state, "Check failed")
   end
 
-  def service_check_status(check)
+  # The services check on its way for the instance (ServiceCheck.run_in_progress), read once a page.
+  def service_check_run(instance)
+    @service_check_runs ||= {}
+    key = [ instance.tenant, instance.name ]
+    @service_check_runs.fetch(key) { @service_check_runs[key] = ServiceCheck.run_in_progress(instance) }
+  end
+
+  # The latest check's result; Checking, neutral, while another is on its way (running), as that result is about to go.
+  def service_check_status(check, running: nil)
+    return tag.span("Checking", class: "chip") if running
     return tag.span("Not checked yet", class: "hint") unless check
 
     case check.state
