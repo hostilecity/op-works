@@ -62,6 +62,10 @@ class RetireRequest
   # while this one holds it, so it's added again once the removal is applied).
   def tenant_egress = Tenant.placed?(instance) ? ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a : []
 
+  # Cloudflare Tunnel on main (CLOUDFLARE-TUNNEL-SERVICE; owner, 2026-12-17): the retire deletes its tunnel file too, so
+  # its apply destroys the tunnel and its routes' records with the instance.
+  def tunnel? = InstanceService.for(instance)&.state == "generated" && InstanceService.for(instance).services.key?(ServiceCatalog::TUNNEL)
+
   def self.egress_words(egress) = egress.map { "#{_1['alias']} on #{_1['ports']}/#{_1['protocol'].downcase}" }.to_sentence
 
   # Under the same lock as requests and resizes, checked again there (review R91-1).
@@ -69,10 +73,9 @@ class RetireRequest
     return nil unless valid?
 
     RequestLock.hold(self) do
-      # With Cloudflare Access, its file goes in the same change (owner, 2026-12-17).
-      change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}",
-                                      files: [ { "delete" => instance.instance_file }, *AccessControl.new(instance).retire_files ],
-                                      actor:, kind: "retire")
+      # With Cloudflare Tunnel or Cloudflare Access, their files go in the same change (owner, 2026-12-17).
+      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?), *AccessControl.new(instance).retire_files ]
+      change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files:, actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
       # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).
       change.update!(fleet_host_id: instance.fleet_host_id)

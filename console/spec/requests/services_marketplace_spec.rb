@@ -53,10 +53,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     # Backups are part of PostgreSQL: no card of their own.
     # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE) is a card too, though generated Terraform rather than a role.
     expect(cards).to eq([ [ "Docker", "Installed", "In step" ], [ "PostgreSQL", "Installed", "In step" ], [ "Cloudflare Access", "Available", "" ],
-                          [ "GitHub Actions runner", "Available", "" ], [ "Fleet agent", "Available", "" ] ])
+                          [ "GitHub Actions runner", "Available", "" ], [ "Cloudflare Tunnel", "Available", "" ], [ "Fleet agent", "Available", "" ] ])
     expect(page.css("#services_installed, #services_available").map(&:text)).to eq(%w[Installed Available])
-    expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 5", "Installed 2", "Available 3" ])
-    expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 5", "Runtime 1", "Databases 1", "Security 1", "CI/CD 1", "Agents 1" ])
+    expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 6", "Installed 2", "Available 4" ])
+    expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 6", "Runtime 1", "Databases 1", "Security 1", "CI/CD 1", "Networking 1", "Agents 1" ])
     expect(page.css("article.svc-card")[1].at_css(".svc-meta").text).to eq("Needs Docker")
     expect(page.css("article.svc-card")[0].at_css("a")["href"]).to eq(instance_path(fleet, tab: "docker"))
     expect(page.css("article.svc-card")[3].at_css("a")["href"]).to eq(instance_path(fleet, tab: "services", install: "github_runner"))

@@ -15,7 +15,7 @@
     <% if integration.check_results.any? && integration.last_checked_at && integration.last_checked_at >= run.created_at %>
       <ul class="flex flex-col gap-1.5">
         <% integration.check_results.each do |result| %>
-          <li class="flex items-start gap-1.5"><%= status(result["ok"] ? :ok : (result["blocking"] == "no" ? :warn : :fail), "") %><span><%= result["text"] %></span></li>
+          <li class="flex items-start gap-1.5"><%= status(result["ok"] ? :ok : (result["optional"] ? :warn : :fail), "") %><span><%= result["text"] %></span></li>
         <% end %>
       </ul>
     <% end %>

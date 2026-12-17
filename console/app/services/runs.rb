@@ -74,7 +74,8 @@ module Runs
       "postgres_read" => Runs::PostgresReadJob, "postgres_maintenance" => Runs::PostgresMaintenanceJob, "postgres_upgrade" => Runs::PostgresUpgradeJob,
       "backup_now" => Runs::BackupNowJob,
       "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob,
-      "services_restart" => Runs::ServicesRestartJob
+      "services_restart" => Runs::ServicesRestartJob,
+      "tunnel_read" => Runs::TunnelReadJob
     }
   end
 
@@ -168,6 +169,9 @@ module Runs
   # A restart of one VM's Docker daemon and long-lived containers (MOVE-RESTARTS-SERVICES): after a move, and from its
   # Services tab. Unless one is already queued or running.
   def restart_services!(tenant:, name:, actor:) = start_once!("services_restart", tenant:, name:, actor:)
+
+  # The Tunnel tab's read (CLOUDFLARE-TUNNEL-SERVICE) of one instance, unless one is already queued or running.
+  def read_tunnel!(tenant:, name:, actor:) = start_once!("tunnel_read", tenant:, name:, actor:)
 
   # The PostgreSQL tab's read, and Back up now (SERVICE-TABS-POSTGRES), of one instance, unless one is queued or running.
   def read_postgres!(tenant:, name:, actor:) = start_once!("postgres_read", tenant:, name:, actor:)

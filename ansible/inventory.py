@@ -69,6 +69,11 @@ ENV_NAME = re.compile(r"\A[A-Z][A-Z0-9_]{0,62}\Z")
 LABEL = re.compile(r"\A[a-z][a-z0-9-]{0,62}\Z")
 REPOSITORY = re.compile(r"\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\Z")
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
+# A tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a top-level domain, no wildcard. Its target
+# is an instance's name, as instance files are named (Generated::InstanceFile::NAME).
+HOSTNAME = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+VM_NAME = re.compile(r"\A[a-z][a-z0-9-]{0,61}[a-z0-9]\Z")
+SCHEMES = ("https", "http")
 # RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).
 PRIVATE = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
@@ -103,8 +108,25 @@ def body(path):
     return yaml.safe_load(rest) or {}
 
 
+def route(given):
+    """One tunnel route as the services file holds it, or None: { hostname, vm, port, scheme } and nothing else."""
+    if not isinstance(given, dict) or set(given) != {"hostname", "vm", "port", "scheme"}:
+        return None
+    port = given["port"]
+    if isinstance(given["hostname"], str) and HOSTNAME.match(given["hostname"]) and isinstance(given["vm"], str) and VM_NAME.match(given["vm"]) \
+            and isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535 and given["scheme"] in SCHEMES:
+        return dict(given)
+    return None
+
+
 def value(path, role, key, spec, given):
     kind = spec["type"]
+    if kind == "label" and isinstance(given, str) and LABEL.match(given):
+        return given
+    if kind == "routes" and isinstance(given, list) and given and len({r.get("hostname") if isinstance(r, dict) else None for r in given}) == len(given):
+        routes = [route(item) for item in given]
+        if all(routes):
+            return routes
     if kind == "identifier" and isinstance(given, str) and IDENTIFIER.match(given):
         return given
     if kind == "identifiers" and isinstance(given, list) and given \
@@ -196,9 +218,21 @@ def inventory():
         hostvars[host] = {"instance_name": name, "instance_tenant": key, **found}
         for role in roles:
             groups.setdefault(role, []).append(host)
+    origins(hostvars, entries)
     listing = {group: {"hosts": hosts} for group, hosts in groups.items()}
     listing["_meta"] = {"hostvars": hostvars}
     return listing
+
+
+def origins(hostvars, entries):
+    """Each tunnel route's origin (CLOUDFLARE-TUNNEL-SERVICE): the name this inventory gives its instance, as Ansible
+    reaches it, or <vm>-vm.<DOMAIN> for one that isn't here (retired since: cloudflared then fails that route alone)."""
+    hosts = {vars_["instance_name"]: host for host, vars_ in hostvars.items()}
+    names = [f"{role}_{key}" for role, entry in entries.items() for key, spec in (entry.get("inputs") or {}).items() if spec.get("type") == "routes"]
+    for vars_ in hostvars.values():
+        for name in names:
+            for item in vars_.get(name, []):
+                item["origin"] = hosts.get(item["vm"], f"{item['vm']}-vm.{DOMAIN}")
 
 
 def main(argv):

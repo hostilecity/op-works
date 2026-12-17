@@ -43,11 +43,32 @@
         <h3>Settings</h3>
         <% with_inputs.each do |shown| %>
           <% if with_inputs.size > 1 %><p class="text-[13px] font-medium"><%= shown.title %></p><% end %>
-          <%= render "service_inputs", entry: shown, values: form.services[shown.name].to_h %>
+          <% values = form.services[shown.name].to_h %>
+          <% values = { "tunnel_name" => Tenants::Roots.name_of(instance.tenant) }.merge(values) if shown.tunnel? && operation == "install" %>
+          <%= render "service_inputs", entry: shown, values: %>
         <% end %>
       <% end %>
+      <%# Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): the outbound its tenant needs, read from the tenant's rules. %>
+      <% if operation == "install" && entry.tunnel? %>
+        <h3>Outbound tenant <%= Tenants::Roots.name_of(instance.tenant) %> needs</h3>
+        <div class="overflow-x-auto">
+          <table class="data-table tn-out text-[13px]" id="tunnel_outbound">
+            <thead><tr><th>To</th><th>Port</th><th>On <%= Tenants::Roots.name_of(instance.tenant) %></th></tr></thead>
+            <tbody>
+              <% tunnel_outbound(instance).each do |row, state| %>
+                <tr>
+                  <td><b class="block font-medium text-ink"><%= row.label %></b> <span class="block text-xs text-muted"><%= row.detail %></span></td>
+                  <td class="font-mono text-xs whitespace-nowrap"><%= row.ports %></td>
+                  <td><span class="svc-pill <%= { in_place: '', missing: 'warn', unknown: 'off' }.fetch(state) %>"><%= { in_place: "In place", missing: "Missing", unknown: "Not known" }.fetch(state) %></span></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+        <% tenant = Tenant.by_key(instance.tenant) %>
+        <p class="text-[12.5px] text-muted">Add the missing ones on <%= tenant && !tenant.legacy? ? link_to("#{tenant.name}'s Access tab", tenant_page_path(tenant, tab: "access"), class: "text-primary") : "the tenant's Access tab" %>.</p>
       <%# What the service needs out of the tenant (FLEET-AGENT-SERVICE): the fleet agent's release and its API. %>
-      <% if operation == "install" && entry.egress.any? %>
+      <% elsif operation == "install" && entry.egress.any? %>
         <p class="svc-callout"><%= instance.name %>'s tenant needs outbound to <%= entry.egress.to_sentence %> in a protected or private posture. Add them on the tenant's Access tab first, or the install fails.</p>
       <% end %>
       <% if backups %>

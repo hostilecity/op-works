@@ -33,11 +33,11 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
 
   # The Cloudflare integration's last test, as the worker records it (Integrations::Checks::Cloudflare).
   def checked!(missing: [], one_time_pin: true, apps: [])
-    results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "The zones are in account hostilecity", "account" => { "id" => account, "name" => "hostilecity" } } ]
-    results << if missing.include?(:apps) then { "ok" => false, "blocking" => "no", "text" => "Can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit" }
+    results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "The zones are in account hostilecity", "access_account" => { "id" => account, "name" => "hostilecity" } } ]
+    results << if missing.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit, for Cloudflare Access" }
     else { "ok" => true, "text" => "Lists Access applications (Access: Apps and Policies › Edit)", "access_apps" => { "domains" => apps.join(",") } }
     end
-    results << if missing.include?(:idp) then { "ok" => false, "blocking" => "no", "text" => "Can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read" }
+    results << if missing.include?(:idp) then { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read, for Cloudflare Access" }
     else { "ok" => true, "text" => "Lists identity providers (Access: Identity Providers › Read)", "access_login" => { "onetimepin" => one_time_pin ? "yes" : "no" } }
     end
     run = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
@@ -358,7 +358,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
                                                                                        { "tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => true } } ],
                                 **ChangeRequest.requested_by(operator))
       expect(bad).not_to be_valid
-      expect(bad.errors[:files].join).to include("then its access-control file")
+      expect(bad.errors[:files].join).to include("and its access-control file")
       other = ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files: [ { "delete" => "tf-config/tenants/shadetree/instance_shadetree.tf" },
                                                                                            { "delete" => "tf-config/tenants/shadetree/access_control_other.tf" } ], **ChangeRequest.requested_by(operator))
       expect(other).not_to be_valid # another instance's file isn't a retire's to delete

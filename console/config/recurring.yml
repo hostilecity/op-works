@@ -43,6 +43,10 @@ production:
   read_runners:
     class: RunnerReadsJob
     schedule: every 5 minutes
+  # Each Cloudflare Tunnel's connections, requests and version (CLOUDFLARE-TUNNEL-SERVICE): its tab says how old they are.
+  read_tunnels:
+    class: TunnelReadsJob
+    schedule: every 5 minutes
   # Backups are checked daily, after the night's runs (P5-RUNS, AC-5.3), and a restore test of each runs weekly.
   check_backups:
     class: BackupChecksJob

@@ -6,6 +6,8 @@
 <% runner = entry.name == "github_runner" %>
 <% if entry.terraform? %>
   <%= render "access_control_tab", instance:, marketplace: %>
+<% elsif entry.tunnel? %>
+  <%= render "tunnel_tab", instance:, marketplace:, entry:, read: TunnelRead.for(instance) %>
 <% elsif entry.name == "postgres" %>
   <%= render "postgres_tab", instance:, marketplace:, entry: %>
 <% elsif runner %>
@@ -17,6 +19,8 @@
   <%= render "service_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:remove] == entry.name %>
   <%= render "service_remove", instance:, marketplace:, entry: %>
+<% elsif entry.tunnel? && TunnelRoute::OPERATIONS.include?(params[:route]) %>
+  <%= render "tunnel_route_dialog", instance:, entry:, operation: params[:route] %>
 <% elsif runner && params[:restart] == "runner" %>
   <%= render "runner_restart", instance:, read: %>
 <% end %>

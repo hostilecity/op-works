@@ -124,9 +124,11 @@ module Runs
       return refuse_tenant_plan!(plan, change) if change.kind == "tenant"
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
+      return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
+      refuse_tunnel_retire!(plan, change) if change.kind == "retire"
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
@@ -148,6 +150,18 @@ module Runs
 
       what = change.kind == "access_list" ? "an allow list's save only updates its Allow policies" : "this change only changes its instances' Cloudflare Access"
       raise Runs::Failure.new("refused", "#{what}, but the plan would also #{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # A retire of an instance with Cloudflare Tunnel deletes its tunnel file, and one with Cloudflare Access its
+    # access-control file (owner, 2026-12-17): each module may only be deleted, and only then; a retire without that file
+    # never touches it.
+    def refuse_tunnel_retire!(plan, change)
+      deleted = { "module.tunnel_#{change.instance_name}." => change.deletes_tunnel?, "module.access_control_#{change.instance_name}." => change.deletes_access_control? }
+      wrong = plan.resource_actions.select { |address, actions| (prefix = deleted.keys.find { address.start_with?(_1) }) && !(actions == %w[delete] && deleted[prefix]) }
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
+                                         "which this retire never does: nothing was changed")
     end
 
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval

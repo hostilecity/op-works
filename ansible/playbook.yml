@@ -46,3 +46,12 @@
   roles:
     - role: fleet_agent
       tags: fleet_agent
+
+- name: Cloudflare Tunnel
+  hosts: cloudflare_tunnel
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: cloudflare_tunnel
+      tags: cloudflare_tunnel

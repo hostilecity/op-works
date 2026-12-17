@@ -78,9 +78,9 @@ module Integrations
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
         fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
         secret: Secret.new(name: "api_token", label: "API token",
-                           hint: "Zone Read and DNS Edit on these zones only, and on their account Access: Apps and Policies Edit and Access: Identity Providers Read, " \
-                                 "for Cloudflare Access (NFR-1, ADR 0025)"),
-        checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these",
+                           hint: "Zone Read and DNS Edit on these zones only, and on their account Cloudflare Tunnel Edit, for Cloudflare Tunnel, and Access: Apps and Policies Edit " \
+                                 "and Access: Identity Providers Read, for Cloudflare Access (NFR-1, ADR 0025)"),
+        checks: [ "The token is active, looks each zone up by name and reads DNS in it", "Sees no zone outside these", "Lists Cloudflare Tunnels in the zones' account",
                   "Lists the account's Access applications and identity providers, writing nothing (Cloudflare Access)" ]
       ),
       Provider.new(

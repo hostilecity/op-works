@@ -15,6 +15,9 @@
 # agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). A
 # services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
+# A services change of Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) also writes [{ "tunnel" => { TunnelFile's values } }]
+# second, the instance's tunnel file, or deletes it ({ "delete" => its path }) when it removes the tunnel: its check is
+# Terraform's plan and Ansible's, and its apply runs Terraform, then Ansible (Runs::TunnelWork).
 # A tenant change writes [{ "tenants" => { "tenant" => ..., "step" => "create" or "assign", "entries" => [...] } }], the
 # generated tenants file (ACCESS-SEGMENTS, ADR 0021 section 5): step create plans and applies the host root and then the
 # network project, under one approval of both plans; step assign, the network project alone. Since TENANT-CREATE, step
@@ -147,6 +150,9 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("tenant_access")
         values = file.fetch("tenant_access")
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
+      elsif file.key?("tunnel")
+        values = file.fetch("tunnel")
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys) ]
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
@@ -240,6 +246,22 @@ class ChangeRequest < ApplicationRecord
 
   # Whether it is a services change that removes the fleet agent, whose apply retires the host in fleet-cmdb.
   def removes_agent? = uninstalls.include?(ServiceCatalog::FLEET_AGENT)
+
+  # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that also writes the instance's tunnel file, or
+  # deletes it, which Terraform plans and applies beside Ansible (Runs::TunnelWork).
+  def tunnel? = kind == "services" && files.drop(1).any?
+
+  # The tunnel file's values a services change writes, or nil.
+  def tunnel_values = kind == "services" ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
+
+  # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
+  def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)
+
+  # Whether the change deletes the instance's tunnel file: a Remove of Cloudflare Tunnel, or a retire.
+  def deletes_tunnel? = %w[services retire].include?(kind) && files.drop(1).any? { _1["delete"] == Generated::TunnelFile.path_for(root, instance_name) }
+
+  # Whether a retire deletes its instance's Cloudflare Access file too (owner, 2026-12-17).
+  def deletes_access_control? = kind == "retire" && files.drop(1).any? { _1["delete"] == Generated::AccessControlFile.path_for(root, instance_name) }
 
   # The catalog a services change is checked against: as the worker last recorded it from main (StoredCatalog).
   def services_catalog = StoredCatalog.catalog || raise(ServiceCatalog::Invalid, "no catalog recorded yet: wait for a plan of a tenant's root")
@@ -733,7 +755,8 @@ class ChangeRequest < ApplicationRecord
     # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
     return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
-    return retire_access_matches(shape) if kind == "retire" && shape.size > 1
+    return tunnel_files_match(shape) if kind == "services" && shape.size == 2
+    return retire_files_match if kind == "retire" && shape.size > 1
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
                "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
@@ -748,14 +771,22 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
-  # A retire of an instance with Cloudflare Access (owner, 2026-12-17): its file, then its access-control file, then its
-  # root's variables.tf without Cloudflare Access's variables when that was the root's last.
-  def retire_access_matches(shape)
+  # A retire of an instance with Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance file, then its
+  # tunnel file, then its access-control file and, when that was the root's last, its root's variables.tf without
+  # Cloudflare Access's variables; each only when the instance has it.
+  def retire_files_match
     access = Generated::AccessControlFile.path_for(root, instance_name)
-    root_file = files[2]&.fetch("tenant_root", nil)
-    fits = [ [ [ "delete" ], [ "delete" ] ], [ [ "delete" ], [ "delete" ], [ "tenant_root" ] ] ].include?(shape) && files[1]["delete"] == access &&
-           (root_file.nil? || (root_file.is_a?(Hash) && root_file.slice("tenant", "file", "access") == { "tenant" => root, "file" => "variables.tf", "access" => false }))
-    errors.add(:files, "must delete the instance's file, then its access-control file and, for the root's last, write its variables.tf without Access, for a retire") unless fits
+    rest = files.drop(1)
+    rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::TunnelFile.path_for(root, instance_name)
+    had_access = rest.first.to_h["delete"] == access
+    rest = rest.drop(1) if had_access
+    root_file = rest.first.to_h["tenant_root"]
+    rest = rest.drop(1) if had_access && root_file.is_a?(Hash) && root_file.slice("tenant", "file", "access") == { "tenant" => root, "file" => "variables.tf", "access" => false }
+    return if rest.empty? && files.first.keys == [ "delete" ]
+
+    access_files = files.any? { _1["delete"] == access || _1.key?("tenant_root") }
+    errors.add(:files, access_files ? "must delete the instance's file, then its tunnel file and its access-control file as it has them and, for the root's last, write its variables.tf without Access, for a retire" :
+                                      "must be the instance's file, then its tunnel file, for a retire")
   end
 
   # An allow list's save (ADR 0025): one list, its new addresses, and the roots whose files use it.
@@ -781,6 +812,16 @@ class ChangeRequest < ApplicationRecord
   end
 
   def addresses?(value) = value.is_a?(Array) && value.all? { _1.is_a?(String) && AccessAllowList.valid_address?(_1) } && value.uniq.size == value.size
+
+  # A services change of Cloudflare Tunnel: the services file, then the same instance's tunnel file written or deleted.
+  def tunnel_files_match(shape)
+    name = files.first["services"].to_h["name"]
+    second = files.last
+    same = second.key?("tunnel") ? second["tunnel"].to_h["name"] == name : second["delete"] == Generated::TunnelFile.path_for(root, name)
+    return if shape.first == [ "services" ] && [ [ "tunnel" ], [ "delete" ] ].include?(shape.last) && same
+
+    errors.add(:files, "must be the instance's services file, then its tunnel file or that file's deletion")
+  end
 
   # A move's files (MoveChange): the VM's file first, in the one shape on the target's port group, imported (no image,
   # vSphere's own disk label); its import file; its services file moved, if it has one; its source files deleted; its
@@ -902,7 +943,7 @@ class ChangeRequest < ApplicationRecord
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
-      match = Generated::Writer::PATH.match(target.to_s)
+      match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size

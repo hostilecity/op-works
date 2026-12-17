@@ -1,0 +1,109 @@
+# Add, edit or remove a route on an instance's Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8; mockup
+# services-v3-tunnel-route.html). A route is a hostname in the tunnel's zone and a target: an instance, a port and a
+# scheme. Each is one change of the instance's services file (the route) and, when a hostname comes or goes, its tunnel
+# file (the record), through ServicesRequest: planned, approved, then Terraform applies the record and Ansible the
+# configuration. An edit changes the target or the scheme only; a new hostname is a new route. Access rules are never
+# touched: they are managed on the Access tabs as for any instance (owner, 2026-12-17).
+class TunnelRoute
+  include ActiveModel::Model
+
+  OPERATIONS = %w[add edit remove].freeze
+  LABEL = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
+
+  attr_reader :instance, :operation, :hostname, :label, :zone, :vm, :port, :scheme
+
+  validate :operation_known
+  validate :route_fits, if: -> { errors.none? }
+  validate :request_fits, if: -> { errors.none? }
+
+  # params: hostname (the name before the zone) and zone for add; route (its hostname) for edit and remove; vm, port and
+  # scheme for add and edit.
+  def initialize(instance:, operation:, params: {})
+    @instance = instance
+    @operation = operation.to_s
+    params = params.to_h.stringify_keys
+    @label = params["hostname"].to_s.strip.downcase.delete_suffix(".")
+    @zone = params["zone"].to_s.strip.downcase.presence || dns_zone
+    @hostname = @operation == "add" ? [ @label, @zone ].compact_blank.join(".") : params["route"].to_s.strip.downcase
+    route = existing || {}
+    @vm = params.key?("vm") ? params["vm"].to_s.strip : route["vm"]
+    @port = params.key?("port") ? params["port"].to_s.strip : route["port"]&.to_s
+    @scheme = params["scheme"].presence_in(ServiceCatalog::SCHEMES) || route["scheme"] || "https"
+  end
+
+  def request = (@request ||= ServicesRequest.new(instance:))
+
+  # The tunnel's inputs as main has them, and its routes, sorted by hostname.
+  def tunnel = request.current[ServiceCatalog::TUNNEL]
+
+  def routes = Array(tunnel.to_h["routes"]).sort_by { _1["hostname"] }
+
+  def existing = routes.find { _1["hostname"] == hostname }
+
+  # The tunnel's zone: its file's on main (the zone of the instance's own record when it was installed).
+  def dns_zone = request.tunnel_on_main&.fetch("dns_zone", nil)
+
+  # The zones Add route offers: the tunnel's, when the Cloudflare token can edit it.
+  def zones = Integrations::Cloudflare.zones.to_a.map(&:name) & [ dns_zone ].compact
+
+  # The instances a route may reach: every current one.
+  def targets = Instance.current.order(:name).pluck(:name).uniq
+
+  # Add found the hostname on another route: the tab opens that route's Edit instead.
+  def duplicate? = errors.added?(:base, :duplicate)
+
+  def title
+    case operation
+    when "add" then "Route #{hostname} to #{vm}:#{port} on #{instance.name}'s tunnel"
+    when "edit" then "Route #{hostname} to #{vm}:#{port} (#{scheme.upcase}) on #{instance.name}'s tunnel"
+    else "Remove route #{hostname} from #{instance.name}'s tunnel"
+    end
+  end
+
+  # The change, or nil with errors: those ServicesRequest finds (an open change, say) and this form's own.
+  def submit!(actor:)
+    return nil unless valid?
+
+    change = request.submit!(actor:, title: title.first(120))
+    request.errors.each { errors.add(:base, _1.message) } unless change
+    change
+  end
+
+  private
+
+  def operation_known
+    errors.add(:base, "That isn't a route operation.") unless OPERATIONS.include?(operation)
+    errors.add(:base, "Cloudflare Tunnel isn't on #{instance.name}.") unless tunnel
+  end
+
+  def route_fits
+    return errors.add(:base, "#{hostname.presence || 'That route'} isn't one of #{instance.name}'s routes.") if operation != "add" && existing.nil?
+    return if operation == "remove"
+
+    if operation == "add"
+      return errors.add(:base, :duplicate, message: "#{hostname} is already a route: edit it instead.") if existing
+      return errors.add(:hostname, "must be a name such as shadetree, or app.staging, without the zone") unless LABEL.match?(label)
+      return errors.add(:zone, "#{zone} isn't a zone the Cloudflare token can edit: the tunnel's routes go in #{dns_zone || 'its zone'}") unless zones.include?(zone)
+      return errors.add(:hostname, "#{hostname} isn't a valid hostname") unless ServiceCatalog::HOSTNAME.match?(hostname)
+    end
+    errors.add(:vm, "must be a current instance") unless targets.include?(vm)
+    errors.add(:port, "must be a port from 1 to 65535") unless port.to_s.match?(/\A\d{1,5}\z/) && (1..65_535).cover?(port.to_i)
+  end
+
+  def request_fits
+    @request = ServicesRequest.new(instance:, services: request.current.merge(ServiceCatalog::TUNNEL => tunnel.except("routes").merge(new_routes.any? ? { "routes" => new_routes } : {})))
+    @request.errors.each { errors.add(:base, _1.message) } unless @request.valid?
+  end
+
+  # The routes after the operation, in main's order but for an added one, which goes in by hostname: an edit that
+  # changes nothing leaves them as main has them.
+  def new_routes
+    main = Array(tunnel.to_h["routes"])
+    changed = { "hostname" => hostname, "vm" => vm, "port" => port.to_i, "scheme" => scheme }
+    case operation
+    when "remove" then main.reject { _1["hostname"] == hostname }
+    when "edit" then main.map { _1["hostname"] == hostname ? changed : _1 }
+    else (main + [ changed ]).sort_by { _1["hostname"] }
+    end
+  end
+end

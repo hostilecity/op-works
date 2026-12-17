@@ -2,9 +2,10 @@ module Integrations
   module Checks
     # Cloudflare with an API token (NFR-1): it is active, looks each allowed zone up by name (Zone Read, which modules/vm's
     # cloudflare_zone data source needs: VM-DNS-ZONE), reads DNS in it, and sees no other zone. Each zone it reads DNS in
-    # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare).
+    # is recorded with its result, name and ID, for Request VM to offer (Integrations::Cloudflare). Cloudflare Tunnel
+    # (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment): the zones' one account is recorded, and its tunnels listed.
     #
-    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 3): apart from the rest, so a token without the Access
+    # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE, ADR 0025 point 3): optional, as Tunnel's, so a token without the Access
     # permissions still passes for DNS and Request instance keeps its zones; only Cloudflare Access is refused (its
     # install dialog names the permission). In the zones' account, it lists Access applications
     # (Access: Apps and Policies) and identity providers (Access: Identity Providers Read), writing nothing. It records the
@@ -37,14 +38,15 @@ module Integrations
         extra = zones.keys - wanted
         extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
         access_checks
+        tunnel_access(wanted.filter_map { zones[_1] })
       end
 
       # The two Access reads, in the account the allowed zones are in.
       def access_checks
         account = @accounts.values_at(*@settings["zones"]).compact.first
-        return failed_apart("Can't tell the Cloudflare account for Cloudflare Access: none of the zones was found") unless account
+        return unless account # no zone of its own, or none naming its account: nothing to read (Cloudflare Access isn't offered)
 
-        passed("The zones are in account #{account['name']}", "account" => account)
+        passed("The zones are in account #{account['name']}", "access_account" => account) # not "account": Tunnel's own result is that
         access = Integrations::CloudflareAccess.new(token: @credential, account_id: account["id"], beat: @beat)
         access_read(CloudflareAccess::APPS_PERMISSION) do
           domains = access.app_domains
@@ -60,8 +62,25 @@ module Integrations
       def access_read(permission, fallback: nil)
         yield
       rescue CloudflareAccess::Refused => e
-        failed_apart("Can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
-               "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}")
+        optional_failed("Optional: can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
+                        "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}, for Cloudflare Access")
+      end
+
+      # Account, Cloudflare Tunnel, Edit, which Terraform needs to create and destroy tunnels: the zones' account (one), from
+      # the zones themselves, recorded with its result for the tunnels' generated files (the ID isn't secret), and its
+      # tunnels listed. Listing proves the permission's read, which Edit includes; only creating a tunnel would prove Edit
+      # itself, and a check creates nothing. Optional: a token without it still passes, for instances' DNS; only Cloudflare
+      # Tunnel is refused (Integrations::Cloudflare.account_id).
+      def tunnel_access(zone_ids)
+        return if zone_ids.empty?
+
+        accounts = zone_ids.filter_map { get("/zones/#{_1}").then { |zone| zone.json.dig("result", "account", "id") if zone.ok? } }.uniq
+        return optional_failed("Optional: can't tell which one account the zones are in: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
+
+        tunnels = get("/accounts/#{accounts.first}/cfd_tunnel?per_page=1&is_deleted=false")
+        return passed("Lists Cloudflare Tunnels in the zones' account", "account" => { "id" => accounts.first }) if tunnels.ok?
+
+        optional_failed("Optional: can't list Cloudflare Tunnels in the zones' account: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
       end
 
       def visible_zones

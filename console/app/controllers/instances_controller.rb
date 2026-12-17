@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
@@ -215,6 +215,35 @@ class InstancesController < ApplicationController
 
   def restart_runner
     start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runner once its current job ends.", "A restart of #{@instance.name}'s runner is already on its way.")
+  end
+
+  # The Tunnel tab's Refresh (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8): a read of cloudflared on the instance, which changes
+  # nothing.
+  def refresh_tunnel
+    back = instance_path(@instance, tab: ServiceCatalog::TUNNEL)
+    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "#{@instance.name} has no Cloudflare Tunnel on main.") unless InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
+
+    run = Runs.read_tunnel!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to back, notice: run ? "Reading #{@instance.name}'s tunnel." : "A read of #{@instance.name}'s tunnel is already on its way."
+  end
+
+  # A route's add, edit or remove on the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel-route.html):
+  # opens a change of the services file and, when a hostname comes or goes, the tunnel file. A hostname another route has
+  # opens that route's Edit; any other refusal shows the dialog again, with the reason.
+  def tunnel_route
+    form = params[:tunnel_route].is_a?(ActionController::Parameters) ? params[:tunnel_route].permit(:operation, :hostname, :zone, :route, :vm, :port, :scheme).to_h : {}
+    @tunnel_route = TunnelRoute.new(instance: @instance, operation: form["operation"], params: form.except("operation"))
+    change = @tunnel_route.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "#{@tunnel_route.title}. The worker is opening the pull request and planning it.") if change
+    if @tunnel_route.duplicate?
+      return redirect_to(instance_path(@instance, tab: ServiceCatalog::TUNNEL, route: "edit", hostname: @tunnel_route.hostname), alert: @tunnel_route.errors.full_messages.to_sentence)
+    end
+
+    params[:tab] = ServiceCatalog::TUNNEL
+    params[:route] = @tunnel_route.operation.presence_in(TunnelRoute::OPERATIONS) || "add"
+    params[:hostname] = @tunnel_route.hostname
+    render(:show, status: :unprocessable_content)
   end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem

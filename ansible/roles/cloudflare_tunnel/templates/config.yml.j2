@@ -1,0 +1,15 @@
+# Managed by Ansible (roles/cloudflare_tunnel) from the routes in the services file on main. Don't edit by hand.
+tunnel: {{ cloudflare_tunnel_id }}
+# Handed to the service by systemd (LoadCredential), from {{ cloudflare_tunnel_dir }}/credentials.json.
+credentials-file: /run/credentials/cloudflared.service/tunnel.json
+no-autoupdate: true
+ingress:
+{% for route in cloudflare_tunnel_routes | sort(attribute='hostname') %}
+  - hostname: {{ route.hostname }}
+    service: {{ route.scheme }}://{{ route.origin }}:{{ route.port }}
+{% if route.scheme == 'https' %}
+    originRequest:
+      originServerName: {{ route.hostname }}
+{% endif %}
+{% endfor %}
+  - service: http_status:404

@@ -1,0 +1,33 @@
+# Managed by Ansible (roles/cloudflare_tunnel). Don't edit by hand.
+[Unit]
+Description=Cloudflare Tunnel (cloudflared)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cloudflared
+Group=cloudflared
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config {{ cloudflare_tunnel_dir }}/config.yml --metrics {{ cloudflare_tunnel_metrics }} tunnel run
+LoadCredential=tunnel.json:{{ cloudflare_tunnel_dir }}/credentials.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

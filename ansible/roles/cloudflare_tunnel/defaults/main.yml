@@ -1,0 +1,24 @@
+---
+# cloudflared's version, pinned here and held, so unattended-upgrades doesn't move it; a bump is a reviewed pull request
+# (CLOUDFLARE-TUNNEL-SERVICE). cloudflared's own updater is off too (no-autoupdate).
+cloudflare_tunnel_version: "2026.11.1"
+
+# Cloudflare's apt signing key, pinned in the role (files/cloudflare-main.gpg) and written as the repository's
+# signed-by keyring: never fetched when the role runs, which refuses without it. To add or replace it, in a reviewed
+# pull request: download the key Cloudflare's install instructions name for pkg.cloudflare.com over HTTPS, check its
+# fingerprint (gpg --show-keys) against the one Cloudflare publishes, and commit it as files/cloudflare-main.gpg.
+cloudflare_tunnel_keyring: /usr/share/keyrings/cloudflare-main.gpg
+
+# The inputs, from the services file through the inventory (inventory.py): the tunnel's name and its routes, each
+# { hostname, vm, port, scheme, origin }, where origin is the instance's own name as the inventory has it.
+cloudflare_tunnel_tunnel_name: ""
+cloudflare_tunnel_routes: []
+
+# The credentials JSON (account tag, tunnel ID, secret): only from the run's environment, which the worker sets from
+# the root's sensitive output when it applies (never in git, a services file, a log or a command line). Used only by
+# tasks with no_log. Without it, the credential already on the instance stays.
+cloudflare_tunnel_credential: "{{ lookup('ansible.builtin.env', 'OP_WORKS_TUNNEL_CREDENTIAL') }}"
+
+# Where cloudflared reads its files, and where systemd hands it the credential (LoadCredential).
+cloudflare_tunnel_dir: /etc/cloudflared
+cloudflare_tunnel_metrics: 127.0.0.1:20241

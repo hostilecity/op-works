@@ -28,13 +28,22 @@ module Integrations
       return nil unless integration.set_up? && integration.last_checked_at && integration.last_checked_at >= integration.credential_set_at
 
       results = Array(integration.check_results)
-      account = results.find { _1["account"] }&.fetch("account")
-      reads = results.select { _1["text"].to_s.match?(/\A(?:Can't list|Lists) (?:Access applications|identity providers)/) }
+      account = results.find { _1["access_account"] }&.fetch("access_account")
+      reads = results.select { _1["text"].to_s.match?(/\A(?:Optional: can't list|Lists) (?:Access applications|identity providers)/) }
       return nil unless account && reads.size == 2
 
       missing = [ Integrations::CloudflareAccess::APPS_PERMISSION, Integrations::CloudflareAccess::IDP_PERMISSION ].select { |permission| reads.any? { !_1["ok"] && _1["text"].include?(permission) } }
       Access.new(checked_at: integration.last_checked_at, account:, missing:, one_time_pin: results.any? { _1.dig("access_login", "onetimepin") == "yes" },
                  app_domains: results.filter_map { _1.dig("access_apps", "domains") }.flat_map { _1.split(",") })
+    end
+
+    # The account the zones are in, as the last passing check recorded it when the token could list its tunnels
+    # (CLOUDFLARE-TUNNEL-SERVICE): where Terraform creates tunnels. nil without such a check, or when that optional check
+    # failed: Cloudflare Tunnel is then refused, and nothing else.
+    def account_id(integration = Integration.for("cloudflare"))
+      return nil unless checked?(integration)
+
+      integration.check_results.filter_map { _1.dig("account", "id") if _1["ok"] }.first
     end
 
     # Its last check passed, after the token now saved was set (a test running now doesn't hide it).

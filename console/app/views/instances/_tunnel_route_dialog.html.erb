@@ -1,0 +1,57 @@
+<%# Add, edit or remove a route on the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel-route.html). Each
+    opens one change of the services file and, when a hostname comes or goes, the tunnel file: planned, approved, then
+    Terraform applies the record and Ansible the configuration. A refused one shows the dialog again, with the reason;
+    the record check is the change's plan run, which refuses a hostname that already has a record in Cloudflare. %>
+<%# locals: (instance:, entry:, operation:) %>
+<% refused = @tunnel_route if @tunnel_route&.operation == operation %>
+<% form = refused || TunnelRoute.new(instance:, operation:, params: { "route" => params[:hostname].to_s }) %>
+<% back = instance_path(instance, tab: entry.name) %>
+<% refusal = form.request.refusal %>
+<% missing = operation != "add" && form.existing.nil? %>
+<% title = { "add" => "Add a route to #{form.request.tunnel_on_main&.fetch('tunnel_name', nil) || instance.name}", "edit" => "Edit #{form.hostname}", "remove" => "Remove #{form.hostname}?" }.fetch(operation) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= operation == 'add' ? 'add_route' : "route_#{form.hostname.parameterize}" %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: tunnel_route_instance_path(instance), method: :post, scope: :tunnel_route, data: { turbo: false } do %>
+    <%= hidden_field_tag "tunnel_route[operation]", operation, id: nil %>
+    <% if operation != "add" %><%= hidden_field_tag "tunnel_route[route]", form.hostname, id: nil %><% end %>
+    <div class="svc-dh">
+      <%= service_icon(entry, size: 16, small: true) %>
+      <h2 id="service_dialog_title"><%= title %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if refused&.errors&.any? %>
+        <div class="svc-callout bad" role="alert">Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div>
+      <% elsif refusal %>
+        <p class="svc-callout"><%= refusal %><% if form.request.pending_change %> <%= link_to "Open change ##{form.request.pending_change.id}", change_request_path(form.request.pending_change), class: "underline" %><% end %></p>
+      <% elsif missing %>
+        <p class="svc-callout"><%= form.hostname.presence || "That route" %> isn't one of <%= instance.name %>'s routes on main.</p>
+      <% end %>
+      <% if operation == "remove" %>
+        <p>Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.</p>
+      <% else %>
+        <% if operation == "add" %>
+          <div class="svc-grid2">
+            <div class="svc-f"><label for="tunnel_route_hostname">Hostname</label><%= text_field_tag "tunnel_route[hostname]", form.label, id: "tunnel_route_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shadetree" %></div>
+            <div class="svc-f"><label for="tunnel_route_zone">Zone</label><%= select_tag "tunnel_route[zone]", options_for_select(form.zones, form.zone), id: "tunnel_route_zone", class: "fld" %></div>
+          </div>
+        <% else %>
+          <dl class="svc-dl"><dt>Hostname</dt><dd class="font-mono text-xs"><%= form.hostname %></dd></dl>
+        <% end %>
+        <div class="svc-grid2">
+          <div class="svc-f"><label for="tunnel_route_vm">Instance</label><%= select_tag "tunnel_route[vm]", options_for_select(form.targets, form.vm), include_blank: form.vm.blank?, id: "tunnel_route_vm", class: "fld" %></div>
+          <div class="svc-f"><label for="tunnel_route_port">Port</label><%= text_field_tag "tunnel_route[port]", form.port || "443", id: "tunnel_route_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off" %></div>
+        </div>
+        <div class="svc-f"><label for="tunnel_route_scheme">Origin</label><%= select_tag "tunnel_route[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "tunnel_route_scheme", class: "fld" %></div>
+        <% if operation == "edit" %><p class="text-[12.5px] text-muted">To change the hostname, add a new route and remove this one.</p><% end %>
+        <% if operation == "add" %><p class="text-[12.5px] text-muted">Refused: a hostname that already has a DNS record in Cloudflare, one another route has, and a zone the token can't edit.</p><% end %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="mr-auto text-[12.5px] text-muted">Opens a change for you to approve.</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="<%= operation == 'remove' ? 'btn-danger' : 'btn' %>"<%= " disabled" if refusal || missing %>>Open change</button>
+    </div>
+  <% end %>
+</dialog>

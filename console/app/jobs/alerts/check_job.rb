@@ -92,7 +92,7 @@ module Alerts
     end
 
     def failures(integration)
-      integration.check_results.reject { _1["ok"] || _1["blocking"] == "no" }.map { "- #{_1['text']}" }.join("\n").presence || "The test ended without a result."
+      integration.check_results.reject { _1["ok"] || _1["optional"] }.map { "- #{_1['text']}" }.join("\n").presence || "The test ended without a result."
     end
   end
 end
