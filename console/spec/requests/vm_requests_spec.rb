@@ -11,7 +11,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
   def ask(check: false, **values)
-    form = { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }.merge(values)
+    form = { tenant: "fleet", name: "stg-fleet", size: small.id.to_s }.merge(values)
     post vm_request_path, params: { vm_request: form, check: (check ? "1" : nil) }.compact
   end
 
@@ -26,7 +26,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     cloudflare_checked!("example.net") # one zone: chosen for the operator (VM-DNS-ZONE)
   end
 
-  it "shows the form from Instances, with the catalog, the default image, and the agent with nothing to paste" do
+  it "shows the form from Instances, with the catalog, the default image, and nothing to paste for the agent" do
     get instances_path
     expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
     get new_vm_request_path(tenant: "shadetree")
@@ -38,16 +38,15 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.at_css("input[type=hidden][name=fixed]")["value"]).to eq("1")
     expect(page.at_css("a[href='#{new_vm_request_path}']").text).to eq("Choose another tenant")
     expect(page.css("input[name='vm_request[size]']").pluck("value")).to eq([ small.id.to_s, "custom" ])
-    expect(page.text).to include("debian13-2026-w47 (default)", "pre-registers the host in fleet-cmdb through its operator API", "Pick a size, then Check.")
+    expect(page.text).to include("debian13-2026-w47 (default)", "the worker pre-registers the host in fleet-cmdb then", "Pick a size, then Check.")
     expect(page.css("input[type=password]")).to be_empty
-    expect(page.at_css("#vm_request_fleet_agent")["aria-describedby"]).to eq("fleet_agent_hint")
   end
 
   it "keeps a fixed tenant fixed on Check while it can take a VM, and brings the select back once it can't (PROJECT-PAGES)" do
-    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s }, check: "1", fixed: "1" }
     expect(page.at_css("#vm_request_tenant_fixed").text).to eq("fleet")
     Tenant.find_by!(key: "fleet").update!(state: "deleting")
-    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, fleet_agent: "0" }, check: "1", fixed: "1" }
+    post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s }, check: "1", fixed: "1" }
     expect(page.at_css("#vm_request_tenant_fixed")).to be_nil
     expect(page.at_css("select#vm_request_tenant")).to be_present
   end
@@ -56,13 +55,12 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     ask
     change = ChangeRequest.sole
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(root: "fleet", title: "Request stg-fleet in fleet", state: "proposing", token_box: nil)
+    expect(change).to have_attributes(root: "fleet", title: "Request stg-fleet in fleet", state: "proposing", fleet_state: nil)
     expect(change.paths).to eq([ "tf-config/tenants/fleet/instance_stg-fleet.tf" ])
     file = change.file_operations.sole.last
-    expect(file.content).to include('ovf_path    = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo   = module.stg-fleet_cloud_init.guestinfo",
-                                    "fleet_agent = false", "fleet_token         = null")
-    expect(file.content).not_to include("variable ")
-    expect(file.content).to include(%(dns_zone    = "example.net"))
+    expect(file.content).to include('ovf_path   = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo  = module.stg-fleet_cloud_init.guestinfo")
+    expect(file.content).not_to include("variable ", "fleet_agent", "fleet_token") # the agent is a service (FLEET-AGENT-SERVICE)
+    expect(file.content).to include(%(dns_zone   = "example.net"))
     expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
     expect(change.files.first.dig("write", "disk_label")).to eq("disk0") # created from the image (VM-ONE-SHAPE)
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
@@ -75,7 +73,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
   it "puts a new tenant's VM on its port group, looked up by its own root under the name the tenants file uses, and no legacy root's" do
     file = Generated::InstanceFile.new(tenant: "fleet", name: "ci", network: "tenant", num_cpus: 1, memory_mb: 2048, disk_gb: 40, guest_id: "debian11_64Guest", dns_zone: "example.net")
     expect(file.path).to eq("tf-config/tenants/fleet/instance_ci.tf")
-    expect(file.body).to include("network_id  = module.placement.tenant_network_id")
+    expect(file.body).to include("network_id = module.placement.tenant_network_id")
     providers = Generated::TenantRoot::File.new(tenant: "fleet", file: "providers.tf", bucket: "tf-state-example").body
     expression = providers[/^\s*tenant_port_group\s*=\s*(.+)$/, 1]
     entry = Generated::TenantsFile.for([ Tenant.find_by!(key: "fleet") ]).entries.sole
@@ -124,7 +122,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(page.at_css("#vm_request_dns_zone_error").text).to eq("elsewhere.org isn't a zone the Cloudflare token reached at its last check: choose another")
       expect(ChangeRequest.count).to eq(0)
       ask(dns_zone: "getshadetree.com")
-      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone    = "getshadetree.com"))
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone   = "getshadetree.com"))
     end
 
     it "refuses the form, with a link to the integration, until Cloudflare passes a check" do
@@ -182,7 +180,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     ask(name: "ci")
     change = ChangeRequest.sole
     expect(change.files.first.dig("write", "network")).to eq("tenant")
-    expect(change.file_operations.sole.last.content).to include("network_id  = module.placement.tenant_network_id")
+    expect(change.file_operations.sole.last.content).to include("network_id = module.placement.tenant_network_id")
   end
 
   it "refuses a request once the tenant's /28 is full, counting VMs on their way" do
@@ -192,31 +190,6 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     ask
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet is full: its /28 has room for 13 VMs.")
     expect(ChangeRequest.count).to eq(0)
-  end
-
-  it "pre-registers the host through fleet-cmdb with the agent, which needs the integration set up (FR-2.2, ADR 0015)" do
-    ask(fleet_agent: "1")
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#vm_request_fleet_agent_error").text).to include("needs fleet-cmdb set up in Settings, Integrations")
-    expect(page.at_css("#vm_request_fleet_agent")["aria-invalid"]).to eq("true")
-    expect(ChangeRequest.count).to eq(0)
-
-    Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
-    ask(fleet_agent: "1")
-    expect(page.at_css("#vm_request_fleet_agent_error").text).to include("fleet_cmdb_dashboard_url in config/console.yml") # the public-name guard needs it (R107-N3)
-    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
-    ask(fleet_agent: "1", check: true)
-    expect(page.at_css("#vm_request_fleet_agent")["checked"]).to eq("checked")
-    expect(page.at_css("#vm_request_fleet_agent_error")).to be_nil
-    ask(fleet_agent: "1", fleet_token: token) # a pasted token is no longer a field: ignored, never kept
-    change = ChangeRequest.sole
-    expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Requested stg-fleet. The worker is pre-registering it in fleet-cmdb, then opening the pull request and planning it.")
-    expect(change).to have_attributes(state: "proposing", token_box: nil, fleet_state: "registering", token_variable: "fleet_token_stg_fleet")
-    expect(Run.sole).to have_attributes(job_type: "fleet_preregister", parameters: { "tenant" => "fleet", "change_request" => change.id })
-    expect(change.fleet_run).to eq(Run.sole)
-    content = change.file_operations.sole.last.content
-    expect(content).to include("fleet_token         = var.fleet_token_stg_fleet", "sensitive   = true", "fleet_agent = true")
   end
 
   it "checks the name: a hostname, not reserved, not a VM or a request in any tenant, saying where, not in DNS (ADR 0023 point 8)" do
@@ -243,9 +216,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
 
   it "takes a custom size or a bigger disk, and refuses sizes it doesn't know" do
     ask(size: "custom", vcpus: "2", memory_gb: "3", disk_gb: "60")
-    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus    = 2", "memory      = 3072", "disk_gb     = 60")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus   = 2", "memory     = 3072", "disk_gb    = 60")
     ask(name: "bigger", disk_gb: "80")
-    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus    = 1", "disk_gb     = 80")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus   = 1", "disk_gb    = 80")
     ask(name: "x1", size: "")
     expect(page.text).to include("Size is required")
     ask(name: "x1", size: "999999")
@@ -303,16 +276,16 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
 
     def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
-    it "offers only the fleet agent before a plan has recorded the catalog, and refuses services then" do
+    it "offers no service before a plan has recorded the catalog, and refuses services then" do
       get new_vm_request_path(tenant: "fleet")
       expect(page.text).to include("Services Ansible installs can be chosen once a plan has recorded the catalog from main")
-      expect(page.css(".pk b").map(&:text)).to eq([ "Fleet agent" ])
+      expect(page.css(".pk b")).to be_empty
       ask(services: services(%w[docker]))
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#vm_request_services_error").text).to include("Services can be chosen once a plan has recorded the catalog from main")
       StoredCatalog.create!(commit_sha: "a" * 40, entries: { "docker" => "name: other\n" }, synced_at: Time.current) # recorded, but no longer checks
       get new_vm_request_path(tenant: "fleet")
-      expect(page.css(".pk b").map(&:text)).to eq([ "Fleet agent" ])
+      expect(page.css(".pk b")).to be_empty
     end
 
     it "shows the catalog's cards, PostgreSQL's inputs and backups, and adds and locks what a service needs" do
@@ -372,19 +345,39 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(ChangeRequest.sole.services_file["services"]).to eq("github_runner" => { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci] }, "docker" => {})
     end
 
-    it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
-      allow(VmRequest).to receive(:fleet_agent_refusal).and_return("No agent release supports Ubuntu 26.04 LTS yet.")
+    # FLEET-AGENT-SERVICE: picked at request, the agent is in the services file and installs with the others after the
+    # apply; nothing is pre-registered and no token is held before then.
+    it "writes the fleet agent to the services file like any service, once fleet-cmdb is set up" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
       get new_vm_request_path(tenant: "fleet")
-      expect(page.at_css("#vm_request_fleet_agent")["disabled"]).to eq("disabled")
-      expect(page.at_css(".pk.gated").text.squish).to include("Not offered", "No agent release supports Ubuntu 26.04 LTS yet.")
-      ask(fleet_agent: "1")
-      expect(page.at_css("#vm_request_fleet_agent_error").text).to include("isn't offered: No agent release supports Ubuntu 26.04 LTS yet.")
-    end
-  end
+      agent = page.at_css("#vm_request_services_fleet_agent")
+      expect(agent["disabled"]).to be_nil
+      expect(page.at_css("##{agent['aria-describedby']}").text).to eq("Needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API from a protected or private tenant: add them on its Access tab first.")
+      ask(services: services(%w[fleet_agent]))
+      expect(page.at_css("#vm_request_services_error").text).to include("the fleet agent needs fleet-cmdb set up in Settings, Integrations")
+      expect(ChangeRequest.count).to eq(0)
 
-  it "says why a family has no fleet agent, and none for Debian 13" do
-    expect(VmRequest.fleet_agent_refusal).to be_nil
-    expect(VmRequest.fleet_agent_refusal("ubuntu2604")).to eq("No agent release supports Ubuntu 26.04 LTS yet.")
-    expect(VmRequest.fleet_agent_refusal("nope")).to eq("No agent release supports nope yet.")
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+      ask(services: services(%w[fleet_agent]), fleet_token: "fleet_prereg_#{'t' * 40}") # a pasted token isn't a field: ignored, never kept
+      change = ChangeRequest.sole
+      expect(flash[:notice]).to eq("Requested stg-fleet. The worker is opening the pull request and planning it. Its services are installed once it is created.")
+      expect(change).to have_attributes(title: "Request stg-fleet in fleet with fleet_agent", fleet_state: nil, fleet_host_id: nil)
+      expect(change.services_file["services"]).to eq("fleet_agent" => {})
+      expect(change.file_operations.first.last.content).not_to include("fleet_agent", "fleet_token")
+      expect(Run.sole).to have_attributes(job_type: "propose")
+    end
+
+    it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
+      stub_const("VmRequest::FAMILY", "ubuntu2604")
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to eq("disabled")
+      expect(page.at_css(".pk.gated").text.squish).to include("Not offered", "No agent release supports Ubuntu 26.04 LTS yet.")
+      ask(services: services(%w[fleet_agent docker]))
+      expect(ChangeRequest.sole.services_file["services"]).to eq("docker" => {}) # never chosen
+    end
   end
 end

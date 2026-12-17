@@ -1,0 +1,136 @@
+---
+# The fleet agent (FLEET-AGENT-SERVICE, FR-1.3, FR-4.1; ADR 0008 and 0015 as amended): the pinned release, downloaded
+# and checked against the release keys pinned here, installed and enrolled with a one-time token the worker got from
+# fleet-cmdb for this host. The token reaches the agent only on its stdin, from a task with no_log. An enrolled agent
+# (by this role, or by cloud-init's first-boot enrollment before it) is left as it is: a rerun changes nothing, and
+# fleet-cmdb's rollouts update it.
+- name: Check the release and the server
+  ansible.builtin.assert:
+    that:
+      - fleet_agent_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - fleet_agent_server is match('^https://[a-z0-9.-]+(:[0-9]{1,5})?$')
+    fail_msg: >-
+      fleet_agent_version must be a release such as 0.1.1 (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent),
+      and the server an https:// address with no path.
+    quiet: true
+
+- name: Install and enroll the fleet agent
+  become: true
+  block:
+    - name: Read whether the agent is enrolled
+      ansible.builtin.stat:
+        path: "{{ fleet_agent_config }}"
+      register: fleet_agent_config_file
+
+    # First-boot enrollment (before FLEET-AGENT-SERVICE) shredded it after the install; one left means that install
+    # stopped part-way, and its token is spent either way.
+    - name: Remove a first-boot enrollment token file
+      ansible.builtin.file:
+        path: /root/.fleet-enroll-token
+        state: absent
+
+    - name: Install the tools the install needs
+      ansible.builtin.apt:
+        name:
+          - curl
+          - minisign
+        state: present
+      when: not fleet_agent_config_file.stat.exists
+
+    - name: Download, check and enroll the agent
+      when: not fleet_agent_config_file.stat.exists and not ansible_check_mode
+      block:
+        - name: Refuse without a token
+          ansible.builtin.fail:
+            msg: >-
+              The agent isn't enrolled on this host and the run has no enrollment token. The console's worker gets one from
+              fleet-cmdb when it applies; a run from a laptop sets OP_WORKS_FLEET_TOKEN.
+          when: fleet_agent_token | length == 0
+
+        - name: Install the release keys op-works pins
+          ansible.builtin.copy:
+            src: release-keys/
+            dest: "{{ fleet_agent_keys }}/"
+            owner: root
+            group: root
+            mode: "0644"
+            directory_mode: "0755"
+
+        - name: Make the folder for the download-and-check script
+          ansible.builtin.file:
+            path: "{{ fleet_agent_libexec }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Install the download-and-check script
+          ansible.builtin.template:
+            src: fleet-agent-fetch.sh.j2
+            dest: "{{ fleet_agent_libexec }}/fleet-agent-fetch.sh"
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Make a private directory for the download
+          ansible.builtin.tempfile:
+            state: directory
+            path: /root
+            prefix: fleet-agent.
+          register: fleet_agent_work
+
+        - name: Download the release and check its signature
+          ansible.builtin.command:
+            argv:
+              - "{{ fleet_agent_libexec }}/fleet-agent-fetch.sh"
+              - "{{ fleet_agent_version }}"
+              - "{{ fleet_agent_server }}"
+              - "{{ fleet_agent_work.path }}"
+              - "{{ fleet_agent_keys }}"
+          changed_when: false
+
+        # The token goes to the installer's stdin (--token-stdin), never its command line, and no_log keeps it and the
+        # module's arguments out of the run's output. The installer prints no token or credential (its README).
+        - name: Install and enroll the agent
+          ansible.builtin.command:
+            argv:
+              - "{{ fleet_agent_work.path }}/fleet-agent"
+              - install
+              - --server
+              - "{{ fleet_agent_server }}"
+              - --token-stdin
+            stdin: "{{ fleet_agent_token }}"
+            chdir: "{{ fleet_agent_work.path }}"
+          register: fleet_agent_install
+          changed_when: true
+          failed_when: false
+          no_log: true
+
+        - name: Say why the install failed
+          ansible.builtin.fail:
+            msg: >-
+              fleet-agent install exited {{ fleet_agent_install.rc }}:
+              {{ {1: 'a step on this VM failed (journalctl -u fleet-agent on the VM says which)',
+                  2: 'usage error, or a malformed token',
+                  3: 'its preflight failed (OS, systemd or the server certificate); nothing was changed',
+                  4: 'fleet-cmdb rejected the enrollment',
+                  5: 'the token is invalid, expired or used: apply again for a new one',
+                  6: 'fleet-cmdb was unreachable: check the tenant egress to the agent API'}.get(fleet_agent_install.rc | int, 'see the agent exit codes') }}
+          when: fleet_agent_install.rc != 0
+
+      always:
+        - name: Remove the download
+          ansible.builtin.file:
+            path: "{{ fleet_agent_work.path }}"
+            state: absent
+          when: fleet_agent_work.path is defined
+
+    # What images/check-clone.sh checked of a first-boot enrollment, now the role's own check: the agent runs.
+    - name: Check the agent runs
+      ansible.builtin.command:
+        argv: [systemctl, is-active, fleet-agent.service]
+      register: fleet_agent_running
+      changed_when: false
+      failed_when: fleet_agent_running.stdout != 'active'
+      check_mode: false
+      when: fleet_agent_config_file.stat.exists or not ansible_check_mode

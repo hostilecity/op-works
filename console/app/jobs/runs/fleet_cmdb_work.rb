@@ -1,5 +1,5 @@
 module Runs
-  # What the fleet-cmdb job types share (ADR 0015): a change request of one kind, the fleet-cmdb integration's service
+  # What the fleet-cmdb job types share (ADR 0015): a change request of the kinds it takes, the fleet-cmdb integration's service
   # credential opened here on the worker alone (ADR 0003) and masked in the log, and the change told when the run fails,
   # whichever way it fails, so its page says why and offers to try again. fleet-cmdb audits every write itself (its ADR
   # 0033); the console's audit log has the run.
@@ -12,7 +12,9 @@ module Runs
         change = ChangeRequest.find(values["change_request"])
         next { "change_request" => "is for another tenant" } unless change.root == values["tenant"]
 
-        { "change_request" => "is a #{change.kind}, not a #{self::KIND}" } unless change.kind == self::KIND
+        next { "change_request" => "is a #{change.kind}, not a #{self::KINDS.join(' or ')}" } unless self::KINDS.include?(change.kind)
+
+        { "change_request" => "doesn't remove the fleet agent" } if change.kind == "services" && !change.removes_agent?
       end
       # One fleet-cmdb run per change at a time.
       limits_concurrency to: 1, key: ->(run_id) { "fleet_cmdb:#{Run.find(run_id).parameters['change_request']}" }, duration: 15.minutes
@@ -53,8 +55,11 @@ module Runs
       raise
     end
 
-    # fleet-cmdb's refusals the jobs don't handle themselves, in words an operator can act on.
-    def explain(refused)
+    def explain(refused) = FleetCmdbWork.explain(refused)
+
+    # fleet-cmdb's refusals the jobs don't handle themselves, in words an operator can act on (also the services
+    # apply's, Runs::FleetEnrollment).
+    def self.explain(refused)
       case refused.code
       when "unauthorized"
         "fleet-cmdb refused the console's service credential: it expired, or was revoked or replaced. Save the current one in Settings, Integrations"

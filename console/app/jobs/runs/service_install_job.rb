@@ -7,8 +7,11 @@ module Runs
   # approval, SERVICES-CHECK-APPROVE) or another services change installs them.
   # first_boot.yml waits for SSH and cloud-init, then playbook.yml installs every service the file names, dependencies
   # first. A failure leaves the VM created: its Services tab shows Install failed, with Retry, which runs this again.
+  # The fleet agent picked at request installs here like any service, with a one-time token the worker gets from
+  # fleet-cmdb first (FLEET-AGENT-SERVICE, Runs::FleetEnrollment).
   class ServiceInstallJob < RunJob
     include AnsibleWork
+    include FleetEnrollment
 
     job_type "service_install"
     NEEDED = %w[github vm_access].freeze
@@ -23,6 +26,8 @@ module Runs
     # One Ansible run per instance at a time, as the checks and services applies (their key).
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 2.hours
 
+    def secrets_for(run) = super.merge(fleet_secrets)
+
     def execute(run, log)
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
       name = change.instance_name
@@ -30,7 +35,8 @@ module Runs
         commit = clone(log, workspace)
         run.update_columns(commit_sha: commit)
         file = workspace.join("repo", Generated::ServicesFile.path_for(change.root, name))
-        if ServicesPlan.for(file.file? ? file.read : "", ansible_tree(log, workspace), nil).fingerprint != change.services_plan_hash
+        content = file.file? ? file.read : ""
+        if ServicesPlan.for(content, ansible_tree(log, workspace), nil).fingerprint != change.services_plan_hash
           raise Runs::Failure.new("needs_approval", "#{name}'s services file or Ansible roles on main aren't the ones its request approved: nothing was installed. " \
                                                     "Check and approve, on its Services tab, checks main as it is now and installs them once approved")
         end
@@ -40,9 +46,10 @@ module Runs
         booted = playbook(log, workspace, host, env, check: false, file: "first_boot.yml")
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
-        recap = playbook(log, workspace, host, env, check: false)
+        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content)), check: false)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 
+        read_liveness(log, change.root, name) if listed?(content)
         run.update_columns(summary: "Installed: #{recap.changed} tasks changed.")
         log.console("Installed #{name}'s services from #{commit[0, 7]}: #{recap.changed} tasks changed.")
       end

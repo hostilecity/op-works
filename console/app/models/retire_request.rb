@@ -67,8 +67,9 @@ class RetireRequest
     RequestLock.hold(self) do
       change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files: [ { "delete" => instance.instance_file } ],
                                       actor:, kind: "retire")
-      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015).
-      change.update!(fleet_host_id: ChangeRequest.creating_request(instance)&.fleet_host_id)
+      # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
+      # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).
+      change.update!(fleet_host_id: instance.fleet_host_id)
       remove_access(actor)
       leave_rules(actor)
       change

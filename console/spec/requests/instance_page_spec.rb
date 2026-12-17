@@ -11,7 +11,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
 
   let(:fleet) do
     Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", num_cpus: 2,
-                     memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", os: "Debian 13", fleet_agent: true,
+                     memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", os: "Debian 13",
                      observed_at: Time.utc(2026, 12, 4, 14, 2), protected: true)
   end
   let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM)) }
@@ -52,9 +52,9 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   it "says what it doesn't know yet on the rail, linking each signal to its tab" do
     get instance_path(fleet)
     expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Backups | No policy | Not backed up" ],
-                         [ "none", "Services | Not recorded | The next plan records them" ], [ "ok", "Fleet agent | Provisioned | Liveness is in fleet-cmdb" ],
+                         [ "none", "Services | Not recorded | The next plan records them" ], [ "none", "Fleet agent | Not installed | Add it from Services" ],
                          [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview postgres services overview services])
+    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview postgres services services services])
     expect(page.at_css(".signal-rail").text).not_to include("needs attention")
   end
 
@@ -67,28 +67,28 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     disk(36.gigabytes, 40.gigabytes)
     get instance_path(fleet)
     expect(rail).to eq([ [ "warn", "Configuration | 1 difference (needs attention) | Checked 4 Dec 14:02 UTC" ], [ "fail", "Backups | Problem (needs attention) | Checked about 2 hours ago" ],
-                         [ "warn", "Services | 3 tasks would change (needs attention) | Checked about 1 hour ago" ], [ "ok", "Fleet agent | Provisioned | Liveness is in fleet-cmdb" ],
+                         [ "warn", "Services | 3 tasks would change (needs attention) | Checked about 1 hour ago" ], [ "none", "Fleet agent | Not installed | Add it from Services" ],
                          [ "fail", "Disk | 90% used (needs attention) | Fills by #{SizeSample.series_for('legacy/fleet', 'fleet').first.full_at.utc.to_date.to_fs(:long)}" ] ])
   end
 
   it "shows healthy backups, services in sync, a disk past 80% and other states of each signal" do
-    services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] })
+    services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }, "fleet_agent" => {})
     BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "ok", summary: "Fine.", checked_at: 1.day.ago)
     ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: 1.day.ago)
     disk(33.gigabytes, 40.gigabytes)
-    fleet.update!(fleet_agent: false)
+    fleet.update!(fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: 1.hour.ago)
     get instance_path(fleet)
     expect(rail.map(&:last)).to eq([ "Configuration | In step | Checked 4 Dec 14:02 UTC", "Backups | Up to date | Checked 1 day ago",
-                                     "Services | 3 services, in sync | Checked 1 day ago", "Fleet agent | No agent | Provisioned without it",
+                                     "Services | 4 services, in sync | Checked 1 day ago", "Fleet agent | Online | Online in fleet-cmdb",
                                      "Disk | 83% used (needs attention) | 33 GB of 40 GB" ])
-    expect(rail.map(&:first)).to eq(%w[ok ok ok none warn])
+    expect(rail.map(&:first)).to eq(%w[ok ok ok ok warn])
 
     ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "failed", checked_at: Time.current)
     BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "waiting", summary: "First dump tonight.", checked_at: Time.current)
-    fleet.update!(fleet_agent: nil, in_state: false)
+    fleet.update!(fleet_liveness: "stale", in_state: false)
     get instance_path(fleet)
     expect(rail.map(&:last).first(4)).to eq([ "Configuration | Not created yet (needs attention) | In git, created at the next apply", "Backups | Waiting (needs attention) | Checked less than a minute ago",
-                                              "Services | Check failed (needs attention) | Checked less than a minute ago", "Fleet agent | Unknown | Not declared in its file" ])
+                                              "Services | Check failed (needs attention) | Checked less than a minute ago", "Fleet agent | Stale (needs attention) | Stale in fleet-cmdb" ])
   end
 
   it "covers the remaining rail states: gone from git, no checks yet, a hand-edited or empty services file" do

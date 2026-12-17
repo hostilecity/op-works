@@ -1,17 +1,17 @@
 #!/bin/sh
-# Enroll the fleet agent on first boot (FR-0.2, #14). Run by cloud-init as root.
-# The same steps as fleet-cmdb's docs/operations/install-agent.md ("Install unattended"):
-# download, check the release signature with the key from GitHub at the release's tag,
-# check the binary against the signed manifest, then install with the token on stdin.
-# The release and key are pinned here by Terraform, not chosen by the server.
+# The image test boot's agent gate (P3-GATES, ADR 0014): the pinned release downloads and passes its signature and
+# checksum on a VM cloned from the image. The same steps as fleet-cmdb's docs/operations/install-agent.md ("Install
+# unattended"): download, check the release signature with the key from GitHub at the release's tag, check the binary
+# against the signed manifest. Nothing is installed: VMs get the agent from the worker's Ansible run
+# (ansible/roles/fleet_agent, FLEET-AGENT-SERVICE), never at first boot.
 set -eu
 
 for tool in curl minisign sha256sum; do
-  command -v "$tool" >/dev/null || { echo "fleet-enroll: $tool is not installed; rebuild the image (images/scripts/base.sh installs it)" >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "fleet-verify: $tool is not installed; rebuild the image (images/scripts/base.sh installs it)" >&2; exit 1; }
 done
 # Signatures and TLS need a correct clock. A VM gets its clock from the ESXi host at boot.
 if [ "$(date -u +%Y)" -lt 2026 ]; then
-  echo "fleet-enroll: the clock says $(date -u); fix NTP on the ESXi host" >&2
+  echo "fleet-verify: the clock says $(date -u); fix NTP on the ESXi host" >&2
   exit 1
 fi
 
@@ -20,7 +20,7 @@ server='${server_url}'
 tag="agent-v$version"
 raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
 
-work="$(mktemp -d /root/fleet-enroll.XXXXXX)"
+work="$(mktemp -d /root/fleet-verify.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
@@ -28,12 +28,12 @@ cd "$work"
 # is never a setting to get wrong: no other certificate is (2026-12-05, the console VM failed on the ECC default).
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
   if ! curl -fsSL "$raw/trust/$root" >> fleet-server-ca.pem; then
-    echo "fleet-enroll: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version" >&2
+    echo "fleet-verify: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version" >&2
     exit 1
   fi
 done
 if ! curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
-  echo "fleet-enroll: could not download release $version from $server: check it is imported there, the server URL, and that its certificate is from Cloudflare's Origin CA" >&2
+  echo "fleet-verify: could not download release $version from $server: check it is imported there, the server URL, and that its certificate is from Cloudflare's Origin CA" >&2
   exit 1
 fi
 curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
@@ -45,10 +45,4 @@ minisign -V -p fleet-release-key.pub -m fleet-agent.manifest.json -o \
   | sed -n 's/^{"format":"fleet-agent-release-manifest\/1","version":"${version_regex}","target":"x86_64-unknown-linux-musl","sha256":"\([0-9a-f]\{64\}\)","size":[0-9]*}$/\1  fleet-agent/p' \
   | sha256sum -c
 
-%{ if verify_only ~}
-# The image test boot (P3-GATES): the release downloaded and passed its signature and checksum; nothing is installed.
-echo "fleet-enroll: release $version verified (test boot: not installed)"
-%{ else ~}
-chmod +x fleet-agent
-./fleet-agent install --server "$server" --token-stdin < /root/.fleet-enroll-token
-%{ endif ~}
+echo "fleet-verify: release $version verified (test boot: not installed)"

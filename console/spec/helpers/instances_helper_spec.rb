@@ -11,7 +11,7 @@ RSpec.describe InstancesHelper do
 
   def with_dashboard(url)
     Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = url
-    helper.fleet_cmdb_install_url
+    helper.fleet_cmdb_url("/agents/install")
   end
 
   it "builds links only from an https origin with no path or query" do

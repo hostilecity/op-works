@@ -61,14 +61,17 @@ class InstancesController < ApplicationController
     submit_service(ServicesRequest.edit(instance: @instance, service: form[:service], inputs: form[:inputs]), tab: form[:service], dialog: :edit)
   end
 
-  # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups).
+  # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups), or when it really
+  # uninstalls (the fleet agent, FLEET-AGENT-SERVICE, whose host is retired in fleet-cmdb too). The fleet agent has no tab:
+  # its dialog is on the Services tab.
   def remove_service
     request = ServicesRequest.remove(instance: @instance, service: service_form[:service])
-    if request.entry && request.catalog.parts_of(request.service).any? && !name_confirmed?(@instance.name)
-      show_service_dialog(request, tab: request.service, dialog: :remove)
+    tab = request.entry && !request.entry.tab? ? "services" : request.service
+    if request.entry && (request.catalog.parts_of(request.service).any? || request.entry.uninstalls?) && !name_confirmed?(@instance.name)
+      show_service_dialog(request, tab:, dialog: :remove)
       return refuse_unconfirmed_name(@instance.name, action: :show)
     end
-    submit_service(request, tab: request.service, dialog: :remove)
+    submit_service(request, tab:, dialog: :remove)
   end
 
   # Retry a requested VM's first install of its services (SERVICES-MARKETPLACE): only while that install is what failed

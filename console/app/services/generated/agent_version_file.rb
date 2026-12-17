@@ -1,10 +1,11 @@
 module Generated
   # The fleet agent version file (FR-1.5, ADR 0013): tf-config/generated/fleet_agent.tfvars, holding only
-  # fleet_agent_version. VMs created from then on install that release at first boot, and image builds record it. The
+  # fleet_agent_version. The fleet_agent role installs that release from then on (FLEET-AGENT-SERVICE), and image builds
+  # record it. The
   # worker and tf-config/bin/tf read it after shared.tfvars. One of the two generated files outside a tenant's root, with the tenants file.
   class AgentVersionFile
     PATH = "tf-config/generated/fleet_agent.tfvars".freeze
-    # A bare release, as fleet-cmdb imports it and the enroll script expects: no leading v (modules/cloud-init).
+    # A bare release, as fleet-cmdb imports it and the fleet_agent role expects: no leading v.
     VERSION = /\A\d{1,4}\.\d{1,4}\.\d{1,4}\z/
     # The line Terraform reads, and image builds too.
     LINE = /^\s*fleet_agent_version\s*=\s*"(\d{1,4}\.\d{1,4}\.\d{1,4})"/
@@ -28,7 +29,7 @@ module Generated
 
     def body
       <<~HCL
-        # The fleet agent release that VMs created from now on install at first boot, and that image builds record (FR-1.5).
+        # The fleet agent release the fleet_agent role installs from now on, and that image builds record (FR-1.5).
         # Agents already running update through fleet-cmdb's rollouts, not this. Change it in Settings, Fleet agent.
         fleet_agent_version = "#{version}"
       HCL

@@ -11,7 +11,7 @@ RSpec.describe Runs do
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
   it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply service_install restore_test size_check backup_check restore integration_check fleet_preregister fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon pull_reconcile postgres_read postgres_maintenance postgres_upgrade backup_now])
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply service_install restore_test size_check backup_check restore integration_check fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon pull_reconcile postgres_read postgres_maintenance postgres_upgrade backup_now])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
@@ -19,6 +19,12 @@ RSpec.describe Runs do
     # requests (pull_reconcile) each act on one fixed thing.
     expect(described_class.job_classes.except("alias_sync", "pull_reconcile").values.map { |job| job.parameter_schema.names }).to all(be_present)
     expect([ Runs::AliasSyncJob, Runs::PullReconcileJob ].map { _1.parameter_schema.names }).to eq([ [], [] ])
+  end
+
+  it "keeps a retired job type's runs valid, but starts none (FLEET-AGENT-SERVICE)" do
+    expect { described_class.start!(job_type: "fleet_preregister", parameters: {}, actor: operator) }.to raise_error(Runs::Refused, "job_type is not a job type")
+    old = Run.create!(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => 1 }, state: "succeeded", **Run.starter_columns(operator))
+    expect(old.update(summary: "kept")).to be(true)
   end
 
   it "refuses a job type that isn't listed, and the database refuses one too" do

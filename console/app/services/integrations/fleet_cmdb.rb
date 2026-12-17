@@ -25,7 +25,10 @@ module Integrations
       end
     end
 
-    Host = Data.define(:id, :hostname, :enrollment_state, :managed)
+    # liveness: online, stale or offline for an active host; nil otherwise, and before its first heartbeat.
+    Host = Data.define(:id, :hostname, :enrollment_state, :managed, :liveness) do
+      def initialize(liveness: nil, **rest) = super
+    end
     Issued = Data.define(:host, :token, :expires_at)
 
     UNGUARDED = "fleet_cmdb_dashboard_url isn't set in config/console.yml, so the console can't refuse fleet-cmdb's public name: set it before " \
@@ -60,6 +63,10 @@ module Integrations
       json = call(:get, "/hosts?#{{ hostname: }.to_query}", nil, expect: 200)
       Array(json["hosts"]).map { host(_1) }
     end
+
+    # GET /hosts/:id: one host, retired included, with where its enrollment stands and whether it reports (scope
+    # hosts:read). The services apply reads the instance's stored host before it asks for a token (FLEET-AGENT-SERVICE).
+    def read_host(id) = host(call(:get, "/hosts/#{Integer(id)}", nil, expect: 200).fetch("host"))
 
     # POST /hosts/:id/retire: retires the console's own host, which revokes its agent credential (scope hosts:retire).
     # The hostname must be the host's, as the dashboard asks an operator to type it.
@@ -107,8 +114,9 @@ module Integrations
     end
 
     def host(json)
+      liveness = json["liveness"].to_s[/\A[a-z_]{1,16}\z/]
       Host.new(id: Integer(json.fetch("id")), hostname: json.fetch("hostname").to_s, enrollment_state: json.fetch("enrollment_state").to_s,
-               managed: json.fetch("managed") == true)
+               managed: json.fetch("managed") == true, liveness:)
     rescue KeyError, ArgumentError, TypeError, NoMethodError
       raise Http::Unreachable, "fleet-cmdb's answer wasn't a host"
     end

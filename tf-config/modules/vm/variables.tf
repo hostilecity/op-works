@@ -86,7 +86,7 @@ variable "dns_name" {
 }
 
 variable "fleet_agent" {
-  description = "Provisioned with the fleet agent (FR-1.3, ADR 0008). A record for the console, which reads it from the plan; enrollment itself is the cloud-init module's fleet_token, used only at creation. Keep it a literal true or false."
+  description = "Unused since FLEET-AGENT-SERVICE: whether a VM has the fleet agent is whether its services file lists fleet_agent. Kept only so instance files written before still validate; the console no longer writes or reads it. Drop it once no instance file sets it."
   type        = bool
   default     = false
   nullable    = false

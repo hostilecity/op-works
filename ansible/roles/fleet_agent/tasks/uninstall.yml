@@ -1,0 +1,38 @@
+---
+# Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE, owner 2026-12-16), unlike other services: the
+# installer's own uninstall stops and disables the service and removes its unit, binaries, credential and state, and
+# leaves alone anything it didn't create. Played by fleet_agent_remove.yml when a services change takes the agent out
+# of a VM's services file; the worker retires the host in fleet-cmdb afterwards. On a VM without the agent it changes
+# nothing.
+- name: Uninstall the fleet agent
+  become: true
+  block:
+    - name: Read whether the agent is installed
+      ansible.builtin.stat:
+        path: /usr/bin/fleet-agent
+      register: fleet_agent_binary
+
+    - name: Uninstall the agent
+      ansible.builtin.command:
+        argv: [/usr/bin/fleet-agent, uninstall]
+      register: fleet_agent_uninstall
+      changed_when: fleet_agent_uninstall.rc == 0
+      when: fleet_agent_binary.stat.exists
+
+    - name: Read what is left
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ fleet_agent_config }}"
+        - /usr/lib/fleet-agent
+      register: fleet_agent_left
+      when: not ansible_check_mode
+
+    - name: Check the agent is gone
+      ansible.builtin.assert:
+        that: fleet_agent_left.results | selectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          fleet-agent uninstall left {{ fleet_agent_left.results | selectattr('stat.exists') | map(attribute='item') | join(', ') }}:
+          it leaves alone what its installer didn't create. Remove it by hand.
+        quiet: true
+      when: not ansible_check_mode

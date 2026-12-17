@@ -46,7 +46,12 @@ RSpec.describe Runs::FleetRetireJob do
     expect(run).to have_attributes(job_type: "fleet_retire", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id })
     request = ChangeRequest.create!(root: "legacy/fleet", title: "R", state: "applied", files: [ sandbox ], **ChangeRequest.requested_by(operator))
     expect { Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: request.id }, actor: operator) }
-      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is a request, not a retire") }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "is a request, not a retire or services") }
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    edit = ChangeRequest.create!(root: "legacy/fleet", title: "S", kind: "services", state: "applied", files: [ { "services" => { "name" => "sandbox", "services" => {} } } ],
+                                 **ChangeRequest.requested_by(operator))
+    expect { Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: edit.id }, actor: operator) }
+      .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => "doesn't remove the fleet agent") }
     %w[proposing waiting_for_approval failed rejected].each do |state|
       change.update_columns(state:)
       expect { Runs.start!(job_type: "fleet_retire", parameters: { tenant: "legacy/fleet", change_request: change.id }, actor: operator) }
@@ -56,13 +61,26 @@ RSpec.describe Runs::FleetRetireJob do
     expect(change.retire_fleet_host!(actor: operator)).to be(false) # one at a time
   end
 
-  it "copies the host its request pre-registered when the retire opens" do
-    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request sandbox", state: "applied", files: [ sandbox ], merge_sha: "c" * 40, merged_at: 1.day.ago,
-                                    fleet_host_id: 412, **ChangeRequest.requested_by(operator))
-    instance = Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
-    expect(instance.instance_file).to eq(request.target_path)
+  # FLEET-AGENT-SERVICE: the id lives on the instance, set by the services apply that installed the agent.
+  it "copies the instance's host when the retire opens, not its request's" do
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request sandbox", state: "applied", files: [ sandbox ], merge_sha: "c" * 40, merged_at: 1.day.ago,
+                          fleet_host_id: 412, **ChangeRequest.requested_by(operator))
+    instance = Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, fleet_host_id: 512)
     retire = RetireRequest.new(instance:).submit!(actor: operator)
-    expect(retire.fleet_host_id).to eq(412)
+    expect(retire.fleet_host_id).to eq(512)
+  end
+
+  it "retires a Remove's host, and clears it on the instance once retired, so a reinstall pre-registers a new one" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    instance = Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, fleet_host_id: 245, fleet_liveness: "online",
+                                fleet_read_at: Time.current)
+    removal = ChangeRequest.create!(root: "legacy/fleet", title: "Remove Fleet agent", kind: "services", state: "applied", fleet_host_id: 245,
+                                    files: [ { "services" => { "name" => "sandbox", "services" => {}, "uninstall" => [ "fleet_agent" ] } } ], **ChangeRequest.requested_by(operator))
+    expect(removal.retire_fleet_host!(actor: operator)).to be(true)
+    retiring(245).to_return(json({ host: host(245, managed: true, state: "retired") }))
+    described_class.perform_now(removal.reload.fleet_run_id)
+    expect(removal.reload).to have_attributes(fleet_state: "retired")
+    expect(instance.reload).to have_attributes(fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil)
   end
 
   it "retires that host by its id, with its hostname" do
@@ -121,6 +139,16 @@ RSpec.describe Runs::FleetRetireJob do
       described_class.perform_now(change.reload.fleet_run_id)
       expect(change.reload).to have_attributes(state: "applied", fleet_state: "retire_failed", fleet_note: include(message))
     end
+
+    change.retire_fleet_host!(actor: operator, again: true)
+    retiring(245).to_return(json({ error: { code: "overloaded" } }, status: 503).merge(headers: { "Content-Type" => "application/json", "Retry-After" => "120" }))
+    described_class.perform_now(change.reload.fleet_run_id)
+    expect(change.reload.fleet_note).to eq("fleet-cmdb is busy (it asked to wait 120 seconds): try again")
+
+    change.retire_fleet_host!(actor: operator, again: true)
+    Integration.for("fleet_cmdb").update_columns(credential_box: "not a box".b)
+    described_class.perform_now(change.reload.fleet_run_id)
+    expect(change.reload.fleet_note).to eq("fleet-cmdb's saved credential can't be opened by this worker: save it again in Settings, Integrations")
   end
 
   # The reviewer's case (R107-B1): sandbox is retired, its fleet-cmdb step fails, sandbox is requested again and enrolls

@@ -1,9 +1,11 @@
 module Runs
   # Retires an applied retire's host in fleet-cmdb (ADR 0015, FR-2.3), after the apply destroyed the VM, so a failure
-  # here never touches the VM change: the change stays applied, and its page says what happened.
+  # here never touches the VM change: the change stays applied, and its page says what happened. Also an applied services
+  # change's that removed the fleet agent, once Ansible uninstalled it (FLEET-AGENT-SERVICE): then the instance's stored
+  # host id is cleared, so a reinstall pre-registers a new host.
   #
-  # It retires only the host the console pre-registered for this VM, by the id its request stored (fleet_host_id, copied
-  # onto the retire when it opened). fleet-cmdb's ids never change, and a replaced credential keeps its hosts (its ADR
+  # It retires only the host the console pre-registered for this VM, by the id the instance stored (fleet_host_id,
+  # copied onto the change when the retire opened, or when the Remove's apply uninstalled the agent). fleet-cmdb's ids never change, and a replaced credential keeps its hosts (its ADR
   # 0033), so the id names this VM's host and no other, even if the name has been requested again since (review
   # R107-B1). Without a stored id (a VM enrolled by hand, or with a token pasted before ADR 0015), the hostname is looked
   # up only to tell the operator what fleet-cmdb has; nothing is retired by name.
@@ -11,7 +13,7 @@ module Runs
     include FleetCmdbWork
 
     job_type "fleet_retire"
-    KIND = "retire".freeze
+    KINDS = %w[retire services].freeze
     parameter :change_request, :change_request, state: %w[applied]
 
     def execute(run, log)
@@ -56,6 +58,9 @@ module Runs
     def finish(change, log, state, note)
       log.console(note)
       raise Runs::Failure.new("refused", "the change moved on while fleet-cmdb answered") unless change.fleet_done!(state, note)
+      return unless state == "retired"
+
+      Instance.where(tenant: change.root, name: change.instance_name, fleet_host_id: change.fleet_host_id).update_all(fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil)
     end
   end
 end

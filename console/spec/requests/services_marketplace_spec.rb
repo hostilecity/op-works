@@ -52,7 +52,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("#services_heading").text).to eq("Services on fleet")
     # Backups are part of PostgreSQL: no card of their own.
     expect(cards).to eq([ [ "Docker", "Installed", "In step" ], [ "PostgreSQL", "Installed", "In step" ], [ "GitHub Actions runner", "Available", "" ],
-                          [ "Fleet agent", "Not offered", "Installed at first boot, only on a VM requested with it" ] ])
+                          [ "Fleet agent", "Available", "" ] ])
     expect(page.css("#services_installed, #services_available").map(&:text)).to eq(%w[Installed Available])
     expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 4", "Installed 2", "Available 2" ])
     expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "CI/CD 1", "Agents 1" ])
@@ -62,8 +62,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     # A tab per service on main and applied, after Services, in the marketplace's order.
     expect(tabs).to eq(%w[Overview Services Docker PostgreSQL Settings])
 
-    get instance_path(fleet, tab: "services", q: "Post")
-    expect(page.at_css("#services_found").text).to eq('Searching "Post"')
+    get instance_path(fleet, tab: "services", q: "Postgre")
+    expect(page.at_css("#services_found").text).to eq('Searching "Postgre"')
     expect(cards.map(&:first)).to eq(%w[PostgreSQL])
     get instance_path(fleet, tab: "services", show: "available", category: "ci")
     expect(cards.map(&:first)).to eq([ "GitHub Actions runner" ])
@@ -124,7 +124,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("dialog#service_dialog").text).to include("Repository (required)")
   end
 
-  it "installs a service without backups, and refuses one already there, one Ansible doesn't install, or one the catalog hasn't got" do
+  it "installs a service without backups, and refuses one already there, one with no card, or one the catalog hasn't got" do
     record("fleet", "docker" => {})
     post install_service_instance_path(fleet), params: { services_request: { service: "github_runner", inputs: { github_runner: { repository: "hostilecity/op-works", labels: "op-works-deploy" } } } }
     expect(ChangeRequest.last.files.sole.dig("services", "services")).to eq("docker" => {}, "github_runner" => runner)
@@ -132,8 +132,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     post install_service_instance_path(fleet), params: { services_request: { service: "docker" } }
     expect(page.at_css("[role=alert]").text).to include("Docker is already on fleet.")
-    post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
-    expect(page.text).to include("fleet_agent isn't a service the console installs here.")
+    post install_service_instance_path(fleet), params: { services_request: { service: "backup_agent" } } # part of PostgreSQL: no card of its own
+    expect(page.text).to include("backup_agent isn't a service the console installs here.")
     post install_service_instance_path(fleet), params: { services_request: "x" }
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("dialog")).to be_nil # no dialog for no service
@@ -387,22 +387,103 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(flash[:alert]).to start_with("Nothing was opened. Check and approve is for a failed install Retry can't run")
   end
 
-  it "shows the fleet agent provisioned with the VM, linked to fleet-cmdb, and not offered where no release supports the family" do
-    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
-    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
-    fleet.update!(fleet_agent: true)
-    record("fleet", "docker" => {})
-    get instance_path(fleet, tab: "services")
-    agent = page.css("article.svc-card").find { _1.at_css("b").text == "Fleet agent" }
-    expect(agent.at_css(".svc-pill").text).to eq("Installed")
-    expect(agent.at_css(".note").text).to eq("Provisioned at first boot")
-    expect(agent.at_css("a")["href"]).to eq("https://fleet.example.com/?q=fleet")
-    expect(page.at_css("#services_installed + span, .mk-grp-h span").text).to eq("2") # not every installed service has a tab
-    expect(tabs).to eq(%w[Overview Services Docker Settings]) # the fleet agent has none
+  # FLEET-AGENT-SERVICE: the fleet agent is a card like the others, installed by Ansible, with no tab; its card says
+  # whether fleet-cmdb has the host online and links there, Remove is on the card and really uninstalls it, after the
+  # VM's name, and it isn't offered on a family no agent release supports.
+  describe "the fleet agent (FLEET-AGENT-SERVICE)" do
+    before do
+      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+    end
 
-    sandbox.update!(family: "ubuntu2604")
-    get instance_path(sandbox, tab: "services")
-    agent = page.css("article.svc-card").find { _1.at_css("b").text == "Fleet agent" }
-    expect(agent.at_css(".note").text).to eq("No agent release supports Ubuntu 26.04 LTS yet")
+    def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+
+    def agent_card = page.css("article.svc-card").find { _1.at_css("b").text == "Fleet agent" }
+
+    it "installs from its card, saying what the tenant must allow out, once fleet-cmdb is set up" do
+      record("fleet", "docker" => {})
+      get instance_path(fleet, tab: "services", install: "fleet_agent")
+      dump("fleet-agent-install")
+      dialog = page.at_css("dialog#service_dialog")
+      expect(dialog.at_css("h2").text).to eq("Install Fleet agent on fleet")
+      expect(dialog.text.squish).to include("Adds the fleet agent to fleet. The worker gets a one-time token from fleet-cmdb when it applies. No settings.",
+                                            "fleet's tenant needs outbound to raw.githubusercontent.com and fleet-cmdb's agent API in a protected or private posture. " \
+                                            "Add them on the tenant's Access tab first, or the install fails.")
+      post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
+      expect(page.at_css("[role=alert]").text).to include("The fleet agent needs fleet-cmdb set up in Settings, Integrations")
+      expect(ChangeRequest.count).to eq(0)
+
+      fleet_cmdb!
+      post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
+      change = ChangeRequest.last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(title: "Install Fleet agent on fleet in fleet", uninstalls: [])
+      expect(change.files.sole["services"]).to include("services" => { "docker" => {}, "fleet_agent" => {} })
+      expect(change.files.sole["services"]["content"]).to include("fleet_agent: {}").and(satisfy { !_1.include?("token") })
+    end
+
+    it "shows it installed with where fleet-cmdb has the host, no tab, and Remove on the card, which uninstalls it after the VM's name" do
+      fleet_cmdb!
+      record("fleet", "docker" => {}, "fleet_agent" => {})
+      fleet.update!(fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: 10.minutes.ago)
+      get instance_path(fleet, tab: "services")
+      dump("fleet-agent-installed")
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Installed", "Online in fleet-cmdb" ])
+      expect(agent_card.at_css("a[target=_blank]")["href"]).to eq("https://fleet.example.com/?q=fleet")
+      expect(agent_card.at_css("a#remove_fleet_agent")["href"]).to eq(instance_path(fleet, tab: "services", remove: "fleet_agent"))
+      expect(tabs).to eq(%w[Overview Services Docker Settings]) # the fleet agent has none
+      expect(page.at_css(".mk-grp-h span").text).to eq("2") # not every installed service has a tab
+      fleet.update!(fleet_liveness: nil, fleet_read_at: nil)
+      get instance_path(fleet, tab: "services")
+      expect(card("Fleet agent").last).to eq("Not read from fleet-cmdb yet")
+      fleet.update!(fleet_host_id: nil)
+      get instance_path(fleet, tab: "services")
+      expect(card("Fleet agent").last).to eq("Not pre-registered by the console")
+
+      get instance_path(fleet, tab: "services", remove: "fleet_agent")
+      dump("fleet-agent-remove")
+      dialog = page.at_css("dialog#service_dialog")
+      expect(dialog.at_css("h2").text).to eq("Remove Fleet agent from fleet?")
+      expect(dialog.text.squish).to include("This uninstalls the agent and retires fleet's host in fleet-cmdb.", "Ansible stops and uninstalls the agent, then the worker retires the host",
+                                            "For an older one, the run says so and you retire it in fleet-cmdb by hand.", "Type fleet to confirm")
+      expect(dialog.at_css("button[type=submit]").text).to eq("Uninstall and retire")
+      expect(dialog.at_css("a.x")["href"]).to eq(instance_path(fleet, tab: "services"))
+      post remove_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" }, confirm_name: "flee" }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(page.at_css("dialog#service_dialog").text).to include("type fleet exactly to confirm")
+      expect(ChangeRequest.count).to eq(0)
+      post remove_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" }, confirm_name: "fleet" }
+      change = ChangeRequest.last
+      expect(change).to have_attributes(title: "Remove Fleet agent from fleet in fleet", uninstalls: [ "fleet_agent" ], removes_agent?: true)
+      expect(change.files.sole["services"]["services"]).to eq("docker" => {})
+
+      # Once applied, its host must be retired before the agent can be installed again.
+      change.update_columns(state: "applied", fleet_state: "retire_failed")
+      InstanceService.where(name: "fleet").update_all(services: { "docker" => {} })
+      post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
+      expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} removed the fleet agent and hasn't retired its host in fleet-cmdb")
+      change.update_columns(fleet_state: "retired")
+      post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
+      expect(ChangeRequest.last.title).to eq("Install Fleet agent on fleet in fleet")
+    end
+
+    it "keeps Remove on a failed install's card, and isn't offered where no release supports the family" do
+      record("fleet", "docker" => {}, "fleet_agent" => {})
+      change = ChangeRequest.create!(root: "fleet", title: "Install Fleet agent", kind: "services", state: "failed", merge_sha: "d" * 40, merged_at: 1.hour.ago,
+                                     files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {}, "fleet_agent" => {} } } } ], **ChangeRequest.requested_by(operator))
+      run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id },
+           lines: [ "TASK [fleet_agent : Install and enroll the agent] ****", "fatal: [fleet-vm.hostilecity.net]: FAILED! => {\"censored\": \"hidden\"}" ])
+      get instance_path(fleet, tab: "services")
+      expect(card("Fleet agent")[1]).to eq("Install failed")
+      expect(agent_card.at_css("a#remove_fleet_agent")).to be_present
+
+      sandbox.update!(family: "ubuntu2604")
+      get instance_path(sandbox, tab: "services")
+      dump("fleet-agent-not-offered")
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Not offered", "No agent release supports Ubuntu 26.04 LTS yet" ])
+      expect(agent_card.at_css("a")).to be_nil
+      post install_service_instance_path(sandbox), params: { services_request: { service: "fleet_agent" } }
+      expect(page.at_css("[role=alert]").text).to include("No agent release supports Ubuntu 26.04 LTS yet.")
+    end
   end
 end

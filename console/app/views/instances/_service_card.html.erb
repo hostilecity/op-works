@@ -18,10 +18,14 @@
     <span class="act">
       <% case card.state %>
       <% when :installed %>
-        <% if entry.ansible? %>
+        <% if entry.tab? %>
           <%= link_to "Open tab", instance_path(instance, tab: entry.name), class: "btn-outline btn-sm2" %>
-        <% elsif (url = fleet_cmdb_host_url(instance)) %>
-          <%= fleet_cmdb_link("Open in fleet-cmdb", url) %>
+        <% else %>
+          <%# The fleet agent (FLEET-AGENT-SERVICE): no tab; its card links to fleet-cmdb, and Remove is here. %>
+          <span class="inline-flex flex-wrap items-center gap-2">
+            <% if (url = fleet_cmdb_host_url(instance)) %><%= fleet_cmdb_link("Open in fleet-cmdb", url) %><% end %>
+            <%= link_to "Remove", instance_path(instance, tab: "services", remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
+          </span>
         <% end %>
       <% when :available %>
         <%= link_to instance_path(instance, tab: "services", install: entry.name, q: params[:q].presence, show: params[:show].presence, category: params[:category].presence),
@@ -42,6 +46,7 @@
           <% elsif card.run.job_type == "service_apply" && (failed_change = ChangeRequest.find_by(id: card.run.parameters["change_request"])) %>
             <%= link_to "Open change", change_request_path(failed_change), class: "btn-outline btn-sm2" %>
           <% end %>
+          <% unless entry.tab? %><%= link_to "Remove", instance_path(instance, tab: "services", remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %><% end %>
         </span>
       <% end %>
     </span>

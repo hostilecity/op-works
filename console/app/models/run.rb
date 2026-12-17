@@ -16,7 +16,7 @@ class Run < ApplicationRecord
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run
 
-  validates :job_type, inclusion: { in: ->(_) { Runs.job_types } }
+  validates :job_type, inclusion: { in: ->(_) { Runs.job_types + Runs::RETIRED_JOB_TYPES } }
   validates :state, inclusion: { in: STATES }
   validates :started_by_type, inclusion: { in: %w[operator system] }
 

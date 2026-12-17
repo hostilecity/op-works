@@ -1,6 +1,6 @@
 # Request a VM (P2-REQUEST, FR-2.2; mockup request.html). Check shows the capacity check and any problem without
-# requesting anything; Open pull request creates the change and its first run (VmRequest#submit!): with the fleet agent,
-# the worker pre-registers the host in fleet-cmdb first (ADR 0015).
+# requesting anything; Open pull request creates the change and its first run (VmRequest#submit!). The fleet agent is a
+# service like the others, installed after the VM is created (FLEET-AGENT-SERVICE).
 class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
@@ -30,14 +30,14 @@ class VmRequestsController < ApplicationController
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Requested #{@request.name}. The worker is #{'pre-registering it in fleet-cmdb, then ' if @request.fleet_agent}opening the pull request and planning it.#{' Its services are installed once it is created.' if @request.services.any?}"
+    redirect_to change_request_path(change), notice: "Requested #{@request.name}. The worker is opening the pull request and planning it.#{' Its services are installed once it is created.' if @request.services.any?}"
   end
 
   private
 
   def request_params
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    values = form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :fleet_agent, :accept_warning)
+    values = form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :accept_warning)
     # The Services step (SERVICES-MARKETPLACE): which services, and their inputs, keyed by the catalog's roles.
     services = form[:services].is_a?(ActionController::Parameters) ? form[:services] : nil
     return values unless services

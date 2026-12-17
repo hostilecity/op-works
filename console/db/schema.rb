@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -89,8 +89,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.text "failure"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.binary "token_box"
-    t.datetime "token_saved_at"
     t.string "kind", limit: 16, default: "request", null: false
     t.boolean "needs_power_off", default: false, null: false
     t.string "target_path", limit: 255, null: false
@@ -100,7 +98,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.text "fleet_note"
     t.bigint "fleet_host_id"
     t.bigint "fleet_run_id"
-    t.datetime "token_expires_at"
     t.string "source_root", limit: 64
     t.string "move_step", limit: 16
     t.jsonb "move_target_state"
@@ -126,7 +123,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text, 'superseded'::character varying::text])", name: "change_requests_state"
-    t.check_constraint "token_box IS NULL OR token_saved_at IS NOT NULL", name: "change_requests_token_has_time"
   end
 
   create_table "deploy_pauses", force: :cascade do |t|
@@ -234,7 +230,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "drift", default: [], null: false
-    t.boolean "fleet_agent"
     t.string "ovf_path", limit: 255
     t.string "family", limit: 16
     t.string "network", limit: 16
@@ -242,6 +237,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.string "disk_label", limit: 32
     t.integer "disk_count"
     t.boolean "guest_grows_disk", default: false, null: false
+    t.bigint "fleet_host_id"
+    t.string "fleet_liveness", limit: 16
+    t.datetime "fleet_read_at"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true

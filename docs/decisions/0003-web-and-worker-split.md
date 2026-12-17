@@ -1,6 +1,6 @@
 # ADR 0003: Web and worker split; catalog-only jobs
 
-- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): job parameters name a tenant or root, not a project; a move runs inside `apply`; one new job type, `abandon`, for a half-imported move (approved by the owner, 2026-12-13); amended by SERVICE-TABS-POSTGRES (2026-12-16, below, for the owner's approval): the job types `postgres_read`, `postgres_maintenance`, `postgres_upgrade` and `backup_now`, the `replace` mode of `restore`, and an Ansible apply outside a change for a minor upgrade
+- Status: Proposed; amended by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md) (2026-12-13): job parameters name a tenant or root, not a project; a move runs inside `apply`; one new job type, `abandon`, for a half-imported move (approved by the owner, 2026-12-13); amended by SERVICE-TABS-POSTGRES (2026-12-16, below, for the owner's approval): the job types `postgres_read`, `postgres_maintenance`, `postgres_upgrade` and `backup_now`, the `replace` mode of `restore`, and an Ansible apply outside a change for a minor upgrade; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): `fleet_preregister` retired, and the fleet-cmdb credential opened by the Ansible runs that install the agent
 - Decision issue: DEC-03
 - Requirements: `FR-S.1`, `FR-S.5`, `FR-1.1`, `AC-1.3`, `NFR-1`
 
@@ -34,3 +34,7 @@ The PostgreSQL tab (mockups `docs/mockups/console/services-v3-postgres*.html`, a
 
 The runs table's `job_type` check lists the four new types (migration `20261217010000_add_postgres_tab`).
 
+
+## Amendment: the fleet agent's job types (FLEET-AGENT-SERVICE, 2026-12-17; for the owner's approval)
+
+No job type is added. `fleet_preregister` is no longer started (ADR 0015 as amended): its runs stay in history, and the runs table's check still lists it. `service_apply`, `service_install` and `service_check` also open the fleet-cmdb integration's service credential on the worker when it is set up: the first two to get the agent's one-time token when main's services file lists it, all three to read the host's liveness. `fleet_retire` takes an applied retire, or an applied services change that removed the fleet agent, and nothing else.

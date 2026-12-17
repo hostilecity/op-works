@@ -70,38 +70,32 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(page.at_css("details.bell")).to be_nil
   end
 
-  it "lists changes waiting for approval, oldest plan first, then those whose token window closes within 4 hours, and an expired token as a failure" do
+  # No approval has a token deadline since FLEET-AGENT-SERVICE: every waiting change is listed in one group.
+  it "lists changes waiting for approval, oldest plan first" do
     plan = run(state: "succeeded", finished_at: Time.utc(2026, 12, 12, 13, 52))
     later = change("later", root: "legacy/shadetree")
     first = change("first", plan_run: plan)
-    soon = change("soon", agent: true, token_box: "box".b, token_saved_at: now - 22.hours - 10.minutes) # approve by 15:10
-    calm = change("calm", agent: true, token_box: "box".b, token_saved_at: now - 18.hours) # approve by 19:20: 5 hours away
-    expired = change("expired", agent: true, token_box: nil)
+    calm = change("calm", agent: true)
     change("done", state: "applied")
     load
-    expect(groups.keys).to eq([ "Approve before the deadline (2)", "Waiting for your approval (3)" ])
-    expect(groups["Approve before the deadline (2)"]).to eq([
-      "Failure: Change ##{expired.id}: Add expired fleet (Legacy) Legacy · Token expired: request a new one Review →",
-      "Warning: Change ##{soon.id}: Add soon fleet (Legacy) Legacy · approve by 12 Dec 15:10 UTC, in about 1 hour, after which the token must be requested again Review →"
-    ])
+    expect(groups.keys).to eq([ "Waiting for your approval (3)" ])
     expect(groups["Waiting for your approval (3)"]).to eq([
       "Change ##{first.id}: Add first fleet (Legacy) Legacy · plan ready since 12 Dec 13:52 UTC Review →",
       "Change ##{later.id}: Add later shadetree (Legacy) Legacy · plan ready since 12 Dec 14:20 UTC Review →",
       "Change ##{calm.id}: Add calm fleet (Legacy) Legacy · plan ready since 12 Dec 14:20 UTC Review →"
     ])
-    expect(item("Add soon")["href"]).to eq(change_request_path(soon))
-    expect(item("Add soon").at_css(".bell-due").text).to eq("approve by 12 Dec 15:10 UTC, in about 1 hour,")
-    expect(bell.css("section").map { _1["aria-labelledby"] }).to eq(%w[bell_due bell_wait])
-    expect(bell.css("section h3").map { _1["id"] }).to eq(%w[bell_due bell_wait])
-    expect(bell.at_css("summary")["aria-label"]).to eq("Needs you: 5 items")
-    expect(bell.at_css(".bell-badge").text).to eq("5")
-    expect(bell.at_css(".bell-head").text.squish).to eq("Needs you 5 items All activity")
+    expect(item("Add calm")["href"]).to eq(change_request_path(calm))
+    expect(bell.css("section").map { _1["aria-labelledby"] }).to eq(%w[bell_wait])
+    expect(bell.css("section h3").map { _1["id"] }).to eq(%w[bell_wait])
+    expect(bell.at_css("summary")["aria-label"]).to eq("Needs you: 3 items")
+    expect(bell.at_css(".bell-badge").text).to eq("3")
+    expect(bell.at_css(".bell-head").text.squish).to eq("Needs you 3 items All activity")
     expect(bell.at_css(".bell-panel")["role"]).to eq("region")
     expect(bell.at_css(".bell-panel")["aria-labelledby"]).to eq("bell_heading")
 
-    soon.reject!(actor: operator)
+    calm.reject!(actor: operator)
     load
-    expect(groups.keys).to eq([ "Approve before the deadline (1)", "Waiting for your approval (3)" ])
+    expect(groups.keys).to eq([ "Waiting for your approval (2)" ])
   end
 
   it "lists a pending change whose apply failed once, under Apply failed, and not its failed apply run, until it's planned again" do

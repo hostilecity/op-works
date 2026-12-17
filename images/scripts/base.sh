@@ -14,8 +14,8 @@ apt-get -y install --no-install-recommends \
   cloud-init cloud-guest-utils open-vm-tools \
   sudo curl ca-certificates gnupg unattended-upgrades \
   minisign systemd-timesyncd
-# curl and minisign are what first-boot agent enrollment needs (#14): they are in the image so
-# first boot never depends on apt, which fails outright when the host's clock is wrong.
+# curl and minisign are what the fleet agent's install needs (the fleet_agent role, FLEET-AGENT-SERVICE) and the
+# image test boot's release check: in the image, so neither depends on apt, which fails when the clock is wrong.
 # systemd-timesyncd keeps the VM's clock on NTP after boot.
 systemctl enable systemd-timesyncd
 

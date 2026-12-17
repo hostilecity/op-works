@@ -40,11 +40,11 @@ module ServicesHelper
   # A card's pill and its words: [pill class, pill, note].
   def service_card_state(card, marketplace)
     case card.state
-    when :installed then [ "", "Installed", card.entry.ansible? ? service_card_check(marketplace) : "Provisioned at first boot" ]
+    when :installed then [ "", "Installed", card.entry.agent? ? fleet_liveness_words(marketplace.instance) : service_card_check(marketplace) ]
     when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
     when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
     when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]
-    when :not_offered then [ "off", "Not offered", service_not_offered(card.entry, marketplace.instance) ]
+    when :not_offered then [ "off", "Not offered", card.message || "Ansible doesn't install it" ]
     else [ "off", "Available", nil ]
     end
   end
@@ -83,12 +83,16 @@ module ServicesHelper
     end
   end
 
-  # Why a service Ansible doesn't install isn't offered on this VM (the fleet agent, until FLEET-AGENT-SERVICE).
-  def service_not_offered(entry, instance)
-    family = ImageFamilies[instance.family]
-    return "No agent release supports #{family.label} yet" if entry.name == "fleet_agent" && family && family.fleet_agent_since.nil?
+  # Where the VM's host stands in fleet-cmdb, as the worker last read it (FLEET-AGENT-SERVICE): its liveness for an active
+  # host, else its enrollment state.
+  FLEET_LIVENESS = { "online" => "Online in fleet-cmdb", "stale" => "Stale in fleet-cmdb", "offline" => "Offline in fleet-cmdb", "pending" => "Pending in fleet-cmdb",
+                     "active" => "Enrolled, no heartbeat yet", "revoked" => "Revoked in fleet-cmdb", "retired" => "Retired in fleet-cmdb" }.freeze
 
-    "Installed at first boot, only on a VM requested with it"
+  def fleet_liveness_words(instance)
+    return "Not pre-registered by the console" unless instance.fleet_host_id
+    return "Not read from fleet-cmdb yet" unless instance.fleet_read_at
+
+    FLEET_LIVENESS.fetch(instance.fleet_liveness, "Unknown in fleet-cmdb")
   end
 
   def service_card_check(marketplace)

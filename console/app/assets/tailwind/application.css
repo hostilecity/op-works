@@ -76,7 +76,6 @@
   .bell-text b { @apply text-[13.5px] font-medium text-primary; }
   .bell-text > span { @apply block text-[12.5px] text-muted; }
   .bell-text > span.bell-tenant { @apply inline; }
-  .bell-due { @apply font-medium text-warn-text; }
   .bell-chips { @apply mt-[3px] flex flex-wrap gap-1; }
   .bell-go { @apply flex-none self-center text-[12.5px] whitespace-nowrap text-muted; }
   .bell-foot { @apply border-t border-line px-4 pt-2.5 pb-3 text-xs leading-[1.45] text-muted; }

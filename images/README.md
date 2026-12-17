@@ -56,7 +56,7 @@ The console records the build's facts on its Images page: the Debian release, th
 
 ## Check a VM from the image (for #16)
 
-Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the OVA in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init, the guestinfo redaction and, when enrolled, the fleet agent.
+Follow `docs/runbooks/phase-0-spike.md`: it deploys spike VMs from the OVA in the platform project and runs `check-clone.sh` on them, which checks the disk layout and size, the swap file, the machine ID and SSH keys, the build user, cloud-init and the guestinfo redaction. The fleet agent is no longer installed at first boot: the console's Ansible run installs it as a service (FLEET-AGENT-SERVICE), and its role checks it.
 
 ## Open points
 

@@ -139,6 +139,12 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("op-works-ci", "Op_CI")), "valid labels")
         self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
 
+    def test_fleet_agent(self):
+        """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, with no inputs: its token is never in the file."""
+        self.path.write_text(generated("fleet_agent: {}\n"))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found, roles), ({}, ["fleet_agent"]))
+
     def test_backup_inputs(self):
         good = ("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  kamal_network: k\n"
                 "  kamal_subnet: 10.0.0.0/24\nbackup_agent:\n  method: pgbackrest\n  databases: [a]\n  interval: weekly\n  at: '02:30'\n"
@@ -198,7 +204,7 @@ class RefusalTest(unittest.TestCase):
     def test_refuses_inputs_outside_the_catalog(self):
         base = "app_user: a\n  app_databases: [a]\n  app_password: {secret: A_PW}\n"
         self.refused(generated("nginx: {}\n"), "isn't a service Ansible installs")
-        self.refused(generated("fleet_agent: {}\n"), "isn't a service Ansible installs")
+        self.refused(generated("fleet_agent:\n  token: x\n"), "has no input token")
         self.refused(generated(f"docker: {{}}\npostgres:\n  {base}  shell: rm\n"), "has no input shell")
         self.refused(generated("docker: {}\npostgres:\n  app_user: a\n"), "is required")
         self.refused(generated(f"postgres:\n  {base}"), "needs docker")
