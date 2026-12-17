@@ -125,6 +125,12 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago" ])
     end
 
+    # The agent card's words and its status mark's colour (nil when neutral).
+    def card_mark
+      card = page.at_css("[aria-labelledby=agent_heading] p")
+      [ card.text.squish, card.at_css("svg > :first-child")&.[]("fill") ]
+    end
+
     it "fails for an installed fleet agent offline in fleet-cmdb and warns for one stale, as the worker last read it, on its card" do
       service_check("in_sync")
       InstanceService.for(fleet).update!(services: { "docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }, "fleet_agent" => {} })
@@ -133,15 +139,18 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       dump("rail-agent-offline")
       expect(signal).to eq([ "fail", "Services | Agent offline (needs attention) | As fleet-cmdb reports" ])
       expect(href).to eq(instance_path(fleet, tab: "overview", anchor: "agent_heading"))
-      expect(page.at_css("[aria-labelledby=agent_heading]").text.squish).to include("Offline in fleet-cmdb")
+      expect(card_mark).to eq([ "Offline in fleet-cmdb", "var(--color-fail)" ])
       fleet.update!(fleet_liveness: "stale")
       get instance_path(fleet)
       expect(signal).to eq([ "warn", "Services | Agent stale (needs attention) | As fleet-cmdb reports" ])
-      %w[online pending active].each do |liveness|
+      expect(card_mark).to eq([ "Stale in fleet-cmdb", "var(--color-warn)" ])
+      { "online" => [ "Online in fleet-cmdb", "var(--color-ok)" ], "pending" => [ "Pending in fleet-cmdb", nil ], "active" => [ "Enrolled, no heartbeat yet", nil ] }.each do |liveness, mark|
         fleet.update!(fleet_liveness: liveness)
         get instance_path(fleet)
         expect(signal).to eq([ "ok", "Services | 4 services, in sync | Checked about 1 hour ago" ])
+        expect(card_mark).to eq(mark)
       end
+      expect(page.at_css("[aria-labelledby=agent_heading] .dot-status.dot-off").text).to eq("Enrolled, no heartbeat yet") # neutral
     end
 
     it "says nothing of an offline host when the services file doesn't list the agent (removed, or never installed)" do

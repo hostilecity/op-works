@@ -35,6 +35,9 @@ fi
 tag="agent-v$version"
 raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
 version_regex="$(printf '%s' "$version" | sed 's/[.]/\\./g')"
+# Every download: HTTPS only, redirects included, TLS 1.2 or later, and a size cap for each kind of file (the 0.1.1
+# binary is under 5 MB; a manifest and its signature are a few hundred bytes).
+fetch() { curl -fsSL --proto =https --proto-redir =https --tlsv1.2 "$@"; }
 cd "$work"
 # Everything below is downloaded, so untrusted until checked: the directory must be root's alone.
 if [ "$(stat -c '%u %a' .)" != "0 700" ]; then
@@ -45,22 +48,28 @@ fi
 # fleet-cmdb's certificate is from Cloudflare's Origin CA, ECC or RSA: both roots are trusted for these downloads only,
 # not added to the VM's store. They protect the connection; the signature below is what proves the release.
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
-  if ! curl -fsSL "$raw/trust/$root" >> fleet-server-ca.pem; then
+  if ! fetch --max-filesize 64k "$raw/trust/$root" >> fleet-server-ca.pem; then
     echo "fleet-agent-fetch: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version, and the tenant's egress to raw.githubusercontent.com" >&2
     exit 1
   fi
 done
-if ! curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
+if ! fetch --max-filesize 64M --cacert fleet-server-ca.pem -o fleet-agent "$server/api/v1/releases/$version/binary"; then
   echo "fleet-agent-fetch: could not download release $version from $server: check it is imported there, and the tenant's egress to the agent API" >&2
   exit 1
 fi
-curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
-curl -fsSL --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
+fetch --max-filesize 4k --cacert fleet-server-ca.pem -o fleet-agent.manifest.json "$server/api/v1/releases/$version/manifest"
+fetch --max-filesize 4k --cacert fleet-server-ca.pem -o fleet-agent.manifest.json.minisig "$server/api/v1/releases/$version/signature"
 
 # The release key, from fleet-cmdb at the release's tag (the same source as the roots above). fleet-cmdb deletes the tags
 # of releases signed with a leaked key, so such a version then fails here. A file with no key (only comments) fails too.
-if ! curl -fsSL -o fleet-release-key.pub "$raw/release-keys/current.pub"; then
+if ! fetch --max-filesize 64k -o fleet-release-key.pub "$raw/release-keys/current.pub"; then
   echo "fleet-agent-fetch: could not fetch $tag's release key (agent/release-keys/current.pub) from hostilecity/fleet-cmdb: nothing was installed" >&2
+  exit 1
+fi
+# minisign's two-line public key file, and nothing else.
+if ! sed -n 1p fleet-release-key.pub | grep -q '^untrusted comment:' \
+  || ! sed -n 2p fleet-release-key.pub | grep -Eq '^RW[A-Za-z0-9+/]{54}$'; then
+  echo "fleet-agent-fetch: fleet-cmdb's key at $tag is malformed: nothing was installed" >&2
   exit 1
 fi
 

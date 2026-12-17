@@ -163,12 +163,15 @@ RSpec.describe "Instances", :signed_in, type: :request do
     it "says on the list whether each instance has the agent and how fleet-cmdb has it, linking to its host by hostname" do
       agent!("fleet", fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: 1.hour.ago)
       agent!("stale", fleet_host_id: 8, fleet_liveness: "offline", fleet_read_at: 1.hour.ago)
+      agent!("tardy", fleet_host_id: 9, fleet_liveness: "stale", fleet_read_at: 1.hour.ago)
       agent!("unread")
       instance(name: "bare", address: "module.bare")
       get instances_path
-      expect(rows.map { _1[6] }).to eq([ "Offline Open in fleet-cmdb ↗ (opens in a new tab)", "Not installed", "Online Open in fleet-cmdb ↗ (opens in a new tab)",
-                                         "Installed Open in fleet-cmdb ↗ (opens in a new tab)" ])
+      expect(rows.map { _1[6] }).to eq([ "Offline Open in fleet-cmdb ↗ (opens in a new tab)", "Stale Open in fleet-cmdb ↗ (opens in a new tab)", "Not installed",
+                                         "Online Open in fleet-cmdb ↗ (opens in a new tab)", "Installed Open in fleet-cmdb ↗ (opens in a new tab)" ])
       expect(rows[0][2]).to include("Services: Agent offline") # a failure on the Services signal, so it sorts first
+      expect(rows[1][2]).to include("Services: Agent stale") # then a warning
+      expect(page.css("td.c-agent .dot-status").map { _1["class"].split.last }).to eq(%w[dot-fail dot-warn dot-off dot-ok dot-off])
       link = page.at_css("tbody a[href^='https://fleet.example.net/?']")
       expect(link.attributes.transform_values(&:value)).to include("href" => "https://fleet.example.net/?q=stale", "rel" => "noopener noreferrer")
       expect(link.at_css("span[aria-hidden='true']").text).to eq("↗")

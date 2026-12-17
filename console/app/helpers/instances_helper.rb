@@ -210,6 +210,16 @@ module InstancesHelper
   # signal fails for an agent offline and warns for one stale.
   def instance_fleet_liveness(instance) = instance.fleet_liveness
 
+  # The Overview's Fleet agent card: its host's state in words, marked as the Services signal and the Agent cell mark it:
+  # online ok, stale a warning, offline a failure, anything else (pending, not read yet, none stored) neutral.
+  AGENT_STATUS = { "online" => :ok, "stale" => :warn, "offline" => :fail }.freeze
+
+  def fleet_agent_status(instance)
+    kind = AGENT_STATUS[instance_fleet_liveness(instance)]
+    words = fleet_liveness_words(instance)
+    kind ? status(kind, words) : tag.span(words, class: "dot-status dot-off")
+  end
+
   # Whether a VM's services row (InstanceService) lists the fleet agent: whether it has the agent, since
   # FLEET-AGENT-SERVICE.
   def fleet_agent_listed?(row) = row&.services.to_h.key?(ServiceCatalog::FLEET_AGENT)

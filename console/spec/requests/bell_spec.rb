@@ -218,6 +218,15 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(item("india · fleet")["href"]).to eq(instance_path(vm, tab: "services"))
   end
 
+  it "shows an installed fleet agent offline on the Services chip when the backup problem beside it is listed under Backups" do
+    vm = backed_up("juliet", status: "problem", fleet_host_id: 7, fleet_liveness: "offline", fleet_read_at: now - 1.hour)
+    InstanceService.for(vm).update!(services: { "backup_agent" => { "databases" => [ "app" ] }, "fleet_agent" => {} })
+    load
+    expect(groups["Backups (1)"]).to eq([ "Failure: juliet: backups need attention fleet (Legacy) Legacy · Status problem., 12 Dec 12:20 UTC Backups →" ])
+    expect(groups["Instances needing attention (1)"]).to eq([ "Failure: juliet · fleet (Legacy) Legacy Failure: Services: Agent offline Open →" ])
+    expect(item("juliet · fleet")["href"]).to eq(instance_path(vm, tab: "overview", anchor: "agent_heading"))
+  end
+
   it "shows an instance's disk filling from only its first and latest samples, as Instances does from the whole window" do
     vm = instance("data")
     (0..10).each do |day|
