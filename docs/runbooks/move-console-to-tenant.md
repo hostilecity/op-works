@@ -405,7 +405,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
    ```sh
    docker exec -e ACTOR=<your operator email> -e MERGE_SHA=<the merge commit> $(docker ps -qf label=role=web | head -1) bin/rails 'tenants:move_records[console,platform]'
    ```
-   It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection and exposed ports with it), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `platform`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `platform` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
+   It must run before the worker starts: a plan of `legacy/platform` that no longer finds `console` would mark its row removed and clear its fleet-cmdb columns. It refuses unless runs are paused. In one transaction, as a move's step 5 does, it moves the console's instance row (its protection, exposed ports and fleet-cmdb columns with it; the console's own are empty, its agent enrolled by hand), its services and backup policy, and its backup, service and size history and PostgreSQL reads to `platform`. It records "Move by hand recorded" in the audit log, and proposes the tidy change. Until `console_vm` names `platform` (step 12), that audit entry is what makes the console still refuse a move of its own instance. Runs and changes keep the tenant they ran in, and backups in the bucket are keyed by the VM's name, so nothing moves there. It prints:
    ```
    console's instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant platform's.
    Change #N deletes import_console.tf and removed_console.tf: its plans run once the worker is back.
@@ -459,7 +459,7 @@ The console can't change these (`MoveRequest::HOLDERS`):
 Once that Deploy has finished:
 
 - **An image build.** Press **Build now** on **Images**. Its run downloads the ISO (`cdimage.debian.org`), reaches the build VM over SSH on the protected /24, serves the preseed, and its test boot must pass.
-- **fleet-cmdb:** **Test the saved settings** on its integration again, and the console's host there shows the new address after the agent's next report.
+- **fleet-cmdb:** **Test the saved settings** on its integration again. The console's agent was enrolled by hand, so the console holds no fleet-cmdb host for it (owner, 2026-12-17: console, fleet and security keep their hand-enrolled agents): its Services tab's Fleet agent card says "Not pre-registered by the console" before and after the move, and nothing about the agent moves with the records. Check the host in fleet-cmdb's own dashboard instead: it shows the new address after the agent's next report.
 
 Delete the step 4 snapshot once everything has run normally for a day, and then `$M` on your laptop (`rm -rf "$M"`): it holds the states, saved plans and the database dump, all with secrets in them.
 

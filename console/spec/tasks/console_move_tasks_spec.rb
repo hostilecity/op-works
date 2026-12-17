@@ -156,8 +156,10 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
                             **ChangeRequest.requested_by(operator), files: [ { "access" => { "name" => "console", "state" => access_before } } ])
       after = MoveRequest.new(instance: console, target: "platform", by_hand: true).access_after
       PostgresRead.create!(tenant: "legacy/platform", name: "console", read_at: Time.current, data: {})
+      console.update_columns(fleet_host_id: 7, fleet_liveness: "online", fleet_read_at: Time.current) # a host the row holds goes with it, both ways
       run("tenants:move_records", "ACTOR" => operator.email.upcase, "MERGE_SHA" => "e" * 40)
       expect(PostgresRead.where(name: "console").pluck(:tenant)).to eq([ "platform" ])
+      expect(console.reload).to have_attributes(tenant: "platform", fleet_host_id: 7, fleet_liveness: "online")
       recorded = ChangeRequest.where(kind: "access").order(:id).last
       expect(recorded).to have_attributes(state: "applied", merge_sha: "e" * 40, root: "network", requested_by_label: operator.email,
                                           title: "console's access after its move by hand (CONSOLE-MOVE-RUNBOOK)")
@@ -175,6 +177,7 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
       expect(console.reload.tenant).to eq("legacy/platform")
       expect(InstanceService.where(name: "console").pluck(:tenant)).to eq([ "legacy/platform" ])
       expect(PostgresRead.where(name: "console").pluck(:tenant)).to eq([ "legacy/platform" ])
+      expect(console.reload).to have_attributes(fleet_host_id: 7, fleet_liveness: "online")
       expect(ChangeRequest.access_state(console)).to eq(access_before)
       expect(ChangeRequest.where(kind: "access").order(:id).last.title).to eq("console's access back as before its move by hand (CONSOLE-MOVE-RUNBOOK)")
       expect(AuditEvent.where(action: Audit::Actions::MOVE_RECORDED_BY_HAND).order(:id).last.changeset).to eq("from" => "platform", "to" => "legacy/platform")
