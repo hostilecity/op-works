@@ -20,7 +20,9 @@
       <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
     <% end %>
     <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
-    <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary" %></span><% end %></dd>
+    <%# While a check is on its way, Checking and its run, as on the Services tab and the rail. %>
+    <% running = service_check_run(instance) %>
+    <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %> <span class="hint">· <%= link_to run_path(running), class: "text-primary", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></span><% elsif check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary", id: "about_check_run" %></span><% end %></dd>
   </dl>
   <p class="text-[12.5px] hint"><%= entry.check %></p>
   <% if entry.name == "postgres" %>

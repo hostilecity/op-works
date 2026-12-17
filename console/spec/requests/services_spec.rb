@@ -76,14 +76,9 @@ RSpec.describe "Services", :signed_in, type: :request do
   describe "Check now feedback" do
     def head = page.at_css(".mk-head .aside")
 
-    def rail_services = page.css(".signal-rail a")[1].css("span").map { _1.text.squish }.reject(&:empty?).first(3).join(" | ")
+    def rail_link = page.css(".signal-rail a").find { _1.at_css("span").text == "Services" }
 
-    def dump(name)
-      return unless ENV["RUN_DUMPS"]
-
-      FileUtils.mkdir_p(ENV["RUN_DUMPS"])
-      File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
-    end
+    def rail_services = rail_link.css("span").map { _1.text.squish }.reject(&:empty?).first(3).join(" | ")
 
     before do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
@@ -99,7 +94,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(link["href"]).to eq(run_path(check.run))
       expect(link.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
       expect(head.text).to include("In sync")
-      rail = page.css(".signal-rail a")[1]
+      rail = rail_link
       expect(rail.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
       expect(rail.at_css("time").text).to eq("Checked about 2 hours ago")
     end
@@ -108,14 +103,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       old = checked("fleet", "failed")
       old.update!(checked_at: 3.hours.ago)
       get instance_path(fleet, tab: "services")
-      dump("services-old-result")
       expect(head.text).to include("Check failed")
       expect(rail_services).to start_with("Services | Check failed")
 
       post check_services_instance_path(fleet)
       run = Run.last
       follow_redirect!
-      dump("services-checking")
       expect(head.text.squish).to include("Ansible check started less than a minute ago: Checking")
       expect(head.text).not_to include("Check failed")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
@@ -125,6 +118,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.css(".signal-rail .signal-fail")).to be_empty
       # The page listens for runs, so the worker's claim and finish refresh it (Run#broadcast_state).
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).to include("runs")
+      # A service's own tab says so in its About card too.
+      get instance_path(fleet, tab: "docker")
+      about = page.at_css("section[aria-labelledby=about_heading]")
+      expect(about.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checking · started less than a minute ago")
+      expect(about.text).not_to include("Check failed")
+      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
 
       run.claim!(worker: "w1")
       get instance_path(fleet, tab: "services")
@@ -134,12 +133,15 @@ RSpec.describe "Services", :signed_in, type: :request do
       run.finish!("succeeded")
       expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:runs)
       get instance_path(fleet, tab: "services")
-      dump("services-new-result")
       expect(head.text.squish).to include("Ansible check less than a minute ago: In sync")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
       expect(head.at_css(".chip")).to be_nil
       expect(page.at_css("article.svc-card").text).to include("In step")
       expect(rail_services).to eq("Services | 1 service, in sync | Checked less than a minute ago")
+      get instance_path(fleet, tab: "docker")
+      about = page.at_css("section[aria-labelledby=about_heading]")
+      expect(about.text).to include("In sync")
+      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).not_to include("runs")
     end
 
