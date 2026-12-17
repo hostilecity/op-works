@@ -194,6 +194,17 @@ RSpec.describe "PostgreSQL jobs" do
       expect(lines(perform("postgres_maintenance", action: "terminate", database: "postgres", pid: 48_211, started:)).last).to eq("Failed: Session 48211 isn't one the last read listed idle in a transaction.")
       expect(lines(perform("postgres_maintenance", action: "terminate", database: "shadetree_production_queue", pid: 48_211, started: started + 1)).last)
         .to eq("Failed: Session 48211 isn't one the last read listed idle in a transaction.")
+      odd = server["sessions"].first.dup.tap { _1[0] = 48_400; _1[1] = "Odd DB" }
+      play(*report(server: server.merge("sessions" => [ odd ])))
+      perform("postgres_read")
+      expect(described_class.refusal(PostgresRead.sole, "action" => "terminate", "database" => "postgres", "pid" => 48_400, "started" => started))
+        .to eq("Session 48400 is in \"Odd DB\", a database name the console can't check and quote, so it can't end it. End it by hand: docker exec -u postgres postgres " \
+               "psql -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = 48400 AND extract(epoch FROM backend_start)::bigint = #{started} " \
+               "AND state LIKE 'idle in transaction%'\".")
+      # No command from numbers that aren't whole and positive.
+      [ { "pid" => 7, "started" => nil }, { "pid" => "7; DROP", "started" => started }, { "pid" => 7, "started" => -1 } ].each do |odd_session|
+        expect(described_class.unquotable(odd_session.merge("database" => "Odd DB"))).to end_with("Refresh, and end it by hand with pg_terminate_backend if it is still idle in a transaction.")
+      end
       PostgresRead.sole.update!(read_at: now - 3.hours)
       expect(lines(perform("postgres_maintenance", action: "vacuum", database: "shadetree_production")).last).to eq("Failed: The last read is from 16 Dec 11:02 UTC, over two hours ago: press Refresh first.")
       PostgresRead.delete_all
@@ -319,7 +330,8 @@ RSpec.describe "PostgreSQL jobs" do
       expect(run).to have_attributes(state: "succeeded", summary: "Replaced shadetree_production on shadetree with its backup as at 2026-12-16 13:50:00 UTC, after a full backup. " \
                                                                   "The database it replaced is kept as shadetree_production_before_202612161402, taking no connections: drop it once the app is right.")
       expect(calls.last["env"]).to eq("OP_WORKS_RESTORE_DATABASE" => "shadetree_production", "OP_WORKS_RESTORE_INTO" => "shadetree_production_restoring",
-                                      "OP_WORKS_RESTORE_TIME" => "2026-12-16 13:50:00", "OP_WORKS_RESTORE_MODE" => "replace", "OP_WORKS_RESTORE_KEEP" => "shadetree_production_before_202612161402")
+                                      "OP_WORKS_RESTORE_TIME" => "2026-12-16 13:50:00", "OP_WORKS_RESTORE_MODE" => "replace", "OP_WORKS_RESTORE_KEEP" => "shadetree_production_before_202612161402",
+                                      "OP_WORKS_RESTORE_DEADLINE" => (now + Runs::RestoreJob::REPLACE_TIMEOUT).to_i.to_s)
       expect(Runs::Command).to have_received(:new).with(anything, hash_including(timeout: Runs::RestoreJob::REPLACE_TIMEOUT)).at_least(:once)
       expect(Runs::RestoreJob::REPLACE_TIMEOUT).to be > (Runs::RestoreJob::ANSIBLE_TIMEOUT + 6.hours)
     end
@@ -332,6 +344,10 @@ RSpec.describe "PostgreSQL jobs" do
       expect(lines(replace).last).to eq("Failed: A backup is running (op-works-backup-full.service, started 16 Dec 13:58 UTC): nothing was made or changed. Try again once it ends.")
       play("OP_WORKS_RESTORE_BUSY #{[ 'op-works-backup.service', 0 ].to_json}", "OP_WORKS_RESTORE_NOT_REPLACED", recap: "ok=9 changed=4 unreachable=0 failed=1")
       expect(lines(replace).last).to eq("Failed: A backup is running (op-works-backup.service): nothing was replaced. Try again once it ends; the restored copy is kept as shadetree_production_restoring.")
+      fake.join("out").write("fatal: [#{host_name}]: FAILED! => {\n    \"msg\": \"OP_WORKS_RESTORE_NO_TIME The restore took too long.\"\n}\n" \
+                             "ok: [#{host_name}] => {\n    \"msg\": \"OP_WORKS_RESTORE_NOT_REPLACED\"\n}\nPLAY RECAP ****\n#{host_name} : ok=9 changed=4 unreachable=0 failed=1\n")
+      expect(lines(replace).last).to eq("Failed: The restore took too long to leave time for the full backup before the run's deadline: nothing was replaced, " \
+                                        "shadetree_production was never cut off, and the restored copy is kept as shadetree_production_restoring.")
       play("OP_WORKS_RESTORE_STOPPED", recap: "ok=9 changed=4 unreachable=1 failed=0")
       expect(lines(replace).last).to eq("Failed: The replace stopped part-way: 1 unreachable, 0 failed, after shadetree_production stopped taking connections: follow the runbook to finish or undo it (docs/runbooks/console-setup.md).")
       play("OP_WORKS_RESTORE_EXISTS", recap: "ok=1 changed=0 unreachable=0 failed=1")
