@@ -72,6 +72,11 @@ RSpec.describe Generated::TenantAccessFile do
     noted = file("rules" => [ state["rules"].first.merge("reason" => %(say "${var.x}" and %{if}\\)) ], "egress" => [], "moved" => [])
     expect(noted.body).to include(%(note = "say \\"$${var.x}\\" and %%{if}\\\\"))
     expect(file.content).not_to eq(file("rules" => state["rules"].map { _1.merge("reason" => "other") }).content)
+    # JSON's \b and \f aren't HCL escapes: a note holding them (from before notes were cleaned) is written as \u0008, \u000c.
+    raw = file("rules" => [ state["rules"].first.merge("reason" => "a\bb\fc\\b") ], "egress" => [], "moved" => []).body[/note = "[^\n]*?", source/]
+    expect(raw).to eq(%(note = "a\\u0008b\\u000cc\\\\b", source))
+    expect(raw).not_to match(/(?<!\\)\\[bf]/)
+    expect(described_class.note(" a\bb\fc\n\td\u0000e#{'x' * 300}")).to eq("abc de#{'x' * 194}")
   end
 
   it "keeps the same alias names the VMs' own files had (AccessFile.alias_name), so a migrated object keeps its name" do

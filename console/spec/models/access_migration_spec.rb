@@ -130,6 +130,15 @@ RSpec.describe AccessMigration do
     expect(form.errors.full_messages.sole).to start_with("The files can't be merged: tenant shadetree is private, which takes grants only from protected tenants:")
   end
 
+  it "cleans migrated notes of control characters, so the tenant's file stays valid HCL" do
+    vm_file!("stg-shadetree", stg_state.merge("grants" => [ stg_state["grants"].first.merge("reason" => "tun\bnel\nok") ],
+                                              "egress" => [ stg_state["egress"].first.merge("reason" => "err\fors") ]))
+    state = migration.state
+    expect(state["rules"].find { _1["source"] == "lb" }["reason"]).to eq("smoke; tunnel ok")
+    expect(state["egress"].first["reason"]).to eq("errors")
+    expect(migration.file.content).not_to match(/(?<!\\)\\[bf]/)
+  end
+
   it "migrates an internet grant's port forward with its WAN port" do
     new_tenant!("web", posture: "public")
     web = placed_vm!("web", "web-1")

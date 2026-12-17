@@ -64,7 +64,7 @@ class AccessMigration
     vms = files.to_h do |name, s|
       [ name, { "host" => s["host"], "ports" => s["exposures"].to_h.transform_values { { "ports" => Array(_1["ports"]), "protocol" => _1["protocol"] } } } ]
     end
-    { "tenant" => key, "vms" => vms, "rules" => rules(files), "egress" => files.flat_map { |_, s| s["egress"].to_a }.uniq { _1["id"] } }
+    { "tenant" => key, "vms" => vms, "rules" => rules(files), "egress" => files.flat_map { |_, s| s["egress"].to_a }.uniq { _1["id"] }.map { |e| e["reason"].present? ? e.merge("reason" => Generated::TenantAccessFile.note(e["reason"])) : e } }
   end
 
   # The grants of every file, one rule per source, each grant a target keeping its id. A rule's note is its grants', its
@@ -76,7 +76,7 @@ class AccessMigration
       rule = { "id" => "r#{first['id'].to_s[1..]}", "from" => from } # its first grant's hex, so a rule reads the same each time
       rule["source"] = source if source
       rule.merge!(first.slice("source_host", "source_network")) if from == "instance"
-      reason = held.filter_map { |_, g| g["reason"].presence }.uniq.join("; ").first(Generated::AccessFile::REASON)
+      reason = Generated::TenantAccessFile.note(held.filter_map { |_, g| Generated::TenantAccessFile.note(g["reason"]).presence }.uniq.join("; "))
       rule["reason"] = reason if reason.present?
       rule.merge("targets" => held.map { |vm, g| { "id" => g["id"], "vm" => vm, "port" => g["exposure"], "wan_port" => g["wan_port"] }.compact })
     end

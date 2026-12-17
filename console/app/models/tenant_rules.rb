@@ -124,11 +124,12 @@ class TenantRules
   # The open change when it changes a rule's note (on main and in the change, the notes differing).
   def note_change(was, is) = was && is && was["reason"].to_s != is["reason"].to_s ? held.change : nil
 
+  # A change of the note alone leaves the rule Active: its note shows as pending instead (note_change).
   def status_of(was, is)
     return :pending unless was
     return :removing unless is
 
-    was == is ? :active : :editing
+    was.except("reason") == is.except("reason") ? :active : :editing
   end
 
   # The targets as the change leaves them, and those it takes away, each marked while an edit is open.

@@ -37,6 +37,10 @@ module Generated
 
     def self.new_id(kind) = AccessFile.new_id(kind)
 
+    # A note as it's saved: shown in one table cell and written into the file, so newlines and tabs become one space and
+    # every other control character goes, then trimmed to REASON characters.
+    def self.note(value) = value.to_s.gsub(/[\t\n\r\v]+/, " ").gsub(/[[:cntrl:]]/, "").strip.first(AccessFile::REASON)
+
     # The alias names, as the per-VM files had them (AccessFile.alias_name), so a migrated object keeps its name.
     def self.host_alias(vm) = AccessFile.alias_name("host", vm)
 
@@ -230,7 +234,10 @@ module Generated
     def quote(value) = value.to_s.to_json
 
     # A note, as an HCL string: quoted, its template sequences (${ and %{) escaped, so it's only ever text.
-    def text(value) = quote(value).gsub("${", "$${").gsub("%{", "%%{")
+    # JSON's \b and \f aren't HCL escapes: those characters are written as \u0008 and \u000c (note strips them anyway).
+    def text(value)
+      quote(value).gsub(/\\(\\|b|f)/) { { "\\" => "\\\\", "b" => "\\u0008", "f" => "\\u000c" }.fetch(Regexp.last_match(1)) }.gsub("${", "$${").gsub("%{", "%%{")
+    end
 
     def list(values) = "[#{values.map { quote(_1) }.join(', ')}]"
 

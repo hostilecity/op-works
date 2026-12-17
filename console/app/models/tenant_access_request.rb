@@ -197,7 +197,7 @@ class TenantAccessRequest
     rule["targets"] = picked_targets(rule, [])
     raise ArgumentError, "choose at least one target" if rule["targets"].empty?
 
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON)
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"])
     state["rules"] << rule
     state
   end
@@ -207,7 +207,7 @@ class TenantAccessRequest
     rule["targets"] = picked_targets(rule, rule["targets"])
     return after_remove_rule(state) if rule["targets"].empty? # unticking every target removes the rule
 
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON) if params.key?("reason")
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"]) if params.key?("reason")
     state
   end
 
@@ -221,7 +221,7 @@ class TenantAccessRequest
     source = "tenant:#{params['source_tenant']}"
     rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == params["source_tenant"].to_s }
     unless rule
-      rule = source_rule(source).merge("targets" => [], "reason" => params["reason"].to_s.strip.first(Generated::AccessFile::REASON))
+      rule = source_rule(source).merge("targets" => [], "reason" => Generated::TenantAccessFile.note(params["reason"]))
       state["rules"] << rule
     end
     key = params["target"].to_s
@@ -233,7 +233,7 @@ class TenantAccessRequest
 
   def after_note(state)
     rule = (state["rules"] + state["egress"]).find { _1["id"] == params["id"].to_s } or raise ArgumentError, "that rule isn't there any more"
-    rule["reason"] = params["reason"].to_s.strip.first(Generated::AccessFile::REASON)
+    rule["reason"] = Generated::TenantAccessFile.note(params["reason"])
     state
   end
 
@@ -244,7 +244,7 @@ class TenantAccessRequest
     end
 
     egress = { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
-               "protocol" => params["protocol"].to_s, "reason" => params["reason"].to_s.strip.first(Generated::AccessFile::REASON) }
+               "protocol" => params["protocol"].to_s, "reason" => Generated::TenantAccessFile.note(params["reason"]) }
     if state["egress"].any? { _1.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
       raise ArgumentError, "tenant #{tenant.name} already reaches #{egress['alias']} on #{egress['ports'].tr(':', '-')}/#{egress['protocol'].downcase}"
     end

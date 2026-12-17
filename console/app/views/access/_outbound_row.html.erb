@@ -3,7 +3,7 @@
     and its menu. %>
 <%# locals: (row:, tenant:, actionable:) %>
 <% usable = actionable && !row.builtin? && row.status != :removing %>
-<tr id="out-<%= row.id || "built-#{row.label.parameterize}-#{row.ports.parameterize}" %>" class="<%= { builtin: "built", pending: "pending", removing: "pending removing" }[row.status] %><%= ' warnrow' if row.warning %>">
+<tr id="out-<%= row.id || "built-#{row.label.parameterize}-#{row.ports.parameterize}" %>" class="<%= { builtin: "built", pending: "pending", editing: "pending", removing: "pending removing" }[row.status] %><%= ' warnrow' if row.warning %>">
   <td class="r-src-cell">
     <div class="r-ent"><%= rule_icon(row.kind) %><div class="r-txt">
       <span class="r-src"><%= row.label %><% if row.kind == :alias %><span class="sr-only"> </span><span class="pill off r-tag">alias</span><% end %></span>
