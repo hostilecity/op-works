@@ -1,0 +1,13 @@
+<%# The GitHub runner tab (SERVICE-TABS-RUNNER; mockup services-v3-runner.html): the read's age and tiles, then the
+    current and last jobs beside the Runner card and the About card. %>
+<%# locals: (instance:, marketplace:, entry:, read:) %>
+<div class="flex flex-col gap-4">
+  <%= render "runner_status", instance:, read: %>
+  <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
+    <div class="flex min-w-0 flex-col gap-4"><%= render "runner_jobs", instance:, read: %></div>
+    <div class="flex min-w-0 flex-col gap-4">
+      <%= render "runner_card", instance:, read: %>
+      <%= render "service_about", instance:, marketplace:, entry: %>
+    </div>
+  </div>
+</div>

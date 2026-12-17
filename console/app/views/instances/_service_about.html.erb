@@ -35,4 +35,7 @@
     <% end %>
     <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
   </div>
+  <% if entry.name == "github_runner" %>
+    <p class="hint text-[12.5px]">Changing labels or the repository means removing the registration in GitHub and installing again with a new token.</p>
+  <% end %>
 </section>

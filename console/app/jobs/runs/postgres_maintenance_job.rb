@@ -53,8 +53,23 @@ module Runs
         end
       else
         session = read.idle_session(values["pid"])
+        return unquotable(session) if session && !session["database"].to_s.match?(Runs::Parameters::IDENTIFIER)
         "Session #{values['pid']} isn't one the last read listed idle in a transaction." unless session && session.values_at("database", "started") == values.values_at("database", "started")
       end
+    end
+
+    # A session in a database whose name the console can't check and quote (a quoted, mixed-case name): ended by hand.
+    # The command matches the same session the console would: its pid, its backend start and still idle in a
+    # transaction, so a pid reused since the read is left alone. Both numbers are checked as whole numbers first.
+    def self.unquotable(session)
+      head = "Session #{session['pid']} is in #{session['database'].to_s.inspect}, a database name the console can't check and quote, so it can't end it."
+      pid, started = Integer(session["pid"]), Integer(session["started"])
+      raise ArgumentError unless pid.positive? && started.positive?
+
+      "#{head} End it by hand: docker exec -u postgres postgres psql -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = #{pid} " \
+        "AND extract(epoch FROM backend_start)::bigint = #{started} AND state LIKE 'idle in transaction%'\"."
+    rescue ArgumentError, TypeError
+      "#{head} Refresh, and end it by hand with pg_terminate_backend if it is still idle in a transaction."
     end
 
     def self.title(values)

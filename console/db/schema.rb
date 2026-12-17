@@ -372,6 +372,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_030000) do
     t.check_constraint "stream::text = ANY (ARRAY['out'::character varying::text, 'console'::character varying::text])", name: "run_log_lines_stream_valid"
   end
 
+  create_table "runner_reads", force: :cascade do |t|
+    t.string "tenant", limit: 63, null: false
+    t.string "name", limit: 63, null: false
+    t.bigint "run_id"
+    t.string "state", limit: 16, null: false
+    t.datetime "read_at", null: false
+    t.jsonb "vm", default: {}, null: false
+    t.jsonb "jobs", default: [], null: false
+    t.jsonb "scanned_runs", default: [], null: false
+    t.datetime "jobs_read_at"
+    t.string "jobs_note", limit: 300
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["run_id"], name: "index_runner_reads_on_run_id"
+    t.index ["tenant", "name"], name: "index_runner_reads_on_tenant_and_name", unique: true
+    t.check_constraint "jsonb_typeof(jobs) = 'array'::text AND jsonb_typeof(scanned_runs) = 'array'::text AND jsonb_typeof(vm) = 'object'::text", name: "runner_reads_json_shapes"
+    t.check_constraint "state::text = ANY (ARRAY['online'::character varying, 'busy'::character varying, 'offline'::character varying, 'unreachable'::character varying, 'failed'::character varying]::text[])", name: "runner_reads_state_known"
+  end
+
   create_table "runs", force: :cascade do |t|
     t.string "job_type", limit: 32, null: false
     t.string "state", limit: 32, default: "queued", null: false
@@ -402,7 +421,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_030000) do
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
     t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -542,6 +561,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_030000) do
   add_foreign_key "postgres_reads", "runs", on_delete: :nullify
   add_foreign_key "root_holds", "change_requests", on_delete: :cascade
   add_foreign_key "run_log_lines", "runs", on_delete: :cascade
+  add_foreign_key "runner_reads", "runs", on_delete: :nullify
   add_foreign_key "second_factor_recovery_codes", "second_factors", on_delete: :cascade
   add_foreign_key "second_factors", "operators"
   add_foreign_key "service_checks", "runs"

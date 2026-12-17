@@ -3,8 +3,11 @@
     a read of the server, its backups, hygiene, databases and largest tables. What else the other tabs show is their own
     issue (SERVICE-TABS-DOCKER, SERVICE-TABS-RUNNER). %>
 <%# locals: (instance:, marketplace:, entry:) %>
+<% runner = entry.name == "github_runner" %>
 <% if entry.name == "postgres" %>
   <%= render "postgres_tab", instance:, marketplace:, entry: %>
+<% elsif runner %>
+  <%= render "runner_tab", instance:, marketplace:, entry:, read: (read = RunnerRead.for(instance)) %>
 <% else %>
   <%= render "service_about", instance:, marketplace:, entry: %>
 <% end %>
@@ -12,4 +15,6 @@
   <%= render "service_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:remove] == entry.name %>
   <%= render "service_remove", instance:, marketplace:, entry: %>
+<% elsif runner && params[:restart] == "runner" %>
+  <%= render "runner_restart", instance:, read: %>
 <% end %>

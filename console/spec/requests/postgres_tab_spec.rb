@@ -301,6 +301,14 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(flash[:alert]).to eq("Nothing was run: Session 0 isn't one the last read listed idle in a transaction.")
       post maintain_postgres_instance_path(vm), params: { maintenance: { action: "reindex", database: "shadetree_production", scope: "table" } }
       expect(flash[:alert]).to eq("Nothing was run:  isn't a table the last read listed.")
+      # A session in a database the console can't quote: no End session, and why, on the tab and in the dialog.
+      odd = data["sessions"].first.merge("pid" => 48_400, "database" => "Odd DB")
+      PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("sessions" => [ odd ]))
+      get instance_path(vm, tab: "postgres")
+      expect(page.css("section#hygiene .al a").map(&:text)).not_to include("End session")
+      expect(page.at_css("section#hygiene").text).to include("Session 48400 is in \"Odd DB\", a database name the console can't check and quote", "WHERE pid = 48400 AND extract(epoch FROM backend_start)::bigint = #{odd['started']}")
+      get instance_path(vm, tab: "postgres", dialog: "terminate", pid: 48_400, started: odd["started"], database: "Odd DB")
+      expect(dialog.at_css(".svc-callout").text).to include("can't check and quote")
       allow(Runs::PostgresMaintenanceJob).to receive(:refusal).and_return(nil)
       post maintain_postgres_instance_path(vm), params: { maintenance: "x" }
       expect(flash[:alert]).to eq("Nothing was run: action is required and database is required.")

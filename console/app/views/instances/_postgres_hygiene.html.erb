@@ -34,7 +34,11 @@
         <div class="t">
           <b>A session idle in a transaction for <%= pg_duration(s["seconds"]) %></b>
           <p class="pg-small"><span class="font-mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="font-mono break-all"><%= s["statement"] %></span> (values hidden)</p>
-          <div class="al"><%= link_to "End session", instance_path(instance, tab: "postgres", dialog: "terminate", pid: s["pid"], started: s["started"], database: s["database"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
+          <% if s["database"].to_s.match?(Runs::Parameters::IDENTIFIER) %>
+            <div class="al"><%= link_to "End session", instance_path(instance, tab: "postgres", dialog: "terminate", pid: s["pid"], started: s["started"], database: s["database"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
+          <% else %>
+            <p class="pg-small mt-1.5"><%= Runs::PostgresMaintenanceJob.unquotable(s) %></p>
+          <% end %>
         </div>
       </li>
     <% end %>
