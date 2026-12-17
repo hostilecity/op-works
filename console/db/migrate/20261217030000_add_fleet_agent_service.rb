@@ -9,8 +9,22 @@
 # - instances.fleet_liveness and fleet_read_at: whether fleet-cmdb has the host online, as the worker last read it.
 # - instances.fleet_agent goes: whether a VM has the agent is whether its services file lists fleet_agent.
 # - The request's sealed token goes (token_box, token_saved_at, token_expires_at): no token is ever stored now.
+# - A request still pre-registering (proposing, fleet_state registering) can't go on: its fleet_preregister job is gone.
+#   It fails, saying to request the VM again with the agent as a service; its run, queued or running, ends too.
 class AddFleetAgentService < ActiveRecord::Migration[8.1]
+  STOPPED = "FLEET-AGENT-SERVICE stopped this request while it pre-registered its host: the fleet agent is a service now. " \
+            "Request the VM again, picking the fleet agent in its Services step".freeze
+
   def up
+    execute(<<~SQL.squish)
+      UPDATE change_requests SET state = 'failed', fleet_state = 'register_failed', fleet_note = #{connection.quote(STOPPED)},
+             failure = #{connection.quote(STOPPED)}, updated_at = now()
+      WHERE state = 'proposing' AND fleet_state = 'registering'
+    SQL
+    execute(<<~SQL.squish)
+      UPDATE runs SET state = 'failed', failure_reason = 'refused', finished_at = now(), updated_at = now()
+      WHERE job_type = 'fleet_preregister' AND state IN ('queued', 'running')
+    SQL
     add_column :instances, :fleet_host_id, :bigint
     add_column :instances, :fleet_liveness, :string, limit: 16
     add_column :instances, :fleet_read_at, :datetime

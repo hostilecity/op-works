@@ -14,7 +14,8 @@ module Runs
 
     job_type "fleet_retire"
     KINDS = %w[retire services].freeze
-    parameter :change_request, :change_request, state: %w[applied]
+    # A retire's once applied (its VM gone); a Remove's from its apply on, once Ansible has uninstalled the agent.
+    parameter :change_request, :change_request, state: %w[applied applying failed]
 
     def execute(run, log)
       change = change_request(run)

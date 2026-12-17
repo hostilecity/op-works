@@ -19,8 +19,8 @@ depends_on: []
 inputs: {}
 ports: []
 check: >-
-  An enrolled agent is left as it is, so a rerun changes nothing; the check fails unless fleet-agent.service is active and
-  no first-boot token file is left. Updates come from fleet-cmdb's rollouts.
+  An enrolled agent is left as it is, so a rerun changes nothing; the check fails unless fleet-agent.service is active. A
+  token file an earlier first-boot enrollment left is removed. Updates come from fleet-cmdb's rollouts.
 uninstall: >-
   Ansible runs fleet-agent uninstall, which stops the agent and removes its service, binaries, credential and state.
   The worker then retires the host in fleet-cmdb, if the console pre-registered it; otherwise retire it there by hand.

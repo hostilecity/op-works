@@ -252,13 +252,15 @@ class ChangeRequest < ApplicationRecord
   # an instance or a pending change has a retired VM's name again (review R107-B1): its new host isn't this one, and
   # fleet-cmdb's answers are about hosts as they are now; nor, for a Remove, once the VM's host is another (the agent
   # installed again since).
-  def fleet_retire? = fleet_kind? && applied? && fleet_state.nil?
+  # A Remove's starts while its apply runs, as soon as Ansible has uninstalled the agent.
+  def fleet_retire? = fleet_kind? && fleet_state.nil? && (applied? || (removes_agent? && applying?))
 
+  # A Remove's again even when the rest of its apply failed: the agent was uninstalled first.
   def fleet_retire_again?
-    return false unless fleet_kind? && applied? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state)
-    return !name_in_use? if kind == "retire"
+    return false unless fleet_kind? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state)
+    return applied? && !name_in_use? if kind == "retire"
 
-    fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
+    (applied? || (failed? && fleet_state.present?)) && fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
   end
 
   def fleet_kind? = kind == "retire" || removes_agent?

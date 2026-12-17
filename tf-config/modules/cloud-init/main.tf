@@ -38,6 +38,15 @@ variable "fleet_server_url" {
   default     = "https://fleet-vm.hostilecity.net"
 }
 
+# Deprecated (FLEET-AGENT-SERVICE): ignored. Kept so a request's branch from before the change, which still passes it,
+# validates; drop it once no such branch is open.
+variable "fleet_token" {
+  description = "Unused: the fleet agent is installed by the worker's Ansible run, never at first boot."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "test_disk_gb" {
   description = "For the image test boot only (P3-GATES, ADR 0014): the disk size the root filesystem must grow to. Set, the VM verifies the agent release without enrolling and reports its gates through guestinfo."
   type        = number

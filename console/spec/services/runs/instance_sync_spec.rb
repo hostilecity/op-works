@@ -119,4 +119,17 @@ RSpec.describe Runs::InstanceSync do
       expect(Instance.find_by!(name: "fleet").file_values).to eq(newer)
     end
   end
+
+  # FLEET-AGENT-SERVICE (review of #313): a VM's fleet-cmdb host goes when the VM does, so one requested again under the
+  # name, which reuses the row, never takes it for its own.
+  it "forgets a removed VM's fleet-cmdb host, and a row seen again keeps none" do
+    old = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: Time.current)
+    json = { "configuration" => { "root_module" => { "module_calls" => { "other" => { "source" => "../../modules/vm" } } } } }
+    sync(tenant: "legacy/fleet", with: Runs::TerraformPlan.new(json))
+    expect(old.reload).to have_attributes(removed_at: be_present, fleet_host_id: nil, fleet_liveness: nil, fleet_read_at: nil)
+    old.update_columns(fleet_host_id: 245) # as if anything had kept it
+    json["configuration"]["root_module"]["module_calls"]["web"] = { "source" => "../../modules/vm" }
+    sync(tenant: "legacy/fleet", with: Runs::TerraformPlan.new(json))
+    expect(old.reload).to have_attributes(removed_at: nil, fleet_host_id: nil)
+  end
 end

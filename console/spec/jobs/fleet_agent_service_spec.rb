@@ -76,7 +76,8 @@ RSpec.describe "The fleet agent as a service" do
     recap
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
-      "ansible-playbook" => %(echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo) }.each do |tool, body|
+      # recap_main, when there, is playbook.yml's alone: the uninstall finished, the services didn't.
+      "ansible-playbook" => %(echo "PLAY RECAP ****"; if [ "$1" = playbook.yml ] && [ -f "#{fake}/recap_main" ]; then cat "#{fake}/recap_main"; else cat "#{fake}/recap"; fi; echo) }.each do |tool, body|
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
       fake.join(tool).chmod(0o755)
     end
@@ -109,8 +110,11 @@ RSpec.describe "The fleet agent as a service" do
   it "asks for no token when fleet-cmdb has the stored host enrolled, a new one when it is pending, and a new host when it is gone" do
     instance.update!(fleet_host_id: 245)
     reads(245, state: "active", liveness: "online")
-    expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan")
+    expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245") # which host to retire, if the agent isn't there
     expect(lines(@run)).to include("fleet-cmdb has stg-shadetree's host #245 enrolled: no token is needed, and an agent that runs is left as it is.")
+
+    reads(245, state: "active", liveness: "offline")
+    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb has host #245 enrolled but offline, so no agent may be installed: retire #245 in fleet-cmdb, then apply")
 
     reads(245, state: "pending")
     renewal = stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(issued(245))
@@ -138,8 +142,10 @@ RSpec.describe "The fleet agent as a service" do
     expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #245 is other's, in fleet (Legacy): nothing was taken from it. Retire it in fleet-cmdb, or check other")
 
     exists.(246)
+    reads(246, state: "active", liveness: "offline")
+    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb has host #246 enrolled but offline, so no agent may be installed: retire #246 in fleet-cmdb, then apply")
     reads(246, state: "active")
-    expect(env_for).not_to have_key("OP_WORKS_FLEET_TOKEN")
+    expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "246")
     expect(lines(@run).join).to include("fleet-cmdb has an enrolled host named stg-shadetree (#246) that the console didn't record for this VM")
     expect(instance.reload.fleet_host_id).to be_nil # not taken for this VM's: Remove can't retire it
 
@@ -194,7 +200,20 @@ RSpec.describe "The fleet agent as a service" do
     instance.update!(fleet_host_id: 245)
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
     expect(change.state).to eq("applied")
-    expect(lines(change.apply_run).last).to eq("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+    expect(lines(change.apply_run)).to include("Couldn't start retiring the host in fleet-cmdb (ConnectionTimeoutError); the change's page offers it again.")
+  end
+
+  it "retires the host as soon as the uninstall finished, even when the services then fail" do
+    instance.update!(fleet_host_id: 245)
+    answer("recap_main", "#{host_name} : ok=1 changed=0 unreachable=0 failed=1 skipped=0")
+    change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
+    expect(change).to have_attributes(state: "failed", fleet_host_id: 245, fleet_state: "retiring")
+    expect(change.fleet_run).to have_attributes(job_type: "fleet_retire")
+    expect(playbooks).to eq(%w[fleet_agent_remove.yml playbook.yml])
+    change.update_columns(fleet_state: "retire_failed")
+    expect(change.reload.fleet_retire_again?).to be(true) # the agent is gone either way
+    change.update_columns(fleet_state: nil)
+    expect(change.reload.fleet_retire_again?).to be(false) # nothing says the uninstall ran
   end
 
   it "applies nothing else when the uninstall doesn't finish" do

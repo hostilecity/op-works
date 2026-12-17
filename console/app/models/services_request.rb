@@ -197,9 +197,10 @@ class ServicesRequest
     return "#{family}." if family
     return "The fleet agent needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml." unless Integrations::FleetCmdb.ready?
 
-    removal = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied")
-                           .where.not(fleet_state: nil).order(:id).last
-    return nil unless removal && %w[retiring retire_failed unchecked].include?(removal.fleet_state)
+    # The latest Remove of it whose apply got as far as the uninstall: its retire not started (nil), under way or failed.
+    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: %w[applied failed])
+    removal = changes.order(id: :desc).find(&:removes_agent?)
+    return nil unless removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
 
     "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
   end

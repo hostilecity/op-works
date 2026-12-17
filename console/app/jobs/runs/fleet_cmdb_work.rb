@@ -14,6 +14,8 @@ module Runs
 
         next { "change_request" => "is a #{change.kind}, not a #{self::KINDS.join(' or ')}" } unless self::KINDS.include?(change.kind)
 
+        next { "change_request" => "is #{change.state.humanize(capitalize: false)}, not applied" } if change.kind == "retire" && !change.applied?
+
         { "change_request" => "doesn't remove the fleet agent" } if change.kind == "services" && !change.removes_agent?
       end
       # One fleet-cmdb run per change at a time.

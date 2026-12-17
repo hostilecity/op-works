@@ -458,10 +458,17 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(change.files.sole["services"]["services"]).to eq("docker" => {})
 
       # Once applied, its host must be retired before the agent can be installed again.
-      change.update_columns(state: "applied", fleet_state: "retire_failed")
       InstanceService.where(name: "fleet").update_all(services: { "docker" => {} })
+      [ [ "applied", "retire_failed" ], [ "applied", nil ], [ "failed", "retiring" ] ].each do |state, fleet_state|
+        change.update_columns(state:, fleet_state:)
+        post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
+        expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} removed the fleet agent and hasn't retired its host in fleet-cmdb"), [ state, fleet_state ].inspect
+      end
+      change.update_columns(state: "failed", fleet_state: nil) # failed before the uninstall: nothing to wait for
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
-      expect(page.at_css("[role=alert]").text).to include("Change ##{change.id} removed the fleet agent and hasn't retired its host in fleet-cmdb")
+      expect(ChangeRequest.last.title).to eq("Install Fleet agent on fleet in fleet")
+      ChangeRequest.last.update_columns(state: "rejected")
+      change.update_columns(state: "applied")
       change.update_columns(fleet_state: "retired")
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
       expect(ChangeRequest.last.title).to eq("Install Fleet agent on fleet in fleet")

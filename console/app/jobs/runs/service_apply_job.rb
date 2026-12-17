@@ -44,7 +44,7 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
-          uninstall_agent!(log, workspace, host, env, change) if change.removes_agent?
+          remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
           recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
           unless recap&.finished?
             raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
@@ -57,23 +57,24 @@ module Runs
         end
       end
       follow_up(change, log)
-      retire_removed_agent(change, run, log) if change.removes_agent?
     end
 
     private
 
-    # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services.
-    def uninstall_agent!(log, workspace, host, env, change)
+    # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
+    # has finished, the host is retired, whatever the rest of the apply does (the agent is gone either way).
+    def remove_agent!(log, workspace, host, env, change, run)
       recap = playbook(log, workspace, host, env, check: false, file: "fleet_agent_remove.yml")
-      return if recap&.finished?
+      return retire_removed_agent(change, run, log) if recap&.finished?
 
       raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
 
     # Once the agent is uninstalled, its host in fleet-cmdb: retired by the id the instance stored, in a run of its own,
-    # so fleet-cmdb being down never undoes the apply; the change's page offers it again. A host the console didn't
-    # pre-register isn't retired: the change says to retire it by hand.
+    # started at once, so fleet-cmdb being down never undoes the apply and a later failure of the services never leaves
+    # the host enrolled; the change's page offers it again. A host the console didn't pre-register isn't retired: the
+    # change says to retire it by hand.
     def retire_removed_agent(change, run, log)
       id = Instance.current.find_by(tenant: change.root, name: change.instance_name)&.fleet_host_id
       unless id

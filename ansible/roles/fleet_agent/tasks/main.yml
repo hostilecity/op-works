@@ -9,6 +9,7 @@
     that:
       - fleet_agent_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
       - fleet_agent_server is match('^https://[a-z0-9.-]+(:[0-9]{1,5})?$')
+      - fleet_agent_host_id is match('^[0-9]{0,18}$')
     fail_msg: >-
       fleet_agent_version must be a release such as 0.1.1 (tf-config/generated/fleet_agent.tfvars, Settings, Fleet agent),
       and the server an https:// address with no path.
@@ -40,11 +41,15 @@
     - name: Download, check and enroll the agent
       when: not fleet_agent_config_file.stat.exists and not ansible_check_mode
       block:
+        # Without a token: fleet-cmdb has this VM's host enrolled (the worker says which), but its agent isn't here, so
+        # applying again would fail the same way until that host is retired; or a laptop run set none.
         - name: Refuse without a token
           ansible.builtin.fail:
             msg: >-
-              The agent isn't enrolled on this host and the run has no enrollment token. The console's worker gets one from
-              fleet-cmdb when it applies; a run from a laptop sets OP_WORKS_FLEET_TOKEN.
+              {{ ('fleet-cmdb has host #' ~ fleet_agent_host_id ~ ' enrolled but no agent is installed: retire #' ~ fleet_agent_host_id
+                  ~ ' in fleet-cmdb, then apply.') if fleet_agent_host_id | length > 0 else
+                 ('The agent is not enrolled on this host and the run has no enrollment token. The console worker gets one from fleet-cmdb '
+                  ~ 'when it applies; a run from a laptop sets OP_WORKS_FLEET_TOKEN.') }}
           when: fleet_agent_token | length == 0
 
         - name: Install the release keys op-works pins

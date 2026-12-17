@@ -14,6 +14,10 @@ fleet_agent_version: >-
 # a services file, a log or a command line). Used by one task, with no_log, and handed to the agent on its stdin.
 fleet_agent_token: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_TOKEN') }}"
 
+# When fleet-cmdb has the VM's host enrolled already, the worker gives no token but the host's id (not a secret), so a
+# run that finds no agent on the VM can say which host to retire before enrolling again.
+fleet_agent_host_id: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_HOST_ID') }}"
+
 # What the installer writes (fleet-cmdb's agent/README.md): an enrolled agent has its credential here.
 fleet_agent_config: /etc/fleet-agent/config.toml
 # Where the role keeps its own download-and-verify script and the pinned release keys.

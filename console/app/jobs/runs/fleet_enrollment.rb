@@ -18,6 +18,10 @@ module Runs
   module FleetEnrollment
     AGENT = ServiceCatalog::FLEET_AGENT
     NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations (with fleet_cmdb_dashboard_url in config/console.yml)".freeze
+    # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says this when
+    # it finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID); the worker says it first when fleet-cmdb has the
+    # host offline.
+    OFFLINE = "fleet-cmdb has host #%<id>d enrolled but offline, so no agent may be installed: retire #%<id>d in fleet-cmdb, then apply".freeze
 
     private
 
@@ -43,16 +47,17 @@ module Runs
       raise Runs::Failure.new("refused", "The fleet agent needs fleet-cmdb: #{@fleet_problem || NOT_READY}") unless @fleet
     end
 
-    # The environment the fleet_agent role reads for the VM named name in tenant: the agent API's address, and a token
-    # unless fleet-cmdb has the VM's host enrolled. {} when content (its services file) doesn't list the agent.
+    # The environment the fleet_agent role reads for the VM named name in tenant: the agent API's address, and a token,
+    # or, when fleet-cmdb has the VM's host enrolled already, that host's id (not a secret), so the role can say what to
+    # do if the agent isn't there. {} when content (its services file) doesn't list the agent.
     def fleet_env(log, tenant, name, content)
       return {} unless listed?(content)
 
       fleet_ready!
       instance = Instance.current.find_by(tenant:, name:) or raise Runs::Failure.new("refused", "#{name} isn't a VM in #{Tenants::Roots.label(tenant)} now")
-      token = fleet_token(log, instance)
+      token, enrolled = fleet_token(log, instance)
       env = { "OP_WORKS_FLEET_SERVER" => @fleet_url }
-      return env unless token
+      return env.merge("OP_WORKS_FLEET_HOST_ID" => enrolled.to_s) unless token
 
       log.add_secret("fleet_token", token)
       env.merge("OP_WORKS_FLEET_TOKEN" => token)
@@ -70,17 +75,25 @@ module Runs
       false
     end
 
+    # [token, nil], or [nil, the enrolled host's id].
     def fleet_token(log, instance)
       stored = instance.fleet_host_id && stored_host(instance)
       case stored&.enrollment_state
       when "active"
-        log.console("fleet-cmdb has #{instance.name}'s host ##{stored.id} enrolled: no token is needed, and an agent that runs is left as it is.")
-        return nil
+        return enrolled(log, instance, stored)
       when "pending"
         log.console("fleet-cmdb's host ##{stored.id} for #{instance.name} is pending: asking for a new one-time token for it.")
-        return @fleet.enrollment_token(stored.id).token
+        return [ @fleet.enrollment_token(stored.id).token, nil ]
       end
       preregister(log, instance)
+    end
+
+    # The stored host is enrolled: no token. Offline, its agent may be gone, and enrolling again needs it retired first.
+    def enrolled(log, instance, host)
+      raise Runs::Failure.new("refused", format(OFFLINE, id: host.id)) if host.liveness == "offline"
+
+      log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled: no token is needed, and an agent that runs is left as it is.")
+      [ nil, host.id ]
     end
 
     # The instance's stored host, or nil when fleet-cmdb has no such host any more.
@@ -93,6 +106,7 @@ module Runs
     end
 
     # A new host for the VM's name, its id stored before the token is used; or the host fleet-cmdb has under that name.
+    # [token, nil], or [nil, an enrolled host's id].
     def preregister(log, instance)
       name = instance.name
       log.console("Pre-registering #{name} in fleet-cmdb")
@@ -105,10 +119,10 @@ module Runs
       end
       instance.update_columns(fleet_host_id: issued.host.id)
       log.console("fleet-cmdb host ##{issued.host.id} is pending; its one-time token goes to this run alone (it expires #{issued.expires_at.utc.iso8601}).")
-      issued.token
+      [ issued.token, nil ]
     end
 
-    # fleet-cmdb has a host with the VM's name already (409 host_exists): its token, or nil.
+    # fleet-cmdb has a host with the VM's name already (409 host_exists): [its token, nil], or [nil, its id] when enrolled.
     def existing(log, instance, id)
       holder = Instance.current.where(fleet_host_id: id).where.not(id: instance.id).first
       if holder
@@ -118,9 +132,11 @@ module Runs
 
       host = @fleet.read_host(id)
       if host.enrollment_state == "active"
+        raise Runs::Failure.new("refused", format(OFFLINE, id:)) if host.liveness == "offline"
+
         log.console("fleet-cmdb has an enrolled host named #{instance.name} (##{id}) that the console didn't record for this VM: no token is asked. If its agent runs here, " \
                     "nothing changes, and Remove can't retire it (retire it in fleet-cmdb by hand); if not, retire host ##{id} in fleet-cmdb and apply again.")
-        return nil
+        return [ nil, id ]
       end
       unless host.managed && host.enrollment_state == "pending"
         raise Runs::Failure.new("refused", "fleet-cmdb already has a host named #{instance.name} (##{id}, #{host.enrollment_state}) that the console can't use. " \
@@ -130,7 +146,7 @@ module Runs
       log.console("fleet-cmdb already has a pending host named #{instance.name} (##{id}) the console pre-registered: asking for a new token for it.")
       issued = @fleet.enrollment_token(id)
       instance.update_columns(fleet_host_id: id)
-      issued.token
+      [ issued.token, nil ]
     end
 
     # After a run that installed or checked the agent: whether fleet-cmdb has the host online, for its card. A failure
