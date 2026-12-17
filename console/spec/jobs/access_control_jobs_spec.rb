@@ -186,6 +186,43 @@ RSpec.describe "Cloudflare Access runs" do
       expect(list.reload.addresses).to eq(%w[helper@example.com owner@example.com])
     end
 
+    it "can't reject an unfinished save; saving the old addresses again replaces it and, once applied, clears the block" do
+      ChangeRequest.create!(root: "shadetree", kind: "access_control", title: "Protect", state: "applied", merge_sha: "d" * 40, merged_at: Time.current, **ChangeRequest.requested_by(operator),
+                            files: [ { "access_control" => { "tenant" => "shadetree", "name" => "shadetree", "hostnames" => [ host("shadetree.example.com") ] } } ])
+      change
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      change.approve!(actor: operator, plan_hash: change.reload.plan_hash)
+      answer("apply_fails", "1")
+      Runs::ApplyJob.perform_now(change.reload.apply_run.id)
+      fake.join("apply_fails").delete
+      change.plan_again!(actor: operator)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", unfinished_save?: true)
+      expect(change.reject!(actor: operator)).to be(false) # some root may have the new addresses
+      expect(change.reload.state).to eq("waiting_for_approval")
+
+      back = AccessListRequest.new(operation: "save", name: "owner-only", addresses: [ "owner@example.com" ]) # the old addresses
+      again = back.submit!(actor: operator)
+      expect(again).to be_a(ChangeRequest)
+      expect(change.reload).to have_attributes(state: "superseded", superseded_by: again)
+      expect(ChangeRequest.unfinished_saves).to eq("owner-only" => change) # until the new save is applied
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(JSON.parse(tool_calls("terraform", "plan").last["env"]["TF_VAR_access_allow_lists"])).to eq("owner-only" => [ "owner@example.com" ])
+      again.approve!(actor: operator, plan_hash: again.reload.plan_hash)
+      Runs::ApplyJob.perform_now(again.reload.apply_run.id)
+      expect(again.reload.state).to eq("applied")
+      expect(ChangeRequest.unfinished_saves).to be_empty
+      expect(list.reload.addresses).to eq([ "owner@example.com" ])
+      expect(AccessListRequest.new(operation: "save", name: "owner-only", addresses: [ "owner@example.com" ]).tap(&:valid?).errors.full_messages.first).to include("Nothing changes")
+    end
+
+    it "refuses a save's plan that updates another list's policy" do
+      change
+      plan_json(policy_plan.tap { _1["resource_changes"].first["address"] = %(module.access_control_shadetree.cloudflare_zero_trust_access_policy.allow["team"]) })
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      expect(change.reload.failure).to include("but the plan would also update module.access_control_shadetree.cloudflare_zero_trust_access_policy.allow[\"team\"]")
+    end
+
     it "waits for a new approval when main's plan with the new addresses is no longer the approved one, and says so when the list is gone" do
       change
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)

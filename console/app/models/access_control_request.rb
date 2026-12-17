@@ -119,7 +119,8 @@ class AccessControlRequest
     return reason if reason
     return "Set up the State bucket in Settings, Integrations first." if bucket.blank?
 
-    open = ChangeRequest.pending.where(kind: "access_control").find { |change| change.files.any? { _1.dig("tenant_root", "tenant") == instance.tenant } }
+    # An open retire may take the variables out of the root, as an open install or removal may write them.
+    open = ChangeRequest.pending.where(kind: %w[access_control retire]).find { |change| change.files.any? { _1.dig("tenant_root", "tenant") == instance.tenant } }
     "Change ##{open.id} writes #{instance.tenant_label}'s variables.tf for Cloudflare Access: approve or reject it first." if open
   end
 

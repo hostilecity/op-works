@@ -39,8 +39,15 @@ class AccessListRequest
     RequestLock.hold(self) do
       next save_now!(actor) if operation == "new" || uses.empty?
 
+      replaced = unfinished_pending
+      replaced&.update!(state: "superseded", failure: "Replaced by a new save of allow list #{name}.")
       ChangeRequest.propose!(root: roots.first, kind: operation == "empty" ? "access_control" : "access_list", title: title.first(120), files:, actor:,
-                             audit: { "access_list" => name })
+                             audit: { "access_list" => name }).tap do |change|
+        next unless replaced
+
+        replaced.update!(superseded_by: change)
+        Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: replaced, changes: { "superseded_by" => change.id })
+      end
     end
   end
 
@@ -91,7 +98,8 @@ class AccessListRequest
     return errors.add(:base, "An empty list lets no one in: remove its last address with Remove, which removes protection from the hostnames that use it.") if addresses.empty?
     return errors.add(:base, "A list holds #{AccessAllowList::MAX_ADDRESSES} addresses at most.") if addresses.size > AccessAllowList::MAX_ADDRESSES
 
-    errors.add(:base, "Nothing changes: add or remove an address first.") if list && addresses.sort == list.addresses.sort
+    # While a save is unfinished, saving the old addresses again is a change too: it plans them back into every root.
+    errors.add(:base, "Nothing changes: add or remove an address first.") if list && addresses.sort == list.addresses.sort && !ChangeRequest.unfinished_saves.key?(name)
   end
 
   def check_empty
@@ -102,9 +110,12 @@ class AccessListRequest
     errors.add(:base, "Change ##{open.id} on #{open.instance_name}'s Cloudflare Access is open: approve or reject it first.") if open
   end
 
-  # The open change saving or emptying this list.
+  # This list's unfinished save while it waits again (Plan again): a new save takes its place, finishing it instead.
+  def unfinished_pending = ChangeRequest.pending.find_by(target_path: "access_list/#{name}")&.then { _1.unfinished_save? ? _1 : nil }
+
+  # The open change saving or emptying this list: not an unfinished save, which a new save replaces.
   def pending
-    ChangeRequest.pending.find_by(target_path: "access_list/#{name}") ||
+    ChangeRequest.pending.where(target_path: "access_list/#{name}").reject(&:unfinished_save?).first ||
       ChangeRequest.pending.where(kind: "access_control").where("files @> ?::jsonb", [ { "access_list" => { "name" => name } } ].to_json).first
   end
 end

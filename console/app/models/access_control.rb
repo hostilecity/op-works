@@ -146,11 +146,23 @@ class AccessControl
 
   # The other access-control files in the instance's root, on main or in an open change: none, and the root's
   # variables.tf loses Cloudflare Access's variables with this one.
-  def others_in_root
-    root = Tenants::Roots.path(instance.tenant)
-    pending = ChangeRequest.pending.where(kind: %w[access_control retire]).flat_map { self.class.entries(_1) }
-    kept = self.class.on_main.keys + pending.select(&:last).map(&:first) - pending.reject(&:last).map(&:first)
-    kept.uniq.select { File.dirname(_1) == root } - [ path ]
+  def others_in_root = (others_on_main + pending_additions).uniq
+
+  # The other access-control files in the root on main that no open change deletes.
+  def others_on_main
+    in_root(self.class.on_main.keys - pending_entries.reject(&:last).map(&:first))
+  end
+
+  # The access-control files an open change writes in the root that aren't on main: installs on its way.
+  def pending_additions = in_root(pending_entries.select(&:last).map(&:first) - self.class.on_main.keys)
+
+  # A retire that would take Cloudflare Access's variables out of the root while an open change adds an access-control
+  # file there would leave that file without them: refused until that change is applied or rejected.
+  def retire_refusal
+    return nil unless installed? && others_on_main.empty? && pending_additions.any?
+
+    adding = ChangeRequest.pending.where(kind: "access_control").find { (self.class.entries(_1).map(&:first) & pending_additions).any? }
+    "Change ##{adding.id} adds Cloudflare Access in #{instance.tenant_label}'s root, whose variables.tf retiring #{instance.name} rewrites: finish it first."
   end
 
   # What a retire deletes beside the instance's file (owner, 2026-12-17, as for Cloudflare Tunnel): its access-control
@@ -159,9 +171,13 @@ class AccessControl
   def retire_files
     return [] unless installed?
 
-    last = others_in_root.empty?
+    last = others_on_main.empty? # an addition on its way refuses the retire instead (retire_refusal)
     [ { "delete" => path }, *([ { "tenant_root" => { "tenant" => instance.tenant, "file" => "variables.tf", "bucket" => self.class.bucket, "access" => false } } ] if last) ]
   end
+
+  def pending_entries = @pending_entries ||= ChangeRequest.pending.where(kind: %w[access_control retire]).flat_map { self.class.entries(_1) }
+
+  def in_root(paths) = paths.uniq.select { File.dirname(_1) == Tenants::Roots.path(instance.tenant) } - [ path ]
 
   # Whether every hostname is gone from main and no change adds one: Remove is offered.
   def removable? = installed? && hosts.empty? && pending_change.nil?

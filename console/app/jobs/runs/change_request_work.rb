@@ -137,13 +137,15 @@ module Runs
     # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an
     # access_control change may only change what its own instances' modules hold (module.access_control_<vm>: their
     # applications and policies, the Bypass policy among them). Anything else on main is the owner's to apply first.
-    ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["[a-z][a-z0-9-]*"\]\z/
+    ACCESS_LIST_POLICY = /\Amodule\.access_control_[a-z0-9-]+\.cloudflare_zero_trust_access_policy\.allow\["(?<list>[a-z][a-z0-9-]*)"\]\z/
 
     def refuse_access_control_plan!(plan, change)
       own = AccessControl.entries(change).map { "module.access_control_#{AccessControl.owner(_1.first).last}." }
       wrong = plan.managed_changes.filter_map do |resource|
         actions, address = resource.dig("change", "actions"), resource["address"].to_s
-        fits = change.kind == "access_list" ? actions == [ "update" ] && ACCESS_LIST_POLICY.match?(address) : own.any? { address.start_with?(_1) }
+        fits = if change.kind == "access_list" then actions == [ "update" ] && ACCESS_LIST_POLICY.match(address)&.[](:list) == change.access_list["name"]
+        else own.any? { address.start_with?(_1) }
+        end
         "#{actions.join(' and ')} #{address}" unless fits
       end
       return if wrong.empty?

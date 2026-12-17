@@ -364,6 +364,50 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(other).not_to be_valid # another instance's file isn't a retire's to delete
     end
 
+    it "doesn't race variables.tf: an install waits for an open retire that rewrites it, and a retire for an open install in its root" do
+      merged!(vm, [])
+      retire = RetireRequest.new(instance: vm).submit!(actor: operator)
+      expect(retire.files.last).to include("tenant_root")
+      expect(AccessControlRequest.new(instance: staging, operation: "install").refusal).to eq("Change ##{retire.id} writes shadetree's variables.tf for Cloudflare Access: approve or reject it first.")
+      retire.update!(state: "rejected")
+
+      install = AccessControlRequest.new(instance: staging, operation: "install").submit!(actor: operator)
+      expect(install).to be_a(ChangeRequest)
+      expect(RetireRequest.new(instance: vm).refusal).to eq("Change ##{install.id} adds Cloudflare Access in shadetree's root, whose variables.tf retiring shadetree rewrites: finish it first.")
+      install.update!(state: "applied", merge_sha: "9" * 40, merged_at: 1.minute.from_now)
+      expect(AccessControl.new(vm).retire_files).to eq([ { "delete" => "tf-config/tenants/shadetree/access_control_shadetree.tf" } ]) # another file stays: variables stay
+    end
+
+    it "retires an instance with Cloudflare Tunnel and Cloudflare Access in order, and the guard lets only what it deletes go" do
+      merged!(vm, [])
+      files = [ { "delete" => "tf-config/tenants/shadetree/instance_shadetree.tf" }, { "delete" => Generated::TunnelFile.path_for("shadetree", "shadetree") },
+                { "delete" => "tf-config/tenants/shadetree/access_control_shadetree.tf" },
+                { "tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => false } } ]
+      both = ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files:, **ChangeRequest.requested_by(operator))
+      expect(both).to be_valid
+      expect([ both.deletes_tunnel?, both.deletes_access_control? ]).to eq([ true, true ])
+      expect(ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files: [ files[0], files[2], files[1] ], **ChangeRequest.requested_by(operator))).not_to be_valid # out of order
+
+      job = Runs::ApplyJob.new
+      plan = ->(*addresses) { Runs::TerraformPlan.new("resource_changes" => addresses.map { { "address" => _1, "mode" => "managed", "type" => "x", "change" => { "actions" => %w[delete] } } }) }
+      deletes = plan.(%(module.tunnel_shadetree.cloudflare_zero_trust_tunnel_cloudflared.this), %(module.access_control_shadetree.cloudflare_zero_trust_access_application.host["a.example.com"]))
+      expect { job.send(:refuse_tunnel_retire!, deletes, both) }.not_to raise_error
+      only_vm = ChangeRequest.new(root: "shadetree", kind: "retire", title: "Retire", files: [ files[0] ], **ChangeRequest.requested_by(operator)).tap(&:valid?)
+      expect { job.send(:refuse_tunnel_retire!, plan.(%(module.access_control_shadetree.cloudflare_zero_trust_access_policy.allow["owner-only"])), only_vm) }
+        .to raise_error(Runs::Failure, /would delete module.access_control_shadetree.*which this retire never does/)
+      # Another instance's module whose name starts with this one's is never this retire's.
+      expect { job.send(:refuse_tunnel_retire!, plan.(%(module.access_control_shadetree-2.cloudflare_zero_trust_access_application.host["b.example.com"])), only_vm) }.not_to raise_error
+    end
+
+    it "tells an access_control change's module from another whose name starts the same (access_control_aa and _aab)" do
+      change = ChangeRequest.new(root: "shadetree", kind: "access_control", title: "aa", files: [ { "access_control" => { "tenant" => "shadetree", "name" => "aa", "hostnames" => [] } } ])
+      plan = ->(address) { Runs::TerraformPlan.new("resource_changes" => [ { "address" => address, "mode" => "managed", "type" => "x", "change" => { "actions" => %w[create] } } ]) }
+      job = Runs::ProposeJob.new
+      expect { job.send(:refuse_access_control_plan!, plan.(%(module.access_control_aa.cloudflare_zero_trust_access_application.host["a.example.com"])), change) }.not_to raise_error
+      expect { job.send(:refuse_access_control_plan!, plan.(%(module.access_control_aab.cloudflare_zero_trust_access_application.host["b.example.com"])), change) }
+        .to raise_error(Runs::Failure, /also create module.access_control_aab/)
+    end
+
     it "refuses a retire while its Cloudflare Access has a change open, or the State bucket is missing for the root's last; and refuses a move" do
       merged!(vm, [])
       AccessControlRequest.new(instance: vm, operation: "protect", hostname: "x.example.com", allow: "owner-only", session: "24h").submit!(actor: operator)
@@ -375,6 +419,19 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(MoveRequest.new(instance: vm).refusal).to eq("Remove Cloudflare Access first.")
       expect(MoveRequest.new(instance: staging).refusal).not_to eq("Remove Cloudflare Access first.")
     end
+  end
+
+  it "shows an unfinished save waiting again with no Reject: approve it, or save the list again" do
+    list!("owner-only", "owner@example.com")
+    change = ChangeRequest.create!(root: "shadetree", kind: "access_list", title: "Save allow list owner-only", state: "waiting_for_approval", plan_hash: "h" * 64, head_sha: "a" * 40,
+                                   files: [ { "access_list" => { "name" => "owner-only", "addresses" => %w[owner@example.com helper@example.com], "roots" => [ "shadetree" ] } } ],
+                                   apply_run: Run.create!(job_type: "apply", parameters: { "root" => "shadetree" }, root: "shadetree", state: "failed", failure_reason: "error", **Run.starter_columns(operator)),
+                                   **ChangeRequest.requested_by(operator))
+    get change_request_path(change)
+    expect(page.at_css("#unfinished_save").text).to include("Approve it, or save the list again")
+    expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
+    post reject_change_request_path(change)
+    expect(change.reload.state).to eq("waiting_for_approval")
   end
 
   describe "allow lists" do

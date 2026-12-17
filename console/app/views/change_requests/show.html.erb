@@ -115,7 +115,11 @@
         <button type="submit" class="btn self-start">Approve and apply</button>
       <% end %>
       <% unless @change.kind == "move" && @change.merged? %>
-        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+        <% if @change.unfinished_save? %>
+          <p class="hint" id="unfinished_save">Its apply ran before and didn't finish, so some root may already have these addresses: it can't be rejected. Approve it, or save the list again (its old addresses too) from the Access Control tab.</p>
+        <% else %>
+          <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
+        <% end %>
       <% end %>
     <% elsif @change.plan_again? %>
       <%# A Remove of the fleet agent whose uninstall ran before the rest failed (FLEET-AGENT-SERVICE): that part is done. %>

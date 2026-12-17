@@ -31,6 +31,7 @@ class RetireRequest
     # Cloudflare Access (owner, 2026-12-17): its file is deleted in the retire, which an open change of it would conflict with.
     access = AccessControl.new(instance)
     return "#{instance.name}'s Cloudflare Access has a change waiting (##{access.pending_change.id}): finish it first." if access.pending_change
+    return access.retire_refusal if access.retire_refusal
     return "Set up the State bucket in Settings, Integrations first: retiring #{instance.name} rewrites its root's variables.tf for Cloudflare Access." if access.retire_files.size > 1 && AccessControl.bucket.blank?
     # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
     return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access

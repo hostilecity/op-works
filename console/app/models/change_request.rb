@@ -394,6 +394,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false unless waiting_for_approval? || replan? || stop_waiting_apply!(actor)
 
       update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
