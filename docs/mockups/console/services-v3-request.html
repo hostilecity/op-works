@@ -42,13 +42,7 @@
 </div></div><div class="pk off"><label class="pk-top"><input type="checkbox"><span class="ico gh sm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="pk-t"><b>GitHub Actions runner</b><span>CI/CD</span></span></label><p class="pk-d">A self-hosted GitHub Actions runner for one repository, running jobs as its own user.</p></div><div class="pk on"><label class="pk-top"><input type="checkbox" checked><span class="ico fa sm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span class="pk-t"><b>Fleet agent</b><span>Agents</span></span></label><p class="pk-d">fleet-cmdb's agent: inventory and posture for this VM, reported to fleet-cmdb.</p></div></div>
 <p class="small muted" style="margin-top:12px">Chosen: Docker, PostgreSQL with weekly backups, fleet agent. The fleet agent needs outbound to raw.githubusercontent.com and the agent API: tenant fleet allows both.</p>
 </section>
-<section class="sec" aria-labelledby="s4"><div class="sec-h"><h2 id="s4"><span class="rq-n">4</span>What happens</h2></div>
-<ul class="small" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
-<li>Opens one change with the VM and its services. You approve it once.</li>
-<li>On apply, Terraform creates fleet-api. Once it has booted, Ansible installs Docker, PostgreSQL and its backups, and the fleet agent, which enrolls with a one-time token the worker gets from fleet-cmdb. There is no separate first-boot install.</li>
-<li>Each installed service gets its own tab on the VM's page.</li></ul>
-<div class="btnrow"><a class="btn2 primary" href="#">Open change</a><a class="btn2" href="tenant.html">Cancel</a></div>
-</section>
+<div class="sec"><div class="btnrow"><a class="btn2 primary" href="#">Open change</a><a class="btn2" href="tenant.html">Cancel</a></div></div>
 </div>
 <h2 style="font-size:15px;margin-top:4px">On an Ubuntu 26.04 VM</h2>
 <div class="pks" style="max-width:560px"><div class="pk gated"><label class="pk-top"><input type="checkbox" disabled><span class="ico fa sm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span class="pk-t"><b>Fleet agent</b><span>Agents</span></span><span class="pill off">Not offered</span></label><p class="pk-d">fleet-cmdb's agent: inventory and posture for this VM, reported to fleet-cmdb.</p><p class="pk-h">No agent release supports Ubuntu 26.04 yet.</p></div></div>

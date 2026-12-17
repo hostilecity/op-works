@@ -17,7 +17,6 @@
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
   <%= link_to "Resize", instance_path(@instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline" %>
-  <%= link_to "Change services", instance_path(@instance, tab: "services", anchor: "change_services_heading"), class: "btn-outline" %>
   <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
@@ -45,8 +44,18 @@
   <% end %>
 </ul>
 <nav class="tab-bar" aria-label="<%= @instance.name %>">
+  <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
+  <% service_tabs = instance_service_tabs %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
+    <% if key == "services" && service_tabs.any? %>
+      <span class="tab-sep" aria-hidden="true"></span>
+      <% service_tabs.each do |entry| %>
+        <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
+          <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.title %>
+        <% end %>
+      <% end %>
+    <% end %>
   <% end %>
 </nav>
 <% case tab %>
@@ -151,16 +160,16 @@
     </div>
   </div>
 <% when "services" %>
-  <div class="flex max-w-5xl flex-col gap-4">
-    <%= render "services", instance: @instance %>
-    <%= render "sizes", instance: @instance %>
+  <div class="flex flex-col gap-5">
+    <%= render "services", instance: @instance, marketplace: instance_marketplace %>
+    <div class="max-w-5xl"><%= render "sizes", instance: @instance %></div>
   </div>
-<% when "backups" %>
-  <%= render "backups", instance: @instance %>
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
+<% else %>
+  <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.catalog.fetch(tab) %>
 <% end %>

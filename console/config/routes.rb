@@ -42,7 +42,12 @@ Rails.application.routes.draw do
     post :retire, on: :member
     post :move, on: :member
     post :check_services, on: :member
-    post :change_services, on: :member
+    # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
+    # retries a requested VM's first install.
+    post :install_service, on: :member
+    post :edit_service, on: :member
+    post :remove_service, on: :member
+    post :install_services, on: :member
     post :change_backups, on: :member
     post :check_backups, on: :member
     post :test_restore, on: :member

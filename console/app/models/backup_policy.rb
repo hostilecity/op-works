@@ -41,7 +41,7 @@ class BackupPolicy
   # Why there can be no policy here, or nil: the instance needs postgres on main, and its services must be changeable.
   # Once a submit has checked again under the lock, its answer is the one shown (review R156-1).
   def refusal
-    (@request || @services_request).refusal || ("Backups need the PostgreSQL service on #{instance.name}: add it under Change services first." unless current.key?("postgres"))
+    (@request || @services_request).refusal || ("Backups need the PostgreSQL service on #{instance.name}: install it on the Services tab first." unless current.key?("postgres"))
   end
 
   def pending_change = (@request || @services_request).pending_change

@@ -139,14 +139,29 @@ module InstancesHelper
 
   # The instance page's tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). A refused form renders the page again on
   # the tab it came from, and a redirect names its tab.
-  # No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's Network card, its rules its tenant's.
-  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "backups" => "Backups", "settings" => "Settings" }.freeze
-  ACTION_TABS = { "change_services" => "services", "change_backups" => "backups", "resize" => "settings",
-                  "retire" => "settings", "move" => "settings" }.freeze
+  # Between Services and Settings, a tab per service that is on main and applied (SERVICES-MARKETPLACE), keyed by its
+  # role; the Backups tab is PostgreSQL's now. No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's
+  # Network card, its rules its tenant's.
+  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "settings" => "Settings" }.freeze
+  ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres",
+                  "resize" => "settings", "retire" => "settings", "move" => "settings" }.freeze
 
-  def instance_tab = INSTANCE_TABS.key?(params[:tab]) ? params[:tab] : ACTION_TABS.fetch(action_name, "overview")
+  # The page's marketplace, read once per request.
+  def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))
 
-  def instance_tabs = INSTANCE_TABS.keys
+  # The service tabs this VM has: [catalog entries].
+  def instance_service_tabs = instance_marketplace.tab_entries
+
+  # The tab shown: the one asked for, else the action's; a service tab the VM hasn't got shows Services.
+  def instance_tab
+    wanted = params[:tab].presence || ACTION_TABS.fetch(action_name, "overview")
+    return wanted if INSTANCE_TABS.key?(wanted) || instance_service_tabs.any? { _1.name == wanted }
+
+    ServiceCatalog::NAME.match?(wanted.to_s) && StoredCatalog.latest&.entries&.key?(wanted) ? "services" : "overview"
+  end
+
+  # Every tab a Refresh may return to: the fixed ones, and any role's.
+  def instance_tabs = INSTANCE_TABS.keys + StoredCatalog.latest&.entries.to_h.keys
 
   # Where the VM's network card is, as main has it: a tenant's network (ACCESS-SEGMENTS), a legacy /24 its generated
   # file names or the last plan read from main's file, or unknown before a plan has read it.
@@ -203,11 +218,15 @@ module InstancesHelper
   end
 
   def backups_signal(row, check)
-    return InstanceSignal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "backups") unless row&.backup_policy?
-    return InstanceSignal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "backups") unless check
+    # Backups are part of PostgreSQL (SERVICES-MARKETPLACE): the signal lands on its tab's Backups card.
+    unless row&.backup_policy?
+      return InstanceSignal.new(label: "Backups", value: "No policy", detail: "Not backed up", level: :none, tab: "postgres", anchor: "backups")
+    end
+    return InstanceSignal.new(label: "Backups", value: "Not checked yet", detail: "Checked daily", level: :none, tab: "postgres", anchor: "backups") unless check
 
     value = { "ok" => "Up to date", "waiting" => "Waiting", "problem" => "Problem", "failed" => "Check failed" }.fetch(check.state)
-    InstanceSignal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "backups")
+    InstanceSignal.new(label: "Backups", value:, detail: "Checked #{time_ago_in_words(check.checked_at)} ago", level: BackupsHelper::KINDS.fetch(check.state), tab: "postgres",
+                       anchor: "backups")
   end
 
   def services_signal(row, check)

@@ -73,7 +73,7 @@
         <% end %>
       </section>
       <section class="card flex flex-col gap-3" aria-labelledby="size_heading">
-        <h2 id="size_heading" class="text-base font-medium">2. Size</h2>
+        <h2 id="size_heading" class="text-base font-medium">2. Size and image</h2>
         <%= tag.fieldset class: "flex flex-wrap gap-2.5", "aria-describedby": ("vm_request_size_error" if errors[:size].any?) do %>
           <legend class="sr-only">Size</legend>
           <% InstanceType.by_size.each do |type| %>
@@ -97,31 +97,11 @@
           <% end %>
         </div>
         <p class="hint">Disk defaults to the size's; it can grow later but never shrink.</p>
-      </section>
-      <section class="card flex flex-col gap-3" aria-labelledby="image_heading">
-        <h2 id="image_heading" class="text-base font-medium">3. Image and services</h2>
         <p>Image: <% if VmRequest.image_set? %><span class="chip"><%= VmRequest.image[:label].presence || File.basename(VmRequest.image[:ovf_path]) %> (default)</span><% else %><span class="hint">none set</span><% end %></p>
-        <p class="hint">Choosing an image arrives with weekly builds (Phase 3); services to install with Phase 4.</p>
       </section>
-      <section class="card flex flex-col gap-3" aria-labelledby="agent_heading">
-        <h2 id="agent_heading" class="text-base font-medium">4. Backups and agent</h2>
-        <p class="hint">Backup policies arrive with Phase 5.</p>
-        <label class="flex items-center gap-2"><%= f.check_box :fleet_agent, **invalid.(:fleet_agent, hint: "fleet_agent_hint") %> Install the fleet agent</label>
-        <%= field_error.(:fleet_agent) %>
-        <span class="hint" id="fleet_agent_hint">The console pre-registers the host in fleet-cmdb through its operator API before the pull request opens; nothing to paste. Its one-time token goes only into the VM's user data: never into git, the plan, logs or this page. Approve before the time the change's page shows: within 23 hours, sooner if fleet-cmdb's tokens live shorter.</span>
-      </section>
+      <%= render "services_step", f:, invalid:, field_error: %>
     </div>
     <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-      <section class="card flex flex-col gap-3" aria-labelledby="happen_heading">
-        <h2 id="happen_heading" class="text-base font-medium">What will happen</h2>
-        <ol class="flex list-decimal flex-col gap-1.5 pl-5">
-          <% if @request.fleet_agent %><li>Pre-register <%= @request.name.presence || "the host" %> in fleet-cmdb</li><% end %>
-          <li>Open a pull request adding <span class="font-mono text-xs"><%= @request.tenant.present? && Tenants::Roots::KEY.match?(@request.tenant) ? Generated::Writer.path_for(@request.tenant, @request.name.presence || "<name>") : "tf-config/tenants/<tenant>/instance_<name>.tf" %></span></li>
-          <li>Run terraform plan: one VM and its DNS record</li>
-          <li>Wait for your approval and second factor</li>
-          <li>Merge, apply, and the VM boots<%= " and enrolls the agent" if @request.fleet_agent %></li>
-        </ol>
-      </section>
       <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
         <h2 id="capacity_heading" class="text-base font-medium">Capacity check</h2>
         <% result = @request.capacity_result %>

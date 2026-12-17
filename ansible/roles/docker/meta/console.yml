@@ -4,8 +4,10 @@ title: Docker
 version: 1
 description: Docker Engine and its compose plugin, from Docker's Debian repository.
 installed_by: ansible
+category: runtime
+icon: container
 depends_on: []
 inputs: {}
 ports: []
 check: The packages and the repository are as the role sets them, checked with --check --diff.
-uninstall: Not offered. Removing Docker would stop every container on the VM; retire the VM instead.
+uninstall: Docker and its containers stay on the VM and keep running. Removing Docker by hand would stop every container; retire the VM instead.

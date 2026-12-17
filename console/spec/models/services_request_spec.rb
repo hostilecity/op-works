@@ -109,4 +109,52 @@ RSpec.describe ServicesRequest do
     shaped = ChangeRequest.new(root: "legacy/shadetree", title: "x", kind: "services", files: [ { "agent_version" => "0.2.0" } ])
     expect(shaped.tap(&:validate).errors[:files]).to include("must be one services file for a services")
   end
+
+  # SERVICES-MARKETPLACE: a request may write the VM's services file after its own, for that VM only.
+  it "takes a request's services file only after the VM's file, and only for that VM" do
+    write = { "name" => "web", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+              "image_ovf" => "/rails/storage/images/debian13-2026-w47.ova", "disk_label" => "disk0" }
+    new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
+    good = ChangeRequest.new(root: "fleet", title: "x", kind: "request", files: [ { "write" => write }, { "services" => { "name" => "web", "services" => { "docker" => {} } } } ])
+    expect(good.tap(&:validate).errors[:files]).to eq([])
+    expect(good.services_file).to include("name" => "web")
+    other = ChangeRequest.new(root: "fleet", title: "x", kind: "request", files: [ { "write" => write }, { "services" => { "name" => "db", "services" => { "docker" => {} } } } ])
+    expect(other.tap(&:validate).errors[:files]).to include("must be the VM's file, then its services file, for a request")
+    backwards = ChangeRequest.new(root: "fleet", title: "x", kind: "request", files: [ { "services" => { "name" => "web", "services" => {} } }, { "write" => write } ])
+    expect(backwards.tap(&:validate).errors[:files]).to include("must be one write for a request")
+    expect(ChangeRequest.new(kind: "services", files: [ { "services" => {} } ]).services_file).to be_nil
+  end
+
+  # SERVICES-MARKETPLACE: one service at a time, as the marketplace's dialogs change it.
+  describe "install, edit and remove" do
+    before { recorded(services: { "docker" => {}, "postgres" => { "app_user" => "shadetree", "app_databases" => %w[shadetree_staging], "app_password" => { "secret" => "STG_DB_PASSWORD" } } }) }
+
+    it "orders dependencies before what needs them, recursively" do
+      expect(described_class.dependencies(catalog, %w[backup_agent])).to eq(%w[docker postgres])
+      expect(described_class.dependencies(catalog, %w[postgres github_runner])).to eq(%w[docker])
+    end
+
+    it "lists what needs a service, leaving out the roles that are part of it" do
+      request = described_class.remove(instance:, service: "docker")
+      expect(request.dependents.map(&:name)).to eq(%w[postgres])
+      expect(request.tap(&:validate).errors[:base]).to eq([ "Docker can't be removed: PostgreSQL needs it. Remove it first." ])
+      expect(described_class.remove(instance:, service: "postgres").dependents).to eq([])
+      expect(described_class.new(instance:).dependents).to eq([])
+      recorded_two = described_class.remove(instance:, service: "docker")
+      allow(recorded_two).to receive(:dependents).and_return([ catalog.fetch("postgres"), catalog.fetch("github_runner") ])
+      expect(recorded_two.tap(&:validate).errors[:base]).to eq([ "Docker can't be removed: PostgreSQL and GitHub Actions runner need it. Remove them first." ])
+    end
+
+    it "builds the backup role's inputs: pg_dump weekly at 03:00 by default, the app's databases, none for none" do
+      expect(described_class.backup_inputs({}, { "app_databases" => %w[app app_cache app_queue] })).to eq("method" => "pg_dump", "databases" => %w[app], "at" => "03:00", "interval" => "weekly")
+      expect(described_class.backup_inputs({ method: "pgbackrest", at: "01:00" }, { "app_databases" => %w[app_cache] })).to eq("method" => "pgbackrest", "databases" => %w[app_cache], "at" => "01:00")
+      expect(described_class.backup_inputs({ "method" => "none" }, nil)).to be_nil
+    end
+
+    it "has no title or entry for an unknown operation's service" do
+      request = described_class.install(instance:, service: "nope")
+      expect([ request.entry, request.operation_title, request.added_dependencies ]).to eq([ nil, nil, [] ])
+      expect(request.services).to eq(request.current)
+    end
+  end
 end
