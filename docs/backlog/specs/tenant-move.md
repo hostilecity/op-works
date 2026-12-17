@@ -44,7 +44,7 @@ Record the plans in the issue.
 | The VM isn't created yet, or is powered off | "web-1 isn't created yet: it moves once main is applied." / "web-1 is powered off: start it first, since the move waits for its new address." |
 | A change is open on the source, the target or the network root, or one of them is held | "Change #52 is open on the network project: finish it first." / "tenant shadetree (Legacy) is held by move #49: resume or finish it first." |
 | A tidy change is pending for this name | "The tidy change of move #49 (#50) is still open: apply it first." |
-| The console's own VM | "console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook (being rewritten for cross-state moves)." |
+| The console's own VM | "console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps." |
 | A hand-written instance file | as in ACCESS-SEGMENTS |
 | A static address | "web-1's guest tools report a static address: it wouldn't take one from fleet's DHCP." |
 | Owns persistent volumes | "web-1 owns volumes, which don't move with it yet." |

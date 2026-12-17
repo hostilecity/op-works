@@ -392,7 +392,9 @@ module Runs
         "Moves `#{change.instance_name}` from #{paths[1]} into #{paths[0]} across Terraform states (TENANT-MOVE, ADR 0023 point 5): planned in #{paths.join(', ')} " \
           "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the instance and its DNS record and moves its " \
           "network card, the source's only forgets it, the network project's moves its egress rules; then the instance restarts for its new address and its record follows.\n\n"
-      when "tidy" then "Deletes move ##{change.move_change_request_id}'s import and removed files (TENANT-MOVE). Both plans show no changes.\n\n"
+      when "tidy"
+        whose = change.move_change_request_id ? "move ##{change.move_change_request_id}'s" : "the console's move by hand's (CONSOLE-MOVE-RUNBOOK)"
+        "Deletes #{whose} import and removed files (TENANT-MOVE). Both plans show no changes.\n\n"
       else "Puts move ##{change.move_change_request_id}'s files back as they were before it (TENANT-MOVE): every plan shows no changes, and the target's state holds nothing of `#{change.instance_name}`.\n\n"
       end
     end

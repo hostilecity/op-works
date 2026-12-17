@@ -422,17 +422,18 @@ class ChangeRequest < ApplicationRecord
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
-  # The instance's access policies as main has them (ACCESS-POLICIES): its last merged access change's state, or nil
-  # when it has none or the last one deleted the file. A pending one is the change open now.
+  # The instance's access policies as main has them (ACCESS-POLICIES): the state the last merged change that wrote or
+  # deleted its access file left, or nil when there is none or that change deleted the file. A change of any kind
+  # counts: an access change, a move or its revert (TENANT-MOVE), or the console's move by hand (ConsoleMove), each
+  # with an "access" entry for the name. A pending one is the change open now.
   #
   # A migration into its tenant's file (ACCESS-PORTS, AccessMigration) deletes it: merged after that last change, there's
   # nothing on main.
   def self.access_state(instance)
-    path = Generated::AccessFile.path_for(instance.name)
-    last = merged_newest_first.find_by(target_path: path)
-    return nil if last.nil? || migrated_paths.fetch(path, nil)&.then { _1 > last.merged_at }
+    last = merged_newest_first.touching_access_of(instance.name).first
+    return nil if last.nil? || migrated_after?(migrated_paths, instance.name, last.merged_at)
 
-    last.files.first["access"]&.fetch("state")
+    last.access_state_for(instance.name)
   end
 
   # The VMs' access files merged migrations deleted (ACCESS-PORTS), with when: { path => merged_at }.
@@ -442,17 +443,21 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # Every VM's own access file as main has it, by VM name, in one query: a file deleted since, by its last change or a
-  # merged migration (ACCESS-PORTS), has none.
-  def self.access_states_on_main
-    migrated = migrated_paths
-    vm_access.select("DISTINCT ON (target_path) change_requests.*").where.not(merged_at: nil).order(:target_path, merged_at: :desc, id: :desc)
-             .each_with_object({}) do |change, held|
-      next if migrated[change.target_path]&.then { _1 > change.merged_at }
+  # Whether a merged migration deleted name's access file after at.
+  def self.migrated_after?(migrated, name, at) = migrated[Generated::AccessFile.path_for(name)]&.then { _1 > at } || false
 
-      state = change.files.first["access"]&.fetch("state")
-      held[change.instance_name] = state if state
-    end
+  # Each VM's access file as main has it, newest first: [name, state, merged_at] per name, a change of any kind counting
+  # as for access_state, and a file a merged migration deleted since left out.
+  def self.merged_access_entries
+    migrated = migrated_paths
+    merged_newest_first.touching_access.flat_map { |change| change.access_entries.map { [ *_1, change.merged_at ] } }.uniq(&:first)
+                       .reject { |name, _state, at| migrated_after?(migrated, name, at) }
+  end
+
+  # Every VM's own access file as main has it, by VM name: a file deleted since, by its last change or a merged
+  # migration (ACCESS-PORTS), has none.
+  def self.access_states_on_main
+    merged_access_entries.each_with_object({}) { |(name, state, _at), held| held[name] = state if state }
   end
 
   # Per-VM access changes (ACCESS-POLICIES), not a tenant's file's (ACCESS-PORTS).
@@ -487,6 +492,24 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Changes that write or delete a VM's access file: an access change of the file, or any change whose files hold an
+  # "access" entry for the name.
+  def self.touching_access_of(name)
+    where(kind: "access", target_path: Generated::AccessFile.path_for(name)).or(where("files @> ?", [ { "access" => { "name" => name } } ].to_json))
+  end
+
+  # Every change that writes or deletes a VM's own access file (not a tenant's, ACCESS-PORTS).
+  def self.touching_access = vm_access.or(where("files @> ?", [ { "access" => {} } ].to_json))
+
+  # The VM names whose access file this change writes or deletes, with the state it leaves (nil: deleted).
+  def access_entries
+    entries = files.filter_map { |file| file["access"].is_a?(Hash) ? [ file["access"]["name"], file["access"]["state"] ] : nil }
+    entries.empty? && kind == "access" ? [ [ instance_name, nil ] ] : entries
+  end
+
+  # The state this change leaves name's access file in, or nil when it deletes it or doesn't touch it.
+  def access_state_for(name) = access_entries.find { _1.first == name }&.last
+
   # A tenant's changes (PROJECT-PAGES, TENANT-RENAME): its own root's, moves out of it (TENANT-MOVE), its network's (the network project's tenant
   # changes naming it) and its VMs' access changes (the network project's, one file per VM name).
   def self.for_tenant(key, names)
@@ -502,13 +525,11 @@ class ChangeRequest < ApplicationRecord
   def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
-  # A file a merged migration deleted since is left out of main's.
+  # A change of any kind counts, as for access_state; a file a merged migration deleted since is left out of main's.
   def self.access_states
-    migrated = migrated_paths
-    merged = vm_access.merged_newest_first.to_a.uniq(&:target_path).reject { |change| migrated[change.target_path]&.then { _1 > change.merged_at } }
-    (merged + vm_access.pending.to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
-      state = change.files.first["access"]&.fetch("state")
-      states[change.instance_name] << state if state
+    merged = merged_access_entries.map { _1.first(2) }
+    (merged + pending.touching_access.flat_map(&:access_entries)).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(name, state), states|
+      states[name] << state if state
     end
   end
 

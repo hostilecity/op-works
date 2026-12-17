@@ -132,6 +132,7 @@ RSpec.describe "Move jobs" do
     access_change!(runner.name, access.merge("host" => "runner-vm.example.net", "network" => "tenant", "tenant" => "ci", "egress" => [ egress.last.merge("id" => "e00000a") ]))
     InstanceService.create!(tenant: "legacy/shadetree", name: "sandbox", state: "generated", services: { "postgres" => {} }, commit_sha: main_sha, synced_at: Time.current)
     SizeSample.create!(tenant: "legacy/shadetree", name: "sandbox", kind: "filesystem", subject: "/", bytes: 1, capacity: 2, taken_at: Time.current)
+    PostgresRead.create!(tenant: "legacy/shadetree", name: "sandbox", read_at: Time.current, data: {})
     plans
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
@@ -249,6 +250,15 @@ RSpec.describe "Move jobs" do
       expect(moved).to have_attributes(tenant: "ci", name: "sandbox", disk_label: "disk0", guest_grows_disk: true)
       expect(InstanceService.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
       expect(SizeSample.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
+      expect(PostgresRead.where(name: "sandbox").pluck(:tenant)).to eq([ "ci" ])
+      # Its access as main has it is the move's (review of #249, item 8): smtp_relay, which runner holds for ci, is no
+      # longer counted as sandbox's, so retiring runner warns that ci loses it.
+      moved_access = change.files.find { _1.key?("access") }.dig("access", "state")
+      expect(ChangeRequest.access_state(moved)).to eq(moved_access)
+      expect(moved_access["egress"].map { _1["alias"] }).to eq([ "github" ])
+      expect(ChangeRequest.access_states["sandbox"]).to eq([ moved_access ])
+      expect(RetireRequest.new(instance: moved).tenant_egress).to eq(moved_access["egress"])
+      expect(TenantDeletion.new(tenant: Tenant.find_by!(key: "ci")).send(:naming)).to include("sandbox")
       log = lines(change.apply_run)
       expect(log).to include("Holding tf-config/tenants/ci, tf-config/projects/shadetree, and tf-config/projects/network until the move is done.",
                              "Step 1 done: sandbox and its DNS record are in ci's state, and its card is on t_ci.",
@@ -604,6 +614,7 @@ RSpec.describe "Move jobs" do
                                    "tf-config/projects/shadetree/removed_sandbox.tf", "tf-config/tenants/ci/instance_sandbox.tf", "tf-config/tenants/ci/instance_sandbox.services.yml",
                                    "tf-config/tenants/ci/import_sandbox.tf", "tf-config/projects/network/access_sandbox.tf" ])
       expect(change.revert?).to be(false) # one at a time
+      expect(ChangeRequest.access_states["sandbox"]).to include(access) # the open revert's
       plans(target: empty_plan, source: empty_plan, network: empty_plan)
       revert = propose(revert)
       expect(revert.state).to eq("waiting_for_approval")
@@ -618,6 +629,7 @@ RSpec.describe "Move jobs" do
       expect(fake.join("files/tf-config/tenants/ci/import_sandbox.tf")).not_to exist
       expect(lines(revert.apply_run)).to include("Move ##{change.id} is reverted: sandbox stays in shadetree (Legacy), and the holds on its three roots are lifted.")
       expect(MoveRequest.new(instance: sandbox.reload, target: "ci").refusal).to be_nil
+      expect(ChangeRequest.access_state(sandbox)).to eq(access) # the revert's, newer than the move's (review of #249, item 8)
     end
 
     it "applies a revert all or none: a stop between its state and its move's leaves both as they were (review of #248, item 3)" do

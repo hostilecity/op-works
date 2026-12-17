@@ -263,19 +263,16 @@ module Runs
     end
 
     # Step 5: the console's records keyed by tenant move to the target, the holds go and the change is applied, all or
-    # none. Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the VM's name.
-    RECORDS = [ InstanceService, BackupCheck, ServiceCheck, SizeSample, PostgresRead ].freeze
-
+    # none (Instance.move_records!). Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the
+    # VM's name.
     def records(change, log, _resume)
       name, from, to = change.instance_name, change.source_root, change.root
       ChangeRequest.transaction do
-        InstanceService.where(tenant: to, name:).delete_all # a mirror of main's file, made again by the next plan
-        Instance.current.where(tenant: from, name:).update_all(tenant: to, updated_at: Time.current) # a removed row of the name stays its history
-        RECORDS.each { _1.where(tenant: from, name:).update_all(tenant: to) }
+        Instance.move_records!(name:, from:, to:)
         RootHold.release!(change)
         change.update!(state: "applied", move_step: "done")
       end
-      log.console("Step 5 done: #{name}'s instance, services, backup policy and history, service checks and sizes are tenant #{change.target_label}'s. " \
+      log.console("Step 5 done: #{name}'s instance, services, backup policy and history, service checks, sizes and PostgreSQL reads are tenant #{change.target_label}'s. " \
                   "The holds on #{change.roots.map { Tenants::Roots.path(_1) }.to_sentence} are lifted.")
       log.console("Update anything that still holds #{@old_address || "#{name}'s old address"}: #{MoveRequest::HOLDERS.to_sentence}. OPNsense's host alias follows " \
                   "the DNS record within its time to live (an hour), so grants to #{name} catch up by #{(Time.current + 1.hour).utc.strftime('%H:%M')} UTC.")
