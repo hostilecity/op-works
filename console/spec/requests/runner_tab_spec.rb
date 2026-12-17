@@ -62,14 +62,15 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
   end
 
   it "shows a busy runner: its job from the VM and GitHub, the last week's jobs, the Runner card and About" do
-    read!("busy", vm: vm_read.merge("worker_seconds" => 185, "job" => "deploy"), jobs: [ job(7, nil, 3.minutes, nil, status: "in_progress"), *jobs ])
+    read = read!("busy", vm: vm_read.merge("worker_seconds" => 185, "job" => "deploy"), jobs: [ job(7, nil, 3.minutes, nil, status: "in_progress"), *jobs ])
     get instance_path(vm, tab: "github_runner")
     expect(page.at_css("#runner_jobs h2 + a")).to be_nil # no GitHub integration: no link to it
     integrations!
     get instance_path(vm, tab: "github_runner")
     dump("runner-busy")
     expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Settings" ])
-    expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the VM, jobs from GitHub. Read every 5 minutes. Refresh")
+    expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the VM, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
+    expect(page.at_css("#runner_read_run")["href"]).to eq(run_path(read.run_id)) # its run, listed in Activity or not (FR-1.4)
     expect(tiles).to eq([ [ "Status", "Busy", "Online since 9 Dec" ], [ "Current job", "Deploy / deploy", "Running 3 min 5 s" ],
                           [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ], [ "Work folder", "24 GB", "31% of the disk used; cleaned at 80%" ] ])
     expect(page.at_css("#runner_job .svc-dl").css("dt, dd").map { _1.text.squish }).to eq([ "Job", "Deploy, job deploy · run 807 on GitHub", "Ref", "main @ 3e1f0c2",

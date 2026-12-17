@@ -1,6 +1,7 @@
 # Every 5 minutes (config/recurring.yml): a read of each current VM whose services on main include the GitHub runner
 # (SERVICE-TABS-RUNNER, FR-4.2), so its tab's status, current job and last jobs are at most a few minutes old. A VM
-# already being read is skipped (Runs.read_runner!). Skipped while VM access or GitHub isn't set up.
+# already being read is skipped (Runs.read_runner!). Skipped while VM access or GitHub isn't set up. These reads stay
+# out of Activity unless they fail or are cancelled (Run.listed, owner 2026-12-17, FR-1.4).
 class RunnerReadsJob < ApplicationJob
   queue_as :default
 
