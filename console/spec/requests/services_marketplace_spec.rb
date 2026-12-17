@@ -108,6 +108,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. The worker is opening the pull request and checking it with Ansible.")
     expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet", target_path: "tf-config/tenants/fleet/instance_sandbox.services.yml")
+    expect(change.checks_main?).to be(false) # a ServicesRequest change writes its file: never Check and approve's
+    expect(ChangeRequest.checking_main).to be_empty
     expect(change.files.sole.dig("services", "services")).to eq(
       "docker" => {}, "postgres" => postgres,
       "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "at" => "03:00", "interval" => "weekly" }
@@ -261,15 +263,26 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1[1] }).to eq([ "Install failed", "Install failed" ])
     expect(card("Docker")[2]).to eq("Ansible stopped at \"Wait for SSH\": see the run. Retry runs it again.")
 
-    # Refused because main's file or roles changed since the approval: no Retry, a services change instead.
+    # Refused because main's file or roles changed since the approval: no Retry, Check and approve instead
+    # (SERVICES-CHECK-APPROVE), the only way on for Docker, which has no settings to edit.
     Run.where(job_type: "service_install").where("parameters->>'change_request' = ?", request.id.to_s).delete_all
     run!("service_install", "failed", params, lines: [ "Failed: fleet's services file or Ansible roles on main aren't the ones its request approved" ]).update!(failure_reason: "needs_approval")
     get instance_path(fleet, tab: "services")
-    expect(card("GitHub Actions runner").last).to end_with("Edit settings opens a services change that installs it again.")
-    expect(card("Docker").last).to end_with("A services change installs it again.")
-    expect(page.css("article.svc-card form")).to be_empty
+    expect(card("GitHub Actions runner").last).to eq("Nothing was installed: main's services file or Ansible roles changed after its request was approved. Check and approve checks main as it " \
+                                                     "is now and applies it once you approve; Edit settings opens a services change with new settings instead.")
+    expect(card("Docker").last).to eq("Nothing was installed: main's services file or Ansible roles changed after its request was approved. Check and approve checks main as it is now and " \
+                                      "applies it once you approve.")
+    expect(page.css("article.svc-card form").map { _1["action"] }.uniq).to eq([ check_approve_services_instance_path(fleet) ])
     post install_services_instance_path(fleet)
-    expect(flash[:alert]).to start_with("There is no failed first install of fleet's services to retry")
+    expect(flash[:alert]).to eq("There is no failed first install of fleet's services to retry: Check and approve checks main as it is now and applies it once approved.")
+    # Not while another change of its services is open: that change goes on instead.
+    open_change = ChangeRequest.propose!(root: "fleet", title: "Services on fleet", kind: "services", actor: operator,
+                                         files: [ { "services" => { "name" => "fleet", "services" => { "docker" => {}, "github_runner" => runner.merge("labels" => %w[other]) } } } ])
+    get instance_path(fleet, tab: "services")
+    expect(card("Docker").last).to end_with("A services change installs it again.")
+    expect(card("GitHub Actions runner").last).to end_with("Edit settings opens a services change that installs it again.")
+    expect(page.css("article.svc-card form")).to be_empty
+    open_change.update!(state: "rejected")
 
     # A services change whose apply stopped at a role's task: that service, with its change; another stop says so above.
     change = ChangeRequest.propose!(root: "fleet", title: "Services on fleet", kind: "services", actor: operator,
@@ -290,6 +303,88 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     Run.where(job_type: "service_apply").delete_all
     run!("service_install", "failed", params)
     expect(ServiceMarketplace.new(fleet).retry_install?).to be(false)
+  end
+
+  # SERVICES-CHECK-APPROVE: a first install refused because main changed after the request's approval, then Check and
+  # approve: the existing check, shown on the change's page, approved with a fresh second factor, then applied from main.
+  it "checks and approves main's services for a refused first install, a failed check-and-approve, or drift, and says when it can't" do
+    totp_secret = enrol_second_factor(operator).first
+    record("fleet", "docker" => {})
+    request = request!({ "docker" => {} })
+    install = run!("service_install", "failed", { "tenant" => "fleet", "change_request" => request.id },
+                   lines: [ "Failed: fleet's services file or Ansible roles on main aren't the ones its request approved" ])
+    install.update!(failure_reason: "needs_approval")
+    get instance_path(fleet, tab: "services")
+    dump("services-check-approve")
+    expect(card("Docker")).to eq([ "Docker", "Install failed", "Nothing was installed: main's services file or Ansible roles changed after its request was approved. " \
+                                                               "Check and approve checks main as it is now and applies it once you approve." ])
+    expect(page.at_css("article[aria-labelledby=service_docker_title] form button").text).to eq("Check and approve")
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ]) # offered once, on the card
+
+    post check_approve_services_instance_path(fleet)
+    expect(flash[:alert]).to eq("Nothing was opened. Set up VM access in Settings, Integrations first.")
+    expect(ChangeRequest.where(kind: "services")).to be_empty
+    vm_access!
+    expect { post check_approve_services_instance_path(fleet) }.to change(ChangeRequest, :count).by(1)
+    change = ChangeRequest.last
+    expect(response).to redirect_to(change_request_path(change))
+    expect(flash[:notice]).to eq("Checking main's services for fleet. Review the check here, then approve it to apply them.")
+    expect(change).to have_attributes(kind: "services", state: "proposing", checks_main?: true, pr_number: nil, title: "Check and approve fleet's services in fleet")
+    expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "tenant" => "fleet", "change_request" => change.id })
+    expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last).to have_attributes(actor_label: operator.email, target_label: change.audit_label)
+
+    # While it is open: the card links to it, and another is refused.
+    get instance_path(fleet, tab: "services")
+    expect(card("Docker").last).to end_with("Change ##{change.id} checks main as it is now and is being opened.")
+    expect(page.at_css("article[aria-labelledby=service_docker_title] a")["href"]).to eq(change_request_path(change))
+    expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered while it is open
+    expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or a VM whose services drifted: fleet needs neither now.")
+    follow_redirect!
+
+    # The check waits on the change's page; approval needs a fresh second factor and the check shown.
+    check = run!("service_propose", "succeeded", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible's check: 1 task would change.")
+    change.waiting_on!(plan_run: check, plan: Runs::ServicesPlan.for("services", "a" * 40, check.summary), head_sha: "a" * 40, base_sha: nil)
+    get change_request_path(change)
+    dump("services-check-approve-change")
+    text = page.text.squish
+    expect(text).to include("Ansible's check: 1 task would change.", "Ansible's check, which changes nothing, of commit aaaaaaa on main.",
+                            "#{Generated::ServicesFile.path_for('fleet', 'fleet')} not written: main's file is checked")
+    expect(page.at_css("#check_main_approve").text).to start_with("Nothing to merge: this checks main as it is.")
+    expect(page.text).not_to include("View pull request")
+    post approve_change_request_path(change), params: { plan_hash: change.plan_hash }
+    expect(change.reload.state).to eq("waiting_for_approval")
+    post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
+    expect(flash[:notice]).to eq("Approved. The worker applies main with Ansible.")
+    expect(change.reload).to have_attributes(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "a" * 40)
+    expect(Run.last).to have_attributes(job_type: "service_apply", parameters: { "tenant" => "fleet", "change_request" => change.id })
+    expect(AuditEvent.where(action: Audit::Actions::CHANGE_APPROVED).last.changeset).to include("plan_hash" => change.plan_hash, "commit" => "a" * 40, "pull_request" => nil)
+
+    # Its apply failed: it can't be planned again, so the card offers Check and approve again; its page says so too.
+    change.update!(state: "failed", failure: "Ansible didn't finish on fleet (1 unreachable, 0 failed)")
+    run!("service_apply", "failed", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible didn't finish",
+         lines: [ "TASK [docker : Install Docker] ***", "fatal: [fleet-vm.example.net]: FAILED! => {}" ])
+    get instance_path(fleet, tab: "services")
+    expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve checks main as it is now and applies it once you approve.")
+    expect(page.at_css("article[aria-labelledby=service_docker_title] form")["action"]).to eq(check_approve_services_instance_path(fleet))
+    get change_request_path(change)
+    expect(page.text.squish).to include("Approved by #{operator.email} at", "Nothing was applied, and there was nothing to merge. Check and approve again from fleet's Services tab.")
+
+    # Applied, and a later check found drift: offered beside Check now, as nothing failed.
+    change.update!(state: "applied")
+    Run.where(job_type: "service_apply").update_all(state: "succeeded", failure_reason: nil)
+    ServiceCheck.create!(tenant: "fleet", name: "fleet", run: run!("service_check", "succeeded", { "tenant" => "fleet", "instance" => "fleet" }), state: "drifted",
+                         changed_tasks: 2, checked_at: Time.current)
+    get instance_path(fleet, tab: "services")
+    dump("services-check-approve-drift")
+    expect(card("Docker")[1]).to eq("Installed")
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now", "Check and approve" ])
+    # In sync: nothing to offer.
+    ServiceCheck.update_all(state: "in_sync", changed_tasks: 0)
+    get instance_path(fleet, tab: "services")
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ])
+    expect(ServiceMarketplace.new(sandbox).check_and_approve?).to be(false) # no services on main
+    expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered: refused
+    expect(flash[:alert]).to start_with("Nothing was opened. Check and approve is for a failed install Retry can't run")
   end
 
   it "shows the fleet agent provisioned with the VM, linked to fleet-cmdb, and not offered where no release supports the family" do

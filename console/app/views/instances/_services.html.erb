@@ -19,6 +19,10 @@
         <% if check %><span><%= link_to "Ansible check #{check.checked_at.utc.strftime('%H:%M')}", run_path(check.run), class: "text-primary" %>:</span><% end %>
         <%= service_check_status(check) %> ·
         <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
+        <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed card offers it itself. %>
+        <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
+          · <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
+        <% end %>
       </span>
     <% end %>
   </div>

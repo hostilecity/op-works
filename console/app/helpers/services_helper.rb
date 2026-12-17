@@ -53,17 +53,34 @@ module ServicesHelper
     { "proposing" => "is being opened", "waiting_for_approval" => "waits for your approval", "applying" => "is being applied" }.fetch(change.state, "is open")
   end
 
-  # What stopped a service's install, and how to go on: Retry while the request's own install may run again, else a services
-  # change (Edit settings, or Plan again on the change that failed).
+  # What stopped a service's install, and how to go on: Retry while the request's own install may run again, Check and
+  # approve when main as it is can be checked and approved (SERVICES-CHECK-APPROVE), else a services change (Edit settings,
+  # or Plan again on the change that failed).
   def service_failure_words(card, marketplace)
-    stopped = card.task ? "Ansible stopped at \"#{card.task}\"" : "Ansible didn't finish"
     settings = card.entry.inputs.any?
+    if card.run.failure_reason == "needs_approval" && card.run.job_type == "service_install"
+      return "Nothing was installed: main's services file or Ansible roles changed after its request was approved. #{service_check_fix(marketplace, settings)}."
+    end
+
+    stopped = card.task ? "Ansible stopped at \"#{card.task}\"" : "Ansible didn't finish"
     fix = if marketplace.retry_install?
       settings ? "If a setting is wrong (an expired token, say), Edit settings opens a services change with new ones; otherwise Retry" : "Retry runs it again"
-    elsif card.run.job_type == "service_apply" then "Plan again on its change#{', or change its settings with Edit settings' if settings}"
-    else settings ? "Edit settings opens a services change that installs it again" : "A services change installs it again"
+    elsif card.run.job_type == "service_apply" && !marketplace.check_and_approve? && !marketplace.check_change
+      "Plan again on its change#{', or change its settings with Edit settings' if settings}"
+    else service_check_fix(marketplace, settings)
     end
     "#{stopped}: #{card.message&.delete_suffix('.') || 'see the run'}. #{fix}."
+  end
+
+  # Check and approve's words on a failed card: what it does, or where its open change stands.
+  def service_check_fix(marketplace, settings)
+    if (change = marketplace.check_change)
+      "Change ##{change.id} checks main as it is now and #{service_change_words(change)}"
+    elsif marketplace.check_and_approve?
+      "Check and approve checks main as it is now and applies it once you approve#{'; Edit settings opens a services change with new settings instead' if settings}"
+    else
+      settings ? "Edit settings opens a services change that installs it again" : "A services change installs it again"
+    end
   end
 
   # Why a service Ansible doesn't install isn't offered on this VM (the fleet agent, until FLEET-AGENT-SERVICE).
