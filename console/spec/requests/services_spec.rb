@@ -31,7 +31,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       check = checked("fleet", "failed")
       get instance_path(fleet, tab: "services")
       section = page.at_css("section[aria-labelledby=services_heading]").text
-      expect(section).to include("Check failed", "Checks and installs need VM access")
+      expect(section).to include("Check failed", "Checks and installs need Instance access")
       expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
       expect(page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text ] })
         .to eq([ %w[Docker Installed], %w[PostgreSQL Installed], [ "GitHub Actions runner", "Available" ], [ "Fleet agent", "Available" ] ])
@@ -53,12 +53,12 @@ RSpec.describe "Services", :signed_in, type: :request do
       vm_access!
       get instance_path(sandbox, tab: "services")
       expect(page.text).to include("Not checked yet")
-      expect(page.text).not_to include("Checks and installs need VM access")
+      expect(page.text).not_to include("Checks and installs need Instance access")
     end
 
     it "starts a check with Check now, once, and only with VM access set up and services to check" do
       post check_services_instance_path(fleet)
-      expect(flash[:alert]).to eq("Set up VM access in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access in Settings, Integrations first.")
       vm_access!
       post check_services_instance_path(fleet)
       expect(flash[:alert]).to eq("fleet has no services on main to check.")
@@ -111,7 +111,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
 
       post check_backups_instance_path(fleet)
-      expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
       bucket!
       expect { post check_backups_instance_path(fleet) }.to change(Run, :count).by(1)
@@ -143,7 +143,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect([ form.at_css("#restore_into")["placeholder"], form.at_css("#restore_time")["placeholder"] ]).to eq([ "cmdb_production_restored", "YYYY-MM-DD HH:MM:SS" ])
 
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy" } }
-      expect(flash[:alert]).to eq("Set up VM access and the Backup bucket in Settings, Integrations first.")
+      expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
       bucket!
       post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00" } }

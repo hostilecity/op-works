@@ -37,10 +37,10 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     tab
     expect(response).to have_http_status(:ok)
     expect(rows("inbound_heading")).to eq([
-      [ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Cloudflare tunnel", "Active" ],
+      [ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp", "Cloudflare tunnel", "Active" ],
       [ "Tenant fleet protected · 10.27.192.16/28", "to stg-shadetree · https 443/tcp prod-shadetree · https 443/tcp", "Health checks", "Active" ],
-      [ "shadetree same tenant", "to Every VM all ports", "Built in" ],
-      [ "Management network not read yet", "to Every VM · ssh 22/tcp", "Built in" ]
+      [ "shadetree same tenant", "to Every instance all ports", "Built in" ],
+      [ "Management network not read yet", "to Every instance · ssh 22/tcp", "Built in" ]
     ])
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Error reporting", "Active" ])
     expect(page.css("#rule-r000001 .row-menu-list a").map(&:text)).to eq([ "Edit", "Edit note", "Remove" ])
@@ -59,10 +59,10 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
     expect(page.at_css(".pend-bar").text.squish).to include("Change ##{change.id} is waiting for your approval")
     expect(rows("inbound_heading").first(4)).to eq([
-      [ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp + prod-shadetree · https 443/tcp (adding)", "Cloudflare tunnel", "Editing ##{change.id}" ],
+      [ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp + prod-shadetree · https 443/tcp (adding)", "Cloudflare tunnel", "Editing ##{change.id}" ],
       [ "Tenant fleet protected · 10.27.192.16/28", "to − stg-shadetree · https 443/tcp (removing) − prod-shadetree · https 443/tcp (removing)", "Health checks", "Removing ##{change.id}" ],
       [ "Legacy public /24 10.28.0.0/24", "to stg-shadetree · https 443/tcp", "Pending ##{change.id}" ],
-      [ "shadetree same tenant", "to Every VM all ports", "Built in" ]
+      [ "shadetree same tenant", "to Every instance all ports", "Built in" ]
     ])
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Error reporting", "Removing ##{change.id}" ])
     expect(page.css("#rule-r000002 .row-menu-button")).to be_empty # removing: no actions
@@ -88,12 +88,12 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "e000001", reason: "Errors and traces" } }
     expect(response).to redirect_to(change_request_path(change)) # joined
     tab
-    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks Pending ##{change.id}", "Active" ])
+    expect(rows("inbound_heading").first).to eq([ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks Pending ##{change.id}", "Active" ])
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces Pending ##{change.id}", "Active" ])
 
     change.reload.update!(state: "applied", merge_sha: "f" * 40, merged_at: 1.minute.from_now)
     tab
-    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks", "Active" ])
+    expect(rows("inbound_heading").first).to eq([ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp", "Tunnel and smoke checks", "Active" ])
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces", "Active" ])
   end
 
@@ -116,7 +116,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ] })
     tab(drawer: "inbound")
     drawer = page.at_css("#add_inbound_drawer")
-    expect(drawer.css(".pick-grp h3").map(&:text)).to eq([ "Tenants", "VMs on a legacy /24", "Networks" ])
+    expect(drawer.css(".pick-grp h3").map(&:text)).to eq([ "Tenants", "Instances on a legacy /24", "Networks" ])
     expect(drawer.css("label.pick-opt").map { _1.text.squish }).to include("fleet protected · 10.27.192.16/28", "shadetree same tenant", "lb has a rule: edit it", "Internet not for a protected tenant")
     expect(drawer.css("label.pick-opt a").sole["href"]).to eq(tenant_path("shadetree", tab: "access", drawer: "edit", rule: "r000001"))
     expect(drawer.css("input[name='tenant_access_request[targets][]']").map { _1["value"] }).to eq(%w[prod-shadetree/https stg-shadetree/https stg-shadetree/postgres])
@@ -176,7 +176,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     ChangeRequest.where(target_path: "tf-config/projects/network/access_tenant_shadetree.tf").update_all(state: "rejected")
 
     tab
-    expect(rows("outbound_heading").first).to eq([ "fleet-api VM in tenant fleet · fleet's rule", "443/tcp https", "webhooks", "Active" ])
+    expect(rows("outbound_heading").first).to eq([ "fleet-api instance in tenant fleet · fleet's rule", "443/tcp https", "webhooks", "Active" ])
     expect(page.at_css(".r4o .r-sub a")["href"]).to eq(tenant_path("fleet", tab: "access", anchor: "rule-#{change.files.first.dig('tenant_access', 'state', 'rules').sole['id']}"))
     tab(drawer: "outbound")
     expect(page.css("#add_outbound_drawer label.pick-opt").map { _1.text.squish }.last).to eq("fleet-api · https reached already")
@@ -215,7 +215,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
                                 "egress" => egress })
     tab
     expect(page.at_css("#migration").text.squish).to start_with("These rules are still in stg-shadetree's own access file.")
-    expect(rows("inbound_heading").first).to eq([ "lb legacy VM · protected /24", "to stg-shadetree · https 443/tcp", "tunnel", "Active" ])
+    expect(rows("inbound_heading").first).to eq([ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp", "tunnel", "Active" ])
     expect(page.at_css("#add_inbound")["disabled"]).to be_present
     expect(page.css("#rule-r7554d1 .row-menu-button")).to be_empty
     post migrate_tenant_access_path("shadetree")

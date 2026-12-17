@@ -136,7 +136,7 @@ module Generated
     end
 
     def check_vm(vm, spec)
-      raise ArgumentError, "#{vm.inspect} isn't a VM's name" unless AccessFile::NAME.match?(vm.to_s)
+      raise ArgumentError, "#{vm.inspect} isn't an instance's name" unless AccessFile::NAME.match?(vm.to_s)
       raise ArgumentError, "#{vm}'s host must be a DNS name" unless AccessFile::HOST.match?(spec["host"].to_s)
 
       ports = spec.fetch("ports", {})
@@ -163,7 +163,7 @@ module Generated
       values = { "id" => id, "from" => rule["from"] }
       case rule["from"]
       when "instance"
-        raise ArgumentError, "rule #{id}'s source must be a VM's name" unless AccessFile::NAME.match?(rule["source"].to_s)
+        raise ArgumentError, "rule #{id}'s source must be an instance's name" unless AccessFile::NAME.match?(rule["source"].to_s)
         raise ArgumentError, "rule #{id}'s source host must be a DNS name" unless AccessFile::HOST.match?(rule["source_host"].to_s)
         raise ArgumentError, "rule #{id}'s source network must be one of #{networks.join(', ')}" unless networks.include?(rule["source_network"])
 

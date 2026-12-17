@@ -154,6 +154,6 @@ RSpec.describe "Check and approve" do
     Integration.for("vm_access").destroy!
     form = ServicesMainCheck.new(instance:)
     expect(form.submit!(actor: operator)).to be_nil
-    expect(form.errors.full_messages).to eq([ "Set up VM access in Settings, Integrations first." ])
+    expect(form.errors.full_messages).to eq([ "Set up Instance access in Settings, Integrations first." ])
   end
 end

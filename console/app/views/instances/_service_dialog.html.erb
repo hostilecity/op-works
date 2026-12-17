@@ -54,7 +54,7 @@
         <h3>Backups</h3>
         <fieldset class="flex flex-col gap-2">
           <legend class="sr-only">Backups</legend>
-          <% [ [ "pg_dump", "pg_dump", "For small databases: a dump on a schedule, encrypted with age before it leaves the VM." ],
+          <% [ [ "pg_dump", "pg_dump", "For small databases: a dump on a schedule, encrypted with age before it leaves the instance." ],
                [ "pgbackrest", "pgBackRest", "For large databases: restores to any moment. Encrypted (AES-256)." ],
                [ "none", "None", "Not recommended for data you keep." ] ].each do |value, label, words| %>
             <label class="svc-opt"><%= radio_button_tag "services_request[backups][method]", value, choice["method"] == value, id: "services_request_backups_method_#{value}" %><b><%= label %></b><span><%= words %></span></label>

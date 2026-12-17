@@ -57,7 +57,7 @@ module Runs
       return {} unless listed?(content)
 
       fleet_ready!
-      instance = Instance.current.find_by(tenant:, name:) or raise Runs::Failure.new("refused", "#{name} isn't a VM in #{Tenants::Roots.label(tenant)} now")
+      instance = Instance.current.find_by(tenant:, name:) or raise Runs::Failure.new("refused", "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now")
       token, enrolled = fleet_token(log, instance)
       env = { "OP_WORKS_FLEET_SERVER" => @fleet_url }
       return env.merge("OP_WORKS_FLEET_HOST_ID" => enrolled.to_s) unless token
@@ -137,7 +137,7 @@ module Runs
       host = @fleet.read_host(id)
       if host.enrollment_state == "active"
         log.console("Warning: #{format(OFFLINE, id:)}.") if host.liveness == "offline"
-        log.console("fleet-cmdb has an enrolled host named #{instance.name} (##{id}) that the console didn't record for this VM: no token is asked. If its agent runs here, " \
+        log.console("fleet-cmdb has an enrolled host named #{instance.name} (##{id}) that the console didn't record for this instance: no token is asked. If its agent runs here, " \
                     "nothing changes, and Remove can't retire it (retire it in fleet-cmdb by hand); if not, retire host ##{id} in fleet-cmdb and apply again.")
         return [ nil, id ]
       end

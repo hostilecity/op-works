@@ -59,7 +59,7 @@ class ChangeRequestsController < ApplicationController
 
   def revert
     revert = @change.revert!(actor: Current.operator)
-    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the VM.") unless revert
+    return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the instance.") unless revert
 
     show_run revert.latest_run, change: revert, notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
@@ -112,6 +112,6 @@ class ChangeRequestsController < ApplicationController
   def refuse_without_power_off
     return unless @change.needs_power_off && params[:power_off] != "1"
 
-    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the VM may be powered off for this change."
+    redirect_to change_request_path(@change), alert: "Nothing was approved: confirm that the instance may be powered off for this change."
   end
 end

@@ -107,7 +107,7 @@ module Generated
       networks = InstanceFile.networks.keys
       raise ArgumentError, "network must be one of #{[ *networks, TENANT ].join(', ')}" unless [ *networks, TENANT ].include?(state["network"])
       if (state["network"] == TENANT) != state["tenant"].present?
-        raise ArgumentError, "a VM in a tenant names its tenant, and only such a VM does"
+        raise ArgumentError, "an instance in a tenant names its tenant, and only such an instance does"
       end
       raise ArgumentError, "tenant must be a new tenant's name" if state["tenant"] && !Tenants::Roots::NAME.match?(state["tenant"].to_s)
       raise ArgumentError, "host must be a DNS name" unless HOST.match?(state["host"].to_s)
@@ -141,7 +141,7 @@ module Generated
       refused = AccessPosture.refused(@posture, grants)
       return if refused.empty?
 
-      raise ArgumentError, "a VM in a #{@posture} tenant #{AccessPosture.limit(@posture)}: #{refused.map { _1['id'] }.join(', ')}"
+      raise ArgumentError, "an instance in a #{@posture} tenant #{AccessPosture.limit(@posture)}: #{refused.map { _1['id'] }.join(', ')}"
     end
 
     def check_grant(grant, exposures, networks)

@@ -109,7 +109,7 @@ RSpec.describe "The audit trail of sign-in and the second factor" do
       SecondFactors.reset!(operator.email)
       expect(events).to eq([
         [ "second_factor.recovery_codes_replaced", "operator", operator.email, { "codes_issued" => 10 } ],
-        [ "second_factor.reset", "system", operator.email, { "second_factor" => [ "authenticator app (TOTP)", nil ], "source" => "bin/rails second_factor:reset on the console VM" } ]
+        [ "second_factor.reset", "system", operator.email, { "second_factor" => [ "authenticator app (TOTP)", nil ], "source" => "bin/rails second_factor:reset on the console instance" } ]
       ])
     end
   end

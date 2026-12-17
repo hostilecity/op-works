@@ -14,11 +14,11 @@
     <p><%= status(:warn, "Can't move now") %></p>
     <p class="hint"><%= refusal %><% if move.console_vm? %> <%= link_to "Read the runbook", MoveRequest::RUNBOOK_URL, class: "text-primary" %>.<% end %></p>
   <% elsif move.targets.empty? %>
-    <p class="hint">No new tenant to move <%= instance.name %> into yet: create one on <%= link_to "Tenants", tenants_path, class: "text-primary" %> first. Legacy tenants never take VMs.</p>
+    <p class="hint">No new tenant to move <%= instance.name %> into yet: create one on <%= link_to "Tenants", tenants_path, class: "text-primary" %> first. Legacy tenants never take instances.</p>
   <% else %>
     <% target = move.target %>
     <p class="text-sm">
-      The VM <%= instance.name %> is in <%= Tenants::Roots.legacy?(instance.tenant) ? "legacy tenant" : "tenant" %> <%= tenant_label(instance.tenant) %>,
+      The instance <%= instance.name %> is in <%= Tenants::Roots.legacy?(instance.tenant) ? "legacy tenant" : "tenant" %> <%= tenant_label(instance.tenant) %>,
       <%= move.placed? ? "on its network" : (move.legacy_network ? "on the legacy #{move.legacy_network} /24, where OPNsense can't filter traffic between it and its neighbours" : "on a network no plan has read") %>.
       It keeps its name, its disk and its DNS name, and gets an address in the target's /28. Legacy tenants are emptied this way.
     </p>
@@ -30,7 +30,7 @@
                        id: "move_target", class: "list-select", "aria-describedby": "move_target_hint", data: { action: "change->autosubmit#submit" } %>
         <noscript><button type="submit" class="btn-outline">Show</button></noscript>
       </div>
-      <span class="hint text-xs" id="move_target_hint">New tenants that are ready. One being created, being deleted, whose root isn't written or that's full is listed but can't be chosen, with its state. Legacy tenants never take VMs.</span>
+      <span class="hint text-xs" id="move_target_hint">New tenants that are ready. One being created, being deleted, whose root isn't written or that's full is listed but can't be chosen, with its state. Legacy tenants never take instances.</span>
     <% end %>
     <% if (refused = move.target_refusal) %>
       <p><%= status(:warn, "Can't move into #{target&.name || move.target_key}") %></p>
@@ -49,7 +49,7 @@
             <tr><td>Address</td><td class="font-mono text-xs"><%= move.old_address || "unknown" %></td><td>The next free from <%= target.name %>'s DHCP, in <span class="font-mono text-xs"><%= target.pool_range.map(&:to_s).join("–") %></span></td></tr>
             <tr><td>Terraform root</td><td class="font-mono text-xs"><%= Tenants::Roots.path(instance.tenant) %></td><td class="font-mono text-xs"><%= target.root %></td></tr>
             <tr><td>DNS name</td><td class="font-mono text-xs"><%= instance.dns_name %></td><td><span class="font-mono text-xs"><%= instance.dns_name %></span>, unchanged: only its address changes</td></tr>
-            <tr><td>The VM itself</td><td colspan="2">The same VM, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address. Its size, disk included, changes through Resize afterwards, as before.</td></tr>
+            <tr><td>The instance itself</td><td colspan="2">The same instance, disk and vSphere ID: imported, never recreated. It restarts once, to take its new address. Its size, disk included, changes through Resize afterwards, as before.</td></tr>
           </tbody>
         </table></div>
       </section>
@@ -58,13 +58,13 @@
         <div class="overflow-x-auto"><table class="data-table text-sm">
           <thead><tr><th scope="col">File</th><th scope="col">What it does</th></tr></thead>
           <tbody>
-            <tr><td class="font-mono text-xs"><%= Generated::Writer.path_for(target.key, instance.name) %></td><td><%= instance.name %> in its new root, on <%= target.name %>'s port group, in the one VM shape every VM has: the same size, and its disk label <span class="font-mono text-xs"><%= MoveRequest::IMPORTED_DISK_LABEL %></span> as the import reads it</td></tr>
-            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::ImportFile.path_for(target.key, instance.name) %></td><td>Imports the VM and its DNS record into <%= target.name %>'s state, in the same apply that moves its card</td></tr>
+            <tr><td class="font-mono text-xs"><%= Generated::Writer.path_for(target.key, instance.name) %></td><td><%= instance.name %> in its new root, on <%= target.name %>'s port group, in the one instance shape every instance has: the same size, and its disk label <span class="font-mono text-xs"><%= MoveRequest::IMPORTED_DISK_LABEL %></span> as the import reads it</td></tr>
+            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::ImportFile.path_for(target.key, instance.name) %></td><td>Imports the instance and its DNS record into <%= target.name %>'s state, in the same apply that moves its card</td></tr>
             <% if move.services_file? %>
               <tr><td class="font-mono text-xs"><%= Generated::ServicesFile.path_for(target.key, instance.name) %></td><td>Its services and inputs, moved unchanged</td></tr>
             <% end %>
             <tr><td class="font-mono text-xs"><%= instance.instance_file %></td><td>Deleted<%= ", with its services file" if move.services_file? %></td></tr>
-            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::RemovedFile.path_for(instance.tenant, instance.name) %></td><td>Takes the VM out of <%= Tenants::Roots.label(instance.tenant) %>'s state without destroying it (<span class="font-mono text-xs">destroy = false</span>)</td></tr>
+            <tr><td class="font-mono text-xs"><%= Generated::MoveFiles::RemovedFile.path_for(instance.tenant, instance.name) %></td><td>Takes the instance out of <%= Tenants::Roots.label(instance.tenant) %>'s state without destroying it (<span class="font-mono text-xs">destroy = false</span>)</td></tr>
             <% if move.access_before %>
               <tr><td class="font-mono text-xs"><%= Generated::AccessFile.path_for(instance.name) %></td>
                   <td><% if move.egress.empty? %>Written again as tenant <%= target.name %>'s; it has no egress<% else %>Its egress becomes tenant <%= target.name %>'s:<% if gains.any? %> a new rule for <%= RetireRequest.egress_words(gains) %><% end %><%= ";" if gains.any? && held.any? %><% if held.any? %> none for <%= RetireRequest.egress_words(held) %>, which <%= target.name %> already allows<% end %>.<% end %></td></tr>
@@ -76,7 +76,7 @@
       <section class="flex flex-col gap-2" aria-labelledby="move_steps_heading">
         <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 id="move_steps_heading" class="text-sm font-medium">How it runs</h3><span class="hint text-xs">Both tenants' roots and the network project are held until it's done</span></div>
         <ol class="list-decimal pl-5 text-sm leading-relaxed">
-          <li><strong>Apply tenant <%= target.name %>'s root:</strong> import the VM and its record, and move its card to <%= target.interface_name %>. One reviewed plan does both.</li>
+          <li><strong>Apply tenant <%= target.name %>'s root:</strong> import the instance and its record, and move its card to <%= target.interface_name %>. One reviewed plan does both.</li>
           <li><strong>Forget</strong> in <%= Tenants::Roots.label(instance.tenant) %>'s root, without destroying anything.</li>
           <li><strong>Move its egress rules</strong> (network project), before it has its new address.</li>
           <li><strong>Restart</strong>, wait for its new address, then update its DNS record.</li>
@@ -92,7 +92,7 @@
         <ul class="list-disc pl-5"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
         <p>Grants to <%= instance.name %> follow its DNS name. OPNsense's host alias catches up within the record's hour.</p>
         <% if gains.any? && (vms = move.target_vms).any? %>
-          <p><strong>Tenant <%= target.name %>'s VMs gain <%= instance.name %>'s egress:</strong> <%= vms.to_sentence %>. A tenant's egress is one rule for all its VMs, so once <%= instance.name %> moves, every VM in tenant <%= target.name %> may reach <%= RetireRequest.egress_words(gains) %>.</p>
+          <p><strong>Tenant <%= target.name %>'s instances gain <%= instance.name %>'s egress:</strong> <%= vms.to_sentence %>. A tenant's egress is one rule for all its instances, so once <%= instance.name %> moves, every instance in tenant <%= target.name %> may reach <%= RetireRequest.egress_words(gains) %>.</p>
         <% end %>
         <% if (lost = move.egress_lost).any? %>
           <p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>, which only <%= instance.name %>'s access file holds.</p>

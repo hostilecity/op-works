@@ -17,7 +17,7 @@
       <fieldset data-controller="pick-filter">
         <legend><span class="stepn">1</span>Source</legend>
         <label class="fld-label"><span class="sr-only">Search sources</span>
-          <input type="search" class="fld w-full" placeholder="Search tenants, networks and VMs" aria-controls="inbound_sources" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+          <input type="search" class="fld w-full" placeholder="Search tenants, networks and instances" aria-controls="inbound_sources" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
         <div id="inbound_sources">
           <% first = true %>
           <% groups.each_with_index do |(heading, choices), g| %>

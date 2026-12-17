@@ -52,7 +52,7 @@ module Runs
         finish(change, log, "absent", "fleet-cmdb has no host with the hostname #{hostname}. If its agent was enrolled under another name, retire that host in fleet-cmdb.")
       else
         finish(change, log, "by_hand", "The console didn't pre-register #{hostname}'s host, so it doesn't retire it. fleet-cmdb has #{ids.to_sentence} with " \
-                                       "that hostname: retire the VM's host there.")
+                                       "that hostname: retire the instance's host there.")
       end
     end
 

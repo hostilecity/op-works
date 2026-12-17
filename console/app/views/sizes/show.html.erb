@@ -55,7 +55,7 @@
     <h2 id="catalog_heading" class="text-base font-medium">Size catalog</h2>
     <span class="hint"><%= pluralize(@types.size, "size") %></span>
   </div>
-  <p class="hint">What Request a VM offers, beside a custom size. A size is a starting point: an instance keeps its own vCPU, memory and disk, so editing or removing a size changes no instance. Each change is recorded in the audit log.</p>
+  <p class="hint">What Request an instance offers, beside a custom size. A size is a starting point: an instance keeps its own vCPU, memory and disk, so editing or removing a size changes no instance. Each change is recorded in the audit log.</p>
   <% if @types.empty? %><p>No sizes yet. Add the sizes requests offer; a request can always use a custom size.</p><% end %>
   <div class="overflow-x-auto">
     <table class="data-table min-w-[640px]">

@@ -150,7 +150,7 @@ RSpec.describe "The fleet agent as a service" do
     expect(lines(@run).join).to include("Warning: fleet-cmdb has host #246 offline")
     reads(246, state: "active")
     expect(env_for).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "246")
-    expect(lines(@run).join).to include("fleet-cmdb has an enrolled host named stg-shadetree (#246) that the console didn't record for this VM")
+    expect(lines(@run).join).to include("fleet-cmdb has an enrolled host named stg-shadetree (#246) that the console didn't record for this instance")
     expect(instance.reload.fleet_host_id).to be_nil # not taken for this VM's: Remove can't retire it
 
     reads(246, state: "pending", managed: false)
@@ -180,7 +180,7 @@ RSpec.describe "The fleet agent as a service" do
     Instance.where(id: instance.id).update_all(removed_at: Time.current)
     fleet_cmdb!
     allow(Integrations::FleetCmdb).to receive(:new).and_call_original
-    expect { env_for }.to raise_error(Runs::Failure, "stg-shadetree isn't a VM in shadetree (Legacy) now")
+    expect { env_for }.to raise_error(Runs::Failure, "stg-shadetree isn't an instance in shadetree (Legacy) now")
   end
 
   it "uninstalls on Remove before the services, then retires the stored host in a run of its own; without one, says to retire it by hand" do

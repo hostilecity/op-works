@@ -193,8 +193,8 @@ RSpec.describe TenantAccessRequest do
       change = request("add_rule", source: "instance:lb", targets: [ "stg-shadetree/https" ]).submit!(actor: operator)
       expect(state_of(change)["rules"].sole).to include("source" => "lb", "source_host" => "lb.hostilecity.net", "source_network" => "protected")
       change.update!(state: "rejected")
-      expect(refused(source: "instance:prod-shadetree", targets: [ "stg-shadetree/https" ])).to eq([ "Prod-shadetree is in a tenant: pick its tenant, since OPNsense can't tell one VM in a tenant from another" ])
-      expect(refused(source: "instance:ghost", targets: [ "stg-shadetree/https" ])).to eq([ "Ghost isn't a VM a rule can come from" ])
+      expect(refused(source: "instance:prod-shadetree", targets: [ "stg-shadetree/https" ])).to eq([ "Prod-shadetree is in a tenant: pick its tenant, since OPNsense can't tell one instance in a tenant from another" ])
+      expect(refused(source: "instance:ghost", targets: [ "stg-shadetree/https" ])).to eq([ "Ghost isn't an instance a rule can come from" ])
       lb.update!(network: nil)
       expect(refused(source: "instance:lb", targets: [ "stg-shadetree/https" ])).to eq([ "The console doesn't know which legacy /24 lb is on" ])
     end
@@ -202,9 +202,9 @@ RSpec.describe TenantAccessRequest do
     it "targets only ports the tenant's own VMs expose, once they have a DNS record" do
       other = placed_vm!("fleet", "fleet-api")
       exposed!(other, "https")
-      expect(refused(source: "network:public", targets: [ "fleet-api/https" ])).to eq([ "Fleet-api isn't a VM in tenant shadetree" ])
+      expect(refused(source: "network:public", targets: [ "fleet-api/https" ])).to eq([ "Fleet-api isn't an instance in tenant shadetree" ])
       expect(refused(source: "network:public", targets: [ "stg-shadetree/metrics" ])).to eq([ "Stg-shadetree doesn't expose metrics: expose it on its page first" ])
-      expect(refused(source: "network:public", targets: [ "/" ])).to eq([ "That VM isn't a VM in tenant shadetree" ])
+      expect(refused(source: "network:public", targets: [ "/" ])).to eq([ "That instance isn't an instance in tenant shadetree" ])
       prod.update!(in_state: false)
       expect(refused(source: "network:public", targets: [ "prod-shadetree/https" ])).to eq([ "Prod-shadetree has no DNS record yet: add rules to it once main is applied" ])
     end

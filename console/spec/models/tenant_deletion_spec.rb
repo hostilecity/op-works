@@ -30,7 +30,7 @@ RSpec.describe TenantDeletion do
 
     exposure = { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } }
     access("db", { "network" => "protected", "host" => "db-vm.hostilecity.net", "exposures" => exposure, "grants" => [ { "id" => "g000001", "exposure" => "web", "from" => "tenant", "source" => "fleet" } ], "egress" => [] })
-    expect(deletion.refusal).to eq("The access file of db names tenant fleet: revoke grants from it, and retire its VMs, first.")
+    expect(deletion.refusal).to eq("The access file of db names tenant fleet: revoke grants from it, and retire its instances, first.")
     access("db", { "network" => "protected", "host" => "db-vm.hostilecity.net", "exposures" => exposure, "grants" => [], "egress" => [] })
 
     other = new_tenant!("shadetree", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "creating")

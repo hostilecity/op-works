@@ -22,7 +22,7 @@ Until it runs, lb's runner carries `op-works-deploy` (#117). This runbook ends w
 
 ## 1. Create the VM
 
-On the console, request it through Instances → Request VM:
+On the console, request it through Instances → Request instance:
 
 | Name | Tenant | Network | Size | Disk | Fleet agent |
 |---|---|---|---|---|---|
@@ -30,7 +30,7 @@ On the console, request it through Instances → Request VM:
 
 `runner` sits on protected with the console VM it deploys to.
 
-Since TENANT-RENAME (ADR 0023), a legacy tenant such as platform takes no new VMs: Request VM offers only a new tenant whose root is written (TENANT-CREATE). Until then, a new runner waits for such a tenant; the steps below still hold for the VM and its services once it's requested there.
+Since TENANT-RENAME (ADR 0023), a legacy tenant such as platform takes no new VMs: Request instance offers only a new tenant whose root is written (TENANT-CREATE). Until then, a new runner waits for such a tenant; the steps below still hold for the VM and its services once it's requested there.
 
 A request needs a default image (Images → promote a build, or `default_image` in `console.yml`). (Legacy tenant platform's #103 re-import, once a precondition here, was applied on 2026-12-12.) Each request opens a pull request; approving it merges and applies it.
 

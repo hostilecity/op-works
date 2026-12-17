@@ -122,7 +122,7 @@
           ansible.builtin.fail:
             msg: >-
               fleet-agent install exited {{ fleet_agent_install.rc }}:
-              {{ {1: 'a step on this VM failed (journalctl -u fleet-agent on the VM says which)',
+              {{ {1: 'a step on this instance failed (journalctl -u fleet-agent on the instance says which)',
                   2: 'usage error, or a malformed token',
                   3: 'its preflight failed (OS, systemd or the server certificate); nothing was changed',
                   4: 'fleet-cmdb rejected the enrollment',

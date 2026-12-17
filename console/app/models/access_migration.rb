@@ -39,12 +39,12 @@ class AccessMigration
   def files = (@files ||= vms.filter_map { |vm| (state = ChangeRequest.access_state(vm)) && [ vm, state ] })
 
   def refusal
-    return "#{tenant.name} is a legacy tenant: its VMs' access files stay as they are." if tenant.legacy?
+    return "#{tenant.name} is a legacy tenant: its instances' access files stay as they are." if tenant.legacy?
     return "Tenant #{tenant.name} isn't ready yet." unless tenant.ready?
     if (open = vms.filter_map { ChangeRequest.pending_access(_1) }.first)
       return "Change ##{open.id} for #{open.instance_name}'s access is still open: finish it first."
     end
-    return "No VM in #{tenant.name} has an access file of its own: nothing to move." if files.empty?
+    return "No instance in #{tenant.name} has an access file of its own: nothing to move." if files.empty?
     return "Change ##{pending.id} for #{tenant.name}'s rules is still open: finish it first." if pending
     return "Tenant #{tenant.name}'s rules are in its own file already." if ChangeRequest.tenant_access_state(tenant.key)
     return conflicts.first if conflicts.any?
@@ -104,7 +104,7 @@ class AccessMigration
   end
 
   def stray_refusal
-    "#{stray.to_sentence} #{stray.one? ? 'has an access file' : 'have access files'} naming tenant #{tenant.name} on main, but #{stray.one? ? "isn't one of its VMs" : "aren't its VMs"}: " \
+    "#{stray.to_sentence} #{stray.one? ? 'has an access file' : 'have access files'} naming tenant #{tenant.name} on main, but #{stray.one? ? "isn't one of its instances" : "aren't its instances"}: " \
       "remove #{stray.one? ? 'that file' : 'those files'} first, so no rule is left behind."
   end
 

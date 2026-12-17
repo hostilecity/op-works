@@ -70,8 +70,8 @@ RSpec.describe Generated::AccessFile do
       { "grants" => [ { "id" => "g000009", "exposure" => "web", "from" => "network", "source" => "public" } ] } => "grant g000009 is for \"web\", which isn't exposed",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "moon" } ] } => "grant g000009 must be from instance, network, tenant, internet",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "tenant", "source" => "Bad Name" } ] } => "grant g000009's source must be a new tenant's name",
-      { "tenant" => "fleet" } => "a VM in a tenant names its tenant, and only such a VM does",
-      { "network" => "tenant" } => "a VM in a tenant names its tenant, and only such a VM does",
+      { "tenant" => "fleet" } => "an instance in a tenant names its tenant, and only such an instance does",
+      { "network" => "tenant" } => "an instance in a tenant names its tenant, and only such an instance does",
       { "network" => "tenant", "tenant" => "Bad Name" } => "tenant must be a new tenant's name",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "network", "source" => "public", "reason" => "x" * 201 } ] } => "grant g000009's reason is too long",
       { "grants" => [ { "id" => "g000009", "exposure" => "postgres", "from" => "instance", "source" => "Bad" } ] } => "grant g000009's source must be an instance name",
@@ -111,11 +111,11 @@ RSpec.describe Generated::AccessFile do
   it "refuses grants the VM's tenant's posture refuses, given or read from its tenant (review of #230)" do
     tenant_state = { "network" => "tenant", "tenant" => "fleet", "host" => "fleet-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } },
                      "grants" => [ { "id" => "g000004", "exposure" => "postgres", "from" => "internet", "wan_port" => 8443 } ], "egress" => [] }
-    expect { described_class.new(name: "fleet", state: tenant_state, posture: "protected") }.to raise_error(ArgumentError, "a VM in a protected tenant takes no grants from the internet: g000004")
+    expect { described_class.new(name: "fleet", state: tenant_state, posture: "protected") }.to raise_error(ArgumentError, "an instance in a protected tenant takes no grants from the internet: g000004")
     expect(described_class.new(name: "fleet", state: tenant_state, posture: "public").state["grants"].size).to eq(1)
     expect(described_class.new(name: "fleet", state: tenant_state).state["grants"].size).to eq(1) # no tenant row: nothing to read
     new_tenant!("fleet", posture: "private", vlan_id: 2901, subnet: "10.29.192.0/28", state: "ready", interface_identifier: "opt9")
-    expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "a VM in a private tenant takes grants only from protected tenants: g000004")
+    expect { described_class.new(name: "fleet", state: tenant_state) }.to raise_error(ArgumentError, "an instance in a private tenant takes grants only from protected tenants: g000004")
   end
 
   it "takes grants into a private tenant from protected tenants only, refusing the rest rather than dropping them (ADR 0024)" do
@@ -127,6 +127,6 @@ RSpec.describe Generated::AccessFile do
     expect(described_class.new(name: "fleet", state: state.([ grant.("g000001", "tenant", source: "shadetree") ])).state["grants"].size).to eq(1)
     refused = [ grant.("g000001", "tenant", source: "shadetree"), grant.("g000002", "tenant", source: "lb"), grant.("g000003", "network", source: "protected"),
                 grant.("g000005", "instance", source: "ci", source_host: "ci-vm.hostilecity.net", source_network: "protected") ]
-    expect { described_class.new(name: "fleet", state: state.(refused)) }.to raise_error(ArgumentError, "a VM in a private tenant takes grants only from protected tenants: g000002, g000003, g000005")
+    expect { described_class.new(name: "fleet", state: state.(refused)) }.to raise_error(ArgumentError, "an instance in a private tenant takes grants only from protected tenants: g000002, g000003, g000005")
   end
 end

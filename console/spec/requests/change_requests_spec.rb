@@ -263,7 +263,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
       get change_request_path(retire)
-      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The VM is retired either way.", "Retire in fleet-cmdb again")
+      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The instance is retired either way.", "Retire in fleet-cmdb again")
       post retire_fleet_host_change_request_path(retire)
       expect(flash[:notice]).to eq("Retiring the host in fleet-cmdb.")
       expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
@@ -308,11 +308,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "needs the VM-off confirmation to approve a plan that changes vCPU or memory (FR-2.3)" do
     change.update!(needs_power_off: true, kind: "resize")
     get change_request_path(change)
-    expect(page.text).to include("Needs the VM off", "I understand the VM is powered off")
+    expect(page.text).to include("Needs the instance off", "I understand the instance is powered off")
     expect(page.at_css("input#power_off")["required"]).to be_present
     approve
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:alert]).to eq("Nothing was approved: confirm that the VM may be powered off for this change.")
+    expect(flash[:alert]).to eq("Nothing was approved: confirm that the instance may be powered off for this change.")
     expect(change.reload.state).to eq("waiting_for_approval")
     expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false) # the model checks it too
     # The same code still works: the missed box didn't spend it (review R91-6).

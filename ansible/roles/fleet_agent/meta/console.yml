@@ -6,7 +6,7 @@
 name: fleet_agent
 title: Fleet agent
 version: 2
-description: "fleet-cmdb's agent: inventory and posture for this VM, reported to fleet-cmdb."
+description: "fleet-cmdb's agent: inventory and posture for this instance, reported to fleet-cmdb."
 installed_by: ansible
 category: agents
 icon: agent

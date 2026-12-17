@@ -16,5 +16,5 @@
       </li>
     <% end %>
   </ul>
-  <p class="tip w" data-tenant-rule-target="internetTip" <%= "hidden" unless internet %>><%= icon(:info, size: 14) %><span>Each forward opens its VM's port to the whole internet. Prefer a route through the Cloudflare tunnel.</span></p>
+  <p class="tip w" data-tenant-rule-target="internetTip" <%= "hidden" unless internet %>><%= icon(:info, size: 14) %><span>Each forward opens its instance's port to the whole internet. Prefer a route through the Cloudflare tunnel.</span></p>
 </fieldset>

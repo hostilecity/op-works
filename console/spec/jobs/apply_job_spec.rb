@@ -408,7 +408,7 @@ RSpec.describe Runs::ApplyJob do
                                                                                  "egress" => [ { "id" => "e000001", "alias" => "smtp_relay", "ports" => "587", "protocol" => "TCP" } ] } } } ])
     approve
     described_class.perform_now(run.id)
-    expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its VMs once that's applied.")
+    expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its instances once that's applied.")
   end
 
   it "keeps a successful retire applied when its fleet-cmdb run can't start" do
@@ -476,7 +476,7 @@ RSpec.describe Runs::ApplyJob do
 
   describe "a fleet agent version change (FR-1.5, review R106-2)" do
     let(:change) do
-      ChangeRequest.create!(root: ChangeRequest.agent_version_root, title: "Fleet agent 0.2.0 for new VMs", state: "waiting_for_approval", plan_hash: plan.fingerprint,
+      ChangeRequest.create!(root: ChangeRequest.agent_version_root, title: "Fleet agent 0.2.0 for new instances", state: "waiting_for_approval", plan_hash: plan.fingerprint,
                             head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", files: [ { "agent_version" => "0.2.0" } ],
                             kind: "agent_version", **ChangeRequest.requested_by(operator))
     end
@@ -487,7 +487,7 @@ RSpec.describe Runs::ApplyJob do
       expect(change.reload).to have_attributes(state: "applied", merge_sha:)
       expect(merge).to have_been_made
       expect(fake.join("calls")).not_to exist # no clone, no terraform
-      expect(lines(run).join("\n")).to include("Merged: VMs requested and images built from now on use fleet agent 0.2.0. Nothing to apply: no VM changes.")
+      expect(lines(run).join("\n")).to include("Merged: instances requested and images built from now on use fleet agent 0.2.0. Nothing to apply: no instance changes.")
       expect(Run.where(job_type: "plan")).to be_empty # no instance changed
     end
 

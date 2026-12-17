@@ -227,7 +227,7 @@ RSpec.describe Runs::ServiceCheckJob do
     Integration.for("vm_access").destroy!
     run = check
     described_class.perform_now(run.id)
-    expect(lines(run).last).to eq("Failed: VM access (SSH) is not set up in Settings, Integrations")
+    expect(lines(run).last).to eq("Failed: Instance access (SSH) is not set up in Settings, Integrations")
   end
 
   it "starts one check per instance at a time" do

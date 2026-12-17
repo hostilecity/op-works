@@ -274,7 +274,7 @@ module Runs
       vm = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "vsphere_virtual_machine" }
       record = resources.find { _1["module"] == "module.#{name}" && _1["type"] == "cloudflare_record" }
       if vm.nil? || record.nil?
-        raise Runs::Failure.new("refused", "#{change.source_label}'s state has no #{vm ? 'DNS record' : 'VM'} at module.#{name}: refresh, and move a VM the console sees in its state")
+        raise Runs::Failure.new("refused", "#{change.source_label}'s state has no #{vm ? 'DNS record' : 'instance'} at module.#{name}: refresh, and move an instance the console sees in its state")
       end
       if vm["name"] != "this" || record["name"] != "this" || record.dig("instances", 0, "index_key") != 0
         raise Runs::Failure.new("refused", "Apply #{change.source_label} once to record VM-ONE-SHAPE's moves first: its state still has module.#{name}'s old addresses")
@@ -366,7 +366,7 @@ module Runs
         "agent_version" => result == :unchanged ? "main already sets fleet agent #{change.agent_version}: nothing to change" : "#{path} isn't on main",
         "services" => "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
-        "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its VMs' files are there to delete",
+        "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main"
       }.fetch(change.kind))
     end
@@ -390,8 +390,8 @@ module Runs
       case change.kind
       when "move"
         "Moves `#{change.instance_name}` from #{paths[1]} into #{paths[0]} across Terraform states (TENANT-MOVE, ADR 0023 point 5): planned in #{paths.join(', ')} " \
-          "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the VM and its DNS record and moves its " \
-          "network card, the source's only forgets it, the network project's moves its egress rules; then the VM restarts for its new address and its record follows.\n\n"
+          "under one approval. Once merged, the three roots are held until the move is done: the target's plan imports the instance and its DNS record and moves its " \
+          "network card, the source's only forgets it, the network project's moves its egress rules; then the instance restarts for its new address and its record follows.\n\n"
       when "tidy" then "Deletes move ##{change.move_change_request_id}'s import and removed files (TENANT-MOVE). Both plans show no changes.\n\n"
       else "Puts move ##{change.move_change_request_id}'s files back as they were before it (TENANT-MOVE): every plan shows no changes, and the target's state holds nothing of `#{change.instance_name}`.\n\n"
       end

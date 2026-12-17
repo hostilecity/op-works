@@ -14,7 +14,7 @@
   <p><%= status(*states.fetch(change.fleet_state)) %></p>
   <% if change.fleet_note.present? %><p class="hint"><%= change.fleet_note %></p><% end %>
   <% if change.fleet_state == "retire_failed" %>
-    <p class="hint"><%= change.kind == "retire" ? "The VM is retired either way." : "The agent is uninstalled either way." %></p>
+    <p class="hint"><%= change.kind == "retire" ? "The instance is retired either way." : "The agent is uninstalled either way." %></p>
   <% end %>
   <% if change.kind == "retire" && %w[retire_failed unchecked].include?(change.fleet_state) && change.name_in_use? %>
     <p class="hint"><%= change.instance_name %> is an instance or a change again, so the console won't retire this host from here: its new host isn't this one. Retire the old host in fleet-cmdb.</p>

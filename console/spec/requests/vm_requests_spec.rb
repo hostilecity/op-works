@@ -28,7 +28,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
 
   it "shows the form from Instances, with the catalog, the default image, and nothing to paste for the agent" do
     get instances_path
-    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request VM")
+    expect(page.at_css("a[href='#{new_vm_request_path}']").text).to include("Request instance")
     get new_vm_request_path(tenant: "shadetree")
     expect(response.headers["Cache-Control"]).to include("no-store")
     # From a tenant's page (or a list filtered to it), the tenant is fixed: no select, a link to choose another.
@@ -157,10 +157,10 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
                           "web" => [ "web (root not written yet)", true ]) # never a legacy tenant
     expect(page.at_css("select#vm_request_tenant option[selected]").text).to eq("fleet") # the first that can take a VM
     expect(page.at_css("button.btn[type=submit]")["disabled"]).to be_nil
-    expect(page.at_css("#vm_request_tenant_hint").text).to include("written into the tenant's own root", "Legacy tenants take no new VMs")
+    expect(page.at_css("#vm_request_tenant_hint").text).to include("written into the tenant's own root", "Legacy tenants take no new instances")
 
     get new_vm_request_path(tenant: "legacy/platform") # by its address, for a tenant that can't take one: says why at once, chosen for nobody
-    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant platform (Legacy) is a legacy tenant: it takes no new VMs. Request the VM in a new tenant.")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant platform (Legacy) is a legacy tenant: it takes no new instances. Request the instance in a new tenant.")
     expect(page.at_css(".notice-alert a")["href"]).to eq(legacy_tenant_path("platform"))
     expect(page.at_css("select#vm_request_tenant option[selected]")).to be_nil # the browser shows the first: the blank one
     expect(page.at_css("select#vm_request_tenant option").then { [ _1["value"], _1.text ] }).to eq([ "", "Choose a tenant" ])
@@ -168,9 +168,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(page.css("[id$=_error]").map { _1["id"] }).to eq([ "vm_request_tenant_error" ]) # nothing else yet
     ask(tenant: "homealert", name: "ci")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant homealert isn't ready yet (creating): request the VM once it is.")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant homealert isn't ready yet (creating): request the instance once it is.")
     ask(tenant: "web", name: "ci")
-    expect(page.at_css("#vm_request_tenant_error").text).to eq("Tenant web has no VM root yet: Write its root, on its page, first.")
+    expect(page.at_css("#vm_request_tenant_error").text).to eq("Tenant web has no instance root yet: Write its root, on its page, first.")
     ask(tenant: "legacy/fleet", name: "ci")
     expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet (Legacy) is a legacy tenant")
     ask(tenant: "../fleet", name: "ci")
@@ -188,7 +188,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     get new_vm_request_path
     expect(page.at_css("select#vm_request_tenant option[value=fleet]").text).to eq("fleet (full)")
     ask
-    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet is full: its /28 has room for 13 VMs.")
+    expect(page.at_css("#vm_request_tenant_error").text).to include("Tenant fleet is full: its /28 has room for 13 instances.")
     expect(ChangeRequest.count).to eq(0)
   end
 
@@ -199,7 +199,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     other = ChangeRequest.sole
     allow(VmRequest::Dns).to receive(:taken).with("resolves").and_return("resolves-vm.example.net")
     {
-      "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "taken is already a VM in tenant shadetree (Legacy): open taken.",
+      "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "taken is already an instance in tenant shadetree (Legacy): open taken.",
       "other" => "other is already requested in tenant fleet (change ##{other.id}): open change ##{other.id}.", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
     }.each do |name, message|
       ask(name:)
@@ -306,7 +306,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(page.at_css("[data-for=postgres]").key?("hidden")).to be(true)
       expect(page.at_css("#vm_request_inputs_postgres_app_user")["value"]).to eq("stg_fleet")
       expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:daily")
-      expect(page.at_css("#vm_request_services_error").text).to include("need VM access to be installed")
+      expect(page.at_css("#vm_request_services_error").text).to include("need Instance access to be installed")
     end
 
     it "writes the services file beside the VM's in one change, with PostgreSQL's backups, and says why it can't" do

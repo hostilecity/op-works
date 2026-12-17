@@ -1,5 +1,5 @@
 <%# Request a VM (P2-REQUEST, FR-2.2; mockup request.html). %>
-<% content_for :title, "Request a VM" %>
+<% content_for :title, "Request an instance" %>
 <% errors = @request.errors %>
 <%# A name another tenant's VM or request has says where, with a link to it (ADR 0023 point 8). %>
 <% holder = @request.name_holder %>
@@ -18,7 +18,7 @@
   <% if @refused %>
     <%# The address named a tenant that can't take a VM (ACCESS-SEGMENTS' rule, said before the form: PROJECT-PAGES). %>
     <div class="notice-alert" role="alert">
-      <p><strong><%= tenant_label(@refused) %> can't take a VM now.</strong> It <%= VmRequest.refusal(Tenant.by_key(@refused)) %> <%= link_to safe_join([ "Open ", tenant_label(@refused), "'s page" ]), tenant_page_path(@refused), class: "underline" %>.</p>
+      <p><strong><%= tenant_label(@refused) %> can't take an instance now.</strong> It <%= VmRequest.refusal(Tenant.by_key(@refused)) %> <%= link_to safe_join([ "Open ", tenant_label(@refused), "'s page" ]), tenant_page_path(@refused), class: "underline" %>.</p>
     </div>
   <% end %>
   <% if errors[:base].any? %>
@@ -43,7 +43,7 @@
             <%= f.select :dns_zone, zones, { selected: @request.chosen_zone, include_blank: (zones.one? ? false : "Choose a DNS zone") },
                          class: "field-input w-72", data: { dns_preview_target: "zone", action: "dns-preview#update" }, **invalid.(:dns_zone, hint: "vm_request_dns_zone_hint") %>
             <%= zone_error %>
-            <span class="hint" id="vm_request_dns_zone_hint">The zones the Cloudflare token reached at its last check (<%= clock(@request.zones_checked_at) %>). Fixed for the VM's life: a resize or a move keeps it.</span>
+            <span class="hint" id="vm_request_dns_zone_hint">The zones the Cloudflare token reached at its last check (<%= clock(@request.zones_checked_at) %>). Fixed for the instance's life: a resize or a move keeps it.</span>
           <% else %>
             <span>DNS zone</span>
             <div id="vm_request_dns_zone_error" class="notice-alert" role="alert">
@@ -59,7 +59,7 @@
             <p><span class="font-medium" id="vm_request_tenant_fixed"><%= tenant_label(@request.tenant) %></span> <span class="hint">· ready</span> · <%= link_to "Choose another tenant", new_vm_request_path, class: "text-primary" %></p>
             <%= f.hidden_field :tenant %><%= hidden_field_tag :fixed, "1", id: nil %>
             <%= field_error.(:tenant) %>
-            <%= tag.span("The VM is written into the tenant's own root and takes its next free address.", class: "hint") %>
+            <%= tag.span("The instance is written into the tenant's own root and takes its next free address.", class: "hint") %>
           </div>
         <% else %>
         <div class="flex flex-col gap-1">
@@ -68,7 +68,7 @@
                        { disabled: refused, selected: chosen.to_s, include_blank: (chosen ? false : "Choose a tenant") },
                        class: "field-input w-72", data: { tenant_choice_target: "select", action: "tenant-choice#check" }, **invalid.(:tenant, hint: "vm_request_tenant_hint") %>
           <%= field_error.(:tenant) %>
-          <%= tag.span("The VM is written into the tenant's own root and takes its next free address. Legacy tenants take no new VMs.", class: "hint", id: "vm_request_tenant_hint") %>
+          <%= tag.span("The instance is written into the tenant's own root and takes its next free address. Legacy tenants take no new instances.", class: "hint", id: "vm_request_tenant_hint") %>
         </div>
         <% end %>
       </section>
