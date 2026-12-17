@@ -38,8 +38,8 @@ class RunList
     end
   end
 
-  # Every matching run, in no particular order. The system's scheduled reads are left out unless they failed
-  # (Run.listed, owner 2026-12-17): each VM's tab links its own.
+  # Every matching run, in no particular order. The system's scheduled reads are left out while queued, running
+  # or once succeeded (Run.listed, owner 2026-12-17, FR-1.4): each VM's tab links its own.
   def scope
     scope = Run.listed
     scope = scope.where(root: tenant) if tenant
