@@ -13,6 +13,8 @@ class ChangeRequestsController < ApplicationController
   include ConfirmsName
 
   before_action -> { @change = ChangeRequest.find(params[:id]) }
+  # A legacy kind's row (the fleet agent version changes before 2026-12-17) is history: its page only, no action.
+  before_action :refuse_legacy, except: :show
   # Before the second factor, so a missed box doesn't spend the code (review R91-6). approve! checks it again.
   before_action :refuse_without_power_off, only: :approve
   before_action :refuse_rechecked, only: :approve
@@ -103,6 +105,13 @@ class ChangeRequestsController < ApplicationController
   def refuse_rechecked
     reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
+  end
+
+  def refuse_legacy
+    return unless @change.legacy?
+
+    redirect_to change_request_path(@change), alert: "Nothing was done: change ##{@change.id} is a fleet agent version change kept for history. " \
+                                                     "The release is now chosen when the agent is installed."
   end
 
   def refuse_unconfirmed_abandon

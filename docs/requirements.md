@@ -223,7 +223,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The release is chosen when the fleet agent is installed: the install dialog, and the agent's card in Request instance's Services step, offer the releases fleet-cmdb serves (its `agent-v` tags on GitHub that its agent API serves, and that the instance's image family supports), the latest preselected. The choice is the service's version input in the instance's services file. (ADR 0008 and 0015 as amended)
 - While fleet-cmdb's releases can't be read, the install is refused and says why.
 - Upgrades and rollbacks of running agents are fleet-cmdb's: a rerun never changes an enrolled agent's version, and the console has no downgrade guard.
-- Image builds verify, and record, the latest release fleet-cmdb serves when the build starts.
+- Image builds verify, and record, the latest release fleet-cmdb serves when the build starts; when it can't be read, the build skips that check and says so.
 
 ### Phase 1 acceptance criteria
 

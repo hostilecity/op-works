@@ -12,8 +12,8 @@
 # root: the Terraform root it plans first (Tenants::Roots): a tenant's key, or network for an access or tenant change.
 # files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "<root>/instance_<n>.tf" }],
 # as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. (The
-# agent_version kind, which wrote the fleet agent version file, went on 2026-12-17 with that file, owner: the release is
-# chosen at install.) A services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
+# agent_version kind wrote [{ "agent_version" => "0.2.0" }], the fleet agent version file; since 2026-12-17 (owner: the
+# release is chosen at install) it is a legacy kind: its rows are kept, read-only, and no new one is made.) A services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
 # A services change of Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) also writes [{ "tunnel" => { TunnelFile's values } }]
 # second, the instance's tunnel file, or deletes it ({ "delete" => its path }) when it removes the tunnel: its check is
@@ -64,6 +64,9 @@ class ChangeRequest < ApplicationRecord
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
   KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list].freeze
+  # Kinds kept only for the history of their rows (LEGACY_KINDS): read-only, never made again, never planned or applied.
+  # agent_version: Settings, Fleet agent's changes of the version file, gone with it (owner, 2026-12-17).
+  LEGACY_KINDS = %w[agent_version].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access access_migrate tenant].freeze
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
@@ -84,7 +87,8 @@ class ChangeRequest < ApplicationRecord
   # request from before FLEET-AGENT-SERVICE, the host fleet-cmdb pre-registered for it.
 
   validates :state, inclusion: { in: STATES }
-  validates :kind, inclusion: { in: KINDS }
+  validates :kind, inclusion: { in: KINDS + LEGACY_KINDS }
+  validates :kind, exclusion: { in: LEGACY_KINDS, message: "%{value} is kept for history only: no new one is made" }, on: :create
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
@@ -92,12 +96,12 @@ class ChangeRequest < ApplicationRecord
   validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
-  validate :files_are_generated_files
-  validate :files_match_kind
+  validate :files_are_generated_files, unless: :legacy?
+  validate :files_match_kind, unless: :legacy?
   validate :image_not_retired
 
   before_validation :render_services_files, on: :create
-  before_validation :set_target_path
+  before_validation :set_target_path, unless: :legacy?
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
@@ -117,10 +121,17 @@ class ChangeRequest < ApplicationRecord
 
   def open? = OPEN.include?(state)
 
+  # A row of a legacy kind (LEGACY_KINDS), kept read-only for its history.
+  def legacy? = LEGACY_KINDS.include?(kind)
+
+  # The release a legacy agent_version change set, from its files, for its page; nil for any other kind.
+  def legacy_agent_version = kind == "agent_version" && files_shaped? ? files.first["agent_version"].to_s.presence : nil
+
   def audit_label = "Change ##{id}: #{title}"
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
   def file_operations
+    return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
     files.reject { _1.key?("access_list") }.map do |file|
@@ -160,7 +171,7 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
+  def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
   # with this change left out of what's pending on its root. nil for any other kind.
@@ -563,7 +574,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -657,7 +668,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
+  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
 
   def plan_again!(actor:)
     self.class.transaction do

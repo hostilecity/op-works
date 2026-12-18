@@ -49,6 +49,31 @@ RSpec.describe Integrations::FleetReleases do
     expect { described_class.versions(settings:) }.to raise_error(described_class::Unreadable, /Couldn't reach fleet-cmdb/)
   end
 
+  # Review of #337: unauthenticated, GitHub allows 60 an hour per address.
+  it "says when GitHub's unauthenticated limit is used up, and until when" do
+    stub_request(:get, tags).to_return(status: 403, body: "{}", headers: { "x-ratelimit-remaining" => "0", "x-ratelimit-reset" => Time.utc(2026, 12, 17, 21, 42).to_i.to_s })
+    expect(offer.problem).to eq("GitHub's unauthenticated limit (60/hour) is used up until 21:42 UTC")
+    stub_request(:get, tags).to_return(status: 429, body: "{}", headers: { "x-ratelimit-remaining" => "0" })
+    expect(offer.problem).to eq("GitHub's unauthenticated limit (60/hour) is used up")
+    stub_request(:get, tags).to_return(status: 403, body: "{}", headers: { "x-ratelimit-remaining" => "12" })
+    expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-cmdb's release tags")
+  end
+
+  it "keeps a reading for five minutes, and why one failed for a minute, so a page drawn again doesn't ask again" do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    stub_request(:get, tags).to_return(status: 500, body: "{}")
+    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-cmdb's release tags")
+    stub_fleet_releases(tags: %w[0.2.0])
+    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-cmdb's release tags") # kept: not asked again
+    expect(a_request(:get, tags)).to have_been_made.once
+    travel(61.seconds) do
+      expect(offer.versions).to eq(%w[0.2.0])
+      stub_request(:get, tags).to_return(status: 500, body: "{}")
+      expect(offer.versions).to eq(%w[0.2.0]) # kept
+    end
+    expect(a_request(:get, tags)).to have_been_made.twice
+  end
+
   it "sends no credential, and checks fleet-cmdb's certificate against the integration's pin" do
     pin = ([ "AB" ] * 32).join(":")
     stub_fleet_releases(tags: %w[0.2.0])

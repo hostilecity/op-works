@@ -272,12 +272,14 @@ RSpec.describe Runs::ImageBuildJob do
     expect(image).to have_attributes(state: "failed", failure: "the build stopped (EACCES)")
   end
 
-  it "refuses to build, before Packer starts, while fleet-cmdb's releases can't be read: the agent gate needs one (owner, 2026-12-17)" do
+  it "builds without the agent check, saying why, while fleet-cmdb's releases can't be read (review of #337)" do
     allow(Integrations::FleetReleases).to receive(:versions).and_raise(Integrations::FleetReleases::Unreadable, "Couldn't reach fleet-cmdb (timed out)")
+    readings_last.values["guestinfo.opworks.test"] = %({"started":"ok","cloud_init":"ok","disk":"ok","agent":"no fleet agent release was given to the test boot"})
     described_class.perform_now(run.id)
-    expect(image).to have_attributes(state: "failed", agent_version: nil,
-                                     failure: "the test boot verifies the latest fleet agent release, and fleet-cmdb's releases can't be read: Couldn't reach fleet-cmdb (timed out)")
-    expect(fake.join("calls")).not_to exist # Packer never ran
+    expect(run.reload.state).to eq("succeeded")
+    expect(image).to have_attributes(state: "built", agent_version: nil, failed_gate: nil, gates: include("agent" => "skipped", "boots" => "ok"))
+    expect(lines(run)).to include("Fleet agent: fleet-cmdb's releases can't be read (Couldn't reach fleet-cmdb (timed out)), so the test boot skips the agent check and the image records no agent version.")
+    expect(tool_calls("terraform", "apply").sole["args"].grep(/fleet_agent_version/)).to be_empty
   end
 
   it "doesn't call a later failure a checksum mismatch because a guest printed one (review R93-5)" do

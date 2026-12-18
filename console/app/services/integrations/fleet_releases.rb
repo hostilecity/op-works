@@ -10,7 +10,8 @@ module Integrations
   #
   # Read in the web app (the install dialog, the Request instance Services step) and by the image build on the worker,
   # with no credential: fleet-cmdb's address and pin are the integration's settings, which aren't secret, and GitHub's
-  # tags are public. A reading that worked is kept for KEPT; one that didn't is never kept.
+  # tags are public, read within GitHub's unauthenticated limit of 60 an hour per address. A reading that worked is kept
+  # for KEPT; why one didn't is kept for FAILED_KEPT, so a page drawn again meanwhile doesn't ask GitHub again.
   class FleetReleases
     REPOSITORY = "hostilecity/fleet-cmdb".freeze
     TAGS = "https://api.github.com/repos/#{REPOSITORY}/git/matching-refs/tags/agent-v".freeze
@@ -19,6 +20,7 @@ module Integrations
     # Seconds per connect, handshake and read: a web request waits for it, so its checks run side by side.
     TIMEOUT = 4
     KEPT = 5.minutes
+    FAILED_KEPT = 1.minute
 
     class Unreadable < StandardError; end
 
@@ -50,12 +52,23 @@ module Integrations
       settings ||= Integration.for("fleet_cmdb").settings
       url = settings.to_h["url"].presence or raise Unreadable, "fleet-cmdb's API address isn't saved in Settings, Integrations"
 
-      found = Rails.cache.fetch([ "fleet_releases", url, settings["certificate_sha256"] ], expires_in: KEPT) { read(url, settings["certificate_sha256"]) }
+      found = cached([ "fleet_releases", url, settings["certificate_sha256"] ]) { read(url, settings["certificate_sha256"]) }
       gate = family && ImageFamilies[family]
       found = found.select { gate.fleet_agent?(_1) } if gate
       raise Unreadable, "fleet-cmdb serves no agent release that supports #{gate.label}" if found.empty?
 
       found
+    end
+
+    # A reading that worked, kept KEPT; or, for FAILED_KEPT, why it didn't, raised again without asking anyone.
+    def self.cached(key)
+      failed = Rails.cache.read([ *key, "failed" ])
+      raise Unreadable, failed if failed
+
+      Rails.cache.fetch(key, expires_in: KEPT) { yield }
+    rescue Unreadable => e
+      Rails.cache.write([ *key, "failed" ], e.message, expires_in: FAILED_KEPT) unless failed
+      raise
     end
 
     def self.read(url, pin)
@@ -75,7 +88,7 @@ module Integrations
     # GitHub's agent-v tags, as bare versions, newest first.
     def self.tags
       response = Http.new(timeout: TIMEOUT).get(TAGS, headers: { "Accept" => "application/vnd.github+json" })
-      raise Unreadable, "GitHub answered HTTP #{response.status} for #{REPOSITORY}'s release tags" unless response.status == 200
+      raise Unreadable, limited(response) || "GitHub answered HTTP #{response.status} for #{REPOSITORY}'s release tags" unless response.status == 200
 
       refs = response.json
       raise Unreadable, "GitHub's answer for #{REPOSITORY}'s release tags wasn't a list" unless refs.is_a?(Array)
@@ -83,6 +96,14 @@ module Integrations
       refs.filter_map { _1["ref"].to_s[TAG, 1] if _1.is_a?(Hash) }.uniq.sort_by { Gem::Version.new(_1) }.reverse
     rescue Http::Unreachable => e
       raise Unreadable, "Couldn't reach GitHub for #{REPOSITORY}'s release tags (#{e.message})"
+    end
+
+    # Why GitHub refused, when it was its rate limit (x-ratelimit-remaining 0), with when it resets; else nil.
+    def self.limited(response)
+      return nil unless response.header("x-ratelimit-remaining") == "0"
+
+      reset = response.header("x-ratelimit-reset").to_s[/\A\d{1,12}\z/]
+      "GitHub's unauthenticated limit (60/hour) is used up#{" until #{Time.at(reset.to_i).utc.strftime('%H:%M')} UTC" if reset}"
     end
 
     # true when fleet-cmdb serves the release's manifest, false when it doesn't have it, or why it couldn't tell.
@@ -95,6 +116,6 @@ module Integrations
     rescue Http::Unreachable => e
       "Couldn't reach fleet-cmdb (#{e.message})"
     end
-    private_class_method :read, :tags, :served
+    private_class_method :cached, :read, :tags, :limited, :served
   end
 end

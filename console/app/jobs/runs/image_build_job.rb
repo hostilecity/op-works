@@ -20,7 +20,7 @@ module Runs
   #   Terraform from tf-config/test-boot in this run's workspace, with local state, and destroyed whatever the result.
   #   It must boot, finish cloud-init, grow its root filesystem to the test disk, and download and verify the latest
   #   agent release fleet-cmdb serves (Integrations::FleetReleases, read when the build starts; owner, 2026-12-17)
-  #   without enrolling; it reports through guestinfo, read over the vSphere API. Only an image that
+  #   without enrolling (when the releases can't be read, the agent check is skipped, SKIPPED, and said so in the log); it reports through guestinfo, read over the vSphere API. Only an image that
   #   passes every gate is built; one that fails is failed with the gate named, and Alerts::CheckJob raises an alert.
   class ImageBuildJob < RunJob
     include TerraformWork
@@ -59,6 +59,8 @@ module Runs
     TEST_POLL = 15.seconds
     # Read errors in a row the poll rides out (a busy host after the import), before it gives up on the VM (R108-4).
     TEST_READ_FAILURES = 5
+    # The agent gate's result when the build had no release to verify (fleet-cmdb's releases couldn't be read).
+    SKIPPED = "skipped".freeze
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
               "cleanup" => "Test VM removed" }.freeze
 
@@ -259,13 +261,14 @@ module Runs
     end
 
     # The release the test boot verifies and the build records: the latest fleet-cmdb serves, for any family (the gate
-    # installs nothing, ADR 0020). Read before Packer starts, so a build that couldn't pass the agent gate stops at once.
+    # installs nothing, ADR 0020), read before Packer starts. When the releases can't be read, the weekly build still
+    # goes on (review of #337): the agent check is skipped, the log says why, and no agent version is recorded.
     def agent_release!(image, log)
       version = Integrations::FleetReleases.versions.first
       image.update!(agent_version: version)
       log.console("Fleet agent #{version}: the latest release fleet-cmdb serves, which the test boot verifies.")
     rescue Integrations::FleetReleases::Unreadable => e
-      raise Runs::Failure.new("refused", "the test boot verifies the latest fleet agent release, and fleet-cmdb's releases can't be read: #{e.message}")
+      log.console("Fleet agent: fleet-cmdb's releases can't be read (#{e.message}), so the test boot skips the agent check and the image records no agent version.")
     end
 
     # In chunks, with a heartbeat between them: hashing a multi-GB OVA takes longer than a run may go silent (R93-8).
@@ -306,7 +309,8 @@ module Runs
       refuse_bound_values!(workspace, root)
       name = "test-#{image.version}"
       vsphere = @integrations["vsphere"].settings
-      vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}", "-var=fleet_agent_version=#{image.agent_version}",
+      vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
+               *("-var=fleet_agent_version=#{image.agent_version}" if image.agent_version),
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)
@@ -390,7 +394,8 @@ module Runs
 
     def record_gates!(image, gates)
       results = GATES.keys.index_with { gates[_1] || "not reached" }
-      failed = results.find { |_, result| result != "ok" }&.first
+      results["agent"] = SKIPPED if image.agent_version.nil? && results["boots"] == "ok" # no release to verify: skipped, not failed
+      failed = results.find { |_, result| ![ "ok", SKIPPED ].include?(result) }&.first
       image.update!(gates: results, failed_gate: failed)
       return unless failed
 

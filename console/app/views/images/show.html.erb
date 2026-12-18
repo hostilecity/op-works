@@ -31,6 +31,8 @@
               <span><%= label %></span>
               <% if result == "ok" %>
                 <%= status(:ok, "Passed") %>
+              <% elsif result == Runs::ImageBuildJob::SKIPPED %>
+                <span class="text-right"><%= status(:warn, "Skipped") %> <span class="hint block">no release to verify: fleet-cmdb's releases couldn't be read</span></span>
               <% elsif result.nil? || result == "not reached" %>
                 <%= @image.building? ? status(:warn, "With the build") : tag.span("—", class: "hint") %>
               <% else %>
