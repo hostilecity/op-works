@@ -125,6 +125,20 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.at_css("dialog#service_dialog").text).to include("Repository (required)")
   end
 
+  # RUNNER-DOCKER-OPTIONAL (#296): the runner needs no Docker, so the marketplace doesn't add it.
+  it "installs the GitHub runner alone, without adding Docker" do
+    record("sandbox", {})
+    get instance_path(sandbox, tab: "services")
+    runner_card = page.css("article.svc-card").find { _1.at_css("b").text == "GitHub Actions runner" }
+    expect(runner_card.at_css(".svc-meta")&.text.to_s).not_to include("Docker")
+    get instance_path(sandbox, tab: "services", install: "github_runner")
+    expect(page.at_css("dialog#service_dialog").text).not_to include("is needed and isn't on sandbox")
+    post install_service_instance_path(sandbox), params: { services_request: { service: "github_runner", inputs: { github_runner: { repository: "hostilecity/op-works", labels: "op-works-deploy" } } } }
+    change = ChangeRequest.last
+    expect(change.title).to eq("Install GitHub Actions runner on sandbox in fleet")
+    expect(change.files.sole.dig("services", "services")).to eq("github_runner" => runner)
+  end
+
   it "installs a service without backups, and refuses one already there, one with no card, or one the catalog hasn't got" do
     record("fleet", "docker" => {})
     post install_service_instance_path(fleet), params: { services_request: { service: "github_runner", inputs: { github_runner: { repository: "hostilecity/op-works", labels: "op-works-deploy" } } } }
@@ -174,7 +188,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
            "backup_agent" => { "method" => "pg_dump", "databases" => %w[cmdb_production], "interval" => "weekly", "at" => "03:00" })
     get instance_path(fleet, tab: "docker", remove: "docker")
     dump("services-remove-refused")
-    expect(page.at_css("#service_dialog_title").text).to eq("Docker can't be removed: PostgreSQL and GitHub Actions runner need it")
+    expect(page.at_css("#service_dialog_title").text).to eq("Docker can't be removed: PostgreSQL needs it") # not the runner (RUNNER-DOCKER-OPTIONAL)
     expect(page.at_css("dialog form")).to be_nil
     post remove_service_instance_path(fleet), params: { services_request: { service: "docker" } }
     expect(response).to have_http_status(:unprocessable_content)

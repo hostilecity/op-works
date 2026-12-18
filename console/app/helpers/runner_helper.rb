@@ -66,9 +66,11 @@ module RunnerHelper
   def runner_ref(job) = [ job["branch"].presence, job["sha"].to_s.first(7).presence ].compact.join(" @ ").presence || "—"
 
   # Docker as jobs see it: only some workflows need it, and the runner's role doesn't install it (RUNNER-DOCKER-OPTIONAL).
-  def runner_docker(vm)
-    { "active" => "Available to jobs", "inactive" => "Installed, not running", "not_installed" => "Not installed" }.fetch(vm["docker"].to_s, "Not known")
-  end
+  # Jobs get it only on an instance whose services include docker, which puts the runner's user in the docker group.
+  RUNNER_DOCKER = { "active" => "Available to jobs", "inactive" => "Installed, not running", "not_for_jobs" => "Installed, not available to jobs",
+                    "not_installed" => "Not installed" }.freeze
+
+  def runner_docker(vm) = RUNNER_DOCKER.fetch(vm["docker"].to_s, "Not known")
 
   # "24 GB" and "31% of the disk used; cleaned at 80%", as far as the read has them.
   def runner_disk(vm)

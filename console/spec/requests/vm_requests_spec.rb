@@ -342,7 +342,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(ChangeRequest.sole.paths.size).to eq(1)
       ChangeRequest.sole.destroy!
       ask(name: "stg-runner", services: services(%w[github_runner nope], { github_runner: { repository: "hostilecity/op-works", labels: "op-works-ci" } }))
-      expect(ChangeRequest.sole.services_file["services"]).to eq("github_runner" => { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci] }, "docker" => {})
+      expect(ChangeRequest.sole.services_file["services"]).to eq("github_runner" => { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci] }) # no Docker (RUNNER-DOCKER-OPTIONAL)
     end
 
     # FLEET-AGENT-SERVICE: picked at request, the agent is in the services file and installs with the others after the

@@ -107,6 +107,12 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#runner_job .svc-dl").css("dt, dd").map { _1.text.squish }).to eq([ "Job", "build", "Running", "40 s · GitHub doesn't list it yet" ])
     expect(page.at_css("#runner_jobs").text).to include("No jobs on this runner in the last 7 days.")
     expect(card["Docker"]).to eq("Installed, not running")
+
+    RunnerRead.delete_all
+    read!("online", vm: vm_read.merge("docker" => "not_for_jobs"))
+    get instance_path(vm, tab: "github_runner")
+    expect(card["Docker"]).to eq("Installed, not available to jobs") # RUNNER-DOCKER-OPTIONAL: docker isn't in its services
+    expect(page.text).not_to match(/Docker is (needed|required)/)
   end
 
   it "shows offline, saying why: the service stopped, the runner not registered or installed, the VM unreachable" do
