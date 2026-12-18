@@ -7,12 +7,19 @@ module InstancesHelper
   def fleet_cmdb_host_url(instance) = fleet_cmdb_url("/?#{{ q: instance.name }.to_query}")
 
   def fleet_cmdb_url(path)
-    base = Rails.configuration.x.console[:fleet_cmdb_dashboard_url].to_s.delete_suffix("/")
+    base = fleet_cmdb_dashboard.to_s.delete_suffix("/")
     uri = URI.parse(base)
     origin = uri.is_a?(URI::HTTPS) && uri.host.present? && uri.path.blank? && uri.query.nil? && uri.fragment.nil? && uri.userinfo.nil?
     origin ? "#{base}#{path}" : nil
   rescue URI::InvalidURIError
     nil
+  end
+
+  # The fleet-cmdb integration's public dashboard address (owner, 2026-12-17), read once per page.
+  def fleet_cmdb_dashboard
+    return @fleet_cmdb_dashboard if defined?(@fleet_cmdb_dashboard)
+
+    @fleet_cmdb_dashboard = Integrations::FleetCmdb.dashboard_url
   end
 
   # The Agent cell on Instances (INSTANCES-TABLE): whether the VM's services file lists the fleet agent

@@ -39,7 +39,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - the commit of `images/`;
   - the OVA's path and SHA-256, recomputed and compared with the file Packer wrote;
   - the package list (installed packages only, sorted, downloaded from the build VM before `generalize.sh`, R93-10);
-  - the fleet agent release from `tf-config/generated/fleet_agent.tfvars` (`fleet_agent_version`, ADR 0013).
+  - the fleet agent release from `tf-config/generated/fleet_agent.tfvars` (`fleet_agent_version`, ADR 0013). *(Owner, 2026-12-17: the file is gone; the build reads the latest release fleet-cmdb serves when it starts, its test boot verifies that one, and it records it.)*
 - **Credentials.**
   - The vSphere password and a fresh per-build password for the build user go to Packer as `PKR_VAR_*`, masked in the log, never on the command line or stored.
   - The host's certificate is checked against the integration's pin (`insecure_connection = false`).

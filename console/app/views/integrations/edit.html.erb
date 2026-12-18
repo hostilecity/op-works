@@ -11,6 +11,9 @@
       <% if errors.any? %>
         <div class="notice-alert" role="alert">Nothing was saved. <%= pluralize(errors.size, "field") %> to fix below.</div>
       <% end %>
+      <% if errors.none? && (missing = integration_missing(@integration)) %>
+        <div class="notice-alert" role="status"><%= missing %></div>
+      <% end %>
       <p class="hint">The credential is write-only: this page can replace it, but nobody can read it back here. It is sealed to a key only the worker holds.</p>
       <%= form_with url: integration_path(@integration), method: :patch, scope: :integration, class: "flex flex-col gap-3", data: { turbo: false } do |form| %>
         <% catalog.fields.each do |field| %>

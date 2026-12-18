@@ -40,7 +40,7 @@ variable "admin_user" {
 }
 
 variable "fleet_agent_version" {
-  description = "The release to verify, from tf-config/generated/fleet_agent.tfvars."
+  description = "The release to verify: the latest fleet-cmdb serves, which the console's image build passes."
   type        = string
   default     = null
 }

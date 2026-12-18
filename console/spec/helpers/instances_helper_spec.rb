@@ -2,15 +2,10 @@ require "rails_helper"
 
 # Links into fleet-cmdb's dashboard (P1-AGENTS): only from a plain https origin.
 RSpec.describe InstancesHelper do
-  around do |example|
-    saved = Rails.configuration.x.console[:fleet_cmdb_dashboard_url]
-    example.run
-  ensure
-    Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = saved
-  end
-
+  # The integration's public dashboard address (owner, 2026-12-17), read once per page: a new helper for each.
   def with_dashboard(url)
-    Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = url
+    Integration.for("fleet_cmdb").update!(settings: { "dashboard_url" => url })
+    helper.remove_instance_variable(:@fleet_cmdb_dashboard) if helper.instance_variable_defined?(:@fleet_cmdb_dashboard)
     helper.fleet_cmdb_url("/agents/install")
   end
 
@@ -23,7 +18,7 @@ RSpec.describe InstancesHelper do
   end
 
   it "finds a host by its hostname, escaped" do
-    Rails.configuration.x.console[:fleet_cmdb_dashboard_url] = "https://fleet.example.net"
+    fleet_cmdb_dashboard!("https://fleet.example.net")
     expect(helper.fleet_cmdb_host_url(Instance.new(name: "a b&c"))).to eq("https://fleet.example.net/?q=a+b%26c")
   end
 

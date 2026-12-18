@@ -1,6 +1,7 @@
 #!/bin/sh
-# The image test boot's agent gate (P3-GATES, ADR 0014): the pinned release downloads and passes its signature and
-# checksum on a VM cloned from the image. The same steps as fleet-cmdb's docs/operations/install-agent.md ("Install
+# The image test boot's agent gate (P3-GATES, ADR 0014): the latest release fleet-cmdb serves, which the console's image
+# build reads when it starts (owner, 2026-12-17), downloads and passes its signature and checksum on a VM cloned from
+# the image. The same steps as fleet-cmdb's docs/operations/install-agent.md ("Install
 # unattended"): download, check the release signature with the key from GitHub at the release's tag, check the binary
 # against the signed manifest. Nothing is installed: VMs get the agent from the worker's Ansible run
 # (ansible/roles/fleet_agent, FLEET-AGENT-SERVICE), never at first boot.
@@ -28,7 +29,7 @@ cd "$work"
 # is never a setting to get wrong: no other certificate is (2026-12-05, the console VM failed on the ECC default).
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
   if ! curl -fsSL "$raw/trust/$root" >> fleet-server-ca.pem; then
-    echo "fleet-verify: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check fleet_agent_version" >&2
+    echo "fleet-verify: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check the release fleet-cmdb offers, and egress to raw.githubusercontent.com" >&2
     exit 1
   fi
 done

@@ -55,9 +55,6 @@ module Runs
         refuse_held!(change)
         recheck_removable!(change, run, log)
         merged_now = merge!(change, log) unless change.merged? || change.of_main?
-        # The version file creates or changes no VM: merging it is the whole change, so nothing is planned or applied, and
-        # nothing else on main is carried along (FR-1.5, review R106-2).
-        next settle_agent_version(change, log) if change.kind == "agent_version"
 
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: HISTORY)
@@ -83,7 +80,7 @@ module Runs
           log.console("Applied #{main[0, 7]}.")
         end
       end
-      refresh(change, log) unless %w[agent_version tenant].include?(change.kind)
+      refresh(change, log) unless change.kind == "tenant"
       install_services(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
@@ -287,11 +284,6 @@ module Runs
 
       file = workspace.join("repo", Generated::ServicesFile.path_for(change.root, change.instance_name))
       ServicesPlan.for(file.file? ? file.read : "", ansible_tree(log, workspace), nil).fingerprint
-    end
-
-    def settle_agent_version(change, log)
-      change.update!(state: "applied")
-      log.console("Merged: instances requested and images built from now on use fleet agent #{change.agent_version}. Nothing to apply: no instance changes.")
     end
 
     # Whether a requested VM boots with cloud-init's grow-root timer, which grows a bigger disk in the guest by itself:

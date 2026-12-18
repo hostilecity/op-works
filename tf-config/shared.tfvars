@@ -13,5 +13,5 @@ admin_ssh_public_keys = [
 # the account the Cloudflare integration's test names before the first install:
 # cloudflare_account_id = "<32 hexadecimal characters>"
 
-# The fleet agent release is in tf-config/generated/fleet_agent.tfvars, which the console writes (ADR 0013): change it in
-# Settings, Fleet agent.
+# The fleet agent release is chosen when the agent is installed, the latest fleet-cmdb serves by default (owner,
+# 2026-12-17): no file here pins it.

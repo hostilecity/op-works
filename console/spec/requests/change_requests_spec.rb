@@ -19,6 +19,31 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   def approve(code: totp_code(totp_secret), plan_hash: change.plan_hash) = post approve_change_request_path(change), params: { second_factor_code: code, plan_hash: }
 
+  # Review of #337: Settings, Fleet agent's changes stay for their history, read-only (owner, 2026-12-17).
+  it "shows a fleet agent version change from before 2026-12-17 read-only, with its version, and takes no action on it" do
+    old = ChangeRequest.new(root: "legacy/fleet", title: "Fleet agent 0.2.0 for new instances", kind: "agent_version", state: "failed", files: [ { "agent_version" => "0.2.0" } ],
+                            target_path: "tf-config/generated/fleet_agent.tfvars", merge_sha: "c" * 40, merged_at: Time.current, pr_number: 9, **ChangeRequest.requested_by(operator))
+    old.save!(validate: false) # as the rows from before are: the kind can't be made any more
+    expect(old).to have_attributes(legacy?: true, legacy_agent_version: "0.2.0", plan_again?: false, paths: [ "tf-config/generated/fleet_agent.tfvars" ], file_operations: [])
+    expect(ChangeRequest.plan_again).not_to include(old)
+    old.update!(failure: "kept") # still saves: a legacy row is never checked against today's kinds' files
+    get change_request_path(old)
+    expect(response).to have_http_status(:ok)
+    expect(page.at_css("#legacy_kind").text.squish).to eq("Fleet agent 0.2.0 for new instances, from Settings, Fleet agent: kept for history")
+    expect(page.at_css("#legacy_change").text).to start_with("Read-only: a fleet agent version change from before 2026-12-17")
+    expect(page.text).to include("tf-config/generated/fleet_agent.tfvars", "View pull request #9 on GitHub")
+    expect(page.css("form[action='#{plan_again_change_request_path(old)}']")).to be_empty
+    [ plan_again_change_request_path(old), reject_change_request_path(old), approve_change_request_path(old) ].each do |path|
+      post path, params: { second_factor_code: totp_code(totp_secret) }
+      expect(response).to redirect_to(change_request_path(old))
+      expect(flash[:alert]).to eq("Nothing was done: change ##{old.id} is a fleet agent version change kept for history. The release is now chosen when the agent is installed.")
+    end
+    expect(old.reload).to have_attributes(state: "failed", apply_run: nil)
+    old.update_columns(files: [ "not a hash" ])
+    expect(old.legacy_agent_version).to be_nil
+    expect(ChangeRequest.new(kind: "retire").legacy_agent_version).to be_nil
+  end
+
   it "shows the plan, the generated file, the pull request and the approval form with its code box" do
     plan_run.update!(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }) # as propose! starts it
     get change_request_path(change)
@@ -224,10 +249,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
                             **ChangeRequest.requested_by(operator))
     end
 
-    before do
-      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
-      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
-    end
+    before { fleet_cmdb_dashboard! }
 
     it "shows each outcome, links the host, and retires it again only after a failure, and only while the name is free (review R107-B1)" do
       retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
@@ -260,7 +282,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
       Instance.update_all(removed_at: Time.current)
 
-      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
       get change_request_path(retire)
       expect(page.text).to include("Couldn't retire in fleet-cmdb", "The instance is retired either way.", "Retire in fleet-cmdb again")
@@ -274,7 +296,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     # FLEET-AGENT-SERVICE: the agent's Remove retires the host by the id the VM stores, and again only while it still does.
     it "retires the host of a Remove of the fleet agent again only while the VM still stores it" do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
-      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       removal = ChangeRequest.create!(root: "legacy/fleet", title: "Remove Fleet agent from web in fleet (Legacy)", kind: "services", state: "applied", fleet_host_id: 245,
                                       fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again",
                                       files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n", "uninstall" => [ "fleet_agent" ] } } ],

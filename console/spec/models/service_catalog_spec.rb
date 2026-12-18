@@ -22,7 +22,7 @@ RSpec.describe ServiceCatalog do
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
-    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: {}, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent",
+    expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: { "version" => include("type" => "release", "required" => false) }, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent",
                                                             egress: [ "raw.githubusercontent.com", "fleet-cmdb's agent API" ], agent?: true, tab?: false)
     expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, egress: [], agent?: false, tab?: true)
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
@@ -33,6 +33,12 @@ RSpec.describe ServiceCatalog do
     expect(catalog.check_inputs("postgres", good)).to eq(good)
     expect(catalog.check_inputs("postgres", good.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.5.0/24"))).to be_present
     expect(catalog.check_inputs("docker", {})).to eq({})
+    # The fleet agent's release, chosen at install (owner, 2026-12-17): X.Y.Z, or none in a file from before the input.
+    expect(catalog.check_inputs("fleet_agent", { "version" => "0.2.0" })).to eq("version" => "0.2.0")
+    expect(catalog.check_inputs("fleet_agent", {})).to eq({})
+    [ "v0.2.0", "0.2", "1.3.0-rc.1", 2 ].each do |version|
+      expect { catalog.check_inputs("fleet_agent", { "version" => version }) }.to raise_error(described_class::Invalid, "fleet_agent.version isn't a valid release"), version.inspect
+    end
     runner = { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci], "registration_token" => { "secret" => "RUNNER_TOKEN" } }
     expect(catalog.check_inputs("github_runner", runner)).to eq(runner)
     expect(catalog.check_inputs("github_runner", runner.except("registration_token"))).to be_present # only to register (#50)
@@ -92,7 +98,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release",
       entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice") }) => "x.a: a choice lists its choices",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice", "choices" => [ "Bad Choice" ]) }) => "x.a: a choice lists its choices",

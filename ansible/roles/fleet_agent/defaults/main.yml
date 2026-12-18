@@ -3,12 +3,10 @@
 # address (its private agent hostname, ADR 0015); a run from a laptop falls back to the homelab's.
 fleet_agent_server: "{{ lookup('ansible.builtin.env', 'OP_WORKS_FLEET_SERVER') | default('https://fleet-vm.hostilecity.net', true) }}"
 
-# The release, pinned in git (ADR 0013): tf-config/generated/fleet_agent.tfvars, which the console writes from Settings,
-# Fleet agent. Read on the controller, from the same checkout as this role.
-fleet_agent_tfvars: "{{ playbook_dir }}/../tf-config/generated/fleet_agent.tfvars"
-fleet_agent_version: >-
-  {{ lookup('ansible.builtin.file', fleet_agent_tfvars)
-     | regex_search('^fleet_agent_version = "([0-9]+[.][0-9]+[.][0-9]+)"$', '\1', multiline=True) | default([''], true) | first }}
+# The release to install: the service's version input, chosen when the agent is installed (the latest fleet-cmdb serves
+# by default; owner, 2026-12-17), which the inventory gives as this variable. Only an install reads it: an enrolled agent
+# is left as it is, and fleet-cmdb's rollouts upgrade and roll it back. Empty in a services file from before the input.
+fleet_agent_version: ""
 
 # The one-time enrollment token: only from the run's environment, which the worker sets when it applies (never in git,
 # a services file, a log or a command line). Used by one task, with no_log, and handed to the agent on its stdin.

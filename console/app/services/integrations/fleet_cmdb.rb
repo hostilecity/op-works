@@ -31,18 +31,23 @@ module Integrations
     end
     Issued = Data.define(:host, :token, :expires_at)
 
-    UNGUARDED = "fleet_cmdb_dashboard_url isn't set in config/console.yml, so the console can't refuse fleet-cmdb's public name: set it before " \
-                "the console pre-registers or retires hosts".freeze
+    UNGUARDED = "fleet-cmdb's public dashboard address isn't saved in Settings, Integrations, so the console can't refuse fleet-cmdb's public name: " \
+                "add it before the console pre-registers or retires hosts".freeze
 
-    # Whether the console may write to fleet-cmdb: the integration is set up, and the public-name guard can work.
-    def self.ready? = Integration.for("fleet_cmdb").set_up? && Catalog.public_dashboard_host.present?
+    # Whether the console may write to fleet-cmdb: the integration is set up, which needs its public dashboard address
+    # (a required field), so the public-name guard can work.
+    def self.ready? = Integration.for("fleet_cmdb").set_up?
 
-    # settings: the integration's (url, certificate_sha256). wait: sleeps that many seconds (a stand-in in specs).
+    # fleet-cmdb's public dashboard address, for links (InstancesHelper), or nil while it isn't saved.
+    def self.dashboard_url = Integration.for("fleet_cmdb").settings.to_h["dashboard_url"].presence
+
+    # settings: the integration's (url, dashboard_url, certificate_sha256). wait: sleeps that many seconds (a stand-in in
+    # specs).
     def initialize(settings:, credential:, beat: -> { }, wait: ->(seconds) { sleep(seconds) })
       @url = settings.fetch("url")
       # Checked when saved too; again here, for settings saved before that check (review R107-S4).
-      raise Runs::Failure.new("refused", UNGUARDED) unless Catalog.public_dashboard_host
-      raise Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url)
+      raise Runs::Failure.new("refused", UNGUARDED) unless Catalog.public_dashboard_host(settings)
+      raise Runs::Failure.new("refused", "fleet-cmdb's API address is its public dashboard name: save its private agent hostname in Settings, Integrations") if Catalog.public_dashboard?(@url, settings["dashboard_url"])
 
       @credential = credential
       @beat = beat

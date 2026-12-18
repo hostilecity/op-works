@@ -128,7 +128,7 @@ RSpec.describe TenantRequest do
       expect(change([ tenants("create") ], root: "fleet").errors[:root]).to be_present
       expect(change([ tenants("move") ]).errors[:files]).to eq([ "must say which step of a tenant's creation or deletion this is" ])
       expect(change([ { "tenants" => { "tenant" => "shadetree", "step" => "assign", "entries" => [ entry ] } } ]).errors[:files]).to eq([ "must hold the tenant it's for" ])
-      expect(change([ { "agent_version" => "0.2.0" } ]).errors[:files]).to eq([ "must be the tenants file first for a tenant change" ])
+      expect(change([ { "delete" => "tf-config/projects/fleet/instance_x.tf" } ]).errors[:files]).to eq([ "must be the tenants file first for a tenant change" ])
       expect(change([ { "tenants" => { "tenant" => "fleet", "step" => "create", "entries" => [ entry.merge("interface" => "lan") ] } } ]).errors[:files]).to eq([ "aren't generated files (ArgumentError)" ])
       expect(ChangeRequest.new(kind: "access", files: [ { "delete" => "x" } ]).then { [ _1.tenant_key, _1.tenant_step, _1.roots ] }).to eq([ nil, nil, [ nil ] ])
     end
@@ -139,7 +139,7 @@ RSpec.describe TenantRequest do
       expect(change([ tenants("create"), *root_files.first(3) ]).errors[:files]).to eq([ "must be backend.tf, providers.tf, variables.tf, and .terraform.lock.hcl to create its tenant" ])
       expect(change([ tenants("create"), root_files[0], root_files[0], *root_files.drop(2) ]).errors[:files]).to include("can't name one file twice")
       expect(change([ tenants("create"), *root_files.map { _1.deep_merge("tenant_root" => { "tenant" => "web" }) } ]).errors[:files]).to eq([ "must name one tenant" ])
-      expect(change([ tenants("create"), { "agent_version" => "0.2.0" }, *root_files.drop(1) ]).errors[:files]).to eq([ "must be the tenant's four root files to create its tenant" ])
+      expect(change([ tenants("create"), { "delete" => "tf-config/projects/fleet/instance_x.tf" }, *root_files.drop(1) ]).errors[:files]).to eq([ "must be the tenant's four root files to create its tenant" ])
       expect(change([ tenants("assign"), *root_files ]).errors[:files]).to eq([ "must be the tenants file alone for this step" ])
       expect(change([ *root_files, tenants("create") ]).errors[:files]).to eq([ "must be the tenant's four root files to write its root" ])
       expect(change(root_files.map { _1.deep_merge("tenant_root" => { "bucket" => "Not A Bucket" }) }).errors[:files]).to eq([ "aren't generated files (ArgumentError)" ])

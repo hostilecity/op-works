@@ -9,6 +9,7 @@ Each step links to its section below or to its own runbook.
 1. **Deploy settings.** In the `console` environment's variables (console/README.md), set `IMAGE_BUILD_HTTP` to the console VM's **private IP** and a port of 1024 or above, such as `192.168.1.10:8800`: Deploy refuses anything else, and starts the preseed accessory itself.
 2. **Lock down Actions (#150).** Follow `docs/backlog/specs/ops-actions-lockdown.md` (summarised at the top of `docs/runbooks/runner-vms.md`): fork pull requests wait for approval, the runner group allows only `deploy.yml` on `main` (with "Allow public repositories" on), and a ruleset on `main`; a ruleset on `.github/workflows/**` too, if your plan offers it.
 3. **Services (Phase 4).** [Services](#services-phase-4): the worker's SSH key, its public key on the VMs, and service secrets. Then press Check now on an instance.
+3a. **Fleet agent (FLEET-AGENT-SERVICE).** [Fleet agent](#fleet-agent-fleet-agent-service): the fleet-cmdb integration, with its public dashboard address. Nothing else: the release is chosen when the agent is installed.
 4. **Network access (ACCESS-POLICIES).** [Network access policies](#network-access-policies-access-policies): the OPNsense integration and `network_interfaces`.
 5. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore.
 6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
@@ -38,6 +39,19 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 ```
 docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.hostilecity.net -f storage/ssh/known_hosts
 ```
+
+## Fleet agent (FLEET-AGENT-SERVICE)
+
+The fleet agent is a service like the others: Install on an instance's Services tab, or tick it in Request instance's Services step. The worker pre-registers the host in fleet-cmdb when it installs it (ADR 0015).
+
+1. **Settings → Integrations → fleet-cmdb.**
+   - **API address:** fleet-cmdb's private agent hostname, `https://`, such as `https://fleet-vm.hostilecity.net`.
+   - **Public dashboard address:** fleet-cmdb's public dashboard name, `https://` with no path. "Open in fleet-cmdb" links go there, and saving refuses an API address with this name, so the credential never goes through the tunnel. (Owner, 2026-12-17: this was `fleet_cmdb_dashboard_url` in `config/console.yml`.)
+   - **Certificate fingerprint:** for a Cloudflare Origin certificate, which the console doesn't trust: the test of an untrusted host shows it.
+   - **Service credential:** from fleet-cmdb's Settings, Service credentials, with `hosts:read`, `hosts:preregister` and `hosts:retire` only.
+
+   Save, and the test should pass every line. An integration saved before the public dashboard address existed shows "Not set up" until you add it; the saved credential is kept, and saving the address alone doesn't ask for it again.
+2. **Releases.** Nothing to set. The install dialog offers the releases fleet-cmdb serves (its `agent-v` tags on GitHub that it has imported), the latest chosen; pick another only to hold one back. fleet-cmdb's rollouts upgrade and roll back the agent after that. To offer a new release, import it on fleet-cmdb's Agents page.
 
 ## Network access policies (ACCESS-POLICIES)
 

@@ -6,8 +6,7 @@ module Generated
   # (AccessControlFile, CLOUDFLARE-ACCESS-SERVICE), in a current tenant's root
   # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
   # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016) and access_tenant_<name>.tf (TenantAccessFile,
-  # ACCESS-PORTS), the fleet agent version file (AgentVersionFile,
-  # ADR 0013), the tenants file (TenantsFile), and a current new tenant's four root files, backend.tf, providers.tf,
+  # ACCESS-PORTS), the tenants file (TenantsFile), and a current new tenant's four root files, backend.tf, providers.tf,
   # variables.tf and .terraform.lock.hcl in tf-config/tenants/<name>/ (TenantRoot, TENANT-CREATE), whose folder it makes when it isn't there.
   # Never through a symlink;
   # it overwrites or deletes a file only when the file's checksum still matches, and refuses with the difference
@@ -53,7 +52,7 @@ module Generated
     # Deletes the generated file at path (retiring an instance). Returns :deleted or :absent; raises Refused.
     def delete(path)
       path = path.to_s
-      raise Refused.new(:outside, path, "The console never deletes #{path}.") if [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) # review R106-10
+      raise Refused.new(:outside, path, "The console never deletes #{path}.") if path == TenantsFile::PATH # review R106-10
       absolute, folder = checked(path)
       existing = read(absolute)
       return :absent if existing.nil?
@@ -123,11 +122,11 @@ module Generated
       match = PATH.match(path) || ServicesFile::PATH.match(path) || TunnelFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path) ||
               AccessControlFile::PATH.match(path)
       root_file = TenantRoot::PATH.match(path)
-      unless [ AgentVersionFile::PATH, TenantsFile::PATH ].include?(path) || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
+      unless path == TenantsFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
         raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, a move's import_<name>.tf and removed_<name>.tf, " \
                                           "and access_control_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
-                                          "#{AgentVersionFile::PATH}, #{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
+                                          "#{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end
       make_root_folder(root_file[:root]) if root_file && make
 

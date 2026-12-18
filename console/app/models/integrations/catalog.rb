@@ -98,9 +98,13 @@ module Integrations
       Provider.new(
         key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
         fields: [
-          Field.new(name: "url", label: "API address", kind: :private_url, destination: true,
-                    hint: "fleet-cmdb's private agent hostname, https://. Never its public dashboard name: the credential would go through the tunnel. " \
-                          "The console knows that name from fleet_cmdb_dashboard_url in config/console.yml, and refuses to pre-register or retire hosts until it is set"),
+          Field.new(name: "url", label: "API address", kind: :url, destination: true,
+                    hint: "fleet-cmdb's private agent hostname, https://. Never its public dashboard name below: the credential would go through the tunnel"),
+          # Not where the credential goes, so not a destination: the guard on the API address, and where Open in fleet-cmdb
+          # links go (owner, 2026-12-17: it was fleet_cmdb_dashboard_url in config/console.yml).
+          Field.new(name: "dashboard_url", label: "Public dashboard address", kind: :origin,
+                    hint: "fleet-cmdb's public dashboard name, https:// (for example https://fleet.example.com): where Open in fleet-cmdb links go. " \
+                          "Saving refuses an API address with this name"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
                     bound_when_blank: false,
                     hint: "For a certificate the console doesn't trust, such as a Cloudflare Origin one: only this certificate is accepted. " \
@@ -165,7 +169,17 @@ module Integrations
         value, error = check(field, raw[field.name])
         error ? errors[field.name] = error : values[field.name] = value
       end
+      public_name_guard(provider, values, errors)
       [ values, errors ]
+    end
+
+    # fleet-cmdb's API address is refused when its host is the public dashboard's, typed beside it, so the service
+    # credential never goes through the tunnel (ADR 0015, review R107-S4).
+    def public_name_guard(provider, values, errors)
+      return unless provider.key == "fleet_cmdb" && values["url"] && public_dashboard?(values["url"], values["dashboard_url"])
+
+      values.delete("url")
+      errors["url"] = "must be fleet-cmdb's private agent hostname, not its public dashboard name"
     end
 
     def check(field, value)
@@ -182,7 +196,7 @@ module Integrations
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefixes then prefixes(value)
       when :url then url(value)
-      when :private_url then private_url(value)
+      when :origin then origin(value)
       when :fingerprint then fingerprint(value)
       when :zones then zones(value)
       end
@@ -198,28 +212,30 @@ module Integrations
       [ nil, "must be an https:// address with no user, query or fragment" ]
     end
 
-    # fleet-cmdb's operator API address: refused when its host is the public dashboard's (fleet_cmdb_dashboard_url), so the
-    # service credential never goes through the tunnel (ADR 0015, review R107-S4).
-    def private_url(value)
+    # An https:// address with no path, as a link's base: fleet-cmdb's public dashboard.
+    def origin(value)
       clean, error = url(value)
       return [ nil, error ] if error
-      return [ nil, "must be fleet-cmdb's private agent hostname, not its public dashboard name" ] if public_dashboard?(clean)
 
-      [ clean, nil ]
+      URI.parse(clean).path.empty? ? [ clean, nil ] : [ nil, "must be an https:// address with no path" ]
     end
 
-    # Whether url's host is the public dashboard's, as config/console.yml names it (a trailing dot ignored on either).
-    def public_dashboard?(url)
-      dashboard = public_dashboard_host
+    # Whether url's host is the public dashboard's (dashboard_url, the integration's own setting), a trailing dot ignored
+    # on either.
+    def public_dashboard?(url, dashboard_url)
+      dashboard = host_of(dashboard_url)
       dashboard.present? && URI.parse(url.to_s).host.to_s.chomp(".").casecmp?(dashboard)
     rescue URI::InvalidURIError
       false
     end
 
-    # fleet_cmdb_dashboard_url's host, or nil when it's unset or unreadable. Without it the guard above can't work, so
-    # fleet-cmdb writes stay off until it is set (Integrations::FleetCmdb.ready?, review R107-N3).
-    def public_dashboard_host
-      URI.parse(Rails.configuration.x.console[:fleet_cmdb_dashboard_url].to_s).host&.chomp(".").presence
+    # The public dashboard's host in fleet-cmdb's settings, or nil when it isn't saved (an integration saved before the
+    # field existed) or unreadable. Without it the guard above can't work, so fleet-cmdb writes stay off until it is
+    # saved (the integration isn't set up, Integrations::FleetCmdb.ready?, review R107-N3).
+    def public_dashboard_host(settings) = host_of(settings.to_h["dashboard_url"])
+
+    def host_of(url)
+      URI.parse(url.to_s).host&.chomp(".").presence
     rescue URI::InvalidURIError
       nil
     end

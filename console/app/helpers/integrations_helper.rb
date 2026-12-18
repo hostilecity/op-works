@@ -12,6 +12,15 @@ module IntegrationsHelper
     end
   end
 
+  # Why a saved integration isn't set up, when a required field was added since it was saved (fleet-cmdb's public
+  # dashboard address, owner 2026-12-17), or nil.
+  def integration_missing(integration)
+    missing = integration.missing_fields
+    return nil unless integration.credential? && missing.any?
+
+    "Not set up: add the #{missing.map { _1.label.downcase }.to_sentence}, which it was saved without. The saved credential is kept."
+  end
+
   def integration_check_time(time) = time ? time.utc.strftime("%-d %b %H:%M UTC") : "never"
 
   def integration_day(time) = time.utc.to_date == Time.current.utc.to_date ? "today" : time.utc.strftime("%-d %b %Y")

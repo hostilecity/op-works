@@ -358,15 +358,45 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(page.at_css("#vm_request_services_error").text).to include("the fleet agent needs fleet-cmdb set up in Settings, Integrations")
       expect(ChangeRequest.count).to eq(0)
 
-      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
-      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
       ask(services: services(%w[fleet_agent]), fleet_token: "fleet_prereg_#{'t' * 40}") # a pasted token isn't a field: ignored, never kept
       change = ChangeRequest.sole
       expect(flash[:notice]).to eq("Requested stg-fleet. The worker is opening the pull request and planning it. Its services are installed once it is created.")
       expect(change).to have_attributes(title: "Request stg-fleet in fleet with fleet_agent", fleet_state: nil, fleet_host_id: nil)
-      expect(change.services_file["services"]).to eq("fleet_agent" => {})
+      expect(change.services_file["services"]).to eq("fleet_agent" => { "version" => "0.3.0" }) # the latest, by default (owner, 2026-12-17)
       expect(change.file_operations.first.last.content).not_to include("fleet_agent", "fleet_token")
       expect(Run.sole).to have_attributes(job_type: "propose")
+    end
+
+    # Owner, 2026-12-17: the Services step offers fleet-cmdb's releases as the install dialog does, the latest chosen.
+    it "offers fleet-cmdb's releases on the fleet agent's card, the latest chosen, and refuses while they can't be read" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
+      get new_vm_request_path(tenant: "fleet")
+      select = page.at_css("select#vm_request_inputs_fleet_agent_version")
+      expect(select["name"]).to eq("vm_request[services][inputs][fleet_agent][version]")
+      expect(select.css("option").map(&:text)).to eq([ "0.3.0 (latest)", "0.2.0", "0.1.1" ])
+      expect(select.at_css("option[selected]")["value"]).to eq("0.3.0")
+      ask(name: "", services: services(%w[fleet_agent])) # refused for its name: the card stays ticked, the latest still chosen
+      ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "request-services-step.html"), response.body)
+      expect(page.at_css("#vm_request_services_fleet_agent")["checked"]).to be_present
+      expect(page.at_css("select#vm_request_inputs_fleet_agent_version option[selected]")["value"]).to eq("0.3.0")
+      ask(services: services(%w[fleet_agent], { fleet_agent: { version: "0.1.1" } }))
+      expect(ChangeRequest.sole.services_file["services"]).to eq("fleet_agent" => { "version" => "0.1.1" })
+      ChangeRequest.sole.destroy!
+      ask(services: services(%w[fleet_agent], { fleet_agent: { version: "0.0.9" } }))
+      expect(page.at_css("#vm_request_services_error").text).to include("fleet agent 0.0.9 isn't a release fleet-cmdb offers for this instance: choose one of 0.3.0, 0.2.0, 0.1.1")
+
+      stub_request(:get, Integrations::FleetReleases::TAGS).to_timeout
+      get new_vm_request_path(tenant: "fleet")
+      expect(page.at_css("select#vm_request_inputs_fleet_agent_version")["disabled"]).to be_present
+      expect(page.at_css("#vm_request_inputs_fleet_agent_version_hint").text).to start_with("No release to choose: Couldn't reach GitHub for hostilecity/fleet-cmdb's release tags")
+      ask(services: services(%w[fleet_agent]))
+      expect(page.at_css("#vm_request_services_error").text).to include("fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: Couldn't reach GitHub")
+      expect(ChangeRequest.count).to eq(0)
     end
 
     it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do

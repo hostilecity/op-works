@@ -387,9 +387,8 @@ RSpec.describe Integrations::Check do
   end
 
   describe Integrations::Checks::FleetCmdb do
-    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
-    let(:settings) { { "url" => "https://fleet.lan" } }
+    let(:settings) { { "url" => "https://fleet.lan", "dashboard_url" => "https://fleet.example.com" } }
     let(:credential) { "fleet-svc-#{'c' * 32}" }
     let(:api) { "https://fleet.lan/api/operator/v1" }
     let(:no_host) { Integrations::Checks::FleetCmdb::NO_HOST }
@@ -416,17 +415,16 @@ RSpec.describe Integrations::Check do
       expect(results.last).to eq([ false, "fleet-cmdb answered HTTP 500 when the test checked hosts:preregister" ])
     end
 
-    it "stops before sending anything to the public dashboard name (review R107-S4)" do
-      allow(Rails.configuration.x.console).to receive(:[]).and_call_original
-      allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.lan")
+    it "stops before sending anything to the public dashboard name, as the integration saved it (review R107-S4)" do
+      settings["dashboard_url"] = "https://fleet.lan"
       expect(results).to eq([ [ false, "The API address is fleet-cmdb's public dashboard name: use its private agent hostname" ] ])
       expect(a_request(:any, %r{fleet.lan})).not_to have_been_made
     end
 
-    it "fails, saying so, while the public dashboard name isn't known (review R107-N3)" do
-      stub_fleet_cmdb_dashboard(nil)
+    it "fails, saying so, while the public dashboard address isn't saved: settings from before the field (review R107-N3)" do
+      settings.delete("dashboard_url")
       answer(200, hosts: [])
-      expect(results.first).to eq([ false, "Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then requests with the agent are refused" ])
+      expect(results.first).to eq([ false, "Not guarded: #{Integrations::FleetCmdb::UNGUARDED}. Until then the fleet agent can't be installed" ])
       expect(results.drop(1).map(&:first)).to all(be(true))
     end
 
@@ -670,9 +668,8 @@ RSpec.describe Integrations::Check do
   end
 
   describe "what every test shares" do
-    before { stub_fleet_cmdb_dashboard }
     let(:provider) { "fleet_cmdb" }
-    let(:settings) { { "url" => "https://fleet.lan" } }
+    let(:settings) { { "url" => "https://fleet.lan", "dashboard_url" => "https://fleet.example.com" } }
     let(:credential) { "fleet-svc-#{'d' * 32}" }
 
     it "masks a credential a provider echoes back, in the log and in the results" do

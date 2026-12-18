@@ -11,9 +11,9 @@
 #
 # root: the Terraform root it plans first (Tenants::Roots): a tenant's key, or network for an access or tenant change.
 # files: one generated file, [{ "write" => { InstanceFile's values } }] or [{ "delete" => "<root>/instance_<n>.tf" }],
-# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. An
-# agent_version change writes [{ "agent_version" => "0.2.0" }], the fleet agent version file (FR-1.5, ADR 0013). A
-# services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
+# as its kind says (review R91-7): a request writes a VM from an image, a resize writes, a retire deletes. (The
+# agent_version kind wrote [{ "agent_version" => "0.2.0" }], the fleet agent version file; since 2026-12-17 (owner: the
+# release is chosen at install) it is a legacy kind: its rows are kept, read-only, and no new one is made.) A services change writes [{ "services" => { "name" => ..., "services" => { role => inputs } } }], the instance's services
 # file (P4-INSTALL), checked against the catalog the worker last recorded from main; Ansible checks and applies it.
 # A services change of Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE) also writes [{ "tunnel" => { TunnelFile's values } }]
 # second, the instance's tunnel file, or deletes it ({ "delete" => its path }) when it removes the tunnel: its check is
@@ -40,7 +40,7 @@
 # ([{ "access_list" => { "name", "addresses", "roots" } }]): its plans are of main as it is, with the new addresses
 # passed in, and its apply plans main again and applies those plans (of_main?).
 # target_path
-# is that file's path: an instance, or the version file, has at most one pending change, which the database enforces
+# is that file's path: an instance has at most one pending change, which the database enforces
 # (review R91-1).
 class ChangeRequest < ApplicationRecord
   include MoveChange
@@ -63,21 +63,20 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire agent_version services access access_migrate tenant move tidy revert tenant_root access_control access_list].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list].freeze
+  # Kinds kept only for the history of their rows (LEGACY_KINDS): read-only, never made again, never planned or applied.
+  # agent_version: Settings, Fleet agent's changes of the version file, gone with it (owner, 2026-12-17).
+  LEGACY_KINDS = %w[agent_version].freeze
   # The kinds that change the network project's file, never a tenant's root.
   NETWORK_KINDS = %w[access access_migrate tenant].freeze
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
-  # file, or the version file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
+  # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire agent_version services access access_migrate access_control].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
   APPLY_JOB = Hash.new("apply").merge("services" => "service_apply").freeze
-  # The root an agent_version change plans: the console VM's tenant's root (console.yml console_vm), which always exists
-  # while the console runs. The file is read by every root, but creates or changes no resource in any (modules/vm ignores
-  # guestinfo after creation), so one root's plan, which must show no changes, stands for all.
-  def self.agent_version_root = Rails.configuration.x.console.fetch(:console_vm).fetch(:tenant).to_s
   # Where the change's fleet-cmdb host stands (ADR 0015). An applied retire, or an applied services change that removed
   # the fleet agent (FLEET-AGENT-SERVICE): retiring, then retired, absent (no such host), by_hand (not the console's to
   # retire) or retire_failed. nil: fleet-cmdb has no part in it. registering, registered and register_failed are a
@@ -88,7 +87,8 @@ class ChangeRequest < ApplicationRecord
   # request from before FLEET-AGENT-SERVICE, the host fleet-cmdb pre-registered for it.
 
   validates :state, inclusion: { in: STATES }
-  validates :kind, inclusion: { in: KINDS }
+  validates :kind, inclusion: { in: KINDS + LEGACY_KINDS }
+  validates :kind, exclusion: { in: LEGACY_KINDS, message: "%{value} is kept for history only: no new one is made" }, on: :create
   validates :fleet_state, inclusion: { in: FLEET_STATES }, allow_nil: true
   # An access or tenant change is the network project's (ADR 0016, ADR 0021); every other kind is a tenant root's.
   # Checked when the change is made, or its root changes: a change keeps its root once that root's legacy tenant is deleted
@@ -96,12 +96,12 @@ class ChangeRequest < ApplicationRecord
   validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
-  validate :files_are_generated_files
-  validate :files_match_kind
+  validate :files_are_generated_files, unless: :legacy?
+  validate :files_match_kind, unless: :legacy?
   validate :image_not_retired
 
   before_validation :render_services_files, on: :create
-  before_validation :set_target_path
+  before_validation :set_target_path, unless: :legacy?
 
   scope :waiting, -> { where(state: "waiting_for_approval") }
   # Not finished with its file: open, or merged and not applied yet (Plan again), whose file is already on main.
@@ -121,10 +121,17 @@ class ChangeRequest < ApplicationRecord
 
   def open? = OPEN.include?(state)
 
+  # A row of a legacy kind (LEGACY_KINDS), kept read-only for its history.
+  def legacy? = LEGACY_KINDS.include?(kind)
+
+  # The release a legacy agent_version change set, from its files, for its page; nil for any other kind.
+  def legacy_agent_version = kind == "agent_version" && files_shaped? ? files.first["agent_version"].to_s.presence : nil
+
   def audit_label = "Change ##{id}: #{title}"
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
   def file_operations
+    return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
     files.reject { _1.key?("access_list") }.map do |file|
@@ -135,8 +142,6 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::MoveFiles::ImportFile.new(tenant: root, name: values.fetch("name"), record_id: values["record_id"]) ]
       elsif file.key?("removed")
         [ :write, Generated::MoveFiles::RemovedFile.new(tenant: source_root, name: file.fetch("removed").fetch("name")) ]
-      elsif file.key?("agent_version")
-        [ :write, Generated::AgentVersionFile.new(version: file.fetch("agent_version")) ]
       elsif file.key?("tenants")
         [ :write, Generated::TenantsFile.new(entries: file.fetch("tenants").fetch("entries").map { _1.symbolize_keys }) ]
       elsif file.key?("tenant_root")
@@ -166,7 +171,7 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  def paths = file_operations.map { |operation, target| operation == :write ? target.path : target }
+  def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
   # with this change left out of what's pending on its root. nil for any other kind.
@@ -312,7 +317,7 @@ class ChangeRequest < ApplicationRecord
       next false unless again ? fleet_retire_again? : fleet_retire?
 
       unless Integrations::FleetCmdb.ready?
-        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up (Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml), " \
+        update!(fleet_state: "unchecked", fleet_note: "fleet-cmdb isn't set up in Settings, Integrations, " \
                                                        "so the console couldn't retire #{instance_name}'s host. Set it up and retire it here again, or retire it in fleet-cmdb.")
         next false
       end
@@ -447,17 +452,6 @@ class ChangeRequest < ApplicationRecord
     last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil
   end
 
-  # Fleet agent version changes (FR-1.5), newest first; the version on main is the newest merged one's, when the console
-  # has set it.
-  def self.agent_versions = where(kind: "agent_version").order(id: :desc)
-
-  def self.current_agent_version = where(kind: "agent_version").merged_newest_first.first
-
-  # The version an agent_version change sets, or nil for other kinds.
-  def agent_version
-    kind == "agent_version" ? files.first["agent_version"] : nil
-  end
-
   # The instance's pending change (open, or merged and not applied), or nil.
   def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
 
@@ -580,7 +574,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -674,7 +668,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
+  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
 
   def plan_again!(actor:)
     self.class.transaction do
@@ -758,9 +752,8 @@ class ChangeRequest < ApplicationRecord
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
     return retire_files_match if kind == "retire" && shape.size > 1
-    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "agent_version" => [ [ "agent_version" ] ],
-               "services" => [ [ "services" ] ] }[kind]
-    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'agent_version' => 'version', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
+    wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
+    return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
     return errors.add(:files, "must write a tenant's access file, then delete its instances' access files, for a migration") if kind == "access_migrate" && (shape.first != [ "tenant_access" ] || shape.drop(1).empty? || shape.drop(1).any? { _1 != [ "delete" ] })
     return move_files_match if MOVE_KINDS.include?(kind)

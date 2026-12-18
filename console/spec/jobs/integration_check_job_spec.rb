@@ -2,14 +2,13 @@ require "rails_helper"
 
 # The connection test as a run (P1-INTEGRATIONS, FR-S.5): on the worker, the only place a credential is opened.
 RSpec.describe Runs::IntegrationCheckJob do
-  before { stub_fleet_cmdb_dashboard }
   let(:operator) { create(:operator) }
   let(:token) { "fleet-svc-#{'e' * 32}" }
   let(:integration) { Integration.for("fleet_cmdb") }
   let(:hosts) { "https://fleet.lan/api/operator/v1/hosts?hostname=console-integration-check.invalid" }
 
   before do
-    Integration.transaction { integration.change!(settings: { url: "https://fleet.lan" }, secret: token, actor: operator) }
+    Integration.transaction { integration.change!(settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.example.com" }, secret: token, actor: operator) }
     # The scope probes (ADR 0015): past the scope check for the scopes the console uses, refused for hosts:reenroll.
     stub_request(:post, %r{\Ahttps://fleet.lan/api/operator/v1/hosts(/\d+/retire)?\z}).to_return(status: 404, body: "{}")
     stub_request(:post, %r{/reenroll\z}).to_return(status: 403, body: "{}")

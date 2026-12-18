@@ -1,6 +1,6 @@
 # ADR 0013: The console may write one generated settings file: the fleet agent version
 
-- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs
+- Status: Proposed; amended by FLEET-AGENT-SERVICE (2026-12-17, for the owner's approval): the version is the one the fleet_agent role installs; superseded by the owner (2026-12-17, below): no version file, the release is chosen at install
 - Decision issue: #104 (FR-1.5)
 - Requirements: `FR-1.5`, `FR-S.1`
 - Amends: ADR 0004 and the AGENTS.md rule "The console writes only files it generated, named `instance_*`"
@@ -29,3 +29,11 @@ Rejected:
 ## Amendment: who reads the version (FLEET-AGENT-SERVICE, 2026-12-17; for the owner's approval)
 
 VMs no longer install the agent at first boot: the `fleet_agent` role installs `fleet_agent_version` from this file when the worker's Ansible run applies the agent (ADR 0008 as amended), reading it from the same checkout as the role. Image builds still record it, and the image test boot still verifies that release (installing nothing). Changing it changes no running agent: fleet-cmdb's rollouts update those, and the role leaves an enrolled agent as it is.
+
+## Amendment: no version file (owner, 2026-12-17)
+
+The owner decided: "Version for new instances could just be configurable by the service and default to the latest. Upgrades are controlled by the fleet-cmdb", and "rollbacks are also managed by fleet-cmdb". So the decision above is withdrawn:
+
+- `tf-config/generated/fleet_agent.tfvars` is deleted, and nothing passes it: not the worker, not `tf-config/bin/tf`. Settings, Fleet agent and the plan runs' reading of the file go with it. Its `agent_version` changes stay, read-only, for their history: no new one is made, and their pages show the version they set (`runs.agent_version` stays too, no longer written). The roots' `fleet_agent_version` variable stays declared, unused and null, so no root changes.
+- The release is chosen when the agent is installed, the latest fleet-cmdb serves by default, and recorded as the fleet agent service's `version` input (ADR 0008 as amended). The image build reads the latest fleet-cmdb serves when it starts, and its test boot verifies that release; the build records it as before. When the releases can't be read, the build skips the agent check, says so in its log, and records no version.
+- **The rule.** The console writes only generated files: `instance_*` files and the other files the ADRs name. Under `tf-config/generated/` that is now `tenants.tfvars` alone (ADR 0021).

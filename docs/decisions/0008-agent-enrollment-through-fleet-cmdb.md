@@ -1,6 +1,6 @@
 # ADR 0008: Agent enrollment with a fleet-cmdb pre-registration token
 
-- Status: Proposed; amended by [ADR 0015](0015-console-uses-fleet-cmdb-operator-api.md) (the console pre-registers through fleet-cmdb's operator API, 2026-12-05); amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): enrollment moves to the worker's Ansible run, and the agent is a service added and removed at any time
+- Status: Proposed; amended by [ADR 0015](0015-console-uses-fleet-cmdb-operator-api.md) (the console pre-registers through fleet-cmdb's operator API, 2026-12-05); amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): enrollment moves to the worker's Ansible run, and the agent is a service added and removed at any time; amended by the owner (2026-12-17, below): the release is chosen at install, the latest by default, and fleet-cmdb manages upgrades and rollbacks
 - Decision issue: DEC-08
 - Requirements: `FR-0.2`, `FR-1.3`, `FR-2.2`, `FR-3.2`, `AC-0.2`, `AC-1.4`
 
@@ -35,3 +35,12 @@ The owner decided on 2026-12-16 that the fleet agent is a marketplace service li
 - **A rerun changes nothing.** The role leaves an enrolled agent (its credential file present) as it is, whoever enrolled it (cloud-init before this amendment, or the role); fleet-cmdb's rollouts update it. Its check fails unless `fleet-agent.service` is active.
 - **Remove really uninstalls** (owner, 2026-12-16), unlike other services: `fleet-agent uninstall` (its service, binaries, credential and state), then the host is retired in fleet-cmdb (ADR 0015 as amended).
 - guestinfo's user data is still redacted after first boot, though it no longer carries a token: anything put in user data later stays unreadable inside the guest.
+
+## Amendment: the release is chosen at install (owner, 2026-12-17)
+
+The owner decided: "Version for new instances could just be configurable by the service and default to the latest. Upgrades are controlled by the fleet-cmdb", and "rollbacks are also managed by fleet-cmdb".
+
+- **No pinned release.** The release the role installs is no longer `tf-config/generated/fleet_agent.tfvars` (ADR 0013, amended the same day): that file, and Settings, Fleet agent, which changed it, are gone. The amendment above that names the pinned release is superseded on this point.
+- **Chosen at install.** The fleet agent's install dialog, and the fleet agent's card in Request instance's Services step, offer the releases fleet-cmdb serves, the latest preselected; the operator may pick another. The choice is the service's `version` input in the instance's services file, which the inventory gives the role as `fleet_agent_version`. fleet-cmdb has no API that lists its releases, so the console reads fleet-cmdb's `agent-v<version>` tags on GitHub (the tags the role reads the release key from), the newest five, and keeps those fleet-cmdb serves on the integration's address (`GET /api/v1/releases/<version>/manifest`), and, for the instance's image family, those the family supports (ADR 0020). While they can't be read, the install is refused and says why.
+- **The role checks the release as before:** its signed manifest against fleet-cmdb's release key at that release's own tag (ADR 0015 as amended), and the binary against the manifest.
+- **Upgrades and rollbacks are fleet-cmdb's.** A rerun never changes an enrolled agent's version, whatever the input says, and the input can't be edited after the install. There is no downgrade guard in op-works: rolling back is fleet-cmdb's too. A services file written before the input names no release; the role installs nothing from it and says to remove the agent and install it again (an enrolled agent is left as it is).

@@ -140,10 +140,16 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
 
     def test_fleet_agent(self):
-        """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, with no inputs: its token is never in the file."""
+        """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, its token never in the file. Its one input is the
+        release chosen at install (owner, 2026-12-17), the role's fleet_agent_version; a file from before has none."""
         self.path.write_text(generated("fleet_agent: {}\n"))
         found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
         self.assertEqual((found, roles), ({}, ["fleet_agent"]))
+        self.path.write_text(generated("fleet_agent:\n  version: 0.2.0\n"))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found, roles), ({"fleet_agent_version": "0.2.0"}, ["fleet_agent"]))
+        for bad in ("v0.2.0", "'1.3.0-rc.1'", "0.2", "[0.2.0]"):
+            self.refused(generated(f"fleet_agent:\n  version: {bad}\n"), "valid release")
 
     def test_backup_inputs(self):
         good = ("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  kamal_network: k\n"

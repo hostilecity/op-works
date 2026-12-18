@@ -17,7 +17,7 @@ module Runs
   # hands it to the agent's stdin from a task with no_log: never git, a services file, a log, Activity or a command line.
   module FleetEnrollment
     AGENT = ServiceCatalog::FLEET_AGENT
-    NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations (with fleet_cmdb_dashboard_url in config/console.yml)".freeze
+    NOT_READY = "fleet-cmdb isn't set up in Settings, Integrations".freeze
     # An enrolled host with no agent on the VM can't be enrolled again: it needs retiring first. The role says so when it
     # finds no agent (it gets the host's id, OP_WORKS_FLEET_HOST_ID). An offline host is only a warning here: an agent that
     # is installed but down (crashed, the VM was off) is left as it is, and the apply must go on.
@@ -58,6 +58,7 @@ module Runs
 
       fleet_ready!
       instance = Instance.current.find_by(tenant:, name:) or raise Runs::Failure.new("refused", "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now")
+      release_installable!(instance, content)
       token, enrolled = fleet_token(log, instance)
       env = { "OP_WORKS_FLEET_SERVER" => @fleet_url }
       return env.merge("OP_WORKS_FLEET_HOST_ID" => enrolled.to_s) unless token
@@ -68,6 +69,40 @@ module Runs
       raise Runs::Failure.new("error", "fleet-cmdb couldn't be reached: #{e.message}")
     rescue Integrations::FleetCmdb::Refused => e
       raise Runs::Failure.new(%w[unauthorized scope_required overloaded rate_limited].include?(e.code) ? "error" : "refused", FleetCmdbWork.explain(e))
+    end
+
+    # Before anything is pre-registered (review of #337): an install needs a release fleet-cmdb offers for the VM, the
+    # one its services file chose (owner, 2026-12-17). A file from before the version input names none, and a release
+    # may have left fleet-cmdb's offer since; either is refused unless fleet-cmdb has the VM's host enrolled already,
+    # whose agent the role leaves as it is, so no pending host is left behind by an install that couldn't run.
+    def release_installable!(instance, content)
+      version = agent_version(content)
+      offer = Integrations::FleetReleases.offer(family: instance.family) if version
+      return if offer&.include?(version) || agent_enrolled?(instance)
+
+      reason = if version.nil?
+        "#{instance.name}'s services file names no fleet agent release (it was written before the release was chosen at install), and fleet-cmdb has no enrolled host for it: " \
+          "remove the fleet agent and install it again, which offers fleet-cmdb's releases"
+      elsif offer.problem
+        "fleet-cmdb's agent releases can't be read, so fleet agent #{version} can't be checked: #{offer.problem}. Apply again"
+      else
+        "fleet agent #{version} isn't a release fleet-cmdb offers for #{instance.name} any more (#{offer.versions.join(', ')}): remove the fleet agent and install it again"
+      end
+      raise Runs::Failure.new("refused", "#{reason}. Nothing was pre-registered in fleet-cmdb")
+    end
+
+    # The release the services file chose for the agent, or nil.
+    def agent_version(content)
+      inputs = YAML.safe_load(content.to_s)[AGENT]
+      inputs.is_a?(Hash) ? inputs["version"].to_s.presence : nil
+    end
+
+    # Whether fleet-cmdb has an enrolled (active) host for the VM: its stored host, or one under its name (an agent
+    # enrolled before the console stored ids).
+    def agent_enrolled?(instance)
+      return true if instance.fleet_host_id && stored_host(instance)&.enrollment_state == "active"
+
+      @fleet.hosts(instance.name).any? { _1.enrollment_state == "active" }
     end
 
     # Whether a services file's content lists the agent.

@@ -9,13 +9,15 @@ class ServiceCatalog
   # runner labels (lowercase, digits, hyphens). repository: a GitHub owner/name. subnet24: a private IPv4 /24. secret:
   # the name of an environment variable the run reads it from, never the value. choice: one of the input's choices. time:
   # HH:MM, UTC. count: a whole number from 1 to 3650. label: one name of that form. routes: Cloudflare Tunnel's routes
-  # (CLOUDFLARE-TUNNEL-SERVICE), a non-empty list of { hostname, vm, port, scheme }, no hostname twice.
-  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes].freeze
+  # (CLOUDFLARE-TUNNEL-SERVICE), a non-empty list of { hostname, vm, port, scheme }, no hostname twice. release: a fleet
+  # agent release, X.Y.Z, which the form offers from fleet-cmdb (Integrations::FleetReleases, owner 2026-12-17).
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
   REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
   ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
+  RELEASE = /\A\d{1,4}\.\d{1,4}\.\d{1,4}\z/
   # A route's hostname: lowercase labels under a top-level domain, no wildcard (ansible/inventory.py has the same).
   HOSTNAME = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
   SCHEMES = %w[https http].freeze
@@ -193,6 +195,7 @@ class ServiceCatalog
     case type
     when "choice" then value.is_a?(String) && Array(spec["choices"]).include?(value)
     when "time" then value.is_a?(String) && TIME.match?(value)
+    when "release" then value.is_a?(String) && RELEASE.match?(value)
     when "count" then value.is_a?(Integer) && (1..3650).cover?(value)
     when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
     when "identifiers" then list_of?(value, IDENTIFIER)

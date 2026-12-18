@@ -106,7 +106,7 @@ RSpec.describe ServicesRequest do
     expect(change.errors[:files]).to eq([ "don't fit the service catalog: nope isn't in the catalog" ])
     StoredCatalog.delete_all
     expect(change.tap(&:validate).errors[:files]).to eq([ "don't fit the service catalog: no catalog recorded yet: wait for a plan of a tenant's root" ])
-    shaped = ChangeRequest.new(root: "legacy/shadetree", title: "x", kind: "services", files: [ { "agent_version" => "0.2.0" } ])
+    shaped = ChangeRequest.new(root: "legacy/shadetree", title: "x", kind: "services", files: [ { "access" => { "name" => "shadetree", "state" => { "network" => "protected", "host" => "x-vm.hostilecity.net", "exposures" => { "postgres" => { "ports" => [ "5432" ], "protocol" => "TCP" } }, "grants" => [], "egress" => [] } } } ])
     expect(shaped.tap(&:validate).errors[:files]).to include("must be one services file for a services")
   end
 

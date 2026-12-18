@@ -25,20 +25,28 @@ RSpec.describe Integrations::Catalog do
     expect(clean("state_bucket", { "bucket" => "tf-state", "prefixes" => "projects/, projects/fleet/" }).last).to eq("prefixes" => "mustn't list a prefix inside another")
     expect(clean("state_bucket", { "bucket" => "tf-state", "prefix" => "projects/" }).last).to eq("prefix" => "is not a setting of State bucket", "prefixes" => "can't be blank")
     expect(clean("state_bucket", { "bucket" => "A", "prefixes" => "projects/" }).last).to eq("bucket" => "must be a bucket name")
-    expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/" }).first).to eq("url" => "https://fleet.lan", "certificate_sha256" => nil)
-    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x" }).first).to eq("url" => "https://fleet.lan:8443/x", "certificate_sha256" => nil)
+    dash = "https://fleet.example.com"
+    expect(clean("fleet_cmdb", { "url" => "https://Fleet.lan/", "dashboard_url" => dash }).first).to eq("url" => "https://fleet.lan", "dashboard_url" => dash, "certificate_sha256" => nil)
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan:8443/x", "dashboard_url" => "https://Fleet.Example.com/" }).first)
+      .to eq("url" => "https://fleet.lan:8443/x", "dashboard_url" => dash, "certificate_sha256" => nil)
     [ "http://fleet.lan", "https://u:p@fleet.lan", "https://fleet.lan?x=1", "https://exa mple", "fleet.lan" ].each do |url|
-      expect(clean("fleet_cmdb", { "url" => url }).last).to eq("url" => "must be an https:// address with no user, query or fragment"), url
+      expect(clean("fleet_cmdb", { "url" => url, "dashboard_url" => dash }).last).to eq("url" => "must be an https:// address with no user, query or fragment"), url
     end
-    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
-    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com")
-    expect(clean("fleet_cmdb", { "url" => "https://Fleet.Example.com" }).last).to eq("url" => "must be fleet-cmdb's private agent hostname, not its public dashboard name")
-    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.lan" }).last).to eq({}) # ADR 0015, review R107-S4
-    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://fleet.example.com.")
-    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.com" }).last).to include("url") # a trailing dot on the setting (R107-N3)
-    expect(described_class.public_dashboard?("https://exa mple")).to be(false) # an address that can't be read isn't the dashboard's
-    allow(Rails.configuration.x.console).to receive(:[]).with(:fleet_cmdb_dashboard_url).and_return("https://exa mple")
-    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.com" }).last).to eq({})
+    # The public dashboard address (owner, 2026-12-17): required, an origin, and not a secret.
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan" }).last).to eq("dashboard_url" => "can't be blank")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan", "dashboard_url" => "https://fleet.example.com/app" }).last).to eq("dashboard_url" => "must be an https:// address with no path")
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.lan", "dashboard_url" => "http://fleet.example.com" }).last).to eq("dashboard_url" => "must be an https:// address with no user, query or fragment")
+    expect(described_class.fetch("fleet_cmdb").field("dashboard_url")).to have_attributes(label: "Public dashboard address", optional: false, destination: false)
+    # The public-name guard compares the API address with it (ADR 0015, review R107-S4).
+    expect(clean("fleet_cmdb", { "url" => "https://Fleet.Example.com", "dashboard_url" => dash }))
+      .to eq([ { "dashboard_url" => dash, "certificate_sha256" => nil }, { "url" => "must be fleet-cmdb's private agent hostname, not its public dashboard name" } ])
+    expect(clean("fleet_cmdb", { "url" => "https://fleet.example.lan", "dashboard_url" => dash }).last).to eq({})
+    expect(described_class.public_dashboard?("https://fleet.example.com", "https://fleet.example.com.")).to be(true) # a trailing dot on the setting (R107-N3)
+    expect(described_class.public_dashboard?("https://exa mple", dash)).to be(false) # an address that can't be read isn't the dashboard's
+    expect(described_class.public_dashboard?("https://fleet.example.com", "https://exa mple")).to be(false)
+    expect(described_class.public_dashboard?("https://fleet.example.com", nil)).to be(false)
+    expect(described_class.public_dashboard_host("dashboard_url" => "https://Fleet.example.com.")).to eq("Fleet.example.com")
+    expect(described_class.public_dashboard_host({})).to be_nil
     expect(clean("github", nil).last).to eq("repository" => "can't be blank")
     expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end

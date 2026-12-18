@@ -8,7 +8,7 @@ RSpec.describe "The fleet agent as a service" do
   include_context "terraform stand-ins"
 
   let(:catalog) { ServiceCatalog.new(Rails.root.join("..")) }
-  let(:file) { Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => {} }, catalog:) }
+  let(:file) { Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => { "version" => "0.2.0" } }, catalog:) }
   let(:bare) { Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "docker" => {} }, catalog:) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
   let(:credential) { "svc_#{'a' * 20}.#{'s' * 43}" }
@@ -64,10 +64,9 @@ RSpec.describe "The fleet agent as a service" do
     job.send(:fleet_env, RunLog.new(run), "legacy/shadetree", "stg-shadetree", content)
   end
 
-  def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan" }, secret: credential, actor: operator) }
+  def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: credential, actor: operator) }
 
   before do
-    stub_fleet_cmdb_dashboard
     StoredCatalog.record!(catalog:, commit_sha: main_sha)
     Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: ssh_key, actor: operator) }
     fleet_cmdb!
@@ -89,13 +88,14 @@ RSpec.describe "The fleet agent as a service" do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
       .to_return(status: 200, body: { merged: true, sha: "c" * 40 }.to_json, headers: { "Content-Type" => "application/json" })
     answer("head", "c" * 40) # main after the merge
+    stub_fleet_releases # the releases fleet-cmdb offers: the file's 0.2.0 among them
   end
 
   it "pre-registers a VM with no host, stores its id before the token is used, gives the token to the play alone, and reads whether it is online" do
     registration = preregisters.with(body: { name: "stg-shadetree", hostname: "stg-shadetree", description: "Installed by the Homelab Cloud console (tenant shadetree (Legacy))." }.to_json)
                                .to_return(issued(245))
     reads(245, state: "active", liveness: "online")
-    change = apply!({ "fleet_agent" => {} })
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
     expect(change.state).to eq("applied")
     expect(registration).to have_been_made.once
     expect(instance.reload).to have_attributes(fleet_host_id: 245, fleet_liveness: "online", fleet_read_at: be_present)
@@ -162,6 +162,35 @@ RSpec.describe "The fleet agent as a service" do
     expect(instance.reload.fleet_host_id).to eq(246)
   end
 
+  # Review of #337: an install that can't run pre-registers nothing, so no pending host is left behind in fleet-cmdb.
+  it "refuses before pre-registering a file with no release, or one fleet-cmdb doesn't offer, unless fleet-cmdb has the host enrolled" do
+    registration = preregisters.to_return(issued(245))
+    lookup = stub_request(:get, "#{api}/hosts?hostname=stg-shadetree").to_return(json({ hosts: [] }))
+    unversioned = Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => {} }, catalog:).content
+    expect { env_for(unversioned) }.to raise_error(Runs::Failure) do
+      expect([ _1.reason, _1.message ]).to eq([ "refused", "stg-shadetree's services file names no fleet agent release (it was written before the release was chosen at install), " \
+                                                           "and fleet-cmdb has no enrolled host for it: remove the fleet agent and install it again, which offers fleet-cmdb's releases. " \
+                                                           "Nothing was pre-registered in fleet-cmdb" ])
+    end
+    old = Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "fleet_agent" => { "version" => "0.0.9" } }, catalog:).content
+    expect { env_for(old) }.to raise_error(Runs::Failure, "fleet agent 0.0.9 isn't a release fleet-cmdb offers for stg-shadetree any more (0.3.0, 0.2.0, 0.1.1): " \
+                                                          "remove the fleet agent and install it again. Nothing was pre-registered in fleet-cmdb")
+    stub_request(:get, Integrations::FleetReleases::TAGS).to_return(status: 500, body: "{}")
+    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's agent releases can't be read, so fleet agent 0.2.0 can't be checked: GitHub answered HTTP 500 for " \
+                                                     "hostilecity/fleet-cmdb's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
+    expect(registration).not_to have_been_made
+    expect(lookup).to have_been_made.times(3)
+
+    # Enrolled already, by hand under its name or by the console under its stored id: the role leaves the agent as it is.
+    lookup.to_return(json({ hosts: [ host(77, state: "active", managed: false) ] }))
+    stub_request(:post, "#{api}/hosts").to_return(json({ error: { code: "host_exists", host_id: 77 } }, status: 409))
+    reads(77, state: "active", managed: false)
+    expect(env_for(unversioned)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "77")
+    instance.update!(fleet_host_id: 245)
+    reads(245, state: "active")
+    expect(env_for(old)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
+  end
+
   it "needs fleet-cmdb only for a file that lists the agent, and says why it can't be used" do
     expect(env_for(bare.content)).to eq({})
     expect(env_for("- not: [a mapping")).to eq({}) # unreadable: not the agent's
@@ -220,7 +249,7 @@ RSpec.describe "The fleet agent as a service" do
     preregisters.to_return(issued(245))
     answer("report", %(ok: [#{host_name}] => {\n    "msg": "#{Runs::FleetEnrollment::ENROLLED_ALREADY}"\n}\n))
     retire = stub_request(:post, "#{api}/hosts/245/retire").with(body: { hostname: "stg-shadetree" }.to_json).to_return(json({ host: host(245, state: "retired") }))
-    change = apply!({ "fleet_agent" => {} })
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
     expect(change.state).to eq("applied")
     expect(retire).to have_been_made.once
     expect(instance.reload).to have_attributes(fleet_host_id: nil, fleet_liveness: nil)
@@ -233,7 +262,7 @@ RSpec.describe "The fleet agent as a service" do
     stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(issued(245))
     retire.to_return(json({ error: { code: "internal_error" } }, status: 500))
     change.update_columns(state: "rejected")
-    change = apply!({ "fleet_agent" => {} })
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
     expect(instance.reload.fleet_host_id).to be_nil
     expect(lines(change.apply_run).join("\n")).to include("isn't kept; retiring it failed (fleet-cmdb answered HTTP 500 (internal_error)): retire it in fleet-cmdb by hand.")
 
@@ -241,7 +270,7 @@ RSpec.describe "The fleet agent as a service" do
     reads(246, state: "active", liveness: "online")
     instance.update!(fleet_host_id: 246)
     change.update_columns(state: "rejected")
-    apply!({ "fleet_agent" => {} })
+    apply!({ "fleet_agent" => { "version" => "0.2.0" } })
     expect(instance.reload.fleet_host_id).to eq(246)
   end
 

@@ -9,8 +9,8 @@
 <p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
 <section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
   <span><%= change_status(@change) %></span>
-  <% if @change.kind == "agent_version" %>
-    <span class="hint">Fleet agent <span class="chip"><%= @change.agent_version %></span> for every tenant's new instances; planned in <%= tenant_label(@change.root) %>, and nothing is applied</span>
+  <% if @change.legacy? %>
+    <span class="hint" id="legacy_kind">Fleet agent <span class="chip"><%= @change.legacy_agent_version || "—" %></span> for new instances, from Settings, Fleet agent: kept for history</span>
   <% else %>
     <span class="hint"><%= Tenants::Roots.system?(@change.root) ? "Root" : "Tenant" %> <span class="chip"><%= tenant_label(@change.root) %></span></span>
   <% end %>
@@ -89,7 +89,9 @@
   <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4 self-start">
   <section class="card flex flex-col gap-3" aria-labelledby="approve_heading">
     <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
-    <% if @change.waiting_for_approval? %>
+    <% if @change.legacy? %>
+      <p class="hint" id="legacy_change">Read-only: a fleet agent version change from before 2026-12-17, when the version file it wrote went (owner). The release is now chosen when the agent is installed, and fleet-cmdb upgrades and rolls agents back. Nothing here can be approved, planned or applied.</p>
+    <% elsif @change.waiting_for_approval? %>
       <% if @change.kind == "access_list" %>
         <p class="hint" id="access_list_approve">Nothing to merge: these plans are of main as it is, with the list's new addresses. Applies them only if main and the plans are still these; if either changed, the new plans wait for you again.</p>
       <% elsif @change.checks_main? %>
@@ -144,7 +146,7 @@
         <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Its apply stops, and nothing is merged or applied." } } %>
       <% end %>
     <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (if @change.superseded_by_id then "Nothing was merged: change ##{@change.superseded_by_id}, a later change of its file, took its place. A worker run closes its pull request on GitHub." elsif @change.kind == "move" then "Merged, then reverted: its files are back as they were." else "Merged, then replaced by its tenant's deletion, which wrote the tenants file again." end), "failed" => "#{@change.removes_agent? && @change.fleet_state.present? ? 'Ansible uninstalled the fleet agent before the rest failed: its host in fleet-cmdb is below.' : 'Nothing was merged or applied.'} #{'A worker run closes its pull request on GitHub. ' if @change.pr_number}#{@change.kind == 'agent_version' ? 'Propose it again in Settings, Fleet agent.' : 'Make a new request to try again.'}" }.fetch(@change.state, "") %></p>
+      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (if @change.superseded_by_id then "Nothing was merged: change ##{@change.superseded_by_id}, a later change of its file, took its place. A worker run closes its pull request on GitHub." elsif @change.kind == "move" then "Merged, then reverted: its files are back as they were." else "Merged, then replaced by its tenant's deletion, which wrote the tenants file again." end), "failed" => "#{@change.removes_agent? && @change.fleet_state.present? ? 'Ansible uninstalled the fleet agent before the rest failed: its host in fleet-cmdb is below.' : 'Nothing was merged or applied.'} #{'A worker run closes its pull request on GitHub. ' if @change.pr_number}Make a new request to try again." }.fetch(@change.state, "") %></p>
     <% end %>
     <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
   </section>

@@ -123,18 +123,17 @@ RSpec.describe Runs::PlanJob do
 
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do
     fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning),
-      %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) +
+      %(&& echo 'zone = 1' > "$8/tf-config/shared.tfvars" && mkdir -p "$8/tf-config/generated" && echo 'fleet_agent_version = "0.2.0"' > "$8/tf-config/generated/fleet_agent.tfvars" ) + # gone (owner, 2026-12-17): not passed
       %(&& echo 'tenants = {}' > "$8/tf-config/generated/tenants.tfvars" ) + # read by the system roots and new tenants' roots, no longer a legacy one (TENANT-CREATE)
       %(&& echo 'zone = 2' > "$8/tf-config/projects/fleet/terraform.auto.tfvars" && echo "Cloning)))
     run = plan
     described_class.perform_now(run.id)
     args = calls.find { _1["args"].first == "plan" }["args"]
     files = args.grep(/\A-var-file=/)
-    # The fleet agent version the console sets comes after the shared values (ADR 0013); a legacy root no longer reads the
-    # tenants file (TENANT-CREATE's hand edit, ADR 0023 point 1).
-    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/generated/fleet_agent.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
+    # A legacy root no longer reads the tenants file (TENANT-CREATE's hand edit, ADR 0023 point 1), and no root reads a
+    # fleet agent version file, which went on 2026-12-17 (owner).
+    expect(files.map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars tf-config/projects/fleet/terraform.auto.tfvars])
     expect(args.index(files.last)).to be < args.index("-var=vsphere_server=esxi.lan")
-    expect(run.reload.agent_version).to eq("0.2.0") # what Settings, Fleet agent shows as on main (FR-1.5)
   end
 
   it "refuses committed values for credential-bound variables, before using any credential (R76-2)" do
@@ -143,14 +142,14 @@ RSpec.describe Runs::PlanJob do
     described_class.perform_now(run.id)
     expect(lines(run).last).to eq("Failed: vsphere_server in tf-config/shared.tfvars is set in git: credentials and where they go come from Settings, Integrations (ADR 0012)")
     expect(calls.map { _1["tool"] }).to eq(%w[git git]) # terraform never ran
-    fake.join("git").write(fake.join("git").read.sub(%(> "$8/tf-config/shared.tfvars"), %(> "$8/tf-config/generated/fleet_agent.tfvars")).sub(%(&& echo 'vsphere_server), %(&& mkdir -p "$8/tf-config/generated" && echo 'vsphere_server)))
+    fake.join("git").write(fake.join("git").read.sub(%(> "$8/tf-config/shared.tfvars"), %(> "$8/tf-config/generated/tenants.tfvars")).sub(%(&& echo 'vsphere_server), %(&& mkdir -p "$8/tf-config/generated" && echo 'vsphere_server)))
     again = Runs.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: operator)
     described_class.perform_now(again.id)
-    expect(lines(again).last).to include("vsphere_server in tf-config/generated/fleet_agent.tfvars is set in git") # the version file is checked too (ADR 0013)
+    expect(lines(again).last).to include("vsphere_server in tf-config/generated/tenants.tfvars is set in git") # the tenants file is checked too
     fake.join("git").write(fake.join("git").read.sub(%(echo 'vsphere_server = "evil.example"'), %(echo 'opnsense_api_secret = "leaked"')))
     third = Runs.start!(job_type: "plan", parameters: { root: "legacy/fleet" }, actor: operator)
     described_class.perform_now(third.id)
-    expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/fleet_agent.tfvars is set in git") # ADR 0016 (R128-9)
+    expect(lines(third).last).to include("opnsense_api_secret in tf-config/generated/tenants.tfvars is set in git") # ADR 0016 (R128-9)
   end
 
   describe "the host root (ADR 0021, ACCESS-SEGMENTS)" do

@@ -117,7 +117,6 @@ module Runs
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
-      return if change.kind == "agent_version" # shown for review only: its apply merges and applies nothing (R106-2)
       return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"

@@ -34,7 +34,9 @@ RSpec.describe Runs::ImageBuildJob do
     FileUtils.mkdir_p(fake.join("files/images/http"))
     fake.join("files/images/http/preseed.cfg.pkrtpl").write("d-i passwd/username string packer\nd-i passwd/user-password-crypted password ${build_password_hash}\n")
     FileUtils.mkdir_p(fake.join("files/tf-config"))
-    fake.join("files/tf-config/shared.tfvars").write(%(admin_user = "engineer"\nfleet_agent_version = "0.4.2"\n))
+    fake.join("files/tf-config/shared.tfvars").write(%(admin_user = "engineer"\n))
+    # The release the test boot verifies: the latest fleet-cmdb serves (owner, 2026-12-17; FleetReleases has its own spec).
+    allow(Integrations::FleetReleases).to receive(:versions).and_return(%w[0.4.2 0.4.1])
     # Packer: init, then build writes what the real template does: the OVA, its SHA-256, the package list and the manifest.
     fake.join("packer").write(<<~SH)
       #!/bin/sh
@@ -112,8 +114,9 @@ RSpec.describe Runs::ImageBuildJob do
     expect(log).not_to include("couldn't read") # every read answered
     apply, destroy = tool_calls("terraform", "apply").sole, tool_calls("terraform", "destroy").sole
     expect(apply["dir"]).to end_with("/repo/tf-config/test-boot")
-    expect(apply["args"]).to include("-auto-approve", "-var=name=test-debian13-2026-w48", "-var=image_ovf=#{ova}", "-var=disk_gb=20", "-var=vsphere_server=esxi.lan")
-    expect(apply["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars]) # with the version file too when there is one
+    expect(apply["args"]).to include("-auto-approve", "-var=name=test-debian13-2026-w48", "-var=image_ovf=#{ova}", "-var=disk_gb=20", "-var=fleet_agent_version=0.4.2", "-var=vsphere_server=esxi.lan")
+    expect(apply["args"].grep(/\A-var-file=/).map { _1[%r{tf-config/.+\z}] }).to eq(%w[tf-config/shared.tfvars])
+    expect(log).to include("Fleet agent 0.4.2: the latest release fleet-cmdb serves, which the test boot verifies.")
     expect(destroy["args"].grep(/\A-var/)).to eq(apply["args"].grep(/\A-var/))
     expect(apply["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
     expect(log).not_to include("cf-token-#{'c' * 30}")
@@ -269,17 +272,14 @@ RSpec.describe Runs::ImageBuildJob do
     expect(image).to have_attributes(state: "failed", failure: "the build stopped (EACCES)")
   end
 
-  it "records the console's agent version file over shared.tfvars, and no release when neither pins one (ADR 0013)" do
-    FileUtils.mkdir_p(fake.join("files/tf-config/generated"))
-    fake.join("files/tf-config/generated/fleet_agent.tfvars").write(Generated::AgentVersionFile.new(version: "0.5.0").content)
+  it "builds without the agent check, saying why, while fleet-cmdb's releases can't be read (review of #337)" do
+    allow(Integrations::FleetReleases).to receive(:versions).and_raise(Integrations::FleetReleases::Unreadable, "Couldn't reach fleet-cmdb (timed out)")
+    readings_last.values["guestinfo.opworks.test"] = %({"started":"ok","cloud_init":"ok","disk":"ok","agent":"no fleet agent release was given to the test boot"})
     described_class.perform_now(run.id)
-    expect(image).to have_attributes(state: "built", agent_version: "0.5.0")
-  end
-
-  it "records no agent release when nothing pins one" do
-    fake.join("files/tf-config/shared.tfvars").delete
-    described_class.perform_now(run.id)
-    expect(image).to have_attributes(state: "built", agent_version: nil)
+    expect(run.reload.state).to eq("succeeded")
+    expect(image).to have_attributes(state: "built", agent_version: nil, failed_gate: nil, gates: include("agent" => "skipped", "boots" => "ok"))
+    expect(lines(run)).to include("Fleet agent: fleet-cmdb's releases can't be read (Couldn't reach fleet-cmdb (timed out)), so the test boot skips the agent check and the image records no agent version.")
+    expect(tool_calls("terraform", "apply").sole["args"].grep(/fleet_agent_version/)).to be_empty
   end
 
   it "doesn't call a later failure a checksum mismatch because a guest printed one (review R93-5)" do

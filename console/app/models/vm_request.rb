@@ -116,6 +116,8 @@ class VmRequest
 
     names = ServicesRequest.dependencies(catalog, chosen) | chosen
     found = names.index_with { ServicesRequest.parse_inputs(catalog, _1, @service_inputs) }
+    agent = found[ServiceCatalog::FLEET_AGENT]
+    found[ServiceCatalog::FLEET_AGENT] = agent.merge("version" => agent_releases.latest) if agent && agent["version"].blank? && agent_releases.latest
     found.keys.each do |name|
       next unless catalog.parts_of(name).map(&:name).include?(ServicesRequest::BACKUP_ROLE)
 
@@ -124,6 +126,10 @@ class VmRequest
     end
     found
   end
+
+  # The fleet agent releases the step offers, the latest first (Integrations::FleetReleases, owner 2026-12-17), read once;
+  # none, saying why, while fleet-cmdb isn't set up.
+  def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: FAMILY))
 
   def name = super.to_s.strip.downcase
 
@@ -251,7 +257,11 @@ class VmRequest
     end
     # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
     if services.key?(ServiceCatalog::FLEET_AGENT) && !Integrations::FleetCmdb.ready?
-      return errors.add(:services, "the fleet agent needs fleet-cmdb set up in Settings, Integrations, and fleet_cmdb_dashboard_url in config/console.yml")
+      return errors.add(:services, "the fleet agent needs fleet-cmdb set up in Settings, Integrations")
+    end
+    if services.key?(ServiceCatalog::FLEET_AGENT)
+      problem = ServicesRequest.release_refusal(agent_releases, services.dig(ServiceCatalog::FLEET_AGENT, "version"))
+      return errors.add(:services, problem.sub(/\A./, &:downcase).delete_suffix(".")) if problem
     end
     Generated::ServicesFile.new(tenant:, name:, services:, catalog:) if Generated::InstanceFile::NAME.match?(name) && Tenants::Roots.vm.include?(tenant)
     problem = ServicesRequest.secret_problem(services)

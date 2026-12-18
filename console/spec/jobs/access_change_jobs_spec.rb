@@ -296,7 +296,7 @@ RSpec.describe "Access change jobs" do
     expect(bad.tap(&:validate).errors[:root]).to be_present
     wrong = ChangeRequest.new(root: "network", title: "x", kind: "access", files: [ { "delete" => "tf-config/projects/fleet/instance_fleet.tf" } ])
     expect(wrong.tap(&:validate).errors[:files]).to eq([ "can delete only access files" ])
-    shape = ChangeRequest.new(root: "network", title: "x", kind: "access", files: [ { "agent_version" => "0.2.0" } ])
+    shape = ChangeRequest.new(root: "network", title: "x", kind: "access", files: [ { "access" => { "name" => "fleet", "state" => state } }, { "access" => { "name" => "web", "state" => state } } ])
     expect(shape.tap(&:validate).errors[:files]).to eq([ "must be one access file, or its deletion, for an access change" ])
   end
 end
