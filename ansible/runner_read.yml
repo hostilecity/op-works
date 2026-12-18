@@ -111,6 +111,18 @@
       changed_when: false
       check_mode: false
 
+    # Whether jobs can use Docker: the runner's user is in the docker group only on an instance whose services include
+    # docker (RUNNER-DOCKER-OPTIONAL); Docker left installed after docker was taken out of them isn't theirs. This reads
+    # the user's groups as configured; the listener and its jobs take them at its start, and the role restarts the
+    # runner (after its job) when they change, so the two differ only while a job kept that restart waiting.
+    - name: Read the runner user's groups
+      ansible.builtin.command:
+        argv: [id, -nG, --, "{{ github_runner_user }}"]
+      register: runner_groups
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: Report the runner
       vars:
         runner_job_text: '[A-Za-z0-9 ._()/-]{1,100}'
@@ -129,7 +141,8 @@
             'version': runner_version_text if runner_version_text is match('^[0-9]{1,4}([.][0-9]{1,6}){1,3}$') else none,
             'work_bytes': (runner_work.stdout.split()[0] | int) if runner_work.rc == 0 else none,
             'disk': runner_disk.stdout_lines[1] | trim | split | map('int') | list,
-            'disk_limit': github_runner_disk_limit,
+            'disk_limit': github_runner_disk_limit if inventory_hostname in (groups['docker'] | default([])) else none,
             'user': github_runner_user,
-            'docker': runner_docker.stdout
+            'docker': runner_docker.stdout,
+            'docker_group': runner_groups.rc == 0 and 'docker' in runner_groups.stdout.split()
           } | to_json }}

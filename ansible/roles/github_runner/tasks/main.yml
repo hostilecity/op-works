@@ -1,12 +1,17 @@
 ---
-# A self-hosted GitHub Actions runner (#50): its own user in the docker group, the pinned release checked by SHA-256,
-# registered once with a one-hour token, and run by systemd. Idempotent: on a registered host a run changes nothing.
+# A self-hosted GitHub Actions runner (#50): its own user, the pinned release checked by SHA-256, registered once with a
+# one-hour token, and run by systemd. Idempotent: on a registered host a run changes nothing.
+#
+# Docker is optional (RUNNER-DOCKER-OPTIONAL, #296): the runner's user is in the docker group, and the Docker clean-up
+# is installed, only when the instance's services include docker (the inventory's docker group, not whether a docker
+# binary happens to be there). Taking docker out of the services takes both away on the next run.
 #
 # The runner's folder is its user's, so any job can change what is in it. Root runs nothing from it once the runner has
 # started: installdependencies.sh runs only in the run that unpacked the release and svc.sh only before the first start,
 # and the clean-up root runs daily is root's own file outside it. Root still writes a few files there (the release,
-# .op-works-runner), never following a link a job left in their place. The runner's user is in the docker group, which
-# is as good as root on the VM, so this is defence in depth until RUNNER-DOCKER-OPTIONAL (#296) takes it out of it.
+# .op-works-runner), never following a link a job left in their place. On an instance with docker, the runner's user is
+# in the docker group, which is as good as root on the VM, so there this is defence in depth; without docker it is the
+# boundary between a job and root.
 - name: Check the inputs
   ansible.builtin.assert:
     that:
@@ -15,6 +20,10 @@
       - github_runner_labels | reject('match', '^[a-z][a-z0-9-]{0,62}$') | list | length == 0
     fail_msg: The repository must be owner/name, and each label lowercase letters, digits and hyphens.
     quiet: true
+
+- name: Note whether the instance has Docker
+  ansible.builtin.set_fact:
+    github_runner_docker: "{{ inventory_hostname in (groups['docker'] | default([])) }}"
 
 - name: Install the runner
   become: true
@@ -36,14 +45,18 @@
           - ruby-dev
         state: present
 
+    # The docker group only with the docker service. The runner's user has no other supplementary group, so the list
+    # is whole (append: false): taking docker out of the services takes the user out of the group too. A running
+    # listener and its jobs keep the groups systemd gave them at its start, so a change restarts the runner (below).
     - name: Create the runner's user
       ansible.builtin.user:
         name: "{{ github_runner_user }}"
-        groups: docker
-        append: true
+        groups: "{{ ['docker'] if github_runner_docker else [] }}"
+        append: false
         shell: /bin/bash
         system: true
         create_home: true
+      register: github_runner_account
 
     - name: Create the runner's folder
       ansible.builtin.file:
@@ -147,14 +160,19 @@
         ACTIONS_RUNNER_INPUT_TOKEN: "{{ github_runner_registration_token | default('') }}"
       no_log: true
 
-    # After every job: nothing a job started outlives it, so a pull request's containers, volumes and networks can't
-    # wait for the next job (R118-10). Images stay a week as cache, and the default builder's cache three days (Deploy's
-    # own builder is per job and removed with it). Past github_runner_disk_limit every unused image and all build cache
-    # go. A daily timer runs the same script, so a host whose runner stopped mid-job is still cleaned, but never while a
-    # job runs, and the two never overlap (a lock). Added after lb's disk filled and its runner stopped (2026-12-11).
-    # Root's own files, outside the runner's folder: the daily timer runs the script as root, the hook as the runner's
-    # user. The lock is opened read-only, so both can take it and neither can change it; a job holding it only stops
-    # clean-ups (a denial of service, which the docker group allows anyway).
+    # After every job, on an instance with docker: nothing a job started outlives it, so a pull request's containers,
+    # volumes and networks can't wait for the next job (R118-10). Images stay a week as cache, and the default builder's
+    # cache three days (Deploy's own builder is per job and removed with it). Past github_runner_disk_limit every unused
+    # image and all build cache go. A daily timer runs the same, so a host whose runner stopped mid-job is still
+    # cleaned, but never while a job runs, and the two never overlap (a lock). Added after lb's disk filled and its
+    # runner stopped (2026-12-11). Root's own files, outside the runner's folder: the daily timer runs them as root, the
+    # hook as the runner's user. The lock is opened read-only, so both can take it and neither can change it; a job
+    # holding it only stops clean-ups (a denial of service).
+    #
+    # The hook (runner-job-completed.sh) is there with or without docker, so .env never changes with docker: it runs
+    # runner-docker-cleanup.sh when that is installed. The Docker part (that script, its disk limit and the daily timer)
+    # is installed only with docker, and removed without it (RUNNER-DOCKER-OPTIONAL). GitHub's runner cleans its own
+    # work folder either way.
     - name: Make the clean-up's folder
       ansible.builtin.file:
         path: /usr/local/lib/op-works
@@ -162,6 +180,18 @@
         owner: root
         group: root
         mode: '0755'
+
+    # A root-owned marker of when the runner user's groups last changed (docker added or removed). The runner is
+    # restarted below on every run while the marker is newer than the service's start, so a restart a long job held
+    # up is made by the next run; Restart runner on the tab clears it too, by starting the service after it.
+    - name: Note when the runner user's groups changed
+      ansible.builtin.file:
+        path: /usr/local/lib/op-works/runner-groups-changed
+        state: touch
+        owner: root
+        group: root
+        mode: '0644'
+      when: github_runner_account is changed # noqa: no-handler (the restart below reads it, in this run and later ones)
 
     - name: Make the clean-up's lock file
       ansible.builtin.copy:
@@ -172,14 +202,6 @@
         mode: '0644'
         force: false
 
-    - name: Set the clean-up's disk limit
-      ansible.builtin.copy:
-        content: "{{ github_runner_disk_limit }}\n"
-        dest: /usr/local/lib/op-works/runner-disk-limit
-        owner: root
-        group: root
-        mode: '0644'
-
     - name: Install the job-completed clean-up
       ansible.builtin.copy:
         src: runner-job-completed.sh
@@ -188,7 +210,25 @@
         group: root
         mode: '0755'
 
-    - name: Run the clean-up daily
+    - name: Set the Docker clean-up's disk limit
+      ansible.builtin.copy:
+        content: "{{ github_runner_disk_limit }}\n"
+        dest: /usr/local/lib/op-works/runner-disk-limit
+        owner: root
+        group: root
+        mode: '0644'
+      when: github_runner_docker
+
+    - name: Install the Docker clean-up
+      ansible.builtin.copy:
+        src: runner-docker-cleanup.sh
+        dest: /usr/local/lib/op-works/runner-docker-cleanup.sh
+        owner: root
+        group: root
+        mode: '0755'
+      when: github_runner_docker
+
+    - name: Run the Docker clean-up daily
       ansible.builtin.copy:
         content: "{{ item.content }}"
         dest: /etc/systemd/system/{{ item.name }}
@@ -218,6 +258,7 @@
       loop_control:
         label: "{{ item.name }}"
       notify: Restart the clean-up timer
+      when: github_runner_docker
 
     # In --check on a new host the unit isn't there yet; on an installed one, a stopped or disabled timer shows as drift.
     - name: Start the daily clean-up's timer
@@ -227,6 +268,33 @@
         enabled: true
         daemon_reload: true
       ignore_errors: "{{ ansible_check_mode }}"
+      when: github_runner_docker
+
+    # Without docker: an instance that had it loses the Docker clean-up, its timer stopped and disabled first.
+    - name: Look for the Docker clean-up's timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/op-works-runner-cleanup.timer
+      register: github_runner_cleanup_timer
+      when: not github_runner_docker
+
+    - name: Stop the Docker clean-up's timer
+      ansible.builtin.systemd_service:
+        name: op-works-runner-cleanup.timer
+        state: stopped
+        enabled: false
+      when: not github_runner_docker and github_runner_cleanup_timer.stat.exists
+
+    - name: Remove the Docker clean-up
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/lib/op-works/runner-docker-cleanup.sh
+        - /usr/local/lib/op-works/runner-disk-limit
+        - /etc/systemd/system/op-works-runner-cleanup.service
+        - /etc/systemd/system/op-works-runner-cleanup.timer
+      notify: Reload systemd
+      when: not github_runner_docker
 
     # As the runner's user: .env is in its folder, and root writing there would follow whatever a job left in its place.
     # A running listener keeps the hook it read at its start, so a changed line takes a restart (below), and the old
@@ -330,10 +398,34 @@
         force: false
       when: github_runner_service | length > 0
 
-    # A runner that was already running when the hook changed restarts to read it, once its job ends (up to 10
-    # minutes; runner_job.sh checks and restarts in one command). Still busy then, it keeps the old hook: Restart runner
-    # on its tab in the console, and the next run removes the old hook.
-    - name: Restart the runner for its new hook
+    # A runner that was already running when the hook or its user's groups changed restarts to take them, once its job
+    # ends (up to 10 minutes; runner_job.sh checks and restarts in one command). Without the restart, jobs would keep
+    # the docker group after docker left the services (root-equivalent), or not get it after docker was added. Still
+    # busy then, it keeps the old hook and groups until the next run, which restarts it while either marker is newer
+    # than the service's start, or until Restart runner on its tab in the console.
+    - name: Read when the hook and the groups changed
+      ansible.builtin.stat:
+        path: /usr/local/lib/op-works/{{ item }}
+      loop: [runner-hook-changed, runner-groups-changed]
+      register: github_runner_markers
+
+    - name: Read when the runner started, before any restart
+      ansible.builtin.command:
+        argv: [systemctl, show, --timestamp=unix, --property=ActiveEnterTimestamp, --value, --, "{{ github_runner_service }}"]
+      register: github_runner_started_at
+      changed_when: false
+      check_mode: false
+      when: github_runner_service | length > 0
+
+    # Changed in this run (a marker touched the same second as an earlier start would not compare newer), or changed
+    # in an earlier run whose restart a job held up: a marker newer than the service's start.
+    - name: Restart the runner for its new hook or groups
+      vars:
+        github_runner_start: "{{ github_runner_started_at.stdout | default('') }}"
+        github_runner_newer: >-
+          {{ github_runner_start is match('^@[0-9]+$')
+             and (github_runner_markers.results | selectattr('stat.exists') | map(attribute='stat.mtime') | map('int')
+                  | select('gt', github_runner_start[1:] | int) | list | length > 0) }}
       ansible.builtin.script:
         cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} restart
       register: github_runner_restart
@@ -342,13 +434,16 @@
       delay: 10
       changed_when: github_runner_restart.rc == 0
       failed_when: github_runner_restart.rc not in [0, 3]
-      when: github_runner_hook is changed and github_runner_existed | bool and github_runner_service | length > 0 # noqa: no-handler
+      when: # noqa: no-handler
+        - github_runner_service | length > 0
+        - ((github_runner_hook is changed or github_runner_account is changed) and github_runner_existed | bool) or github_runner_newer | bool
 
-    - name: Say the runner still has its old hook
+    - name: Say the runner still has its old hook or groups
       ansible.builtin.debug:
         msg: >-
           A job kept {{ github_runner_service }} busy for 10 minutes, so it wasn't restarted and still runs the old
-          job-completed hook. Restart runner on its tab in the console; the role's next run then removes the old hook.
+          job-completed hook or its user's old groups (with or without docker). The role's next run restarts it, or
+          use Restart runner on its tab in the console.
       when: (github_runner_restart.rc | default(0)) == 3
 
     - name: Read when the hook changed

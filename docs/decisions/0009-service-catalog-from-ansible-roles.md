@@ -1,6 +1,6 @@
 # ADR 0009: Services are Ansible roles with closed inputs
 
-- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): the fleet agent is an Ansible role, Remove may uninstall, and an image-family gate; amended by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17, below; its spec approved by the owner, 2026-12-17): two input types, an icon, and a services change that carries the tunnel's Terraform
+- Status: Proposed; amended by SERVICES-MARKETPLACE (2026-12-16, below, for the owner's approval): the catalog's `category`, `icon` and `part_of`, what Remove means, a tab per installed service, and services chosen at request, installed without a second approval only while main matches the approved request; amended by FLEET-AGENT-SERVICE (2026-12-17, below, for the owner's approval): the fleet agent is an Ansible role, Remove may uninstall, and an image-family gate; amended by CLOUDFLARE-TUNNEL-SERVICE (2026-12-17, below; its spec approved by the owner, 2026-12-17): two input types, an icon, and a services change that carries the tunnel's Terraform; amended by RUNNER-DOCKER-OPTIONAL (2026-12-18, below, for the owner's approval): a role may read whether another service is on the same instance to adjust itself
 - Decision issue: DEC-09
 - Requirements: `FR-4.1`, `FR-4.2`, `FR-4.3`, `AC-4.1`, `AC-4.2`, `AC-4.3`
 
@@ -54,3 +54,10 @@ The owner decided that Cloudflare Tunnel is a marketplace app whose tunnel and r
 - **One more icon,** `tunnel`.
 - **`cloudflare_tunnel` removes with `uninstall`:** its apply plays `ansible/cloudflare_tunnel_remove.yml` (limited to the VM, refusing more than one host) before Terraform destroys the tunnel.
 - **A services change may carry the tunnel's file,** `instance_<vm>.tunnel.tf` (ADR 0004), written or deleted beside the services file; its check is Terraform's plan and Ansible's, under one approval, and its apply runs Terraform, then Ansible. It isn't offered at request: its tunnel is created by its own install's change.
+
+## Amendment: a role that adjusts to another service (RUNNER-DOCKER-OPTIONAL, 2026-12-18; for the owner's approval)
+
+The owner decided on 2026-12-16 that the GitHub runner doesn't need Docker, and approved building it on 2026-12-18 (spec `docs/backlog/specs/runner-docker-optional.md`, #296).
+
+- **`depends_on` keeps its meaning,** "must be on the same instance": `github_runner` now has none.
+- **A role may read whether another service is on the same instance** and adjust itself, from the inventory's per-service groups (`inventory_hostname in groups['<service>']`), never from what happens to be installed. `github_runner` puts its user in the docker group, and installs the Docker clean-up, only when the instance's services include docker, and takes both away when they don't. Since a services change's apply plays every service on the instance, adding or removing the other service reruns the role that reads it.

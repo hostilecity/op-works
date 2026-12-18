@@ -1226,7 +1226,8 @@
   done:
   - "github_runner's catalog entry has no depends_on; a runner installed alone has no Docker, no docker group membership and no Docker clean-up, shown by a check run."
   - "The runner VM's services file (runner-vms.md step 3) keeps docker and its check shows no change; adding or removing docker on a runner VM adds or removes the group and clean-up on the next apply."
-  blocked_by: [OPS-RUNNER-VM]
+  # Was blocked by OPS-RUNNER-VM; the owner approved building it first (2026-12-18). No services file on main lists github_runner yet.
+  blocked_by: []
 
 - key: LEGACY-REMOVAL
   title: "FR-6.7, FR-S.7: remove every legacy reference once the last legacy tenant is deleted"

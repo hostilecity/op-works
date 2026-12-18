@@ -17,7 +17,7 @@ RSpec.describe "GitHub runner jobs" do
       "registered" => true, "worker_seconds" => 185,
       "job_lines" => [ "2026-12-16 13:00:01Z: Running job: build", "2026-12-16 13:06:00Z: Job build completed with result: Succeeded", "2026-12-16 14:00:01Z: Running job: deploy" ],
       "version" => "2.338.0", "work_bytes" => 24_000_000_000, "disk" => [ 25_000_000_000, 80_000_000_000 ], "disk_limit" => 80, "user" => "runner",
-      "docker" => "LoadState=loaded\nActiveState=active" }
+      "docker" => "LoadState=loaded\nActiveState=active", "docker_group" => true }
   end
 
   def save(provider, settings, secret) = Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
@@ -216,6 +216,15 @@ RSpec.describe "GitHub runner jobs" do
       answer([ "OP_WORKS_RUNNER #{report.merge('docker' => "LoadState=loaded\nActiveState=failed", 'registered' => 'yes', 'service' => 'sshd.service').to_json}" ])
       read
       expect(RunnerRead.sole.vm.values_at("docker", "registered", "runner_name", "service")).to eq([ "inactive", false, "runner", nil ])
+      # RUNNER-DOCKER-OPTIONAL: Docker left on an instance whose services no longer include docker isn't the jobs'.
+      [ false, "true", nil ].each do |group|
+        answer([ "OP_WORKS_RUNNER #{report.merge('docker_group' => group).to_json}" ])
+        read
+        expect(RunnerRead.sole.vm["docker"]).to eq("not_for_jobs")
+      end
+      answer([ "OP_WORKS_RUNNER #{report.merge('docker' => 'LoadState=not-found', 'docker_group' => false).to_json}" ])
+      read
+      expect(RunnerRead.sole.vm["docker"]).to eq("not_installed")
     end
 
     it "records nothing for a read that was cancelled" do

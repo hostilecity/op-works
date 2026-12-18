@@ -1,14 +1,16 @@
 # The console's catalog entry for this role (ADR 0009, FR-4.1; #50). Each input is the role variable
 # github_runner_<input>. One runner per VM, with the labels workflows pick it by: op-works-deploy for the Deploy workflow
 # (trusted); CI runs on GitHub's hosted runners (spec/config/workflows_spec.rb).
+# No depends_on (RUNNER-DOCKER-OPTIONAL, #296): the role reads whether the instance has docker and only then puts the
+# runner in the docker group and installs the Docker clean-up.
 name: github_runner
 title: GitHub Actions runner
 version: 1
-description: A self-hosted GitHub Actions runner for one repository, running jobs as its own user with Docker.
+description: A self-hosted GitHub Actions runner for one repository, running jobs as its own user. Add Docker to the instance for jobs that need it.
 installed_by: ansible
 category: ci
 icon: runner
-depends_on: [docker]
+depends_on: []
 inputs:
   repository:
     label: Repository

@@ -78,7 +78,7 @@ module Runs
         "repository" => (repository if REPOSITORY.match?(repository)), "labels" => Array(inputs["labels"]).map(&:to_s).grep(LABEL).first(20),
         "version" => report["version"].to_s[/\A\d+(\.\d+){1,3}\z/], "user" => report["user"].to_s.first(32),
         "work_bytes" => bytes(report["work_bytes"]), "disk_used" => bytes(Array(report["disk"])[0]), "disk_size" => bytes(Array(report["disk"])[1]),
-        "disk_limit" => (report["disk_limit"] if report["disk_limit"].is_a?(Integer)), "docker" => docker(properties(report["docker"])) }
+        "disk_limit" => (report["disk_limit"] if report["disk_limit"].is_a?(Integer)), "docker" => docker(properties(report["docker"]), report["docker_group"] == true) }
     end
 
     def partial_note(found)
@@ -96,8 +96,15 @@ module Runs
 
     def bytes(value) = value.is_a?(Integer) && value >= 0 ? value : nil
 
-    # installed: Docker's service is on the VM, and its state; not_installed when there is none.
-    def docker(unit) = unit["LoadState"] == "loaded" ? (unit["ActiveState"] == "active" ? "active" : "inactive") : "not_installed"
+    # Docker as jobs see it: not_installed when its service isn't on the instance; not_for_jobs when it is but the runner's
+    # user isn't in the docker group (the instance's services don't include docker, RUNNER-DOCKER-OPTIONAL); otherwise
+    # its state.
+    def docker(unit, group)
+      return "not_installed" unless unit["LoadState"] == "loaded"
+      return "not_for_jobs" unless group
+
+      unit["ActiveState"] == "active" ? "active" : "inactive"
+    end
 
     # The job the runner said it is running: its last "Running job" line, unless a "completed" line for it follows.
     def running_job(report)

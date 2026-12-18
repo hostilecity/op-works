@@ -132,6 +132,7 @@ RSpec.describe ServicesRequest do
     it "orders dependencies before what needs them, recursively" do
       expect(described_class.dependencies(catalog, %w[backup_agent])).to eq(%w[docker postgres])
       expect(described_class.dependencies(catalog, %w[postgres github_runner])).to eq(%w[docker])
+      expect(described_class.dependencies(catalog, %w[github_runner])).to eq([]) # RUNNER-DOCKER-OPTIONAL
     end
 
     it "lists what needs a service, leaving out the roles that are part of it" do
