@@ -112,7 +112,9 @@
       check_mode: false
 
     # Whether jobs can use Docker: the runner's user is in the docker group only on an instance whose services include
-    # docker (RUNNER-DOCKER-OPTIONAL); Docker left installed after docker was taken out of them isn't theirs.
+    # docker (RUNNER-DOCKER-OPTIONAL); Docker left installed after docker was taken out of them isn't theirs. This reads
+    # the user's groups as configured; the listener and its jobs take them at its start, and the role restarts the
+    # runner (after its job) when they change, so the two differ only while a job kept that restart waiting.
     - name: Read the runner user's groups
       ansible.builtin.command:
         argv: [id, -nG, --, "{{ github_runner_user }}"]

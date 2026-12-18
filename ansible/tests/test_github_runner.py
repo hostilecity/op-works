@@ -122,6 +122,29 @@ class RoleTest(unittest.TestCase):
         engine.available_variables = {**engine.available_variables, "github_runner_cleanup_timer": {"stat": {"exists": False}}}
         self.assertFalse(runs(tasks()["Stop the Docker clean-up's timer"], engine))
 
+    def test_a_group_change_restarts_a_running_runner(self):
+        """The listener and its jobs keep the groups they started with: a change of the user's groups restarts the
+        runner (after its job), as a new hook does, so jobs lose the docker group with docker, or gain it."""
+        task = tasks()["Restart the runner for its new hook or groups"]
+        self.assertEqual(task["ansible.builtin.script"]["cmd"], "runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} restart")
+        self.assertEqual(task["failed_when"], "github_runner_restart.rc not in [0, 3]")
+
+        def restarts(groups, hook, existed=True, service="actions.runner.x.service"):
+            engine = templar(["github_runner"])
+            engine.available_variables = {**engine.available_variables, "github_runner_account": {"changed": groups}, "github_runner_hook": {"changed": hook},
+                                          "github_runner_existed": existed, "github_runner_service": service}
+            return runs(task, engine)
+
+        self.assertTrue(restarts(groups=True, hook=False))
+        self.assertTrue(restarts(groups=False, hook=True))
+        self.assertFalse(restarts(groups=False, hook=False))
+        self.assertFalse(restarts(groups=True, hook=False, existed=False)) # a new runner starts with its groups
+        self.assertFalse(restarts(groups=True, hook=False, service=""))
+        self.assertEqual(tasks()["Create the runner's user"]["register"], "github_runner_account")
+        busy = tasks()["Say the runner still has its old hook or groups"]
+        self.assertIn("old groups", busy["ansible.builtin.debug"]["msg"])
+        self.assertEqual(busy["when"], "(github_runner_restart.rc | default(0)) == 3")
+
     def test_the_handlers_reload_systemd(self):
         handlers = {handler["name"]: handler for handler in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
         self.assertIs(handlers["Reload systemd"]["ansible.builtin.systemd_service"]["daemon_reload"], True)

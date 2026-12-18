@@ -46,7 +46,8 @@
         state: present
 
     # The docker group only with the docker service. The runner's user has no other supplementary group, so the list
-    # is whole (append: false): taking docker out of the services takes the user out of the group too.
+    # is whole (append: false): taking docker out of the services takes the user out of the group too. A running
+    # listener and its jobs keep the groups systemd gave them at its start, so a change restarts the runner (below).
     - name: Create the runner's user
       ansible.builtin.user:
         name: "{{ github_runner_user }}"
@@ -55,6 +56,7 @@
         shell: /bin/bash
         system: true
         create_home: true
+      register: github_runner_account
 
     - name: Create the runner's folder
       ansible.builtin.file:
@@ -384,10 +386,12 @@
         force: false
       when: github_runner_service | length > 0
 
-    # A runner that was already running when the hook changed restarts to read it, once its job ends (up to 10
-    # minutes; runner_job.sh checks and restarts in one command). Still busy then, it keeps the old hook: Restart runner
-    # on its tab in the console, and the next run removes the old hook.
-    - name: Restart the runner for its new hook
+    # A runner that was already running when the hook or its user's groups changed restarts to take them, once its job
+    # ends (up to 10 minutes; runner_job.sh checks and restarts in one command). Without the restart, jobs would keep
+    # the docker group after docker left the services (root-equivalent), or not get it after docker was added. Still
+    # busy then, it keeps the old hook and groups: Restart runner on its tab in the console, and the next run removes
+    # the old hook.
+    - name: Restart the runner for its new hook or groups
       ansible.builtin.script:
         cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} restart
       register: github_runner_restart
@@ -396,13 +400,17 @@
       delay: 10
       changed_when: github_runner_restart.rc == 0
       failed_when: github_runner_restart.rc not in [0, 3]
-      when: github_runner_hook is changed and github_runner_existed | bool and github_runner_service | length > 0 # noqa: no-handler
+      when: # noqa: no-handler
+        - github_runner_hook is changed or github_runner_account is changed
+        - github_runner_existed | bool
+        - github_runner_service | length > 0
 
-    - name: Say the runner still has its old hook
+    - name: Say the runner still has its old hook or groups
       ansible.builtin.debug:
         msg: >-
           A job kept {{ github_runner_service }} busy for 10 minutes, so it wasn't restarted and still runs the old
-          job-completed hook. Restart runner on its tab in the console; the role's next run then removes the old hook.
+          job-completed hook or its user's old groups (with or without docker). Restart runner on its tab in the
+          console; the role's next run then removes the old hook.
       when: (github_runner_restart.rc | default(0)) == 3
 
     - name: Read when the hook changed
