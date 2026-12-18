@@ -65,6 +65,20 @@ def runs(task, engine):
     return all(engine.evaluate_conditional(trust_as_template(str(condition))) for condition in conditions)
 
 
+def restart_runs(groups, hook, existed=True, service="actions.runner.x.service", hook_marker=None, groups_marker=None, since=1_796_810_400):
+    """Whether the role restarts the runner, given this run's changes, the markers' mtimes and the service's start."""
+    task = tasks()["Restart the runner for its new hook or groups"]
+    engine = templar(["github_runner"])
+    markers = [{"stat": {"exists": True, "mtime": float(mtime)}} if mtime else {"stat": {"exists": False}} for mtime in (hook_marker, groups_marker)]
+    started = {"stdout": f"@{since}"} if since is not None else {"skipped": True}
+    variables = {**engine.available_variables, "github_runner_account": {"changed": groups}, "github_runner_hook": {"changed": hook},
+                 "github_runner_existed": existed, "github_runner_service": service, "github_runner_markers": {"results": markers},
+                 "github_runner_started_at": started}
+    variables.update({name: trust_as_template(value) for name, value in task.get("vars", {}).items()})
+    engine.available_variables = variables
+    return runs(task, engine)
+
+
 class CatalogTest(unittest.TestCase):
     def test_the_runner_depends_on_nothing(self):
         entry = yaml.safe_load((ROLE / "meta/console.yml").read_text())
@@ -122,6 +136,32 @@ class RoleTest(unittest.TestCase):
         engine.available_variables = {**engine.available_variables, "github_runner_cleanup_timer": {"stat": {"exists": False}}}
         self.assertFalse(runs(tasks()["Stop the Docker clean-up's timer"], engine))
 
+    def test_a_restart_a_job_held_up_is_made_by_the_next_run(self):
+        """Groups changed earlier and a long job made that run's restart give up (rc 3): the marker stays newer than the
+        service's start, so the next run restarts it though nothing changes in it. Once the service has started after
+        the marker (that restart, or Restart runner on the tab), runs stop restarting it."""
+        started = 1_796_810_400
+        # The earlier run: the groups changed, the marker was touched, and the restart was refused (a job kept it busy).
+        self.assertTrue(restart_runs(groups=True, hook=False, groups_marker=started + 600, since=started))
+        busy = tasks()["Say the runner still has its old hook or groups"]
+        self.assertIn("The role's next run restarts it", busy["ansible.builtin.debug"]["msg"])
+        # The next run: nothing changes, but the marker is newer than the service's start.
+        self.assertTrue(restart_runs(groups=False, hook=False, groups_marker=started + 600, since=started))
+        # A hook marker left newer the same way restarts too.
+        self.assertTrue(restart_runs(groups=False, hook=False, hook_marker=started + 600, since=started))
+        # Started since (this restart, or the tab's Restart runner): no more restarts.
+        self.assertFalse(restart_runs(groups=False, hook=False, groups_marker=started + 600, hook_marker=started - 60, since=started + 900))
+        # No markers, or no start read (check mode on a new host): nothing to restart.
+        self.assertFalse(restart_runs(groups=False, hook=False, since=started))
+        self.assertFalse(restart_runs(groups=False, hook=False, groups_marker=started + 600, since=None))
+        self.assertFalse(restart_runs(groups=False, hook=False, groups_marker=started + 600, since=started, service=""))
+
+    def test_the_groups_marker_is_root_s_and_touched_on_a_group_change(self):
+        task = tasks()["Note when the runner user's groups changed"]
+        self.assertEqual(task["ansible.builtin.file"], {"path": "/usr/local/lib/op-works/runner-groups-changed", "state": "touch", "owner": "root", "group": "root", "mode": "0644"})
+        self.assertEqual(task["when"], "github_runner_account is changed")
+        self.assertEqual(tasks()["Read when the hook and the groups changed"]["loop"], ["runner-hook-changed", "runner-groups-changed"])
+
     def test_a_group_change_restarts_a_running_runner(self):
         """The listener and its jobs keep the groups they started with: a change of the user's groups restarts the
         runner (after its job), as a new hook does, so jobs lose the docker group with docker, or gain it."""
@@ -130,10 +170,7 @@ class RoleTest(unittest.TestCase):
         self.assertEqual(task["failed_when"], "github_runner_restart.rc not in [0, 3]")
 
         def restarts(groups, hook, existed=True, service="actions.runner.x.service"):
-            engine = templar(["github_runner"])
-            engine.available_variables = {**engine.available_variables, "github_runner_account": {"changed": groups}, "github_runner_hook": {"changed": hook},
-                                          "github_runner_existed": existed, "github_runner_service": service}
-            return runs(task, engine)
+            return restart_runs(groups=groups, hook=hook, existed=existed, service=service)
 
         self.assertTrue(restarts(groups=True, hook=False))
         self.assertTrue(restarts(groups=False, hook=True))
