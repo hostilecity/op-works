@@ -1178,7 +1178,7 @@
   goal: "Installing the GitHub runner registers a chosen number of runners to one organization or one repository, picked from the GitHub App's installations, and the target and count can be changed or removed later without cutting a job."
   done:
   - "The owner has approved the services-v3-runner-* and integrations-github-app mockups and the ADR 0003 amendment; the GitHub App integration, dialogs and tab match them at 1400 and 390 px."
-  - "Install, change and remove use tokens the worker mints at apply, never in git, logs, Activity or the DB; install is refused naming a missing app permission; re-registering waits for each runner's job."
+  - "Install, change and remove use tokens the worker mints at apply, never in git, logs, Activity or the DB; the card is Not offered without a passing GitHub integration; re-registering waits for each runner's job."
   - "The role runs the count's runner services for one target with #312's protections for each; the tab shows each runner's status and job and every runner's jobs; specs cover org, repo and count changes."
   blocked_by: [SERVICES-MARKETPLACE]
 

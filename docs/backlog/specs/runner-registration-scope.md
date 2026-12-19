@@ -27,7 +27,7 @@ A new provider in `Integrations::Catalog`, `github_app`, shown as the GitHub int
 
 ### Where the dropdowns come from
 
-The web app holds no credential (ADR 0003), so it never calls GitHub. The GitHub App integration's check (`integration_check`, run by the worker) lists the app's installations (`GET /app/installations`) and each installation's repositories (`GET /installation/repositories` with that installation's token), and stores the logins, account types and repository full names, nothing secret. The dialog shows that list with its time and a Read again link, which starts the check. The same check reads each installation's granted permissions, which is what the dialog's permission line shows.
+The web app holds no credential (ADR 0003), so it never calls GitHub. The GitHub App integration's check (`integration_check`, run by the worker) lists the app's installations (`GET /app/installations`) and each installation's repositories (`GET /installation/repositories` with that installation's token), and stores the logins, account types and repository full names, nothing secret. The dropdowns list only the accounts and repositories that the integration's last passing test found, with that test's time; anything else doesn't appear. Permissions are checked only there: the test reads each installation's granted permissions and fails naming a missing one (owner, 2026-12-19).
 
 ## GitHub App permissions
 
@@ -43,7 +43,7 @@ Administration also allows much more on a repository (settings, collaborators, d
 
 Each installation token the worker mints carries only what its use needs: a runner registration gets Self-hosted runners for that one organization, or Administration for that one repository; the jobs read gets Actions and Metadata, read only, for the target's repositories.
 
-Install is refused while the chosen account's installation lacks the permission the target needs; the dialog names it, and Check again re-runs the check. Nothing else is asked until it has it.
+The install dialog assumes the integration has passed and shows no permission check (owner, 2026-12-19). Without a GitHub integration that has passed, the runner's card isn't installable: it shows Not offered, with one line linking to the integration. If registration still fails at apply (a permission removed since the test, say), the services apply fails and its run says why, as any apply failure does; there is no separate screen for it.
 
 ## The registration token
 
