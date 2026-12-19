@@ -692,28 +692,29 @@
   blocked_by: []
 
 - key: VOLUMES-MOCKUPS
-  title: "Mockups: an instance's Storage tab, rebuild and detached volumes"
+  title: "Mockups: an instance's Storage card, rebuild and detached volumes"
   milestone: 9
   labels:
   - "area:console"
   covers: [FR-7.1, FR-7.2, FR-7.4]
-  goal: "Screens for an instance's volumes, adding and growing one, rebuilding on the current image, and detached volumes are approved before any view is built."
+  goal: "Screens for an instance's volumes, adding, growing and deleting one, placing services' paths on them, rebuilding on the current image, and detached volumes are approved before any view is built."
   done:
-  - "The Storage tab mockup shows volumes, add, grow and rebuild at desktop and phone widths."
+  - "The storage*, request-volumes and services-v3-install-volumes mockups show the Settings tab's Storage card, its dialogs and states, Request instance's volumes and placement at install, at desktop and phone widths."
   - "The rebuild says what is kept and replaced, the backup it runs first, and the second-factor skip."
   blocked_by: []
 
 - key: VOLUME-DISKS
-  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Storage tab"
+  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Storage card"
   milestone: 9
   labels:
   - "area:terraform"
   - "area:console"
-  covers: [FR-7.1, FR-7.4, AC-7.3]
-  goal: "An instance's volumes are added, grown and deleted through change requests, mounted at `/srv/<name>` by label, and kept detached when the instance is retired."
+  covers: [FR-7.1, FR-7.4, FR-5.5, AC-7.3]
+  goal: "An instance's volumes are added (from Settings or Request instance), grown and deleted through change requests, mounted at `/srv/<name>` by label, shown with their use on the Settings tab's Storage card, and kept detached on retire."
   done:
-  - "Adding a volume writes it to the instance file, and after the apply it is mounted at `/srv/<name>`; growing it grows the filesystem online."
-  - "Retiring keeps the volume's file; a new instance with the same name mounts it (AC-7.3). Deleting takes the typed name and a second factor."
+  - "Adding a volume writes it to the instance file, and after the apply it is mounted at `/srv/<name>`; growing it grows the filesystem online; the plan check refuses a shrink, a relabel and a deletion the change doesn't ask for."
+  - "Retiring keeps the volume's file; a new instance with the same name mounts it (AC-7.3). Deleting takes the typed name and a second factor, and is refused while a service has a path on the volume."
+  - "The Storage card and Request instance's Volumes step match the approved mockups at 1400 and 390 px; the Sizes card is off the Services tab, and the Disk signal and fill alert link to the Storage card."
   blocked_by: [VOLUMES-SPIKE, VOLUMES-MOCKUPS]
 
 - key: VOLUME-ROLES
@@ -721,12 +722,14 @@
   milestone: 9
   labels:
   - "area:ansible"
+  - "area:console"
   covers: [FR-7.3]
-  goal: "The postgres role takes a volume input and keeps its data directory there, and the backup agents read from it."
+  goal: "Catalog roles list their placeable paths, postgres first; at install each goes on a volume, in its own folder so services share one, or stays on the system disk, and never moves after; the backup agents read from it."
   done:
   - "postgres installed with a volume keeps its data under `/srv/<name>` and starts on an empty or an existing data directory."
+  - "The install dialog and Request instance's Services step place each path with a dropdown, the system disk by default, matching the approved mockups; editing shows it read-only and the server refuses a changed path."
   - "pg_dump and pgBackRest back up a database whose data directory is on a volume, and a rebuild keeps it."
-  blocked_by: [VOLUME-DISKS]
+  blocked_by: [VOLUME-DISKS, SERVICES-MARKETPLACE]
 
 - key: VOLUME-REBUILD
   title: "FR-7.2: rebuild an instance on the current image, volumes kept"
@@ -740,24 +743,6 @@
   - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
-
-- key: DATA-DISKS
-  title: "FR-2.3, FR-4.1, FR-5.5: data disks on an instance, with services' data placed on them at install"
-  milestone: 9
-  labels:
-  - "area:terraform"
-  - "area:ansible"
-  - "area:console"
-  - "area:worker"
-  - "risk:high"
-  covers: [FR-2.2, FR-2.3, FR-4.1, FR-5.5]
-  spec: specs/data-disks.md
-  goal: "An instance gets data disks (name, size, mount point) from its Settings tab or Request instance, each a disk block in modules/vm mounted by the data_disks step, and a service's paths are placed on one at install."
-  done:
-  - "The owner has approved the instance-disks*, request-disks and services-v3-install-disks mockups; the Disks card, its dialogs, Request instance and the install dialog match them at 1400 and 390 px; the Sizes card is off the Services tab."
-  - "Add disk, Grow and Remove open pull requests; the plan check refuses a shrink, a relabel, a changed unit and a disk deletion the change doesn't ask for; Remove is refused while a service has a path on the disk and its apply deletes the VMDK."
-  - "data_disks finds each disk by SCSI unit, formats only a blank one, mounts it by UUID with nofail and grows it online; a placed path is <mount point>/<folder> and never moves after install; the Disk signal and fill alert link to the Disks card."
-  blocked_by: [SERVICES-MARKETPLACE, P5-SIZES]
 
 - key: UBI-SPIKE
   title: "DEC-20: prove an Ubuntu 26.04 image on this ESXi host by hand"

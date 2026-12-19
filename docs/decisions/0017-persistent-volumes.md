@@ -28,3 +28,12 @@ Rejected:
 - An image update can be a rebuild instead of a patch: the VM is exactly the current image plus its volumes and services.
 - A volume holds data that only its database backup covers; anything else on a volume is kept across rebuilds but not backed up.
 - Instances from before the console keep their data on the root disk until a runbook moves it onto a volume.
+
+## Amendment: shared volumes, placement at install, where volumes are added (VOLUMES-MOCKUPS, 2026-12-19; owner, 2026-12-19)
+
+Added on top of the decision above, which stands as it is: volumes are their own disk files kept across rebuild and retire, only grow, mount at `/srv/<name>` by label, and are deleted only by their own change with the name typed and a second factor.
+
+- **A volume can be shared.** Several services' paths can be on one volume, each in its own folder under its mount, for example `/srv/data/postgresql/17` beside `/srv/data/docker` (owner, 2026-12-19).
+- **Paths are placed only at install.** A catalog role's data paths are placed when the service is installed: on a volume, or on the system disk by default. Nothing already on an instance is moved, and there is no move between volumes (owner, 2026-12-19).
+- **Where volumes are added:** the instance's Settings tab and Request instance (owner, 2026-12-19).
+- **Delete is refused while a service has a path on the volume** (owner, 2026-12-19).

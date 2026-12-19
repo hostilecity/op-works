@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Disks states · db-1 · Homelab Cloud mockup</title>
+<title>Storage states · db-1 · Homelab Cloud mockup</title>
 <link rel="stylesheet" href="console.css">
 <link rel="stylesheet" href="instance-page.css">
 <link rel="stylesheet" href="topbar.css">
 <link rel="stylesheet" href="services-v3.css">
 <link rel="stylesheet" href="runner-registration.css">
-<link rel="stylesheet" href="data-disks.css">
+<link rel="stylesheet" href="volumes.css">
 </head>
 <body>
 <div class="stage">
@@ -22,7 +22,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">DATA-DISKS: the Disks card's states. A change waiting for approval shows on its disk with its pull request.</p>
+<p class="note">VOLUMES-MOCKUPS: the Storage card's states. A change waiting for approval shows on its volume with its pull request.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / db-1</nav>
 <div class="head">
  <div>
@@ -34,62 +34,62 @@
    <div><dt>Operating system</dt><dd>Debian 13</dd></div>
   </dl>
  </div>
- <div class="actions"><a class="btn2" href="instance-disks.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
+ <div class="actions"><a class="btn2" href="storage.html">Resize</a><button class="btn2" aria-label="More actions"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
 </div>
 
-<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-docker.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="10" width="5" height="4"/><rect x="9" y="10" width="5" height="4"/><rect x="15" y="10" width="5" height="4"/><rect x="9" y="5" width="5" height="4"/><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"/></svg></span>Docker</a><a class="tab" href="services-v3-postgres.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"/><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"/></svg></span>PostgreSQL</a><a class="tab" href="instance-disks.html" aria-current="page">Settings</a></nav>
-<div class="sheet"><figure><figcaption><b>Only the system disk.</b> An instance with no data disks.</figcaption><div class="panel" id="disks">
- <section class="sec" aria-labelledby="dks">
-  <div class="sec-h"><h2 id="dks">Disks</h2><span class="aside">Measured today 04:10 · <a href="#">Download CSV</a></span></div>
+<nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-docker.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="10" width="5" height="4"/><rect x="9" y="10" width="5" height="4"/><rect x="15" y="10" width="5" height="4"/><rect x="9" y="5" width="5" height="4"/><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"/></svg></span>Docker</a><a class="tab" href="services-v3-postgres.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"/><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"/></svg></span>PostgreSQL</a><a class="tab" href="storage.html" aria-current="page">Settings</a></nav>
+<div class="sheet"><figure><figcaption><b>No volumes.</b> Only the system disk.</figcaption><div class="panel" id="storage">
+ <section class="sec" aria-labelledby="stg">
+  <div class="sec-h"><h2 id="stg">Storage</h2><span class="aside">Measured today 04:10 · <a href="#">Download CSV</a></span></div>
   <div class="dks"><div class="dk">
  <div class="dk-m"><div class="dk-n"><b>System disk</b><span class="muted">40 GB</span></div><span class="mono">/</span></div>
  <div class="dk-use"><div class="bar " role="img" aria-label="46% used"><span style="width:46%"></span></div><span class="small muted">46% · 18 of 40 GB</span></div>
  <div class="dk-h small"><span class="chip">Docker data root</span><span class="chip">PostgreSQL data directory</span></div>
- <div class="dk-a"><a class="lk small" href="instance-disks.html#size">Grow with Size</a></div>
+ <div class="dk-a"><a class="lk small" href="storage.html#size">Grow with Size</a></div>
 </div></div>
-  <div class="btnrow"><a class="btn2" href="instance-disks-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add disk</a></div>
+  <div class="btnrow"><a class="btn2" href="storage-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add volume</a></div>
  </section>
-</div></figure><figure><figcaption><b>Not measured yet.</b> The size check runs daily once Instance access is set up.</figcaption><div class="panel" id="disks">
- <section class="sec" aria-labelledby="dks">
-  <div class="sec-h"><h2 id="dks">Disks</h2><span class="aside">Not measured yet</span></div>
+</div></figure><figure><figcaption><b>Not measured yet.</b> The size check runs daily once Instance access is set up.</figcaption><div class="panel" id="storage">
+ <section class="sec" aria-labelledby="stg">
+  <div class="sec-h"><h2 id="stg">Storage</h2><span class="aside">Not measured yet</span></div>
   <div class="dks"><div class="dk">
  <div class="dk-m"><div class="dk-n"><b>System disk</b><span class="muted">40 GB</span></div><span class="mono">/</span></div>
  <div class="dk-use"><span class="small muted">Not measured yet</span></div>
  <div class="dk-h small"><span class="chip">Docker data root</span></div>
- <div class="dk-a"><a class="lk small" href="instance-disks.html#size">Grow with Size</a></div>
+ <div class="dk-a"><a class="lk small" href="storage.html#size">Grow with Size</a></div>
 </div><div class="dk">
- <div class="dk-m"><div class="dk-n"><b>data</b><span class="muted">100 GB</span></div><span class="mono">/mnt/data</span></div>
+ <div class="dk-m"><div class="dk-n"><b>data</b><span class="muted">100 GB</span></div><span class="mono">/srv/data</span></div>
  <div class="dk-use"><span class="small muted">Not measured yet</span></div>
  <div class="dk-h small"><span class="chip">PostgreSQL data directory</span></div>
- <div class="dk-a"><a class="btn2 sm" href="instance-disks-dialogs.html#grow">Grow</a><button class="btn2 sm" disabled>Remove</button><span class="muted small">In use</span></div>
+ <div class="dk-a"><a class="btn2 sm" href="storage-dialogs.html#grow">Grow</a><button class="btn2 sm" disabled aria-describedby="inuse">Delete</button><span id="inuse" class="muted small">In use</span></div>
 </div></div>
-  <div class="btnrow"><a class="btn2" href="instance-disks-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add disk</a></div>
+  <div class="btnrow"><a class="btn2" href="storage-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add volume</a></div>
  </section>
-</div></figure><figure><figcaption><b>Changes waiting.</b> Added, grown and removed, each until its pull request is applied.</figcaption><div class="panel" id="disks">
- <section class="sec" aria-labelledby="dks">
-  <div class="sec-h"><h2 id="dks">Disks</h2><span class="aside">Measured today 04:10 · <a href="#">Download CSV</a></span></div>
+</div></figure><figure><figcaption><b>Changes waiting.</b> Added, grown and deleted, each until its pull request is applied.</figcaption><div class="panel" id="storage">
+ <section class="sec" aria-labelledby="stg">
+  <div class="sec-h"><h2 id="stg">Storage</h2><span class="aside">Measured today 04:10 · <a href="#">Download CSV</a></span></div>
   <div class="dks"><div class="dk">
  <div class="dk-m"><div class="dk-n"><b>System disk</b><span class="muted">40 GB</span></div><span class="mono">/</span></div>
  <div class="dk-use"><div class="bar " role="img" aria-label="46% used"><span style="width:46%"></span></div><span class="small muted">46% · 18 of 40 GB</span></div>
  <div class="dk-h small"><span class="chip">Docker data root</span></div>
- <div class="dk-a"><a class="lk small" href="#size">Grow with Size</a></div>
+ <div class="dk-a"><a class="lk small" href="storage.html#size">Grow with Size</a></div>
 </div><div class="dk">
- <div class="dk-m"><div class="dk-n"><b>data</b><span class="muted">100 GB → 200 GB</span><span class="pill off">Growing</span></div><span class="mono">/mnt/data</span></div>
+ <div class="dk-m"><div class="dk-n"><b>data</b><span class="muted">100 GB → 200 GB</span><span class="pill off">Growing</span></div><span class="mono">/srv/data</span></div>
  <div class="dk-use"><div class="bar bad" role="img" aria-label="71% used"><span style="width:71%"></span></div><span class="small bad-t">71% · Fills by 10 Feb 2027</span></div>
  <div class="dk-h small"><span class="chip">PostgreSQL data directory</span></div>
  <div class="dk-a"><a class="lk small" href="run.html">Pull request #53</a></div>
 </div><div class="dk">
- <div class="dk-m"><div class="dk-n"><b>logs</b><span class="muted">10 GB</span><span class="pill bad">Removing</span></div><span class="mono">/mnt/logs</span></div>
+ <div class="dk-m"><div class="dk-n"><b>logs</b><span class="muted">10 GB</span><span class="pill bad">Deleting</span></div><span class="mono">/srv/logs</span></div>
  <div class="dk-use"><div class="bar " role="img" aria-label="3% used"><span style="width:3%"></span></div><span class="small muted">3% · 0.3 of 10 GB</span></div>
  <div class="dk-h small"><span class="muted">No service data</span></div>
  <div class="dk-a"><a class="lk small" href="run.html">Pull request #54</a></div>
 </div><div class="dk">
- <div class="dk-m"><div class="dk-n"><b>cache</b><span class="muted">20 GB</span><span class="pill off">Adding</span></div><span class="mono">/mnt/cache</span></div>
+ <div class="dk-m"><div class="dk-n"><b>cache</b><span class="muted">20 GB</span><span class="pill off">Adding</span></div><span class="mono">/srv/cache</span></div>
  <div class="dk-use"><span class="small muted">Not applied yet</span></div>
  <div class="dk-h small"><span class="muted">No service data</span></div>
  <div class="dk-a"><a class="lk small" href="run.html">Pull request #52</a></div>
 </div></div>
-  <div class="btnrow"><a class="btn2" href="instance-disks-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add disk</a></div>
+  <div class="btnrow"><a class="btn2" href="storage-dialogs.html#add"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add volume</a></div>
  </section>
 </div></figure></div>
 </div>

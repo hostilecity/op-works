@@ -1,4 +1,4 @@
-/* DATA-DISKS: the Settings tab's Disks card, its dialogs, Request instance's data disks and the install dialog's storage. */
+/* Persistent volumes (VOLUMES-MOCKUPS, ADR 0017): the Settings tab's Storage card, its dialogs, Request instance's volumes and the install dialog's placement. */
 .ip .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:20px;align-items:start}
 .ip .choice.two-up{grid-template-columns:1fr 1fr}
 .ip .dks{display:flex;flex-direction:column}
@@ -30,7 +30,7 @@
 .dlg .pl-v > span:first-child:not(.mono){padding-top:8px}
 /* Request instance: one row per data disk. */
 .ip .ddrs{display:flex;flex-direction:column;gap:8px;max-width:640px}
-.ip .ddr{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1.4fr) 32px;gap:8px;align-items:center}
+.ip .ddr{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1fr) 32px;gap:8px;align-items:center}
 .ip .ddr.hd{font-size:12.5px;color:var(--muted)}
 .ip .ddr .fld{width:100%;height:36px;padding:0 10px;border:1px solid var(--rule);border-radius:6px;font:inherit;font-size:13.5px;box-sizing:border-box;background:#fff}
 .ip .ddr .gb .fld{width:90px}
@@ -45,8 +45,13 @@
   .ip .dk-a{justify-content:flex-start}
   .ip .ddr{grid-template-columns:minmax(0,1fr) 120px 32px;padding-bottom:8px;border-bottom:1px solid #eceff2}
   .ip .ddr.hd{display:none}
-  .ip .ddr label.f:nth-child(3){grid-column:1 / 3;grid-row:2}
+  .ip .ddr > .mono{grid-column:1 / 3;grid-row:2}
+  .ip .ddr .x{grid-column:3;grid-row:1;align-self:end}
   .ip .ddr .sr-lab{position:static;width:auto;height:auto;clip:auto;font-size:12px;color:var(--muted)}
   .dlg .grid3,.dlg .pl{grid-template-columns:minmax(0,1fr)}
   .dlg .pl-l{padding-top:0}
 }
+.ip .kr{display:flex;flex-wrap:wrap;gap:16px;margin-bottom:12px}
+.ip .kr > div{flex:1 1 220px}
+.ip .kr ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.6}
+.ip ol.steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;line-height:1.5}
