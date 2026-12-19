@@ -188,15 +188,14 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(rail.map(&:last).first(2)).to eq([ "Configuration | No longer in git (needs attention) | Applying main would destroy it", "Services | None | No services on main" ])
   end
 
-  it "warns of whichever filesystem fills first, not only the root, and doesn't call a stale reading current" do
+  it "reads only the root filesystem, ignoring another one that fills, and doesn't call a stale reading current (owner, 2026-12-19)" do
     SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
     SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 20.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
     now = Time.current
     SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: now)
     SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 36.gigabytes, capacity: 40.gigabytes, taken_at: now)
     get instance_path(fleet)
-    level, text = rail.last
-    expect([ level, text ]).to eq([ "fail", "Disk | 90% used of /var (needs attention) | Fills by #{SizeSample.series_for('legacy/fleet', 'fleet').find { _1.subject == '/var' }.full_at.utc.to_date.to_fs(:long)}" ])
+    expect(rail.last).to eq([ "ok", "Disk | 25% used | 10 GB of 40 GB" ]) # /var fills within days, but isn't a disk the console resizes
     expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "fleet"))
 
     SizeSample.delete_all

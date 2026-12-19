@@ -85,15 +85,14 @@ module InstancesHelper
   end
 
   # The Size cell: vCPU and memory, then the disk beneath, muted ("60 GB disk, 84% used"); "—" when the size isn't known.
-  # The use is the Disk signal's, shown only when it read the root filesystem (another filesystem's use isn't the VM
-  # disk's; its chip names it) and the reading is current (a stale one is level :none). A hidden comma keeps the two
-  # lines apart for screen readers.
+  # The use is the Disk signal's, which reads only the root filesystem, shown when the reading is current (a stale one
+  # is level :none). A hidden comma keeps the two lines apart for screen readers.
   def instance_size(row)
     instance = row.instance
     return "—" unless instance.size
 
     disk = row.disk
-    used = disk.value if disk.subject == "/" && disk.level.in?(%i[ok warn fail])
+    used = disk.value if disk.level.in?(%i[ok warn fail])
     lines = [ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory" ]
     lines += [ tag.span(", ", class: "sr-only"), tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") ] if instance.disk_gb
     safe_join(lines)
@@ -328,26 +327,24 @@ module InstancesHelper
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
 
-  # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
-  # It links to Disks (instance_signal_path), so it has no tab.
+  # The system disk's root filesystem: only the disks that can be resized and monitored count, and other filesystems
+  # (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample::MONITORED; owner, 2026-12-19). Only one measured within
+  # STALE_AFTER is current. It links to Disks (instance_signal_path), so it has no tab.
   def disk_signal(series)
-    disks = series.select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
-    filling = disks.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN }
-    disk = filling.min_by(&:full_at) || disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
+    disk = series.find { _1.kind == "filesystem" && _1.subject.in?(SizeSample::MONITORED) && _1.latest.capacity.to_i.positive? }
     return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: nil, disks: true) unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round
-    name = disk.subject == "/" ? "" : " of #{disk.subject}"
     if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
-      return InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
+      return InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
                                 tab: nil, subject: disk.subject, disks: true)
     end
 
-    level = if filling.include?(disk) then :fail
+    level = if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN then :fail
     elsif percent >= 80 then :warn
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: nil, subject: disk.subject, disks: true)
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: nil, subject: disk.subject, disks: true)
   end
 end

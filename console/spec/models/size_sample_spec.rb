@@ -23,6 +23,17 @@ RSpec.describe SizeSample do
     expect(described_class.filling(now:).map { [ _1, _2, _3.subject ] }).to eq([ %w[legacy/shadetree shadetree /] ])
   end
 
+  it "counts only the root filesystem as filling: /boot/efi, a separate /var or tmpfs are ignored (owner, 2026-12-19)" do
+    %w[/boot/efi /var /run].each do |subject|
+      sample(subject, 60_000, 60)
+      sample(subject, 95_000, 0)
+    end
+    sample("/", 10_000, 60)
+    sample("/", 10_000, 0)
+    expect(described_class.series_for("legacy/shadetree", "shadetree", now:).select { _1.full_at }.map(&:subject)).to eq(%w[/boot/efi /run /var])
+    expect(described_class.filling(now:)).to be_empty
+  end
+
   it "doesn't guess with under a week of samples, a shrinking filesystem, or no capacity" do
     sample("/", 60_000, 3)
     sample("/", 90_000, 0)
