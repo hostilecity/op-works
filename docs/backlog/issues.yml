@@ -741,6 +741,24 @@
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
 
+- key: DATA-DISKS
+  title: "FR-2.3, FR-4.1, FR-5.5: data disks on an instance, with services' data placed on them at install"
+  milestone: 9
+  labels:
+  - "area:terraform"
+  - "area:ansible"
+  - "area:console"
+  - "area:worker"
+  - "risk:high"
+  covers: [FR-2.2, FR-2.3, FR-4.1, FR-5.5]
+  spec: specs/data-disks.md
+  goal: "An instance gets data disks (name, size, mount point) from its Settings tab or Request instance, each a disk block in modules/vm mounted by the data_disks step, and a service's paths are placed on one at install."
+  done:
+  - "The owner has approved the instance-disks*, request-disks and services-v3-install-disks mockups; the Disks card, its dialogs, Request instance and the install dialog match them at 1400 and 390 px; the Sizes card is off the Services tab."
+  - "Add disk, Grow and Remove open pull requests; the plan check refuses a shrink, a relabel, a changed unit and a disk deletion the change doesn't ask for; Remove is refused while a service has a path on the disk and its apply deletes the VMDK."
+  - "data_disks finds each disk by SCSI unit, formats only a blank one, mounts it by UUID with nofail and grows it online; a placed path is <mount point>/<folder> and never moves after install; the Disk signal and fill alert link to the Disks card."
+  blocked_by: [SERVICES-MARKETPLACE, P5-SIZES]
+
 - key: UBI-SPIKE
   title: "DEC-20: prove an Ubuntu 26.04 image on this ESXi host by hand"
   milestone: 10
