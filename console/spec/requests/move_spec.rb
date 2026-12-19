@@ -64,7 +64,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
   end
 
   before do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) }
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => egress })
     InstanceService.create!(tenant: "legacy/fleet", name: "sandbox", state: "generated", services: { "postgres" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
   end

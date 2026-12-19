@@ -1,10 +1,10 @@
 require "rails_helper"
 
 # Closing the pull request of a change closed unmerged, of any kind (ACCESS-SEGMENTS part 5, CHANGE-PR-CLEANUP): only the
-# worker holds GitHub's token, and it says why on the pull request first.
+# worker holds the GitHub App's key, minting a token for the close alone, and it says why on the pull request first.
 RSpec.describe Runs::PullCloseJob do
   let(:operator) { create(:operator) }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { infrastructure_token("push") }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works/pulls/42" }
   let(:comments) { "https://api.github.com/repos/hostilecity/op-works/issues/42/comments" }
   let(:change) do
@@ -12,7 +12,7 @@ RSpec.describe Runs::PullCloseJob do
                           files: [ { "tenants" => { "tenant" => "fleet", "step" => "remove", "entries" => [] } } ], **ChangeRequest.requested_by(operator))
   end
 
-  before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) } }
+  before { infrastructure_app!("hostilecity/op-works", actor: operator) }
 
   def close(change = self.change)
     run = Runs.start!(job_type: "pull_close", parameters: { change_request: change.id }, actor: operator)
@@ -62,7 +62,7 @@ RSpec.describe Runs::PullCloseJob do
 
   it "fails when GitHub refuses, and refuses a change without a pull request or merged, or GitHub not set up" do
     pull
-    stub_request(:patch, api).to_return(status: 403, body: { message: "Resource not accessible by personal access token" }.to_json)
+    stub_request(:patch, api).to_return(status: 403, body: { message: "Resource not accessible by integration" }.to_json)
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
     stub_request(:get, api).to_return(status: 404, body: { message: "Not Found" }.to_json)
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
@@ -72,9 +72,22 @@ RSpec.describe Runs::PullCloseJob do
     change.update!(pr_number: 42, merge_sha: "d" * 40, merged_at: Time.current)
     expect(close).to have_attributes(state: "failed", failure_reason: "refused")
 
-    Integration.for("github").update!(credential_box: nil, credential_set_at: nil)
+    Integration.for("github_app").update!(credential_box: nil, credential_set_at: nil)
     change.update!(merge_sha: nil, merged_at: nil)
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
+  end
+
+  it "closes with a token minted for it alone, and fails, touching nothing, when the app lacks a permission it asks for" do
+    pull
+    patch = stub_request(:patch, api).to_return(status: 200, body: "{}")
+    expect(close).to have_attributes(state: "succeeded")
+    expect(infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")).to have_been_made.once
+    stub_request(:post, "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens")
+      .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+    run = close
+    expect(run).to have_attributes(state: "failed", failure_reason: "error")
+    expect(run.log_lines.pluck(:text).last).to eq("Failed: GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+    expect(patch).to have_been_requested.once
   end
 
   it "closes only the change's own pull request: its branch, in this repository, into main (review of #232)" do
@@ -92,7 +105,7 @@ RSpec.describe Runs::PullCloseJob do
                                   files: [ { "delete" => "tf-config/projects/network/access_web.tf" } ], **ChangeRequest.requested_by(operator))
     change.update_columns(kind: "access", state: "superseded", superseded_by_id: later.id, files: [ { "delete" => "tf-config/projects/network/access_web.tf" } ])
     pull
-    stub_request(:post, comments).to_return(status: 403, body: { message: "Resource not accessible by personal access token" }.to_json)
+    stub_request(:post, comments).to_return(status: 403, body: { message: "Resource not accessible by integration" }.to_json)
     patch = stub_request(:patch, api).to_return(status: 200, body: "{}")
     expect(close).to have_attributes(state: "succeeded", summary: "Closed pull request #42: change ##{change.id} was superseded.")
     expect(patch).to have_been_requested
@@ -113,8 +126,14 @@ RSpec.describe Runs::PullCloseJob do
     expect(change.tap { _1.update_columns(replan_head_sha: nil) }.pull_close_note).to include("was failed and can't go on.")
   end
 
-  it "fails when the saved token can't be opened" do
+  it "fails when the saved key can't be opened, as when its repository was changed without it, calling GitHub for nothing" do
     allow_any_instance_of(Integration).to receive(:credential).and_raise(CredentialBox::Unreadable)
     expect(close).to have_attributes(state: "failed", failure_reason: "error")
+    allow_any_instance_of(Integration).to receive(:credential).and_call_original
+    Integration.for("github_app").update_columns(settings: { "app_id" => "1048213", "repository" => "example-org/other" })
+    run = close
+    expect(run).to have_attributes(state: "failed", failure_reason: "error")
+    expect(run.log_lines.pluck(:text).last).to eq("Failed: GitHub's saved private key can't be opened by this worker: save it again in Settings, Integrations")
+    expect(a_request(:any, /api.github.com/)).not_to have_been_made
   end
 end

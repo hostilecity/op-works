@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe ApplicationHelper do
   describe "#status" do
-    { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)" }.each do |kind, color|
+    { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)", off: "#80868b" }.each do |kind, color|
       it "draws a #{kind} icon beside the words, so status is never colour alone" do
         html = helper.status(kind, "Running")
 

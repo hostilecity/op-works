@@ -66,7 +66,7 @@ RSpec.describe "The GitHub runner's registration at apply" do
   before do
     StoredCatalog.record!(catalog:, commit_sha: main_sha)
     Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: ssh_key, actor: operator) }
-    github_app!(actor: operator)
+    github_app!(actor: operator, repository: "hostilecity/op-works")
     FileUtils.mkdir_p(fake.join("files/ansible"))
     answer("inventory.json", { "_meta" => { "hostvars" => { host_name => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree" } } } }.to_json)
     answer("recap", "#{host_name} : ok=9 changed=0 unreachable=0 failed=0 skipped=0")
@@ -175,18 +175,18 @@ RSpec.describe "The GitHub runner's registration at apply" do
   it "refuses to apply the runner without the GitHub integration, or when GitHub won't mint a token, saying why" do
     Integration.for("github_app").destroy!
     change = apply!({ "github_runner" => org }, before: org.merge("runners" => 1))
-    expect(change.failure).to eq("The GitHub runner needs the GitHub integration: set it up and test it in Settings, Integrations")
-    expect(tool_calls("ansible-playbook")).to be_empty
+    expect(change.failure).to eq("GitHub is not set up in Settings, Integrations")
+    expect(fake.join("calls")).not_to exist # not even a clone
     expect(a_request(:any, %r{api.github.com/(app|orgs)/})).not_to have_been_made # the role didn't run: nothing to sweep
 
     change.update_columns(state: "rejected")
-    github_app!(actor: operator).update_columns(credential_box: Integration.for("vm_access").credential_box)
-    expect(apply!({ "github_runner" => org }).failure).to eq("The GitHub runner needs the GitHub integration: its saved private key can't be opened by this worker: save it again")
+    github_app!(actor: operator, repository: "hostilecity/op-works").update_columns(credential_box: Integration.for("vm_access").credential_box)
+    expect(apply!({ "github_runner" => org }).failure).to eq("a saved credential can't be opened by this worker: test the integrations in Settings")
 
     ChangeRequest.update_all(state: "rejected")
-    github_app!(actor: operator)
+    github_app!(actor: operator, repository: "hostilecity/op-works")
     allow(Integrations::GithubApp).to receive(:new).and_raise(Runs::Failure.new("error", "the GitHub App's private key can't be read: save it again in Settings, Integrations"))
-    expect(apply!({ "github_runner" => org }).failure).to eq("The GitHub runner needs the GitHub integration: the GitHub App's private key can't be read: save it again in Settings, Integrations")
+    expect(apply!({ "github_runner" => org }).failure).to eq("the GitHub App's private key can't be read: save it again in Settings, Integrations")
     allow(Integrations::GithubApp).to receive(:new).and_call_original
 
     ChangeRequest.update_all(state: "rejected")
@@ -194,7 +194,7 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(apply!({ "github_runner" => org }).failure).to eq("GitHub wouldn't find the GitHub App's installation on example-org (HTTP 404: Not Found)")
 
     ChangeRequest.update_all(state: "rejected")
-    expect(apply!({ "docker" => {} }).state).to eq("applied") # a file without the runner needs no GitHub App
+    expect(apply!({ "docker" => {} }).state).to eq("applied") # a file without the runner asks nothing of its target
   end
 
   it "reads the runner's inputs from a services file, and none from one it can't read" do
@@ -224,13 +224,9 @@ RSpec.describe "The GitHub runner's registration at apply" do
     change.update_columns(state: "rejected")
     expect(apply!({ "github_runner" => org }).failure).to eq("GitHub wouldn't find the GitHub App's installation on example-org (HTTP 404: Not Found)") # required for a change of it
     ChangeRequest.update_all(state: "rejected")
-    Integration.for("github_app").destroy!
-    expect(apply!({ "docker" => {}, "github_runner" => org }, runner_change: false).state).to eq("applied")
-
-    ChangeRequest.update_all(state: "rejected")
     FileUtils.rm_f(fake.join("calls"))
-    github_app!(actor: operator)
     WebMock.reset!
+    stub_infrastructure_tokens
     stub_ci(ci_passed)
     stub_request(:put, "#{github}/repos/hostilecity/op-works/pulls/42/merge").to_return(json({ merged: true, sha: "c" * 40 }))
     org!
@@ -239,7 +235,7 @@ RSpec.describe "The GitHub runner's registration at apply" do
                                                                         OP_WORKS_RUNNER_REMOVAL_TOKEN_1 OP_WORKS_RUNNER_REMOVAL_TOKEN_2])
   end
 
-  it "removes the runner even when GitHub won't mint removal tokens, or the GitHub integration is gone, minting before any play" do
+  it "removes the runner even when GitHub won't mint removal tokens, minting before any play" do
     stub_request(:get, "#{github}/orgs/example-org/installation").to_return(json({ message: "Not Found" }, status: 404))
     change = apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ])
     expect(change.state).to eq("applied")
@@ -251,14 +247,6 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(log).to include(said)
     expect(log.index(said)).to be < log.index { _1.include?("ansible-playbook") || _1.start_with?("PLAY RECAP") }
     expect(lines(change.apply_run)).to include(start_with("Couldn't check example-org for runners left behind"))
-
-    change.update_columns(state: "rejected")
-    FileUtils.rm_f(fake.join("calls"))
-    Integration.for("github_app").destroy!
-    change = apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ])
-    expect(change.state).to eq("applied")
-    expect(lines(change.apply_run)).to include(start_with("No removal tokens for example-org: The GitHub runner needs the GitHub integration"))
-    expect(playbooks).to eq(%w[github_runner_remove.yml playbook.yml])
   end
 
   it "checks a Remove's deregistration too, before approval" do

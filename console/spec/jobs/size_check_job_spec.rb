@@ -26,7 +26,7 @@ RSpec.describe Runs::SizeCheckJob do
   end
 
   before do
-    save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "shadetree" } } } }.to_json)
     answer(report)

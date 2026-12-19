@@ -6,7 +6,7 @@ class RunnerReadsJob < ApplicationJob
   queue_as :default
 
   def perform
-    return unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
 
     current = Instance.current.pluck(:tenant, :name).to_set
     InstanceService.where(state: "generated").where("jsonb_exists(services, ?)", "github_runner").pluck(:tenant, :name).each do |tenant, name|

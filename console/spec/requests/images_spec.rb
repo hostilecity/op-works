@@ -13,7 +13,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       packages: "auditd 1:4.0.2-2\nbase-files 13.8\ncloud-init 25.1-1\nnftables 1.1.3-1", package_count: 4, agent_version: "0.4.2" }
   end
 
-  before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) } }
+  before { infrastructure_app!("hostilecity/op-works", actor: operator) }
 
   it "says how builds start before the first one" do
     get images_path
@@ -48,7 +48,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).to include("With the build")
     expect(page.at_xpath("//th[text()='Fleet agent']/following-sibling::td").text).to eq("—")
     built.update!(agent_version: nil, packages: "base-files 13.8\ncloud-init 25.1-1") # built before the role (review R94-5)
-    Integration.for("github").update_columns(settings: {})
+    Integration.for("github_app").update_columns(settings: {})
     get image_path(built)
     expect(page.text).to include("Not recorded", "a" * 40, "Not in this build")
     built.update!(gates: built.gates.merge("agent" => Runs::ImageBuildJob::SKIPPED)) # no release could be read (review of #337)

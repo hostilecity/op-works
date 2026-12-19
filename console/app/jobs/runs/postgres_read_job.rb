@@ -8,7 +8,7 @@ module Runs
     include AnsibleWork
 
     job_type "postgres_read"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :instance, :name

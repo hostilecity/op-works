@@ -4,7 +4,7 @@ class PullReconcileScheduleJob < ApplicationJob
   queue_as :default
 
   def perform
-    return unless Integration.for("github").set_up?
+    return unless Integrations::GithubApp.integration.set_up?
 
     Runs.reconcile_pulls!(actor: Audit::SYSTEM)
   end

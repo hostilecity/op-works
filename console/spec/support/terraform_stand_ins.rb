@@ -1,11 +1,10 @@
 # Stand-ins for git and terraform on the tool path, for the jobs that run them (P2-APPROVE-APPLY): each records its
 # arguments, folder and environment as a JSON line in calls, and answers as the files in fake say. No real repository,
-# state bucket or vSphere is reached; GitHub's API is stubbed with WebMock.
+# state bucket or vSphere is reached; GitHub's API, and the GitHub App's tokens, are stubbed with WebMock.
 RSpec.shared_context "terraform stand-ins" do
   let(:operator) { create(:operator) }
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
-  let(:token) { "github_pat_#{'g' * 40}" }
   let(:main_sha) { "a" * 40 }
 
   def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
@@ -41,12 +40,13 @@ RSpec.shared_context "terraform stand-ins" do
 
   before do
     {
-      "github" => [ { repository: "hostilecity/op-works" }, token ], "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
+      "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
       "cloudflare" => [ { zones: "example.net" }, "cf-token-#{'c' * 30}" ],
       "state_bucket" => [ { bucket: "tf-state-example", prefixes: "projects/, tenants/" },
                           { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
+    infrastructure_app!(actor: operator)
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     answer("plan_exit", "2")
     answer("head", main_sha) # what HEAD is after clone; a commit writes the next one

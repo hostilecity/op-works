@@ -50,28 +50,28 @@ RSpec.describe Alerts do
 
   describe Alerts::CheckJob do
     let(:operator) { create(:operator) }
-    let(:integration) { Integration.for("github") }
+    let(:integration) { Integration.for("cloudflare") }
 
-    before { Integration.transaction { integration.change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'a' * 30}", actor: operator) } }
+    before { Integration.transaction { integration.change!(settings: { zones: "example.net" }, secret: "cf-token-#{'a' * 30}", actor: operator) } }
 
     def subjects = ActionMailer::Base.deliveries.map(&:subject)
 
     it "alerts on a failed test, an expiry close by and a credential due for rotation, and clears them" do
-      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "check_failed",
+      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "failed", failure_reason: "check_failed",
                         finished_at: Time.current, **Run.starter_columns(operator))
       integration.update!(last_check_run: run)
       travel 1.second
       integration.record_check!(run:, results: [ { "ok" => false, "text" => "Can also write to x/y" } ])
       described_class.perform_now
-      expect(subjects).to eq([ "[Homelab Cloud] GitHub token: its connection test failed" ])
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "Settings, Integrations, GitHub")
+      expect(subjects).to eq([ "[Homelab Cloud] Cloudflare: its connection test failed" ])
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "Settings, Integrations, Cloudflare")
 
       integration.record_check!(run:, results: [ { "ok" => true, "text" => "fine" } ])
       integration.update!(credential_expires_at: 5.days.from_now, credential_set_at: 200.days.ago)
       described_class.perform_now
-      expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: GitHub token: its connection test failed",
-                                                  "[Homelab Cloud] GitHub token: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
-                                                  "[Homelab Cloud] GitHub token: its credential is due for rotation")
+      expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: Cloudflare: its connection test failed",
+                                                  "[Homelab Cloud] Cloudflare: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
+                                                  "[Homelab Cloud] Cloudflare: its credential is due for rotation")
     end
 
     it "alerts on a filesystem expected to fill within 30 days, and resolves it when it stops (P5-SIZES, AC-5.4)" do
@@ -119,7 +119,7 @@ RSpec.describe Alerts do
     end
 
     it "says when a failed test left no result" do
-      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, state: "failed", failure_reason: "error",
+      run = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "failed", failure_reason: "error",
                         finished_at: Time.current, **Run.starter_columns(operator))
       integration.update!(last_check_run: run)
       travel 1.second
@@ -129,7 +129,7 @@ RSpec.describe Alerts do
     end
 
     it "alerts when no image was built for more than a week, and clears once one is (P3-BUILD)" do
-      old = Run.create!(job_type: "integration_check", parameters: { "integration" => "github" }, **Run.starter_columns(operator))
+      old = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, **Run.starter_columns(operator))
       old.update_columns(created_at: 60.days.ago) # a console running long before builds existed (review R93-6)
       described_class.perform_now
       expect(subjects.grep(/Images/)).to be_empty

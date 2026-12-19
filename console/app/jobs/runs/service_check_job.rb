@@ -9,7 +9,7 @@ module Runs
     include FleetEnrollment
 
     job_type "service_check"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
     # One Ansible run per instance at a time: a check beside an apply would report the apply's half-done work.

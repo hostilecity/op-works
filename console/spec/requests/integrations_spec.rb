@@ -4,62 +4,62 @@ require "rails_helper"
 RSpec.describe "Integrations", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
-  let(:token) { "github_pat_#{'f' * 40}" }
+  let(:token) { "cf-token-#{'f' * 40}" }
   let!(:totp_secret) { enrol_second_factor(operator).first }
 
-  def save(provider = "github", settings: { repository: "hostilecity/op-works" }, secret: token, code: totp_code(totp_secret))
+  def save(provider = "cloudflare", settings: { zones: "example.net" }, secret: token, code: totp_code(totp_secret))
     patch integration_path(provider), params: { integration: { settings:, secret: }, second_factor_code: code }
   end
 
   it "lists every provider with its status, last successful check and credential age, under Settings" do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
-    Integration.for("github").update!(last_check_state: "failed", last_checked_at: 1.minute.from_now, last_success_at: Time.utc(2026, 12, 2, 9, 15),
+    Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
+    Integration.for("cloudflare").update!(last_check_state: "failed", last_checked_at: 1.minute.from_now, last_success_at: Time.utc(2026, 12, 2, 9, 15),
                                       check_results: [ { "ok" => true, "text" => "Reads it" }, { "ok" => false, "text" => "Can also write to x/y" } ])
     get integrations_path
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "GitHub token", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
+    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
     expect(rows[2]).to eq([ "GitHub", "—", "Not set up", "never", "—" ]) # the GitHub App (RUNNER-REGISTRATION-SCOPE)
-    expect(rows[3]).to eq([ "GitHub token", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
+    expect(rows[3]).to eq([ "Cloudflare", "example.net", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "api token, 0 days" ])
     expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
     expect(rows[1]).to eq([ "ESXi host networking", "—", "Not set up", "never", "—" ]) # tenants' port groups (ADR 0021)
     expect(response.body).not_to include(token)
   end
 
   it "shows rotation, an expiry close by, an untested change and a running test in the list" do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
-    Integration.for("github").update_columns(credential_set_at: 200.days.ago)
+    Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
+    Integration.for("cloudflare").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
     expect(page.css("tbody tr")[3].text.squish).to include("Not tested since it changed", "200 days rotate")
     expires = 3.days.from_now
-    Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
+    Integration.for("cloudflare").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
     expect(page.css("tbody tr")[3].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
-    Integration.for("github").update!(credential_expires_at: Time.current.utc.end_of_day)
+    Integration.for("cloudflare").update!(credential_expires_at: Time.current.utc.end_of_day)
     get integrations_path
     expect(page.css("tbody tr")[3].text.squish).to include("Expires today")
-    run = Runs.start!(job_type: "integration_check", parameters: { integration: "github" }, actor: operator)
-    Integration.for("github").update!(last_check_run: run)
+    run = Runs.start!(job_type: "integration_check", parameters: { integration: "cloudflare" }, actor: operator)
+    Integration.for("cloudflare").update!(last_check_run: run)
     get integrations_path
     expect(page.css("tbody tr")[3].text.squish).to include("Checking")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
-    get edit_integration_path("github")
+    Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
+    get edit_integration_path("cloudflare")
     expect(response).to have_http_status(:ok)
     expect(response.headers["Cache-Control"]).to include("no-store")
-    expect(page.at_css("#integration_settings_repository")["value"]).to eq("hostilecity/op-works")
+    expect(page.at_css("#integration_settings_zones")["value"]).to eq("example.net")
     secret = page.at_css("#integration_secret")
     expect(secret).to have_attributes(name: "input")
     expect(secret.attributes.transform_values(&:value)).to include("type" => "password", "autocomplete" => "new-password").and(satisfy { !_1.key?("value") })
     expect(secret["placeholder"]).to start_with("Saved less than a minute ago. Leave blank to keep it.")
     expect(response.body).not_to include(token)
     expect(page.at_css("#second_factor_code")).to be_present
-    expect(page.css("section[aria-labelledby=checks_heading] li").map(&:text)).to eq(Integrations::Catalog.fetch("github").checks)
+    expect(page.css("section[aria-labelledby=checks_heading] li").map(&:text)).to eq(Integrations::Catalog.fetch("cloudflare").checks)
     expect(page.text).to include("Not tested yet.")
-    expect(page.at_css("form[action='#{test_integration_path('github')}']")).to be_present
+    expect(page.at_css("form[action='#{test_integration_path('cloudflare')}']")).to be_present
   end
 
   it "shows a key file as a text area, an optional fingerprint for ESXi, and no Test button until it's set up" do
@@ -76,15 +76,15 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   it "saves with a code, seals the credential, audits it by name, and starts a test" do
     freeze_time do
       expect { save }.to change(Run, :count).by(1)
-      expect(response).to redirect_to(edit_integration_path("github"))
-      expect(flash[:notice]).to eq("Saved GitHub token. Testing it now.")
-      integration = Integration.for("github")
+      expect(response).to redirect_to(edit_integration_path("cloudflare"))
+      expect(flash[:notice]).to eq("Saved Cloudflare. Testing it now.")
+      integration = Integration.for("cloudflare")
       expect(integration.credential).to eq(token)
       run = Run.last
-      expect(run).to have_attributes(job_type: "integration_check", parameters: { "integration" => "github" }, state: "queued")
+      expect(run).to have_attributes(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "queued")
       expect(integration.last_check_run).to eq(run)
       expect(Runs::IntegrationCheckJob).to have_been_enqueued.with(run.id)
-      expect(AuditEvent.find_by!(action: "integration.changed").secrets_changed).to eq([ "token" ])
+      expect(AuditEvent.find_by!(action: "integration.changed").secrets_changed).to eq([ "api_token" ])
     end
     follow_redirect!
     expect(page.text).to include("Checking")
@@ -93,10 +93,10 @@ RSpec.describe "Integrations", :signed_in, type: :request do
 
   it "tests again without a change, keeping the credential" do
     save
-    box = Integration.for("github").credential_box
+    box = Integration.for("cloudflare").credential_box
     expect { save(secret: "") }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Nothing changed. Testing GitHub token again.")
-    expect(Integration.for("github").credential_box).to eq(box)
+    expect(flash[:notice]).to eq("Nothing changed. Testing Cloudflare again.")
+    expect(Integration.for("cloudflare").credential_box).to eq(box)
   end
 
   it "refuses a save without a valid code, saving nothing" do
@@ -106,34 +106,34 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   end
 
   it "shows what to fix, keeping what was typed except the credential" do
-    save(settings: { repository: "not a repository" }, secret: "has spaces in it")
+    save(settings: { zones: "bad_zone" }, secret: "has spaces in it")
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("[role=alert]").text).to include("Nothing was saved. 2 fields to fix below.")
-    expect(page.at_css("#integration_settings_repository")).to have_attributes(attributes: include("aria-invalid"))
-    expect(page.at_css("#integration_settings_repository")["value"]).to eq("not a repository")
+    expect(page.at_css("#integration_settings_zones")).to have_attributes(attributes: include("aria-invalid"))
+    expect(page.at_css("#integration_settings_zones")["value"]).to eq("bad_zone")
     expect(page.at_css("#integration_secret")["value"]).to be_nil
-    expect(page.text).to include("Repository must be owner/name", "Fine-grained token must be at least 8 characters, with no spaces")
+    expect(page.text).to include("Zones bad_zone is not a domain", "API token must be at least 8 characters, with no spaces")
     expect(response.body).not_to include("has spaces in it")
     expect(Integration.count + Run.count).to eq(0)
   end
 
   it "keeps the saved settings when a change is refused" do
     save
-    save(settings: { repository: "bad repo" }, secret: "")
-    expect(Integration.for("github").settings).to eq("repository" => "hostilecity/op-works")
+    save(settings: { zones: "bad_zone" }, secret: "")
+    expect(Integration.for("cloudflare").settings).to eq("zones" => [ "example.net" ])
   end
 
   it "tests the saved settings with the button, and only once they're saved" do
-    post test_integration_path("github")
-    expect(response).to redirect_to(edit_integration_path("github"))
-    expect(flash[:alert]).to eq("Save GitHub token's settings and credential first.")
+    post test_integration_path("cloudflare")
+    expect(response).to redirect_to(edit_integration_path("cloudflare"))
+    expect(flash[:alert]).to eq("Save Cloudflare's settings and credential first.")
     expect(Run.count).to eq(0)
     save
-    expect { post test_integration_path("github") }.not_to change(Run, :count) # the save's test is still queued (R73-9)
-    expect(flash[:notice]).to eq("A test of GitHub token is already running.")
+    expect { post test_integration_path("cloudflare") }.not_to change(Run, :count) # the save's test is still queued (R73-9)
+    expect(flash[:notice]).to eq("A test of Cloudflare is already running.")
     Run.update_all(state: "succeeded", finished_at: Time.current)
-    expect { post test_integration_path("github") }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Testing GitHub token.")
+    expect { post test_integration_path("cloudflare") }.to change(Run, :count).by(1)
+    expect(flash[:notice]).to eq("Testing Cloudflare.")
   end
 
   it "makes the credential be typed again when its destination changes, so it's never sent elsewhere (R73-1)" do
@@ -205,32 +205,32 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   end
 
   it "refuses malformed parameters without an error page or a strange save (R73-6)" do
-    patch integration_path("github"), params: { integration: "x", second_factor_code: totp_code(totp_secret) }
+    patch integration_path("cloudflare"), params: { integration: "x", second_factor_code: totp_code(totp_secret) }
     expect(response).to have_http_status(:unprocessable_content)
-    patch integration_path("github"), params: { integration: { settings: "x", secret: token }, second_factor_code: totp_code(totp_secret, offset: 1) }
+    patch integration_path("cloudflare"), params: { integration: { settings: "x", secret: token }, second_factor_code: totp_code(totp_secret, offset: 1) }
     expect(response).to have_http_status(:unprocessable_content)
     save(secret: [ token ])
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("Fine-grained token must be text")
+    expect(page.text).to include("API token must be text")
     expect(Integration.count).to eq(0)
   end
 
   it "shows the last test's results, and a test that ended without them" do
     save
-    run = Integration.for("github").last_check_run
+    run = Integration.for("cloudflare").last_check_run
     run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
     travel 1.second
-    Integration.for("github").record_check!(run:, results: [ { "ok" => true, "text" => "Reads it" }, { "ok" => false, "text" => "Can also write to x/y" } ])
-    get edit_integration_path("github")
-    results = page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('github'), :check)} li").map { _1.text.squish }
+    Integration.for("cloudflare").record_check!(run:, results: [ { "ok" => true, "text" => "Reads it" }, { "ok" => false, "text" => "Can also write to x/y" } ])
+    get edit_integration_path("cloudflare")
+    results = page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('cloudflare'), :check)} li").map { _1.text.squish }
     expect(results).to eq([ "Reads it", "Can also write to x/y" ])
     expect(page.text).to include("Failed: check failed")
     travel 1.second
-    other = Runs.start!(job_type: "integration_check", parameters: { integration: "github" }, actor: operator)
+    other = Runs.start!(job_type: "integration_check", parameters: { integration: "cloudflare" }, actor: operator)
     other.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
-    Integration.for("github").update!(last_check_run: other)
-    get edit_integration_path("github")
-    expect(page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('github'), :check)} li")).to be_empty
+    Integration.for("cloudflare").update!(last_check_run: other)
+    get edit_integration_path("cloudflare")
+    expect(page.css("##{ActionView::RecordIdentifier.dom_id(Integration.for('cloudflare'), :check)} li")).to be_empty
     expect(page.text).to include("Failed: interrupted")
   end
 
@@ -247,14 +247,14 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
     expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
     get integrations_path
-    expect(page.css("tbody tr")[7].css("td")[1].text).to eq("https://opnsense.lan")
+    expect(page.css("tbody tr")[6].css("td")[1].text).to eq("https://opnsense.lan")
   end
 
   # RUNNER-REGISTRATION-SCOPE (mockup integrations-github-app.html): the GitHub App, called GitHub, with its App ID, the
-  # infrastructure repository and a write-only private key; the fine-grained token's row says it is being replaced.
+  # infrastructure repository and a write-only private key. GITHUB-APP-REPLACES-TOKEN: the fine-grained token's row is gone.
   def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
 
-  it "saves the GitHub App with a code, its key write-only, and lists it with the token it replaces" do
+  it "saves the GitHub App with a code, its key write-only, and lists it, with no GitHub token" do
     get edit_integration_path("github_app")
     expect(page.at_css("#edit_heading").text).to eq("GitHub")
     expect(page.css(".flex-wrap > div > label").map(&:text)).to eq([ "App ID", "Infrastructure repository" ])
@@ -287,18 +287,15 @@ x
 
     get integrations_path
     expect(page.css("tbody tr")[2].css("td").map { _1.text.squish }.first(2)).to eq([ "GitHub", "GitHub App 1048213" ])
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "example-org/infra" }, secret: token, actor: operator) }
-    Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, last_success_at: Time.current)
     integration.last_check_run.update!(state: "succeeded", finished_at: Time.current)
     github_app!(actor: operator)
     get integrations_path
     dump("integrations-github-app")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
     expect(rows[2].first(3)).to eq([ "GitHub", "GitHub App example-op-works, 2 accounts", "Working" ])
-    expect(rows[3].first(3)).to eq([ "GitHub token", "example-org/infra", "Replaced by GitHub App" ])
-    Integration.for("github").update!(last_check_state: "failed")
-    get integrations_path
-    expect(page.css("tbody tr")[3].text.squish).to include("Failed") # a failing token, which still does the work, says so
+    expect(rows.map(&:first)).not_to include("GitHub token")
+    get "/settings/integrations/github/edit"
+    expect(response).to have_http_status(:not_found)
 
     get edit_integration_path("github_app")
     dump("integrations-github-app-edit")

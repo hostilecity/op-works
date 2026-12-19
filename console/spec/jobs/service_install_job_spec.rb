@@ -27,7 +27,7 @@ RSpec.describe Runs::ServiceInstallJob do
   before do
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
-    save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
     recaps({}, { changed: 12 })

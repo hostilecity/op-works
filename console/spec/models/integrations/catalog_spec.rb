@@ -9,7 +9,7 @@ RSpec.describe Integrations::Catalog do
       .to eq([ { "server" => "esxi.lan:443", "user" => "svc-console", "certificate_sha256" => ([ "AB" ] * 32).join(":") }, {} ])
     expect(clean("vsphere", { "server" => "esxi.lan", "user" => "u", "certificate_sha256" => " " })).to eq([ { "server" => "esxi.lan", "user" => "u", "certificate_sha256" => nil }, {} ])
     expect(clean("vsphere", { "server" => "esxi.lan", "user" => "u", "certificate_sha256" => "AB:CD" }).last).to eq("certificate_sha256" => "must be a SHA-256 fingerprint: 64 hexadecimal digits")
-    expect(clean("github", "x").last).to eq("settings" => "must be a set of named values")
+    expect(clean("cloudflare", "x").last).to eq("settings" => "must be a set of named values")
     expect(clean("vsphere", { "server" => "esxi.lan; rm", "user" => "a b" }).last)
       .to eq("server" => "must be a host name, optionally with :port", "user" => "must be a user name: letters, digits and . _ @ \\ -")
     expect(clean("cloudflare", ActionController::Parameters.new(zones: "Homealert.app, hostilecity.com hostilecity.com")))
@@ -47,8 +47,8 @@ RSpec.describe Integrations::Catalog do
     expect(described_class.public_dashboard?("https://fleet.example.com", nil)).to be(false)
     expect(described_class.public_dashboard_host("dashboard_url" => "https://Fleet.example.com.")).to eq("Fleet.example.com")
     expect(described_class.public_dashboard_host({})).to be_nil
-    expect(clean("github", nil).last).to eq("repository" => "can't be blank")
-    expect(clean("github", { "repository" => 7 }).last).to eq("repository" => "can't be blank")
+    expect(clean("github_app", nil).last).to eq("app_id" => "can't be blank", "repository" => "can't be blank")
+    expect(clean("github_app", { "app_id" => "1048213", "repository" => 7 }).last).to eq("repository" => "can't be blank")
   end
 
   it "takes OPNsense's https address, and its key and secret apart, sealed as key:secret (ADR 0016)" do
@@ -70,13 +70,13 @@ RSpec.describe Integrations::Catalog do
 
   it "checks a credential for its kind, keeping a blank one" do
     secret = ->(key, value) { described_class.check_secret(described_class.fetch(key).secret, value) }
-    expect(secret.("github", "")).to eq([ nil, nil ])
-    expect(secret.("github", nil)).to eq([ nil, nil ])
-    expect(secret.("github", "   ")).to eq([ nil, nil ])
-    expect(secret.("github", [ "github_pat_abcdef" ])).to eq([ nil, "must be text" ])
-    expect(secret.("github", " github_pat_abcdef ")).to eq([ "github_pat_abcdef", nil ])
-    expect(secret.("github", "has space inside")).to eq([ nil, "must be at least 8 characters, with no spaces" ])
-    expect(secret.("github", "x" * 20_000)).to eq([ nil, "is too long" ])
+    expect(secret.("cloudflare", "")).to eq([ nil, nil ])
+    expect(secret.("cloudflare", nil)).to eq([ nil, nil ])
+    expect(secret.("cloudflare", "   ")).to eq([ nil, nil ])
+    expect(secret.("cloudflare", [ "cf-token-abcdef" ])).to eq([ nil, "must be text" ])
+    expect(secret.("cloudflare", " cf-token-abcdef ")).to eq([ "cf-token-abcdef", nil ])
+    expect(secret.("cloudflare", "has space inside")).to eq([ nil, "must be at least 8 characters, with no spaces" ])
+    expect(secret.("cloudflare", "x" * 20_000)).to eq([ nil, "is too long" ])
     key = { type: "service_account", private_key: "-----BEGIN PRIVATE KEY-----", client_email: "a@b.iam.gserviceaccount.com" }.to_json
     expect(secret.("state_bucket", key)).to eq([ key, nil ])
     [ "{", "[]", { type: "user" }.to_json ].each do |bad|
@@ -105,8 +105,8 @@ RSpec.describe Integrations::Catalog do
   end
 
   it "binds each provider to its own context and checker" do
-    expect(described_class.keys).to eq(%w[vsphere vsphere_network github_app github cloudflare state_bucket fleet_cmdb opnsense vm_access backup_bucket])
-    expect(described_class.fetch("github").context("repository" => "a/b")).to eq("integration:github")
+    expect(described_class.keys).to eq(%w[vsphere vsphere_network github_app cloudflare state_bucket fleet_cmdb opnsense vm_access backup_bucket])
+    expect(described_class.fetch("github_app").context("app_id" => "1", "repository" => "a/b")).to eq("integration:github_app|repository=a/b") # the key opens only for its repository
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan")).to eq("integration:fleet_cmdb|url=https://fleet.lan")
     expect(described_class.fetch("fleet_cmdb").context("url" => "https://fleet.lan", "certificate_sha256" => "AB")).to eq("integration:fleet_cmdb|url=https://fleet.lan|certificate_sha256=AB")
     expect(described_class.fetch("vsphere").context("server" => "esxi.lan")).to eq("integration:vsphere|server=esxi.lan|certificate_sha256=") # saved boxes keep opening

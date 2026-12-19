@@ -48,6 +48,7 @@ class RunJob < ApplicationJob
     log = nil
     begin
       log = RunLog.new(@run, secrets: secrets_for(@run))
+      @run_log = log # a token minted while the run goes on is masked in it (log.add_secret) before it is used
       execute(@run, log)
       @run.finish!("succeeded")
     rescue Runs::Ended

@@ -213,7 +213,7 @@ class InstancesController < ApplicationController
   # nothing.
   def refresh_tunnel
     back = instance_path(@instance, tab: ServiceCatalog::TUNNEL)
-    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
     return redirect_to(back, alert: "#{@instance.name} has no Cloudflare Tunnel on main.") unless InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::TUNNEL)
 
     run = Runs.read_tunnel!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
@@ -348,7 +348,7 @@ class InstancesController < ApplicationController
   # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
   def start_runner_run(starter, started, busy)
     back = instance_path(@instance, tab: "github_runner")
-    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("github").set_up?
+    return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
     return redirect_to(back, alert: "#{@instance.name} has no GitHub runner on main.") unless InstanceService.for(@instance)&.services.to_h.key?("github_runner")
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)

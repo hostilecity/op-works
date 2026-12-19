@@ -8,7 +8,7 @@ module Runs
     include AnsibleWork
 
     job_type "runner_restart"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour

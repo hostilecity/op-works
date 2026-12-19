@@ -39,20 +39,43 @@ RSpec.describe Integrations::GithubApp do
         stub_request(:get, "#{github}/installation/repositories?per_page=100&page=1").with(headers: { "Authorization" => "Bearer ghs_#{id.to_s * 18}" })
                                                                                 .to_return(json({ repositories: names.map { { full_name: _1 } } }))
       end
+      infrastructure!
+    end
+
+    # The infrastructure repository's token, narrowed to it and the worker's uses there, and Infra CI's runs read with it.
+    def infrastructure!(minted: json({ token: "ghs_#{'f' * 36}" }, status: 201), runs: json({ total_count: 0, workflow_runs: [] }))
+      body = { repositories: [ "infra" ], permissions: { contents: "write", pull_requests: "write", actions: "read", metadata: "read" } }
+      stub_request(:post, "#{github}/app/installations/11/access_tokens").with(body: body.to_json) { jwt?(_1) }.to_return(minted)
+      stub_request(:get, "#{github}/repos/example-org/infra/actions/workflows/infra-ci.yml/runs?per_page=1").with(headers: { "Authorization" => "Bearer ghs_#{'f' * 36}" }).to_return(runs)
+      stub_request(:delete, "#{github}/installation/token").with(headers: { "Authorization" => "Bearer ghs_#{'f' * 36}" }).to_return(status: 204)
     end
 
     it "passes an app installed with its permissions, recording each installation's account, type, repositories and permissions" do
       app!([ installation(11, "example-org", "Organization", permissions: all_permissions.merge(organization_self_hosted_runners: "write", members: "read")),
              installation(12, "jane-doe", "User", permissions: all_permissions.merge(administration: "admin", nested: { x: 1 })) ])
       found = outcome
-      expect(results(found)).to eq([ [ true, "Installed on example-org (2 repositories) and jane-doe (1 repository)" ] ])
-      expect(found.results.sole).to include("app" => { "slug" => "example-op-works" }, "installations" => {
+      expect(results(found)).to eq([ [ true, "Installed on example-org (2 repositories) and jane-doe (1 repository)" ], [ true, "Reads Infra CI's workflow runs on example-org/infra" ] ])
+      expect(a_request(:delete, "#{github}/installation/token")).to have_been_made.once # the infrastructure repository's token, revoked once read with
+      expect(found.results.first).to include("app" => { "slug" => "example-op-works" }, "installations" => {
         "example-org" => { "type" => "Organization", "id" => "11", "repositories" => "example-org/infra,example-org/web-app",
                            "permissions" => "actions:read,administration:write,contents:write,members:read,metadata:read,organization_self_hosted_runners:write,pull_requests:write" },
         "jane-doe" => { "type" => "User", "id" => "12", "repositories" => "jane-doe/side-project",
                         "permissions" => "actions:read,administration:admin,contents:write,metadata:read,pull_requests:write" }
       })
       expect(run.log_lines.pluck(:text).join("\n")).not_to include("ghs_", key.to_pem.lines[1].strip)
+    end
+
+    it "fails when GitHub won't give the infrastructure repository a token with the worker's permissions, or Infra CI's runs can't be read with it" do
+      app!([ installation(11, "example-org", "Organization", permissions: all_permissions.merge(organization_self_hosted_runners: "write")) ], repositories: { 11 => %w[example-org/infra] })
+      infrastructure!(minted: json({ message: "The permissions requested are not granted to this installation." }, status: 422))
+      expect(results.last).to eq([ false, "GitHub wouldn't mint a token for example-org/infra with Contents and Pull requests (read/write), Actions and Metadata (read): " \
+                                          "HTTP 422: The permissions requested are not granted to this installation." ])
+      infrastructure!(runs: json({ message: "Not Found" }, status: 404))
+      expect(results.last).to eq([ false, "Can't read Infra CI's workflow runs on example-org/infra (.github/workflows/infra-ci.yml on its default branch): HTTP 404: Not Found" ])
+      infrastructure!(runs: { status: 502, body: "<html>" })
+      stub_request(:delete, "#{github}/installation/token").to_raise(SocketError) # a revocation that fails changes nothing
+      expect(results.last).to eq([ false, "Can't read Infra CI's workflow runs on example-org/infra (.github/workflows/infra-ci.yml on its default branch): HTTP 502" ])
+      expect(run.log_lines.pluck(:text).join("\n")).not_to include("ghs_")
     end
 
     it "fails naming each permission an installation lacks, and an infrastructure repository it doesn't reach" do
@@ -154,6 +177,18 @@ RSpec.describe Integrations::GithubApp do
       expect(client.delete_runners(target, %w[runner-1 runner-2 runner-3])).to eq(%w[runner-1 runner-3])
       gone.each { expect(_1).to have_been_requested.once }
       expect(a_request(:delete, "#{github}/orgs/example-org/actions/runners/2")).not_to have_been_made
+    end
+
+    it "mints the infrastructure repository's tokens narrowed to it and each use's permissions (GITHUB-APP-REPLACES-TOKEN)" do
+      installation!("/repos/example-org/infra")
+      token!({ permissions: { contents: "read" }, repositories: [ "infra" ] }, token: "ghs_clone00000000000000")
+      token!({ permissions: { contents: "write", pull_requests: "write" }, repositories: [ "infra" ] }, token: "ghs_push000000000000000")
+      token!({ permissions: { actions: "read", metadata: "read" }, repositories: [ "infra" ] }, token: "ghs_ci00000000000000000")
+      found = [ described_class::CLONE, described_class::PUSH, described_class::CI ].map { client.repository_token("example-org/infra", _1) }
+      expect(found).to eq(%w[ghs_clone00000000000000 ghs_push000000000000000 ghs_ci00000000000000000])
+      expect(minted).to eq(found)
+      expect(described_class.repository).to eq("")
+      expect(github_app!(actor: operator).then { described_class.repository(_1) }).to eq("example-org/infra")
     end
 
     it "follows the runners' pages, and reads jobs of the one repository or the organization's repositories" do

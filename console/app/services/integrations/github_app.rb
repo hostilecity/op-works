@@ -1,14 +1,17 @@
 module Integrations
-  # The GitHub App integration (RUNNER-REGISTRATION-SCOPE, ADR 0003 as amended): the console's GitHub integration for
-  # runner registration. Two halves:
+  # The GitHub App integration (RUNNER-REGISTRATION-SCOPE, GITHUB-APP-REPLACES-TOKEN, ADR 0003 as amended): the
+  # console's one GitHub integration, for runner registration and the infrastructure repository's work. Two halves:
   #
   # - What its last passing test found (accounts, ready?), read from the integration row by the web app, which never
   #   calls GitHub: the accounts the app is installed on, each with its type and repositories, for the runner's dropdowns.
   # - The worker's client (new), with the app's private key, which only the worker opens: it signs in as the app (a JWT)
   #   and mints an installation token for each use, narrowed to that use's repository and permissions: Self-hosted
   #   runners for one organization, or Administration for one repository, to mint a runner's registration or removal
-  #   token, list the target's runners or delete one; Actions and Metadata, read only, to read jobs. Every failure is
-  #   Runs::Failure with GitHub's own short message, never a header or a token.
+  #   token, list the target's runners or delete one; Actions and Metadata, read only, to read jobs; and for the
+  #   infrastructure repository alone (repository_token), Contents, read only, to clone it, Contents and Pull requests,
+  #   read and write, to push and for its pull requests, Pull requests, read only, to read one, and Actions and
+  #   Metadata, read only, for its CI, each revoked once its use is over (revoke). Every failure is Runs::Failure with
+  #   GitHub's own short message, never a header or a token.
   class GithubApp
     API = "https://api.github.com".freeze
     KEY = "github_app".freeze
@@ -22,6 +25,12 @@ module Integrations
     PERMISSION_LABELS = { "contents" => "Contents", "pull_requests" => "Pull requests", "administration" => "Administration", "actions" => "Actions",
                           "metadata" => "Metadata", "organization_self_hosted_runners" => "Self-hosted runners" }.freeze
     LEVELS = %w[read write admin].freeze
+    # The infrastructure repository's uses (GITHUB-APP-REPLACES-TOKEN): a clone or fetch; a push or a pull request's
+    # work; a read of a pull request alone; a read of its workflow runs.
+    CLONE = { "contents" => "read" }.freeze
+    PUSH = { "contents" => "write", "pull_requests" => "write" }.freeze
+    PULL_READ = { "pull_requests" => "read" }.freeze
+    CI = { "actions" => "read", "metadata" => "read" }.freeze
     PAGES = 10
 
     def self.integration = Integration.for(KEY)
@@ -38,6 +47,9 @@ module Integrations
       found = integration.check_results.filter_map { _1["installations"] if _1["ok"] }.first.to_h
       found.map { |login, values| Account.new(login:, type: values.to_h["type"].to_s, repositories: values.to_h["repositories"].to_s.split(",").sort) }.sort_by { _1.login.downcase }
     end
+
+    # The infrastructure repository, owner/name, as the integration's settings name it.
+    def self.repository(integration = self.integration) = integration.settings["repository"].to_s
 
     def self.account(login, integration = self.integration) = accounts(integration).find { _1.login.casecmp?(login.to_s) }
 
@@ -106,6 +118,17 @@ module Integrations
 
       token = installation_token(target, permissions)
       [ installation_repositories(token).select { _1.split("/").first.casecmp?(target.name) }, token ]
+    end
+
+    # An installation token for the infrastructure repository (repository, owner/name) alone, with permissions alone:
+    # CLONE, PUSH or CI.
+    def repository_token(repository, permissions) = installation_token(RunnerTarget.new(kind: "repo", name: repository), permissions)
+
+    # Revokes an installation token once its use is over. Best effort: one GitHub doesn't revoke expires within the hour.
+    def revoke(token)
+      call(:delete, "/installation/token", token:)
+    rescue Runs::Failure
+      nil
     end
 
     private

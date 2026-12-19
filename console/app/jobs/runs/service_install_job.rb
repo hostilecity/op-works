@@ -14,7 +14,7 @@ module Runs
     include FleetEnrollment
 
     job_type "service_install"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
     READS_REPORTS = true
     parameter :tenant, :tenant

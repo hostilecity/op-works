@@ -74,24 +74,20 @@ module Integrations
         secret: Secret.new(name: "password", label: "Password"),
         checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and can't manage VMs, change other host configuration or change permissions" ]
       ),
-      # The GitHub App (RUNNER-REGISTRATION-SCOPE, ADR 0003 as amended): it registers runners and fills their dropdowns.
-      # The infrastructure repository is for GITHUB-APP-REPLACES-TOKEN; until then the token below does that work.
+      # The GitHub App (RUNNER-REGISTRATION-SCOPE, GITHUB-APP-REPLACES-TOKEN, ADR 0003 as amended): it registers runners
+      # and fills their dropdowns, and does the infrastructure repository's clone, push, pull requests and CI reads.
       Provider.new(
         key: "github_app", label: "GitHub", checker_name: "Integrations::Checks::GithubApp", compact: true,
         fields: [
           Field.new(name: "app_id", label: "App ID", kind: :app_id),
-          Field.new(name: "repository", label: "Infrastructure repository", kind: :repository, hint: "owner/name")
+          # Bound into the sealed key (a destination): the worker's tokens are narrowed to this repository alone, so
+          # changing it needs the key typed again (review of #348).
+          Field.new(name: "repository", label: "Infrastructure repository", kind: :repository, hint: "owner/name", destination: true)
         ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :pem, hint: "The .pem file from the app's settings"),
         note: "Permissions: Contents, Pull requests, Self-hosted runners, Administration (read/write); Actions, Metadata (read)",
-        checks: [ "Signs in as the app and lists its installations and their repositories", "Each installation has the app's permissions" ]
-      ),
-      Provider.new(
-        key: "github", label: "GitHub token", checker_name: "Integrations::Checks::Github",
-        fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
-        secret: Secret.new(name: "token", label: "Fine-grained token",
-                           hint: "Only this repository. Repository permissions: Contents and Pull requests, Read and write; Actions, Read-only (NFR-1)"),
-        checks: [ "Reads the repository, its pull requests and its workflow runs", "Reaches no private repository but this one; its expiry is shown" ]
+        checks: [ "Signs in as the app and lists its installations and their repositories", "Each installation has the app's permissions",
+                  "Mints a token for the infrastructure repository alone with its permissions, and reads Infra CI's workflow runs with it" ]
       ),
       Provider.new(
         key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",

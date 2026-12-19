@@ -42,6 +42,23 @@ RSpec.describe Runs::ApplyJob do
     expect(tool_calls("git", "rev-parse").map { _1["args"].last }).to eq([ "HEAD^{commit}", "#{merge_sha}^1^{commit}" ])
     expect(lines(run).join("\n")).to include("Merged pull request #42 as ccccccc.", "Applied ccccccc.")
     expect(Run.where(job_type: "plan", root: "legacy/fleet").sole.started_by_type).to eq("system")
+    # Each use's own token from the GitHub App, for the infrastructure repository alone (GITHUB-APP-REPLACES-TOKEN): CI
+    # read with Actions and Metadata, read only; the merge with Contents and Pull requests; the clone with Contents.
+    expect(a_request(:get, %r{/actions/workflows/}).with(headers: { "Authorization" => "Bearer #{infrastructure_token('ci')}" })).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "actions" => "read", "metadata" => "read")).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
+  end
+
+  it "merges nothing when GitHub won't mint CI's token, as for an app without Actions, and says why" do
+    tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
+    stub_request(:post, tokens).with(body: hash_including("permissions" => { "actions" => "read", "metadata" => "read" }))
+                               .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+    approve
+    described_class.perform_now(run.id)
+    expect(lines(run.reload).join("\n")).to include("GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+    expect(merge).not_to have_been_requested
+    expect(change.reload.merge_sha).to be_nil
   end
 
   # Waiting for CI (owner, 2026-12-14; review of #253): an approval given while CI runs merges once it passes, the run
@@ -371,7 +388,7 @@ RSpec.describe Runs::ApplyJob do
     expect(other.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "GitHub wouldn't merge pull request #42 (HTTP 502: Bad Gateway)")
     expect(other.plan_again?).to be(true) # Plan again asks GitHub once more
     pull_request(merged: true, head: "9" * 40) # merged, but not at the approved head
-    expect { Integrations::Github.new(repository: "hostilecity/op-works", token:).merged_commit(42, head: "b" * 40) }.not_to raise_error
+    expect { Integrations::Github.new(repository: "hostilecity/op-works", token: infrastructure_token("pull_read")).merged_commit(42, head: "b" * 40) }.not_to raise_error
   end
 
   it "keeps a successful apply successful when the refresh can't start (review R88-8)" do

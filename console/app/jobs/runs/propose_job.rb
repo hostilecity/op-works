@@ -43,7 +43,7 @@ module Runs
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
-          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+          remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
           pull = github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
@@ -94,7 +94,7 @@ module Runs
       in_workspace(run) do |workspace|
         clone(log, workspace)
         repo = workspace.join("repo")
-        git(log).run([ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)
         git(log).run([ "git", "checkout", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
         unless head == change.replan_head_sha
@@ -131,7 +131,7 @@ module Runs
         git(log).run([ "git", "commit", "-m", change.joined_from["operation_title"].to_s.presence || change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ],
                      env: committer_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
-        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
         pushed = head
         run.update_columns(commit_sha: head)
         pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
@@ -168,7 +168,7 @@ module Runs
     # pushed to it since that plan, by hand or otherwise, refuses the run, with nothing pushed.
     def checkout_branch!(change, workspace, log)
       repo = workspace.join("repo").to_s
-      git(log).run([ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo)
+      remote_git(log, workspace, [ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
       head = rev_parse(log, workspace, "FETCH_HEAD")
       unless head == change.head_sha
         raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit its last plan was made from (#{change.head_sha.to_s.first(7)}): nothing was pushed")
@@ -208,7 +208,7 @@ module Runs
         git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
         git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
-        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
         pull = github.open_pull(branch: change.branch, title: change.title, body: root_deletion_body(change, deleted))
         change.update!(pr_number: pull[:number])
         change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)

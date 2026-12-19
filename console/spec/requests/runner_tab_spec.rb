@@ -68,7 +68,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
   def integrations!
     Integration.transaction do
       Integration.for("vm_access").change!(settings: { user: "admin" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator)
-      Integration.for("github").change!(settings: { repository: "example-org/infra" }, secret: "github_pat_#{'g' * 40}", actor: operator)
+      infrastructure_app!("example-org/infra", actor: operator)
     end
   end
 
@@ -158,9 +158,9 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.css("turbo-cable-stream-source").map { _1["signed-stream-name"] }.compact.size).to eq(2) # instances and runs
 
     reading.update!(state: "succeeded")
-    read!("online", jobs: [], jobs_read_at: nil, jobs_note: "Set up the GitHub integration to read the runners' jobs.")
+    read!("online", jobs: [], jobs_read_at: nil, jobs_note: "The runner's target can't be read, so its jobs aren't.")
     get instance_path(vm, tab: "github_runner")
-    expect(page.at_css("#runner_jobs_note").text).to eq("Set up the GitHub integration to read the runners' jobs.")
+    expect(page.at_css("#runner_jobs_note").text).to eq("The runner's target can't be read, so its jobs aren't.")
     expect(tiles[2]).to eq([ "Jobs, last 7 days", "—", "Not read from GitHub" ])
 
     InstanceService.update_all(services: { "github_runner" => { "runners" => 1 } })

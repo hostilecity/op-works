@@ -115,7 +115,7 @@ module Runs
         refuse_held!(change)
         in_workspace(run) do |workspace|
           merge_root_deletion!(change, run, log, workspace)
-          git(log).run([ "git", "fetch", "--quiet", "--depth=1", "origin", change.merge_sha ], env: git_env(workspace), chdir: workspace.join("repo").to_s)
+          remote_git(log, workspace, [ "git", "fetch", "--quiet", "--depth=1", "origin", change.merge_sha ], chdir: workspace.join("repo").to_s)
           # The merged commit itself must have no folder left: main may have moved between the tree check and the merge.
           settle_root_deletion!(change, run.starter, workspace, log, revision: change.merge_sha)
         end

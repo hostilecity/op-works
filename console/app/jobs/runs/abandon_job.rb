@@ -47,16 +47,16 @@ module Runs
 
     def roots_for(run) = [ run.root ]
 
-    # Git's token to read main, and the state bucket's key: no provider's credential, since nothing here talks to vSphere
-    # or Cloudflare.
-    ABANDON_NEEDED = %w[github state_bucket].freeze
+    # The GitHub App's key, for git's token to read main, and the state bucket's key: no provider's credential, since
+    # nothing here talks to vSphere or Cloudflare.
+    ABANDON_NEEDED = %w[github_app state_bucket].freeze
 
     def needed_for(_key) = ABANDON_NEEDED
 
     def secrets_for(run)
       @roots = roots_for(run)
       open_integrations!
-      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
+      github_secrets.merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
     end
 
     # The card already on the target's port group (the update applied, its answer lost): removing the import would leave

@@ -4,13 +4,13 @@ require "rails_helper"
 # saying why; a live change's, another branch's and another repository's are never touched, and no branch is deleted.
 RSpec.describe Runs::PullReconcileJob do
   let(:operator) { create(:operator) }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { infrastructure_token("push") }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works" }
   let(:access_file) { "tf-config/projects/network/access_stg-shadetree.tf" }
   let(:access) { { "access" => { "name" => "stg-shadetree", "state" => { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree.example.net", "exposures" => {}, "grants" => [], "egress" => [] } } } }
 
   before do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     stub_request(:get, %r{#{api}/issues/\d+/comments\?per_page=100}).to_return(status: 200, body: "[]")
   end
 
@@ -76,7 +76,7 @@ RSpec.describe Runs::PullReconcileJob do
     expect(unknown.reload).to have_attributes(state: "failed", plan_again?: true)
     expect(lines(run)).to include("Pull request #293: change ##{newest + 1} is newer than any this console has, so it stays open.")
     [ 270, 271, 281, 285, 291, 292, 293 ].each { expect(a_request(:any, %r{#{api}/(pulls|issues)/#{_1}})).not_to have_been_made }
-    expect(a_request(:delete, /.*/)).not_to have_been_made # no branch deleted
+    expect(a_request(:delete, %r{/git/refs/})).not_to have_been_made # no branch deleted
     expect(lines(run)).to include("Change ##{c13.id} is superseded by change ##{c14.id}, a later change of #{access_file}.",
                                   "Pull request #270: change ##{live.id} can still go on, so it stays open.", "Pull request #264 (change ##{c13.id}): closed.")
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_SUPERSEDED).count).to eq(2)
@@ -124,7 +124,7 @@ RSpec.describe Runs::PullReconcileJob do
     queued.update_columns(state: "cancelled")
     expect { PullReconcileScheduleJob.perform_now }.to change(Run, :count).by(1)
     Run.update_all(state: "cancelled")
-    Integration.for("github").update!(credential_box: nil, credential_set_at: nil)
+    Integration.for("github_app").update!(credential_box: nil, credential_set_at: nil)
     expect { PullReconcileScheduleJob.perform_now }.not_to change(Run, :count)
     schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "reconcile_pulls")
     expect(schedule).to eq("class" => "PullReconcileScheduleJob", "schedule" => "every hour at minute 27")
