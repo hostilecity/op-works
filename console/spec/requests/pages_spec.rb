@@ -36,7 +36,7 @@ RSpec.describe "Console pages", :signed_in do
     expect(header.at_css("a")["href"]).to eq("/")
     expect(header.at_css("details.bell")).to be_present
     nav = page.at_css("nav[aria-label=Main]")
-    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Tenants Images Activity Settings])
+    expect(nav.css("a").map { _1.text.strip }).to eq(%w[Overview Instances Disks Tenants Images Activity Settings])
     expect(nav.css("a").pluck("href")).to all(satisfy { !_1.include?("tenant=") })
     expect(nav.at_css("a[aria-current=page]").text.strip).to eq("Images") # the query string doesn't lose the mark
     # No page outside the lists reads tenant: Images ignores it, and no link carries it on.

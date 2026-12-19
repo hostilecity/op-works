@@ -56,7 +56,7 @@ module Alerts
         key = "sizes.#{name}.#{Digest::SHA256.hexdigest(fs.subject).first(16)}" # a long or dotted mount can't collide (R157-10)
         Alerts.raise!(key:, now:, subject: "#{name}: #{fs.subject} fills by about #{fs.full_at.utc.to_date.iso8601}",
                       body: "#{fs.subject} on #{name} (#{Tenants::Roots.label(tenant)}) holds #{fs.latest.bytes} of #{fs.latest.capacity} bytes and grew #{fs.change} bytes " \
-                            "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See #{name}'s Sizes card.")
+                            "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See #{name} on Disks.")
         key
       end
       Alert.open.where("key LIKE 'sizes.%'").where.not(key: raised).find_each do |alert|

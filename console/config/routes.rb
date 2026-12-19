@@ -35,6 +35,9 @@ Rails.application.routes.draw do
   # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
   get "instances/request" => "vm_requests#new", as: :new_vm_request
   post "instances/request" => "vm_requests#create", as: :vm_request
+  # Disks (VOLUME-DISKS, FR-7.1): every instance's system disk; Grow opens a resize of the disk alone.
+  get "disks" => "disks#index", as: :disks
+  post "disks/:id/grow" => "disks#grow", as: :grow_disk
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
@@ -61,6 +64,7 @@ Rails.application.routes.draw do
       post "postgres/maintain" => "postgres#maintain", as: :maintain_postgres
       post "postgres/upgrade" => "postgres#upgrade", as: :upgrade_postgres
     end
+    # An instance's size samples as CSV, from the PostgreSQL tab; Disks has every instance's.
     get :sizes, on: :member
     post :expose, on: :member
     post :unexpose, on: :member

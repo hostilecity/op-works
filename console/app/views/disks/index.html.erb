@@ -1,0 +1,52 @@
+<%# Disks (VOLUME-DISKS, FR-7.1, FR-2.3; mockups disks.html, disks-states.html): every current instance's system disk,
+    with its use and fill date from the daily size check. Volumes join the list once the vm module has them. %>
+<% content_for :title, "Disks" %>
+<% content_for :actions do %>
+  <span class="grow"></span>
+  <span class="text-xs text-muted">
+    <%= @measured_at ? "Measured #{clock(@measured_at)}" : "Not measured yet" %>
+    <% if @measured_at %> · <%= link_to "Download CSV", disks_path(@filters.merge(format: :csv).compact), class: "text-primary" %><% end %>
+  </span>
+<% end %>
+<%= form_with url: disks_path, method: :get, id: "disk_filters", class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
+  <label class="list-search">
+    <%= icon(:search, size: 16) %>
+    <span class="sr-only">Search disks</span>
+    <%= search_field_tag :q, @filters[:q], placeholder: "Search disks", id: "disk_search" %>
+  </label>
+  <label>
+    <span class="sr-only">Instance</span>
+    <%= select_tag :instance, options_for_select([ [ "All instances", "" ] ] + @instance_names, @filters[:instance].to_s), id: "disk_instance", class: "list-select",
+                   data: { action: "change->autosubmit#submit" } %>
+  </label>
+  <noscript><%= submit_tag "Filter", name: nil, class: "btn-outline" %></noscript>
+  <% if @filters.compact.any? %><%= link_to "Clear", disks_path, class: "text-action" %><% end %>
+<% end %>
+<div class="disk-grid">
+  <table class="disk-table">
+    <caption class="sr-only">Disks<%= ", #{@filters[:instance]}" if @filters[:instance] %></caption>
+    <thead>
+      <tr><th scope="col">Disk</th><th scope="col">Instance</th><th scope="col">Size</th><th scope="col">Mounted at</th><th scope="col">Use</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+    </thead>
+    <tbody>
+      <% @rows.each do |row| %>
+        <% instance = row.instance %>
+        <tr>
+          <td class="c-disk"><strong class="font-medium">System disk</strong><span class="sr-only">, </span><span class="inst-sub">System</span></td>
+          <td class="c-inst"><%= link_to instance.name, instance_path(instance), class: "text-primary" %></td>
+          <td class="c-size"><%= instance.disk_gb ? "#{instance.disk_gb} GB" : "—" %></td>
+          <td class="c-mount font-mono"><%= row.mount %></td>
+          <td class="c-use"><%= disk_use(row) %></td>
+          <td class="c-act"><%= link_to "Grow", disks_list_path(@filters, grow: instance.name), id: "grow_#{instance.name}", class: "btn-outline btn-sm2", "aria-label": "Grow #{instance.name}'s system disk" %></td>
+        </tr>
+      <% end %>
+      <% if @rows.empty? %>
+        <tr><td colspan="6" class="hint">
+          <% if @filters.compact.any? %>No disks match. <%= link_to "Show all", disks_path, class: "text-primary" %><% else %>No instances yet.<% end %>
+        </td></tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>
+<p class="hint text-xs">Use is read daily over SSH once Instance access is set up.</p>
+<% if @grow %><%= render "grow", grow: @grow, filters: @filters %><% end %>

@@ -69,23 +69,30 @@ module InstancesHelper
     end
   end
 
-  # A Needs attention chip: the rail's label and value, linking to the tab that explains it, its level said in words.
+  # Where a rail signal links: the tab where it is acted on, or for the Disk signal, in every state, Disks filtered to the
+  # instance (VOLUME-DISKS).
+  def instance_signal_path(instance, signal)
+    return disks_path(instance: instance.name) if signal.disks
+
+    instance_path(instance, tab: signal.tab, anchor: signal.anchor)
+  end
+
+  # A Needs attention chip: the rail's label and value, linking to where it is explained, its level said in words.
   def instance_chip(instance, signal)
-    link_to instance_path(instance, tab: signal.tab, anchor: signal.anchor), class: "attention-chip attention-#{signal.level}" do
+    link_to instance_signal_path(instance, signal), class: "attention-chip attention-#{signal.level}" do
       safe_join([ tag.span(signal.level == :fail ? "Failure: " : "Warning: ", class: "sr-only"), "#{signal.label}: #{signal.value}" ])
     end
   end
 
   # The Size cell: vCPU and memory, then the disk beneath, muted ("60 GB disk, 84% used"); "—" when the size isn't known.
-  # The use is the Disk signal's, shown only when it read the root filesystem (another filesystem's use isn't the VM
-  # disk's; its chip names it) and the reading is current (a stale one is level :none). A hidden comma keeps the two
-  # lines apart for screen readers.
+  # The use is the Disk signal's, which reads only the root filesystem, shown when the reading is current (a stale one
+  # is level :none). A hidden comma keeps the two lines apart for screen readers.
   def instance_size(row)
     instance = row.instance
     return "—" unless instance.size
 
     disk = row.disk
-    used = disk.value if disk.subject == "/" && disk.level.in?(%i[ok warn fail])
+    used = disk.value if disk.level.in?(%i[ok warn fail])
     lines = [ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory" ]
     lines += [ tag.span(", ", class: "sr-only"), tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") ] if instance.disk_gb
     safe_join(lines)
@@ -177,13 +184,14 @@ module InstancesHelper
     safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ])
   end
 
-  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
+  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on, or
+  # for the Disk signal (disks), Disks filtered to the instance (instance_signal_path). The
   # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
   # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
   # Backups group lists already and still show the rest (service_summary). A detail that says when the services check ran
   # keeps that time (at), for the exact time on hover.
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at) do
-    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, **rest) = super
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at, :disks) do
+    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, disks: false, **rest) = super
   end
 
   # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
@@ -319,25 +327,24 @@ module InstancesHelper
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
 
-  # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
+  # The system disk's root filesystem: only the disks that can be resized and monitored count, and other filesystems
+  # (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample::MONITORED; owner, 2026-12-19). Only one measured within
+  # STALE_AFTER is current. It links to Disks (instance_signal_path), so it has no tab.
   def disk_signal(series)
-    disks = series.select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
-    filling = disks.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN }
-    disk = filling.min_by(&:full_at) || disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
-    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "services") unless disk
+    disk = series.find { _1.kind == "filesystem" && _1.subject.in?(SizeSample::MONITORED) && _1.latest.capacity.to_i.positive? }
+    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: nil, disks: true) unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round
-    name = disk.subject == "/" ? "" : " of #{disk.subject}"
     if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
-      return InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
-                                tab: "services", anchor: "sizes_heading", subject: disk.subject)
+      return InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
+                                tab: nil, subject: disk.subject, disks: true)
     end
 
-    level = if filling.include?(disk) then :fail
+    level = if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN then :fail
     elsif percent >= 80 then :warn
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: "services", anchor: "sizes_heading", subject: disk.subject)
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: nil, subject: disk.subject, disks: true)
   end
 end

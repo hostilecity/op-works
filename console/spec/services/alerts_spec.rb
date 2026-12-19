@@ -76,16 +76,29 @@ RSpec.describe Alerts do
 
     it "alerts on a filesystem expected to fill within 30 days, and resolves it when it stops (P5-SIZES, AC-5.4)" do
       Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
-      sample = ->(bytes, days_ago) { SizeSample.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "filesystem", subject: "/srv/pgdata", bytes:, capacity: 100_000, taken_at: days_ago.days.ago) }
+      sample = ->(bytes, days_ago) { SizeSample.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "filesystem", subject: "/", bytes:, capacity: 100_000, taken_at: days_ago.days.ago) }
       sample.(60_000, 60)
       sample.(90_000, 0)
       described_class.perform_now
-      expect(subjects).to eq([ "[Homelab Cloud] shadetree: /srv/pgdata fills by about #{20.days.from_now.utc.to_date.iso8601}" ])
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space")
+      expect(subjects).to eq([ "[Homelab Cloud] shadetree: / fills by about #{20.days.from_now.utc.to_date.iso8601}" ])
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space. See shadetree on Disks.")
       sample.(50_000, 0)
       SizeSample.where(bytes: 90_000).delete_all
       described_class.perform_now
-      expect(subjects.last).to start_with("[Homelab Cloud] Resolved: shadetree: /srv/pgdata fills by about")
+      expect(subjects.last).to start_with("[Homelab Cloud] Resolved: shadetree: / fills by about")
+    end
+
+    it "alerts only on the root filesystem, and resolves an open alert for any other on the next check (owner, 2026-12-19)" do
+      Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+      key = "sizes.shadetree.#{Digest::SHA256.hexdigest('/var').first(16)}"
+      Alerts.raise!(key:, subject: "shadetree: /var fills by about 2027-01-08", body: "Raised before only / was monitored.")
+      { 60 => 60_000, 0 => 95_000 }.each do |days_ago, bytes|
+        SizeSample.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "filesystem", subject: "/var", bytes:, capacity: 100_000, taken_at: days_ago.days.ago)
+      end
+      described_class.perform_now
+      expect(Alert.find_by(key:).open?).to be(false)
+      expect(subjects.last).to eq("[Homelab Cloud] Resolved: shadetree: /var fills by about 2027-01-08")
+      expect(Alert.open.where("key LIKE 'sizes.%'")).to be_empty
     end
 
     it "alerts on backups with a problem and a failed restore test, and resolves them (P5-RUNS, AC-5.3)" do

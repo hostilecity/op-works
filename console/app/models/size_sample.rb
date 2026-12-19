@@ -7,6 +7,10 @@ class SizeSample < ApplicationRecord
   ALERT_WITHIN = 30.days
   # Sizes older than this aren't news: a host whose checks fail stops raising alerts from them (review R157-4).
   STALE_AFTER = 3.days
+  # The filesystems of the disks that can be resized and monitored: the system disk's root, for now; volumes join when
+  # they exist. The Disk signal, the disk chip and the disk-fill alert read only these; other filesystems, such as
+  # /boot/efi, a separate /var or tmpfs, are kept in the CSV only (owner, 2026-12-19).
+  MONITORED = %w[/].freeze
 
   belongs_to :run, optional: true
 
@@ -73,13 +77,28 @@ class SizeSample < ApplicationRecord
         .map { |(kind, subject), samples| Series.new(kind:, subject:, samples:) }
   end
 
-  # Filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
+  # MONITORED filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
   # [[tenant, name, series]]. Only instances with a recent sample are read.
   def self.filling(now: Time.current)
-    recent = where(kind: "filesystem", taken_at: (now - STALE_AFTER)..).distinct.pluck(:tenant, :name)
+    recent = where(kind: "filesystem", subject: MONITORED, taken_at: (now - STALE_AFTER)..).distinct.pluck(:tenant, :name)
     (recent & Instance.current.pluck(:tenant, :name)).flat_map do |tenant, name|
-      series_for(tenant, name, now:).select { _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ tenant, name, _1 ] }
+      series_for(tenant, name, now:).select { _1.subject.in?(MONITORED) && _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ tenant, name, _1 ] }
     end
+  end
+
+  # Samples as CSV (P5-SIZES, VOLUME-DISKS): one line each, with the instance's tenant and name first when asked. A cell a
+  # spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line break is
+  # quoted.
+  def self.csv(rows, instance: false)
+    cell = lambda do |value|
+      text = value.to_s
+      text = "'#{text}" if text.match?(/\A[=+\-@\t\r]/)
+      text.match?(/[",\r\n]/) ? "\"#{text.gsub('"', '""')}\"" : text
+    end
+    head = %w[taken_at kind subject bytes capacity]
+    lines = rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] }
+    lines = lines.zip(rows).map { |line, row| [ row.tenant, row.name, *line ] } if instance
+    [ instance ? [ "tenant", "instance", *head ] : head, *lines ].map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
   end
 
   # The window's samples are all that's shown or used: older ones go, daily (SizeChecksJob).

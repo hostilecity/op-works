@@ -37,7 +37,7 @@
 <ul class="signal-rail" aria-label="Health">
   <% instance_signals(@instance, planning: @planning, checking:).each do |signal| %>
     <li>
-      <%= link_to instance_path(@instance, tab: signal.tab, anchor: signal.anchor), class: "signal signal-#{signal.level}" do %>
+      <%= link_to instance_signal_path(@instance, signal), class: "signal signal-#{signal.level}" do %>
         <span class="text-xs text-muted"><%= signal.label %></span>
         <span class="signal-value font-medium"><% if signal.level.in?(%i[warn fail]) %><%= status(signal.level, signal.value) %><span class="sr-only"> (needs attention)</span><% else %><%= signal.value %><% end %></span>
         <span class="text-xs text-muted"><%= signal.at ? tag.time(signal.detail, datetime: signal.at.utc.iso8601, title: clock(signal.at)) : signal.detail %></span>
@@ -156,8 +156,6 @@
 <% when "services" %>
   <div class="flex flex-col gap-5">
     <%= render "services", instance: @instance, marketplace: instance_marketplace %>
-    <%# With PostgreSQL, its tab charts the databases against the disk (SERVICE-TABS-POSTGRES). %>
-    <% unless instance_service_tabs.any? { _1.name == "postgres" } %><div class="max-w-5xl"><%= render "sizes", instance: @instance %></div><% end %>
   </div>
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">

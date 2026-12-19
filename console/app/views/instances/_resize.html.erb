@@ -1,4 +1,5 @@
-<%# Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). A refusal is said in place of the form. %>
+<%# Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory; the system disk grows on
+    Disks (ADR 0017 amendment). A refusal is said in place of the form. %>
 <%# locals: (instance:, resize:) %>
 <% errors = resize.errors %>
 <% field_error = ->(field) { errors[field].any? ? tag.span(status(:fail, errors.full_messages_for(field).first), id: "resize_request_#{field}_error", class: "block text-xs") : nil } %>
@@ -28,15 +29,15 @@
         <% end %>
         <%= field_error.(:size) %>
         <div class="flex flex-wrap gap-4">
-          <% [ [ :vcpus, "vCPU (custom)", "" ], [ :memory_gb, "Memory (custom)", "GB" ], [ :disk_gb, "Disk", "GB" ] ].each do |field, label, unit| %>
+          <% [ [ :vcpus, "vCPU (custom)", "" ], [ :memory_gb, "Memory (custom)", "GB" ] ].each do |field, label, unit| %>
             <div class="flex flex-col gap-1 text-xs text-muted">
               <%= f.label field, label %>
-              <span class="flex items-center gap-1.5"><%= f.number_field field, min: (field == :disk_gb ? resize.current[:disk_gb] : 1), step: 1, class: "field-input w-24", **invalid.(field) %><span class="text-sm text-ink"><%= unit %></span></span>
+              <span class="flex items-center gap-1.5"><%= f.number_field field, min: 1, step: 1, class: "field-input w-24", **invalid.(field) %><span class="text-sm text-ink"><%= unit %></span></span>
               <%= field_error.(field) %>
             </div>
           <% end %>
         </div>
-        <p class="hint">Disk at least <%= resize.current[:disk_gb] %> GB: a disk can grow, never shrink.<%= " #{instance.name} is protected: vCPU and memory can grow, never shrink." if instance.protected %></p>
+        <p class="hint">Disks are on <%= link_to "Disks", disks_path(instance: instance.name), class: "text-primary" %>.<%= " #{instance.name} is protected: vCPU and memory can grow, never shrink." if instance.protected %></p>
         <% if resize.power_off? %>
           <div class="flex flex-col gap-1">
             <p><%= status(:warn, "Needs the instance off") %></p>
@@ -50,13 +51,6 @@
           <label class="flex items-start gap-2"><%= f.check_box :accept_warning, class: "mt-1", **invalid.(:accept_warning) %> Resize anyway, past 80% of the host</label>
           <%= field_error.(:accept_warning) %>
         <% end %>
-        <p class="hint">
-          <% if resize.grows_in_guest? %>
-            A bigger disk grows inside the guest by itself within a few minutes (no shell session).
-          <% else %>
-            This instance's image doesn't grow its disk by itself: follow the README's disk-resize runbook after the apply.
-          <% end %>
-        </p>
         <div class="flex flex-wrap gap-2">
           <button type="submit" class="btn">Open pull request</button>
           <button type="submit" name="check" value="1" class="btn-outline" formnovalidate>Check</button>

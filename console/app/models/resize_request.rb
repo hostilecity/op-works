@@ -1,9 +1,11 @@
 # Resize an instance (P2-RESIZE-RETIRE, FR-2.3, AC-2.2; mockup instance.html card E): a new size from the catalog or
 # custom, checked against the host's capacity net of the size it has now, and proposed as a change that writes its
-# generated file again with the console's last values and the new size. The disk can grow, never shrink, for every VM,
-# created, imported or moved (VM-ONE-SHAPE): the plan's disk check refuses anything but a grow; a protected instance
-# doesn't shrink at all. Only a file the console generated can be resized: a hand-written one is converted in a
-# pull request first. vCPU or memory changes need the VM off, which approval confirms (ChangeRequest#approve!).
+# generated file again with the console's last values and the new size. Resize changes vCPU and memory only: the system
+# disk grows from the Disks screen (FR-2.3, ADR 0017 amendment) through this same change with disk_only, which writes the
+# file's other values as they are and takes a larger disk only. The disk can grow, never shrink, for every VM, created,
+# imported or moved (VM-ONE-SHAPE): the plan's disk check refuses anything but a grow; a protected instance doesn't
+# shrink at all. Only a file the console generated can be resized: a hand-written one is converted in a pull request
+# first. vCPU or memory changes need the VM off, which approval confirms (ChangeRequest#approve!).
 class ResizeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -14,11 +16,14 @@ class ResizeRequest
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
   attribute :accept_warning, :boolean, default: false
+  attribute :disk_only, :boolean, default: false
 
   attr_reader :instance
 
+  validate :disk_not_here, unless: :disk_only
   validate :resizable
-  validate :size_is_known, if: -> { errors.none? }
+  validate :size_is_known, if: -> { errors.none? && !disk_only }
+  validate :disk_is_known, if: -> { errors.none? && disk_only }
   validate :size_allowed, if: -> { errors.none? }
   validate :fits_capacity, if: -> { errors.none? }
 
@@ -38,13 +43,13 @@ class ResizeRequest
     @generated_values = ChangeRequest.generated_values(instance)
   end
 
-  # Why it can't be resized here at all, or nil. Shown in place of the form.
-  def refusal
-    return "#{instance.name} isn't created yet: resize it once main is applied." unless instance.in_state && instance.in_git
-    return "Its size isn't known yet: refresh, then resize." unless current.values.all?
-    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then resize here." unless generated_values
+  # Why it can't be resized (or its disk grown: verb) here at all, or nil. Shown in place of the form.
+  def refusal(verb: disk_only ? "grow" : "resize")
+    return "#{instance.name} isn't created yet: #{verb} it once main is applied." unless instance.in_state && instance.in_git
+    return "Its size isn't known yet: refresh, then #{verb}." unless current.values.all?
+    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here." unless generated_values
     # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
-    return "Its disk label isn't known yet: refresh, then resize." unless generated_values.key?("disk_label")
+    return "Its disk label isn't known yet: refresh, then #{verb}." unless generated_values.key?("disk_label")
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     if (tidy = ChangeRequest.pending_tidy_for(instance.name)) # TENANT-MOVE
       return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
@@ -57,7 +62,10 @@ class ResizeRequest
     nil
   end
 
-  def power_off? = resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
+  # A disk grow keeps the vCPU and memory it has; a resize, the disk.
+  def resources = disk_only ? current.merge(disk_gb:) : super.merge(disk_gb: current[:disk_gb])
+
+  def power_off? = !disk_only && resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
 
   # A bigger disk grows inside the guest by itself only when the VM was created with cloud-init's grow-root timer, as
   # its request's apply recorded on the instance (review R91-4, VM-ONE-SHAPE). An imported VM's doesn't: the form points
@@ -66,8 +74,11 @@ class ResizeRequest
 
   def capacity = (@capacity ||= Capacity.new)
 
+  # A grow keeps the memory it has, which needn't be a whole GB (Capacity#check takes it as it is): only the disk typed
+  # must be known.
   def capacity_result
-    @capacity_result ||= resources_known? && current.values.all? ? capacity.check(**resources, releasing: current) : nil
+    known = disk_only ? disk_gb.is_a?(Integer) : resources_known?
+    @capacity_result ||= known && current.values.all? ? capacity.check(**resources, releasing: current) : nil
   end
 
   # Creates the change and starts its propose run. Returns the change, or nil when the form has errors.
@@ -75,16 +86,31 @@ class ResizeRequest
     return nil unless valid?
 
     under_request_lock do
-      values = generated_values.merge("num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb])
-      size = "#{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB, #{resources[:disk_gb]} GB"
-      ChangeRequest.propose!(root: instance.tenant, title: "Resize #{instance.name} in #{instance.tenant_label} to #{size}", files: [ { "write" => values } ],
-                             actor:, kind: "resize")
+      ChangeRequest.propose!(root: instance.tenant, title:, files: [ { "write" => file_values } ], actor:, kind: "resize")
     end
   end
 
   private
 
-  # A disk left empty keeps the size it has: a catalog size's smaller default would otherwise read as a shrink.
+  def file_values
+    return generated_values.merge("disk_gb" => disk_gb) if disk_only
+
+    generated_values.merge("num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024)
+  end
+
+  def title
+    return "Grow #{instance.name}'s system disk in #{instance.tenant_label} to #{disk_gb} GB" if disk_only
+
+    "Resize #{instance.name} in #{instance.tenant_label} to #{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB"
+  end
+
+  def disk_is_known
+    return errors.add(:disk_gb, "is required") if disk_gb.nil?
+
+    check_range(:disk_gb, SizeFields::RANGES.fetch(:disk_gb))
+  end
+
+  # A resize keeps the disk it has (resources): a catalog size's smaller default would otherwise read as a shrink.
   def default_disk_gb(_type) = current[:disk_gb]
 
   def disk_required? = false
@@ -101,22 +127,31 @@ class ResizeRequest
     remove_instance_variable(:@generated_values) if defined?(@generated_values)
   end
 
+  # Resize doesn't change the disk: a form that still sends one is refused, pointing to Disks (VOLUME-DISKS).
+  def disk_not_here
+    errors.add(:base, "Resize doesn't change the disk: grow the system disk on Disks.") if @attributes["disk_gb"].came_from_user?
+  end
+
   def resizable
     reason = refusal and errors.add(:base, reason)
   end
 
   def size_allowed
     wanted = resources
-    if wanted[:disk_gb] < current[:disk_gb]
-      errors.add(:disk_gb, "can't shrink: #{wanted[:disk_gb]} GB is less than the #{current[:disk_gb]} GB it has")
-    end
+    return errors.add(:disk_gb, "must be more than #{current[:disk_gb]} GB: a disk can grow, never shrink") if disk_only && wanted[:disk_gb] <= current[:disk_gb]
+
     if instance.protected
       %i[vcpus memory_gb].each do |field|
         errors.add(field, "can't shrink: #{instance.name} is protected") if wanted[field] < current[field]
       end
     end
-    errors.add(:base, "That is the size it has: choose a different size or a bigger disk.") if errors.none? && wanted == current
+    errors.add(:base, "That is the size it has: choose a different size.") if errors.none? && wanted == current
   end
 
-  def fits_capacity = warn_or_refuse(capacity_result)
+  # A grow whose capacity couldn't be checked is refused, never let through unchecked.
+  def fits_capacity
+    return errors.add(:base, "The host's capacity couldn't be checked: refresh, then grow.") if disk_only && capacity_result.nil?
+
+    warn_or_refuse(capacity_result)
+  end
 end

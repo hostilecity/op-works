@@ -6,6 +6,7 @@ module ApplicationHelper
   NAV = [
     [ "Overview", :root_path, :overview ],
     [ "Instances", :instances_path, :instances ],
+    [ "Disks", :disks_path, :disks ],
     [ "Tenants", :tenants_path, :tenants ],
     [ "Images", :images_path, :images ],
     [ "Activity", :activity_path, :activity ],
@@ -17,6 +18,7 @@ module ApplicationHelper
     overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     instances: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
     tenants: '<rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M6.5 15v-3h11v3"/>',
+    disks: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><path d="M17 17h.01"/>',
     images: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
     services: '<path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     activity: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',

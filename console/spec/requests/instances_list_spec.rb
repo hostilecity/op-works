@@ -55,7 +55,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(chips("zulu").map { _1.text.squish }).to eq([ "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
     expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Failure: ", "Warning: " ])
     expect(chips("zulu").map { _1["class"] }).to eq(%w[fail warn].map { "attention-chip attention-#{_1}" })
-    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
+    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), disks_path(instance: "zulu") ])
     expect(chips("calm")).to be_empty
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end
@@ -77,9 +77,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(size.("zulu").at_css("span.sr-only").text).to eq(", ")
     expect(size.("zulu").at_css("span.inst-sub").text).to eq("60 GB disk, 85% used")
     expect(size.("zulu").text).to eq("2 vCPU, 6 GB memory, 60 GB disk, 85% used")
-    # Another filesystem's use isn't the VM disk's: the line shows the disk alone, and the chip names /srv.
+    # Another filesystem's use isn't the VM disk's: the line shows the disk alone, with no chip (owner, 2026-12-19).
     expect(size.("data").text).to eq("2 vCPU, 1.5 GB memory, 40 GB disk")
-    expect(chips("data").map { _1.text.squish }).to eq([ "Warning: Disk: 85% used of /srv" ])
+    expect(chips("data")).to be_empty
     # A reading older than STALE_AFTER isn't shown as current.
     expect(size.("stale").at_css("span.inst-sub").text).to eq("40 GB disk")
     expect(size.("fresh").at_css("span.inst-sub").text).to eq("40 GB disk")

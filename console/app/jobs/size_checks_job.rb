@@ -1,5 +1,5 @@
-# Every day (config/recurring.yml): a size check of each current instance (P5-SIZES, FR-5.5), so growth shows on its
-# Sizes card, and samples older than the window are removed. Checks are skipped while VM access isn't set up.
+# Every day (config/recurring.yml): a size check of each current instance (P5-SIZES, FR-5.5), so its use and fill date
+# show on Disks, and samples older than the window are removed. Checks are skipped while VM access isn't set up.
 class SizeChecksJob < ApplicationJob
   queue_as :default
 
