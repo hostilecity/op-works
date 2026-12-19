@@ -6,7 +6,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   let!(:totp_secret) { enrol_second_factor(operator).first }
 
-  before { Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator) } }
+  before { infrastructure_app!("hostilecity/op-works", actor: operator) }
   let(:plan_run) { Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", summary: "2 to add, 0 to change, 0 to destroy.", **Run.starter_columns(operator)) }
   let(:change) do
     ChangeRequest.create!(root: "legacy/fleet", title: "Add stg-fleet", state: "waiting_for_approval", plan_run:, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40,

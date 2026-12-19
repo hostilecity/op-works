@@ -377,9 +377,10 @@ module Runs
       raise Runs::Failure.new("refused", "#{tenant.root}/providers.tf still passes tenant #{groups.to_sentence}'s port group: remove that line in a reviewed hand edit first; nothing was deleted")
     end
 
+    # A commit reaches no remote, so it gets no token.
     def committer_env(workspace)
-      git_env(workspace).merge("GIT_AUTHOR_NAME" => "Homelab Cloud console", "GIT_AUTHOR_EMAIL" => "console@homelab.invalid",
-                               "GIT_COMMITTER_NAME" => "Homelab Cloud console", "GIT_COMMITTER_EMAIL" => "console@homelab.invalid")
+      base_env(workspace).merge("GIT_TERMINAL_PROMPT" => "0", "GIT_AUTHOR_NAME" => "Homelab Cloud console", "GIT_AUTHOR_EMAIL" => "console@homelab.invalid",
+                                "GIT_COMMITTER_NAME" => "Homelab Cloud console", "GIT_COMMITTER_EMAIL" => "console@homelab.invalid")
     end
   end
 end

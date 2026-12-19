@@ -38,7 +38,7 @@ RSpec.describe "Backup jobs" do
 
   before do
     travel_to now
-    save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     save("backup_bucket", { bucket: "op-works-backups" }, BackupBundle.credential)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], restore: ENV.select { |k, _| k.start_with?("OP_WORKS_RESTORE_") && k != "OP_WORKS_RESTORE_DUMPS" }, dumps: (Dir.children(ENV["OP_WORKS_RESTORE_DUMPS"]).sort.to_h { |n| [n, File.read(File.join(ENV["OP_WORKS_RESTORE_DUMPS"], n))] } if ENV["OP_WORKS_RESTORE_DUMPS"]) }.to_json) }' -- "$(basename "$0")" "$@")

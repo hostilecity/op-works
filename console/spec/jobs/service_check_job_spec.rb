@@ -7,7 +7,7 @@ RSpec.describe Runs::ServiceCheckJob do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:known_hosts) { workspaces.join("ssh/known_hosts") }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { "ghs_#{'g' * 36}" }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
   let(:hostvars) do
     { "stg-shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree", "postgres_app_password" => "{{ lookup('env', 'STG_DB_PASSWORD') }}" },
@@ -25,7 +25,7 @@ RSpec.describe Runs::ServiceCheckJob do
   end
 
   before do
-    save("github", { repository: "hostilecity/op-works" }, token)
+    infrastructure_app!("hostilecity/op-works", token:, actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     ServiceSecret.put!(name: "STG_DB_PASSWORD", value: "staging-database-password", actor: operator)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)

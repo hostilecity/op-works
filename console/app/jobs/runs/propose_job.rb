@@ -43,7 +43,7 @@ module Runs
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
-          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace, push: true), chdir: repo.to_s)
           pull = github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
@@ -131,7 +131,7 @@ module Runs
         git(log).run([ "git", "commit", "-m", change.joined_from["operation_title"].to_s.presence || change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ],
                      env: committer_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
-        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace, push: true), chdir: repo.to_s)
         pushed = head
         run.update_columns(commit_sha: head)
         pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
@@ -208,7 +208,7 @@ module Runs
         git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
         git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
-        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace, push: true), chdir: repo.to_s)
         pull = github.open_pull(branch: change.branch, title: change.title, body: root_deletion_body(change, deleted))
         change.update!(pr_number: pull[:number])
         change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)

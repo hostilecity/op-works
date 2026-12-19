@@ -37,8 +37,7 @@ module Runs
     def secrets_for(run)
       open_integrations!
       @ssh_user = @integrations.fetch("vm_access").settings.fetch("user")
-      { "github_token" => @credentials["github"], "github_header" => @git_auth }
-        .merge(Integrations::Checks::VmAccess.secrets(@credentials["vm_access"], "vm_access_key"))
+      github_secrets.merge(Integrations::Checks::VmAccess.secrets(@credentials["vm_access"], "vm_access_key"))
     end
 
     private

@@ -69,7 +69,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
   def integrations!
     Integration.transaction do
       Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator)
-      Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: "github_pat_#{'g' * 40}", actor: operator)
+      infrastructure_app!("hostilecity/op-works", actor: operator)
     end
   end
 

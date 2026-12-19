@@ -10,7 +10,7 @@ module Runs
     include AnsibleWork
 
     job_type "runner_read"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
@@ -26,21 +26,7 @@ module Runs
     # The most runners an install has (the catalog entry's max for runners): only their names are kept.
     MAX_RUNNERS = 20
 
-    # The GitHub App's key too, when it is set up: the jobs are read with it. Without it the instance is still read.
-    def secrets_for(run)
-      found = super
-      integration = Integrations::GithubApp.integration
-      return found unless integration.set_up?
-
-      credential = integration.credential
-      @app = Integrations::GithubApp.new(settings: integration.settings, key: credential, beat: -> { run.beat! }, on_token: ->(token) { @log.add_secret("github_app_token", token) })
-      found.merge(Integrations::Checks::GithubApp.secrets(credential, "github_app_key"))
-    rescue CredentialBox::Unreadable, CredentialBox::NoKey, Runs::Failure
-      found
-    end
-
     def execute(run, log)
-      @log = log
       tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
@@ -147,7 +133,7 @@ module Runs
     # The install's jobs from GitHub, added to the ones kept, or a note why they couldn't be read.
     def jobs(run, log, tenant, name, vm)
       target = RunnerTarget.parse(vm["target"])
-      return { jobs_note: "Set up the GitHub integration to read the runners' jobs." } unless @app && target
+      return { jobs_note: "The runner's target can't be read, so its jobs aren't." } unless target
       return { jobs_note: "No runner is registered, so there are no jobs." } if vm["runners"].none? { _1["registered"] }
 
       previous = RunnerRead.find_by(tenant:, name:)
@@ -175,7 +161,7 @@ module Runs
     # Each repository's runs, read with one narrowed token and one budget of job reads across them. An organization's
     # repository that can't be listed is noted, and the others still read; the one repository's failure is the read's.
     def read_jobs(run, log, target, names, since, known)
-      repositories, token = @app.jobs_access(target)
+      repositories, token = @github_app.jobs_access(target)
       found = { jobs: [], seen: [], read: [], completed: [], listed_all: true, complete: true, errors: [], repositories_cut: repositories.size > MAX_REPOSITORIES }
       budget = MAX_READS
       repositories.first(MAX_REPOSITORIES).each do |repository|

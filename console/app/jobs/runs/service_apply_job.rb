@@ -26,7 +26,7 @@ module Runs
     include RunnerRegistration
 
     job_type "service_apply"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
     READS_REPORTS = true
     parameter :tenant, :tenant
@@ -34,7 +34,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets).merge(runner_secrets) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets) }
 
     def execute(run, log)
       change = change_request(run)

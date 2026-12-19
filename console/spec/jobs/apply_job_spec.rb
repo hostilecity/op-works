@@ -42,6 +42,23 @@ RSpec.describe Runs::ApplyJob do
     expect(tool_calls("git", "rev-parse").map { _1["args"].last }).to eq([ "HEAD^{commit}", "#{merge_sha}^1^{commit}" ])
     expect(lines(run).join("\n")).to include("Merged pull request #42 as ccccccc.", "Applied ccccccc.")
     expect(Run.where(job_type: "plan", root: "legacy/fleet").sole.started_by_type).to eq("system")
+    # Each use's own token from the GitHub App, for the infrastructure repository alone (GITHUB-APP-REPLACES-TOKEN): CI
+    # read with Actions and Metadata, read only; the merge with Contents and Pull requests; the clone with Contents.
+    expect(a_request(:get, %r{/actions/workflows/}).with(headers: { "Authorization" => "Bearer #{token}" })).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "actions" => "read", "metadata" => "read")).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")).to have_been_made.at_least_once
+    expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
+  end
+
+  it "merges nothing when GitHub won't mint CI's token, as for an app without Actions, and says why" do
+    tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
+    stub_request(:post, tokens).with(body: hash_including("permissions" => { "actions" => "read", "metadata" => "read" }))
+                               .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+    approve
+    described_class.perform_now(run.id)
+    expect(lines(run.reload).join("\n")).to include("GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+    expect(merge).not_to have_been_requested
+    expect(change.reload.merge_sha).to be_nil
   end
 
   # Waiting for CI (owner, 2026-12-14; review of #253): an approval given while CI runs merges once it passes, the run

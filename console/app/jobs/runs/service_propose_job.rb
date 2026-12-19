@@ -13,7 +13,7 @@ module Runs
     include TunnelWork
 
     job_type "service_propose"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[proposing]
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
@@ -43,7 +43,7 @@ module Runs
           git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
-          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace), chdir: repo.to_s)
+          git(log).run([ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], env: git_env(workspace, push: true), chdir: repo.to_s)
           pull = github.open_pull(branch: change.branch, title: change.title, body: pull_body(change))
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)

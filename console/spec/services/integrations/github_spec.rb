@@ -1,10 +1,45 @@
 require "rails_helper"
 
 # The worker's GitHub client for changes (P2-APPROVE-APPLY): every failure is a Runs::Failure with GitHub's short reason.
+# Most examples give it one token; the GitHub App's, minted for each use (GITHUB-APP-REPLACES-TOKEN), has its own.
 RSpec.describe Integrations::Github do
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { "ghs_#{'g' * 36}" }
   let(:client) { described_class.new(repository: "hostilecity/op-works", token:) }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works" }
+
+  describe "with the GitHub App" do
+    let(:app) { Integrations::GithubApp.new(settings: { "app_id" => "1048213", "repository" => "hostilecity/op-works" }, key: GithubAppSupport.pem) }
+    let(:client) { described_class.new(repository: "hostilecity/op-works", app:) }
+
+    before { stub_infrastructure_tokens(token:) }
+
+    it "mints a token for each use alone: Contents and Pull requests for pull requests, Actions and Metadata for CI" do
+      ours = { head: { ref: "console/change-1", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false }
+      stub_request(:get, "#{api}/pulls/7").with(headers: { "Authorization" => "Bearer #{token}" }).to_return(status: 200, body: ours.to_json)
+      stub_request(:get, "#{api}/issues/7/comments?per_page=100").to_return(status: 200, body: "[]")
+      stub_request(:post, "#{api}/issues/7/comments").to_return(status: 201, body: "{}")
+      stub_request(:patch, "#{api}/pulls/7").to_return(status: 200, body: "{}")
+      expect(client.close_pull(7, branch: "console/change-1", comment: "Closed by the Homelab Cloud console: x")).to eq(:closed)
+      push = infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")
+      expect(push).to have_been_made.once # one use, one token, for its four calls
+      stub_ci([ { status: "completed", conclusion: "success" } ])
+      expect(client.checks("b" * 40, branch: "console/change-1")).to eq(:passed)
+      expect(infrastructure_token_request("op-works", "actions" => "read", "metadata" => "read")).to have_been_made.once
+      expect(push).to have_been_made.once
+    end
+
+    it "fails, calling nothing else, when GitHub won't mint a token with the permissions a use needs" do
+      stub_request(:post, "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens")
+        .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+      expect { client.merge(7, sha: "b" * 40, title: "t") }
+        .to raise_error(Runs::Failure, "GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+      expect { client.check_states("b" * 40, branch: "console/change-1") }.to raise_error(Runs::Failure, /wouldn't mint an installation token/)
+      expect(a_request(:any, %r{\A#{api}/(pulls|actions)})).not_to have_been_made
+      stub_infrastructure_tokens(token:)
+      stub_request(:put, "#{api}/pulls/7/merge").to_return(status: 403, body: { message: "Resource not accessible by integration" }.to_json)
+      expect { client.merge(7, sha: "b" * 40, title: "t") }.to raise_error(Runs::Failure, "GitHub wouldn't merge pull request #7 (HTTP 403: Resource not accessible by integration)")
+    end
+  end
 
   it "opens a pull request to main, and says why when GitHub won't" do
     stub_request(:post, "#{api}/pulls").with(headers: { "Authorization" => "Bearer #{token}", "X-GitHub-Api-Version" => "2022-11-28" })
@@ -30,7 +65,7 @@ RSpec.describe Integrations::Github do
     expect { client.update_pull(7, branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "GitHub wouldn't update pull request #7 (HTTP 422: Validation Failed)")
   end
 
-  it "reads only the required workflows, by their files, on the change's own pull request, with what a fine-grained token can have" do
+  it "reads only the required workflows, by their files, on the change's own pull request, through Actions, not Checks" do
     sha = "b" * 40
     url = ->(file) { "#{api}/actions/workflows/#{file}/runs?head_sha=#{sha}&branch=console%2Fchange-1&event=pull_request&per_page=100" }
     run = lambda do |status, conclusion = nil, **over|

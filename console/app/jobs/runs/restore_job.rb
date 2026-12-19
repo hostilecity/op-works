@@ -13,7 +13,7 @@ module Runs
 
     job_type "restore"
     READS_REPORTS = true
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
     parameter :database, :identifier

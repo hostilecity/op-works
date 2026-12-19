@@ -35,7 +35,7 @@ module Runs
     BUSY_RETRY = 5.minutes
 
     # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
-    NEEDED = %w[github vsphere cloudflare].freeze
+    NEEDED = %w[github_app vsphere cloudflare].freeze
     IMAGES = -> { Rails.root.join("storage/images") }
     PACKER_PLUGINS = -> { Rails.root.join("storage/packer-plugins") }
     PACKER_CACHE = -> { Rails.root.join("storage/packer-cache") }
@@ -74,8 +74,7 @@ module Runs
     def secrets_for(_run)
       open_integrations!
       @build_password = SecureRandom.alphanumeric(32)
-      { "github_token" => @credentials["github"], "github_header" => @git_auth, "vsphere_password" => @credentials["vsphere"], "build_password" => @build_password,
-        "cloudflare_api_token" => @credentials["cloudflare"] }
+      github_secrets.merge("vsphere_password" => @credentials["vsphere"], "build_password" => @build_password, "cloudflare_api_token" => @credentials["cloudflare"])
     end
 
     def execute(run, log)

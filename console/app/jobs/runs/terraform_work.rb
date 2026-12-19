@@ -1,10 +1,12 @@
 module Runs
-  # What the jobs that run Terraform share (plan, propose, apply): a workspace per run, a clone made with the GitHub
-  # integration's token, the credentials, and terraform init, plan and apply.
+  # What the jobs that run Terraform share (plan, propose, apply): a workspace per run, a clone made with a token from
+  # the GitHub App integration, the credentials, and terraform init, plan and apply.
   #
   # Credentials come from the integrations, only here on the worker (ADR 0003, ADR 0012): the passwords and tokens as
-  # TF_VAR_* and GOOGLE_CREDENTIALS, GitHub's token as an HTTP header for git, all in the tools' environment, never on a
-  # command line, and masked in the log. Where they go is not git's to say (review R76-2): the vSphere server and user are
+  # TF_VAR_* and GOOGLE_CREDENTIALS, and for git an installation token the GitHub App mints for each clone, fetch or push
+  # (GITHUB-APP-REPLACES-TOKEN), narrowed to the infrastructure repository and to Contents, read only, or Contents and
+  # Pull requests, read and write, for a push, as an HTTP header; all in the tools' environment, never on a command
+  # line, and masked in the log. Where they go is not git's to say (review R76-2): the vSphere server and user are
   # given as -var after every var file, a committed value for any credential-bound variable fails the run, and the
   # host's certificate is checked before Terraform talks to it (R76-1): against the integration's pin, or the system's
   # CAs, never skipped. Constants are read through self.class, so a job (or a spec) can set its own.
@@ -20,11 +22,11 @@ module Runs
 
     GIT_TIMEOUT = 5.minutes
     TERRAFORM_TIMEOUT = 30.minutes
-    NEEDED = %w[github vsphere cloudflare state_bucket].freeze
+    NEEDED = %w[github_app vsphere cloudflare state_bucket].freeze
     # The network project (ADR 0016): OPNsense's credential instead of vSphere's and Cloudflare's.
-    NETWORK_NEEDED = %w[github opnsense state_bucket].freeze
+    NETWORK_NEEDED = %w[github_app opnsense state_bucket].freeze
     # The host root (ADR 0021): the ESXi host networking account instead of the VM account, and no Cloudflare.
-    HOST_NEEDED = %w[github vsphere_network state_bucket].freeze
+    HOST_NEEDED = %w[github_app vsphere_network state_bucket].freeze
     # Variables only the worker may set. A committed value for any of them would steer a credential elsewhere.
     BOUND_VARIABLES = %w[vsphere_server vsphere_user vsphere_password vsphere_allow_unverified_ssl cloudflare_api_token
                          opnsense_url opnsense_api_key opnsense_api_secret].freeze
@@ -57,7 +59,7 @@ module Runs
           { "vsphere_password" => @credentials["vsphere"], "cloudflare_api_token" => @credentials["cloudflare"] }
         end
       end
-      { "github_token" => @credentials["github"], "github_header" => @git_auth }.merge(*providers)
+      github_secrets.merge(*providers)
         .merge(Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key"))
     end
 
@@ -75,8 +77,9 @@ module Runs
       self.class::NEEDED
     end
 
-    # The integrations the job needs, set up and opened: @integrations, @credentials, and GitHub's token as git sends it.
-    # Its roots' (@roots), or the job's own NEEDED when it plans no root (Ansible, an image build).
+    # The integrations the job needs, set up and opened: @integrations, @credentials, and the GitHub App's client, which
+    # mints each use's token (masked in the run's log before it is used). Its roots' (@roots), or the job's own NEEDED
+    # when it plans no root (Ansible, an image build).
     def open_integrations!
       needed = @roots ? @roots.flat_map { needed_for(_1) }.uniq : self.class::NEEDED
       @integrations = needed.index_with { Integration.for(_1) }
@@ -84,8 +87,8 @@ module Runs
       raise Runs::Failure.new("error", "#{missing.to_sentence} #{missing.one? ? 'is' : 'are'} not set up in Settings, Integrations") if missing.any?
 
       @credentials = @integrations.transform_values(&:credential)
-      # The token as git sends it, too: base64 with its user name, built once so what is masked is what is sent.
-      @git_auth = Base64.strict_encode64("x-access-token:#{@credentials['github']}")
+      @github_app = Integrations::GithubApp.new(settings: @integrations["github_app"].settings, key: @credentials["github_app"], beat: -> { @run.beat! },
+                                                on_token: ->(token) { @run_log.add_secret("github_app_token", token) })
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
       raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
     end
@@ -102,17 +105,25 @@ module Runs
       FileUtils.rm_rf(workspace) if workspace
     end
 
-    def repository = @integrations["github"].settings.fetch("repository")
+    # The GitHub App's private key, masked line by line.
+    def github_secrets = Integrations::Checks::GithubApp.secrets(@credentials["github_app"], "github_app_key")
 
-    def github = Integrations::Github.new(repository:, token: @credentials["github"], beat: -> { @run.beat! })
+    def repository = @integrations["github_app"].settings.fetch("repository")
+
+    def github = Integrations::Github.new(repository:, app: @github_app, beat: -> { @run.beat! })
 
     def base_env(workspace)
       { "HOME" => workspace.join("home").to_s, "GIT_CONFIG_NOSYSTEM" => "1", "GIT_CONFIG_GLOBAL" => "/dev/null" }
     end
 
-    def git_env(workspace)
+    # git's environment for one clone, fetch or push (push: true): a token minted for it alone, as git sends it (base64
+    # with its user name, masked as sent).
+    def git_env(workspace, push: false)
+      token = @github_app.repository_token(repository, push ? Integrations::GithubApp::PUSH : Integrations::GithubApp::CLONE)
+      auth = Base64.strict_encode64("x-access-token:#{token}")
+      @run_log.add_secret("github_header", auth)
       base_env(workspace).merge("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
-                                "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{@git_auth}")
+                                "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{auth}")
     end
 
     def git(log) = command(log, timeout: self.class::GIT_TIMEOUT)

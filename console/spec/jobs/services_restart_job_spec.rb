@@ -38,7 +38,7 @@ RSpec.describe Runs::ServicesRestartJob do
 
   before do
     Tenant.new_tenant(name: "web", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", root_written: true).save!
-    save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)

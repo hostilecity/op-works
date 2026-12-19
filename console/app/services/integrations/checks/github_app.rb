@@ -1,11 +1,14 @@
 module Integrations
   module Checks
-    # The GitHub App (RUNNER-REGISTRATION-SCOPE, ADR 0003 as amended): it signs in as the app with a JWT from its private
-    # key, lists the app's installations and the repositories each one sees, and checks each installation was granted
-    # the app's permissions (GithubApp::PERMISSIONS, and Self-hosted runners for an organization), failing with the one
-    # missing named. What it found (logins, account types, repositories and permissions, nothing secret) is kept with
-    # its result, so the runner's dropdowns list only those, and the web app never calls GitHub. Permissions are checked
-    # here only: the install assumes this passed (owner, 2026-12-19).
+    # The GitHub App (RUNNER-REGISTRATION-SCOPE, GITHUB-APP-REPLACES-TOKEN, ADR 0003 as amended): it signs in as the app
+    # with a JWT from its private key, lists the app's installations and the repositories each one sees, and checks each
+    # installation was granted the app's permissions (GithubApp::PERMISSIONS, and Self-hosted runners for an
+    # organization), failing with the one missing named. On the infrastructure repository it mints a token narrowed to it
+    # with the permissions the worker's uses need there (Contents and Pull requests, read and write; Actions and Metadata,
+    # read), which GitHub refuses for a permission the installation lacks, and reads Infra CI's workflow runs with it, as
+    # the worker does before a merge. What it found (logins, account types, repositories and permissions, nothing
+    # secret) is kept with its result, so the runner's dropdowns list only those, and the web app never calls GitHub.
+    # Permissions are checked here only: the install assumes this passed (owner, 2026-12-19).
     class GithubApp < Check
       API = Integrations::GithubApp::API
       PAGES = Integrations::GithubApp::PAGES
@@ -54,12 +57,24 @@ module Integrations
         end
       end
 
-      # The infrastructure repository (GITHUB-APP-REPLACES-TOKEN uses it): an installation must see it.
+      # The infrastructure repository (GITHUB-APP-REPLACES-TOKEN): an installation must see it, and give a token for it
+      # alone with what the worker's uses there need.
       def infrastructure(found)
         repository = @settings["repository"].to_s
-        return if found.values.any? { |values| values["repositories"].split(",").any? { _1.casecmp?(repository) } }
+        _, values = found.find { |_, installation| installation["repositories"].split(",").any? { _1.casecmp?(repository) } }
+        return failed("Not installed on #{repository}") unless values
 
-        failed("Not installed on #{repository}")
+        permissions = Integrations::GithubApp::PUSH.merge(Integrations::GithubApp::CI)
+        body = { repositories: [ repository.split("/", 2).last ], permissions: }
+        minted = http.post("#{API}/app/installations/#{values['id']}/access_tokens", body: body.to_json, headers: headers(@jwt).merge("Content-Type" => "application/json"))
+        return failed("GitHub wouldn't mint a token for #{repository} with Contents and Pull requests (read/write), Actions and Metadata (read): #{said(minted, 'message')}") unless minted.status == 201
+
+        token = secret("infrastructure_token", minted.json.fetch("token").to_s)
+        name, file = Integrations::Github::REQUIRED.first
+        runs = get("/repos/#{repository}/actions/workflows/#{file}/runs?per_page=1", token)
+        return passed("Reads #{name}'s workflow runs on #{repository}") if runs.ok?
+
+        failed("Can't read #{name}'s workflow runs on #{repository} (.github/workflows/#{file} on its default branch): #{said(runs, 'message')}")
       end
 
       def pluralize(count, one, many) = "#{count} #{count == 1 ? one : many}"

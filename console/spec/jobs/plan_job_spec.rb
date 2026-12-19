@@ -6,7 +6,7 @@ RSpec.describe Runs::PlanJob do
   let(:operator) { create(:operator) }
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { "ghs_#{'g' * 36}" }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:cloudflare_token) { "cf-token-#{'c' * 30}" }
   let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
@@ -20,7 +20,7 @@ RSpec.describe Runs::PlanJob do
   def lines(run) = run.log_lines.pluck(:text)
 
   before do
-    save("github", { repository: "hostilecity/op-works" }, token)
+    infrastructure_app!("hostilecity/op-works", token:, actor: operator)
     save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
     save("cloudflare", { zones: "example.net" }, cloudflare_token)
     save("state_bucket", { bucket: "tf-state-example", prefixes: "projects/, tenants/" }, key)
@@ -95,6 +95,19 @@ RSpec.describe Runs::PlanJob do
     expect(show["args"]).to eq(%w[show -json -no-color plan.tfplan])
     expect(calls.flat_map { _1["args"] }.join(" ")).not_to include(token, vsphere_password, cloudflare_token) # never on a command line
     expect(workspaces.children.map(&:basename).map(&:to_s)).to eq([ "plugins" ]) # the workspace is gone
+    # The clone's token: the GitHub App's, minted for it alone, for the infrastructure repository and Contents, read only.
+    expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
+    expect(a_request(:post, %r{/access_tokens})).to have_been_made.once
+  end
+
+  it "fails before cloning when GitHub won't mint the clone's token, as for an app without Contents" do
+    stub_request(:post, "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens")
+      .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(lines(run).last).to eq("Failed: GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+    expect(fake.join("calls")).not_to exist
   end
 
   it "records the values of an instance file in the generated form in main's checkout, and the network each file names (review of #229)" do
@@ -114,11 +127,13 @@ RSpec.describe Runs::PlanJob do
   end
 
   it "masks every credential in the log, and keeps the plan's JSON out of it" do
+    fake.join("git").write(fake.join("git").read.sub(%(&& echo "Cloning into), %(&& echo "token $GIT_CONFIG_VALUE_0 #{token}" && echo "Cloning into)))
     run = plan
     described_class.perform_now(run.id)
     log = lines(run).join("\n")
-    expect(log).to include("password=[vsphere_password]", "$ terraform show -json -no-color plan.tfplan (output kept for the run, not shown)")
-    expect(log).not_to include(vsphere_password, "prior_state", "192.0.2.21")
+    expect(log).to include("password=[vsphere_password]", "$ terraform show -json -no-color plan.tfplan (output kept for the run, not shown)",
+                           "token AUTHORIZATION: basic [github_header+github_app_token] [github_app_token]")
+    expect(log).not_to include(vsphere_password, "prior_state", "192.0.2.21", token, Base64.strict_encode64("x-access-token:#{token}"), GithubAppSupport.pem.lines[1].strip)
   end
 
   it "passes the committed values, the project's after the shared, before the worker's own (ADR 0012, R76-2)" do

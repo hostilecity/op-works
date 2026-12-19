@@ -42,7 +42,7 @@ RSpec.describe Runs::TunnelReadJob do
   before do
     travel_to(now)
     new_tenant!("apps", root_written: true)
-    save("github", { repository: "hostilecity/op-works" }, "github_pat_#{'g' * 40}")
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared" } } } }.to_json)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
@@ -136,7 +136,7 @@ RSpec.describe Runs::TunnelReadJob do
       expect { described_class.perform_now }.to change { Run.where(job_type: "tunnel_read").count }.by(1)
       expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(parameters: { "tenant" => "apps", "instance" => "cloudflared" }, started_by_type: "system")
       expect { described_class.perform_now }.not_to(change { Run.count }) # one already queued
-      Integration.for("github").destroy!
+      Integration.for("github_app").destroy!
       Run.update_all(state: "succeeded")
       expect { described_class.perform_now }.not_to(change { Run.count })
     end

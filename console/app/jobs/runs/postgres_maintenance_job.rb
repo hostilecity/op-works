@@ -12,7 +12,7 @@ module Runs
     include AnsibleWork
 
     job_type "postgres_maintenance"
-    NEEDED = %w[github vm_access].freeze
+    NEEDED = %w[github_app vm_access].freeze
     READS_REPORTS = true
     ACTIONS = %w[vacuum reindex terminate].freeze
     parameter :tenant, :tenant

@@ -27,6 +27,11 @@ RSpec.describe Runs::ProposeJob do
     expect(tool_calls("git", "push").sole).to include("args" => [ "push", "origin", "HEAD:refs/heads/console/change-#{change.id}" ])
     expect(tool_calls("git", "push").sole["env"]["GIT_CONFIG_VALUE_0"]).to eq("AUTHORIZATION: basic #{Base64.strict_encode64("x-access-token:#{token}")}")
     expect(tool_calls("git", "commit").sole["env"]).to include("GIT_AUTHOR_NAME" => "Homelab Cloud console", "GIT_COMMITTER_NAME" => "Homelab Cloud console")
+    expect(tool_calls("git", "commit").sole["env"].keys.grep(/GIT_CONFIG_(KEY|VALUE)/)).to be_empty # a commit reaches no remote: no token
+    # Each use's own token from the GitHub App, for the infrastructure repository alone: the clone's reads Contents; the
+    # push and the pull request each have Contents and Pull requests, read and write (GITHUB-APP-REPLACES-TOKEN).
+    expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
+    expect(infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")).to have_been_made.twice
     terraform_plan = tool_calls("terraform", "plan").sole
     expect(terraform_plan["args"]).to include("-lock=false", "-out=plan.tfplan")
     expect(terraform_plan["dir"]).to end_with("/repo/tf-config/projects/fleet")
@@ -37,6 +42,18 @@ RSpec.describe Runs::ProposeJob do
     expect(pull.with { |request| !request.body.include?(operator.email) }).to have_been_made # no address in a pull request (R88-5)
     expect(Instance.count).to eq(0) # a pull request's plan isn't main: instances keep what main's plans say
     expect(workspaces.children.reject { _1.basename.to_s == "plugins" }).to be_empty
+  end
+
+  it "pushes nothing and opens no pull request when GitHub won't mint the push's token, as for an app without Contents write" do
+    tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
+    stub_request(:post, tokens).with(body: hash_including("permissions" => { "contents" => "write", "pull_requests" => "write" }))
+                               .to_return(status: 422, body: { message: "The permissions requested are not granted to this installation." }.to_json)
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(lines(run).last).to eq("Failed: GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
+    expect(tool_calls("git", "clone")).to be_present
+    expect(tool_calls("git", "push")).to be_empty
+    expect(pull).not_to have_been_requested
   end
 
   it "fails the change, writing nothing, when the file was edited by hand or the console didn't generate it" do

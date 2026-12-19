@@ -9,7 +9,7 @@ RSpec.describe "GitHub runner jobs" do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { "ghs_#{'g' * 36}" }
   let(:app_token) { "ghs_#{'a' * 36}" }
   let(:github) { "https://api.github.com" }
   let(:api) { "#{github}/repos/example-org/web-app/actions" }
@@ -64,7 +64,7 @@ RSpec.describe "GitHub runner jobs" do
   before do
     travel_to(now)
     Tenant.new_tenant(name: "runner", posture: "public", vlan_id: 2801, subnet: "10.28.192.16/28", state: "ready", root_written: true).save!
-    save("github", { repository: "example-org/infra" }, token)
+    infrastructure_app!("example-org/infra", token:, actor: operator)
     save("vm_access", { user: "admin" }, ssh_key)
     github_app!(actor: operator)
     inputs!("target" => "repo:example-org/web-app", "runners" => 2, "labels" => %w[deploy ci], "user" => "runner")
@@ -127,7 +127,9 @@ RSpec.describe "GitHub runner jobs" do
       expect(read.target).to eq(RunnerTarget.parse("repo:example-org/web-app"))
 
       # The next read asks only about the run still in progress and a new one; one past the week is dropped.
+      expect(infrastructure_token_request("infra", "contents" => "read")).to have_been_made.once # the clone's, for the infrastructure repository alone
       WebMock.reset!
+      stub_infrastructure_tokens("example-org/infra", token:)
       app_token!
       runs!([ workflow_run(813), workflow_run(812), workflow_run(811) ])
       done = [ jobs!(813, []), jobs!(812, [ github_job(3, 812, started: now - 3.minutes) ]) ]
@@ -208,7 +210,7 @@ RSpec.describe "GitHub runner jobs" do
       expect(RunnerRead.sole.jobs_note).to eq("A repository has more than 300 workflow runs this week: only the newest are read.")
     end
 
-    it "keeps the jobs and says why when GitHub can't be read, the GitHub integration isn't set up or no runner is registered" do
+    it "keeps the jobs and says why when GitHub can't be read, the target can't be read or no runner is registered, and fails without the GitHub integration" do
       app_token!
       answer([ "OP_WORKS_RUNNER #{report.to_json}" ])
       stub_request(:get, "#{api}/runs?created=%3E%3D2026-12-09&per_page=100&page=1").to_return(status: 403, body: { message: "Resource not accessible by integration" }.to_json)
@@ -229,7 +231,7 @@ RSpec.describe "GitHub runner jobs" do
 
       inputs!("target" => "evil.com/x", "runners" => 2, "labels" => [ "X Y", "ok" ])
       read
-      expect(RunnerRead.sole.jobs_note).to eq("Set up the GitHub integration to read the runners' jobs.")
+      expect(RunnerRead.sole.jobs_note).to eq("The runner's target can't be read, so its jobs aren't.")
       expect(RunnerRead.sole.vm.values_at("target", "labels")).to eq([ nil, %w[ok] ])
       inputs!("target" => "repo:example-org/web-app", "runners" => 2, "labels" => %w[deploy])
       answer([ "OP_WORKS_RUNNER #{report.merge('runners' => [ runner('runner-1', registered: false) ]).to_json}" ])
@@ -239,11 +241,7 @@ RSpec.describe "GitHub runner jobs" do
 
       answer([ "OP_WORKS_RUNNER #{report.to_json}" ])
       Integration.for("github_app").destroy!
-      read
-      expect(RunnerRead.sole.jobs_note).to eq("Set up the GitHub integration to read the runners' jobs.")
-      github_app!(actor: operator).update_columns(credential_box: Integration.for("github").credential_box) # sealed for another integration
-      expect(read.state).to eq("succeeded") # a key this worker can't open: the instance is still read
-      expect(RunnerRead.sole.jobs_note).to eq("Set up the GitHub integration to read the runners' jobs.")
+      expect(read).to have_attributes(state: "failed", failure_reason: "error") # nothing to clone with
     end
 
     it "reads each runner as online, busy or offline, a job that has ended, only the install's names, other units, and odd values as unknown" do

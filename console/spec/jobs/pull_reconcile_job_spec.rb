@@ -4,13 +4,13 @@ require "rails_helper"
 # saying why; a live change's, another branch's and another repository's are never touched, and no branch is deleted.
 RSpec.describe Runs::PullReconcileJob do
   let(:operator) { create(:operator) }
-  let(:token) { "github_pat_#{'g' * 40}" }
+  let(:token) { "ghs_#{'g' * 36}" }
   let(:api) { "https://api.github.com/repos/hostilecity/op-works" }
   let(:access_file) { "tf-config/projects/network/access_stg-shadetree.tf" }
   let(:access) { { "access" => { "name" => "stg-shadetree", "state" => { "network" => "tenant", "tenant" => "shadetree", "host" => "stg-shadetree.example.net", "exposures" => {}, "grants" => [], "egress" => [] } } } }
 
   before do
-    Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
+    infrastructure_app!("hostilecity/op-works", token:, actor: operator)
     stub_request(:get, %r{#{api}/issues/\d+/comments\?per_page=100}).to_return(status: 200, body: "[]")
   end
 
@@ -124,7 +124,7 @@ RSpec.describe Runs::PullReconcileJob do
     queued.update_columns(state: "cancelled")
     expect { PullReconcileScheduleJob.perform_now }.to change(Run, :count).by(1)
     Run.update_all(state: "cancelled")
-    Integration.for("github").update!(credential_box: nil, credential_set_at: nil)
+    Integration.for("github_app").update!(credential_box: nil, credential_set_at: nil)
     expect { PullReconcileScheduleJob.perform_now }.not_to change(Run, :count)
     schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "reconcile_pulls")
     expect(schedule).to eq("class" => "PullReconcileScheduleJob", "schedule" => "every hour at minute 27")
