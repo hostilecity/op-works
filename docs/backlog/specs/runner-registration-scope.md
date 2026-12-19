@@ -1,12 +1,13 @@
 # RUNNER-REGISTRATION-SCOPE: a GitHub runner install registers to one organization or one repository, with a runner count
 
-Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2). Decisions: [ADR 0003](../../decisions/0003-web-and-worker-split.md) (its proposed amendment for this issue), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). Mockups: [`services-v3-runner-install.html`](../../mockups/console/services-v3-runner-install.html), [`services-v3-runner-registered.html`](../../mockups/console/services-v3-runner-registered.html), [`services-v3-runner-change.html`](../../mockups/console/services-v3-runner-change.html), [`services-v3-runner-remove.html`](../../mockups/console/services-v3-runner-remove.html). Builds on [SERVICE-TABS-RUNNER](service-tabs-runner.md) and [RUNNER-DOCKER-OPTIONAL](runner-docker-optional.md).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.1, FR-4.2). Decisions: [ADR 0003](../../decisions/0003-web-and-worker-split.md) (its proposed amendment for this issue), [ADR 0009](../../decisions/0009-service-catalog-from-ansible-roles.md). Mockups: [`integrations-github-app.html`](../../mockups/console/integrations-github-app.html), [`services-v3-runner-install.html`](../../mockups/console/services-v3-runner-install.html), [`services-v3-runner-registered.html`](../../mockups/console/services-v3-runner-registered.html), [`services-v3-runner-change.html`](../../mockups/console/services-v3-runner-change.html), [`services-v3-runner-remove.html`](../../mockups/console/services-v3-runner-remove.html). Builds on [SERVICE-TABS-RUNNER](service-tabs-runner.md) and [RUNNER-DOCKER-OPTIONAL](runner-docker-optional.md).
 
 ## The owner's decisions (2026-12-19)
 
 - Install only installs the GitHub runner package; the owner registers many organizations and repositories. What a job deploys is the workflows' business.
 - One registration target per install: an organization or one repository, picked from dropdowns, and changeable at any time. An instance never mixes targets; more targets means installs on other instances.
 - An install sets how many runners register to its target, so jobs can run in parallel.
+- A **GitHub App**, configured in Settings › Integrations as a new integration beside the existing GitHub token (which keeps op-works' changes and clones), registers the runners and fills the account and repository dropdowns. Only the worker holds its private key.
 
 ## Install
 
@@ -16,6 +17,10 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 - **Labels:** besides self-hosted, Linux and X64; every runner of the install has the same labels.
 - No registration token is asked: the worker gets one per runner at apply (below).
 - The services file holds the non-secret inputs only: `target` (`org:<login>` or `repo:<owner>/<name>`), `runners` and `labels`. The pull request shows them.
+
+### The GitHub App integration
+
+A new provider in `Integrations::Catalog`, `github_app` ("GitHub App"), beside `github`: fields App ID (plain) and Private key (secret, write-only, sealed to the worker's key like every credential). Saving needs a fresh second factor and is audited with the secret by name only. Its check signs in as the app (a JWT from the key), lists the installations and their repositories, and checks each installation's permissions against those below, failing with the missing one named. Mockup: [`integrations-github-app.html`](../../mockups/console/integrations-github-app.html).
 
 ### Where the dropdowns come from
 
@@ -63,9 +68,8 @@ Remove deregisters every runner from GitHub (after its running job, with a remov
 
 Jobs share the machine: parallel jobs run side by side on one instance, and with Docker on it any job is as good as root there. An organization target means any repository in the organization can send jobs to it. Keep op-works' infrastructure runner on its own instance, registered to op-works alone.
 
-## Build questions (for the owner)
+## Build question (for the owner)
 
-- **The GitHub App integration.** The GitHub integration today is a fine-grained token limited to op-works. Recommended: the GitHub App is a new integration beside it, used for runners only; the token keeps op-works' changes and clones as now.
 - **The runners' user.** Recommended: one `runner` user for all of an install's runners, since their jobs share the machine anyway; one user per runner would keep their work folders apart.
 
 ## Out of scope
