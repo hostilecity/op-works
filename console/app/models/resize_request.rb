@@ -20,6 +20,7 @@ class ResizeRequest
 
   attr_reader :instance
 
+  validate :disk_not_here, unless: :disk_only
   validate :resizable
   validate :size_is_known, if: -> { errors.none? && !disk_only }
   validate :disk_is_known, if: -> { errors.none? && disk_only }
@@ -42,13 +43,13 @@ class ResizeRequest
     @generated_values = ChangeRequest.generated_values(instance)
   end
 
-  # Why it can't be resized here at all, or nil. Shown in place of the form.
-  def refusal
-    return "#{instance.name} isn't created yet: resize it once main is applied." unless instance.in_state && instance.in_git
-    return "Its size isn't known yet: refresh, then resize." unless current.values.all?
-    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then resize here." unless generated_values
+  # Why it can't be resized (or its disk grown: verb) here at all, or nil. Shown in place of the form.
+  def refusal(verb: disk_only ? "grow" : "resize")
+    return "#{instance.name} isn't created yet: #{verb} it once main is applied." unless instance.in_state && instance.in_git
+    return "Its size isn't known yet: refresh, then #{verb}." unless current.values.all?
+    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here." unless generated_values
     # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
-    return "Its disk label isn't known yet: refresh, then resize." unless generated_values.key?("disk_label")
+    return "Its disk label isn't known yet: refresh, then #{verb}." unless generated_values.key?("disk_label")
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     if (tidy = ChangeRequest.pending_tidy_for(instance.name)) # TENANT-MOVE
       return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
@@ -73,8 +74,11 @@ class ResizeRequest
 
   def capacity = (@capacity ||= Capacity.new)
 
+  # A grow keeps the memory it has, which needn't be a whole GB (Capacity#check takes it as it is): only the disk typed
+  # must be known.
   def capacity_result
-    @capacity_result ||= resources_known? && current.values.all? ? capacity.check(**resources, releasing: current) : nil
+    known = disk_only ? disk_gb.is_a?(Integer) : resources_known?
+    @capacity_result ||= known && current.values.all? ? capacity.check(**resources, releasing: current) : nil
   end
 
   # Creates the change and starts its propose run. Returns the change, or nil when the form has errors.
@@ -123,6 +127,11 @@ class ResizeRequest
     remove_instance_variable(:@generated_values) if defined?(@generated_values)
   end
 
+  # Resize doesn't change the disk: a form that still sends one is refused, pointing to Disks (VOLUME-DISKS).
+  def disk_not_here
+    errors.add(:base, "Resize doesn't change the disk: grow the system disk on Disks.") if @attributes["disk_gb"].came_from_user?
+  end
+
   def resizable
     reason = refusal and errors.add(:base, reason)
   end
@@ -139,5 +148,10 @@ class ResizeRequest
     errors.add(:base, "That is the size it has: choose a different size.") if errors.none? && wanted == current
   end
 
-  def fits_capacity = warn_or_refuse(capacity_result)
+  # A grow whose capacity couldn't be checked is refused, never let through unchecked.
+  def fits_capacity
+    return errors.add(:base, "The host's capacity couldn't be checked: refresh, then grow.") if disk_only && capacity_result.nil?
+
+    warn_or_refuse(capacity_result)
+  end
 end

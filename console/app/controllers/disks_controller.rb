@@ -50,12 +50,12 @@ class DisksController < ApplicationController
     instance && ResizeRequest.new(instance:, disk_only: true)
   end
 
-  # Every sample in the window of the instances listed, as the Sizes card's CSV had them, with the instance named:
-  # filesystems that are neither a system disk nor a volume, such as /boot/efi, and databases are kept here.
+  # Every sample in the window of the instances listed, each by its own tenant and name, as the Sizes card's CSV had
+  # them with the tenant and instance named: filesystems that are neither a system disk nor a volume, such as /boot/efi,
+  # and databases are kept here.
   def csv
-    instances = @rows.map(&:instance)
-    rows = SizeSample.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name), taken_at: (Time.current - SizeSample::WINDOW)..)
-                     .order(:name, :taken_at, :kind, :subject).to_a
+    pairs = @rows.map { [ _1.instance.tenant, _1.instance.name ] }
+    rows = SizeSample.where([ :tenant, :name ] => pairs).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:name, :tenant, :taken_at, :kind, :subject).to_a
     SizeSample.csv(rows, instance: true)
   end
 end

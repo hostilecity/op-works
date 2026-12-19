@@ -1,6 +1,7 @@
 <%# Grow a system disk (VOLUME-DISKS, FR-2.3; mockup disks-dialogs.html#grow-system): a larger size only, through a
     resize's pull request. A refusal is said in place of the field. %>
-<%# locals: (grow:, back:) %>
+<%# locals: (grow:, filters:) %>
+<% back = disks_list_path(filters) %>
 <% instance = grow.instance %>
 <% errors = grow.errors %>
 <% error_for = ->(field) { errors[field].any? ? tag.span(errors.full_messages_for(field).first, id: "resize_request_#{field}_error", class: "text-xs text-fail") : nil } %>
@@ -8,6 +9,8 @@
 <dialog id="grow_dialog" class="svc-dialog" open aria-labelledby="grow_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="grow_<%= instance.name %>" data-action="cancel->drawer#cancel">
   <%= form_with model: grow, scope: :resize_request, url: grow_disk_path(instance), method: :post, data: { turbo: false } do |f| %>
+    <%# The list's search and filter, kept on a refused grow and in Cancel. %>
+    <% filters.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
     <div class="svc-dh">
       <h2 id="grow_dialog_title">Grow <%= instance.name %>'s system disk</h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>

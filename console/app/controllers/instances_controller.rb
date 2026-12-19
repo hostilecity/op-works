@@ -416,7 +416,7 @@ class InstancesController < ApplicationController
 
   def resize_params
     form = params[:resize_request].is_a?(ActionController::Parameters) ? params[:resize_request] : ActionController::Parameters.new
-    form.permit(:size, :vcpus, :memory_gb, :accept_warning) # the disk grows on Disks (DisksController)
+    form.permit(:size, :vcpus, :memory_gb, :disk_gb, :accept_warning) # a disk is refused: it grows on Disks (DisksController)
   end
 
   # Refresh's roots: the tenant the list's Tenant filter names, if its root is written, or every tenant's root that is.

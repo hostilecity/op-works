@@ -82,7 +82,7 @@ class SizeSample < ApplicationRecord
     end
   end
 
-  # Samples as CSV (P5-SIZES, VOLUME-DISKS): one line each, with the instance's name first when asked. A cell a
+  # Samples as CSV (P5-SIZES, VOLUME-DISKS): one line each, with the instance's tenant and name first when asked. A cell a
   # spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line break is
   # quoted.
   def self.csv(rows, instance: false)
@@ -93,8 +93,8 @@ class SizeSample < ApplicationRecord
     end
     head = %w[taken_at kind subject bytes capacity]
     lines = rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] }
-    lines = lines.zip(rows).map { |line, row| [ row.name, *line ] } if instance
-    [ instance ? [ "instance", *head ] : head, *lines ].map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
+    lines = lines.zip(rows).map { |line, row| [ row.tenant, row.name, *line ] } if instance
+    [ instance ? [ "tenant", "instance", *head ] : head, *lines ].map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
   end
 
   # The window's samples are all that's shown or used: older ones go, daily (SizeChecksJob).

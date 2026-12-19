@@ -27,8 +27,8 @@ RSpec.describe "Disks", :signed_in, type: :request do
 
   def row(name) = rows.find { _1.at_css(".c-inst")&.text == name }
 
-  def sample(name, subject, bytes, days_ago, kind: "filesystem", capacity: 100_000_000_000)
-    SizeSample.create!(tenant: "legacy/fleet", name:, kind:, subject:, bytes:, capacity: (capacity if kind == "filesystem"), taken_at: days_ago.days.ago)
+  def sample(name, subject, bytes, days_ago, kind: "filesystem", capacity: 100_000_000_000, tenant: "legacy/fleet")
+    SizeSample.create!(tenant:, name:, kind:, subject:, bytes:, capacity: (capacity if kind == "filesystem"), taken_at: days_ago.days.ago)
   end
 
   def grow(disk_gb, **form) = post grow_disk_path(web), params: { resize_request: { disk_gb: }.merge(form) }
@@ -81,7 +81,10 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(rows.sole.text).to include("No instances yet.")
   end
 
-  it "downloads the listed instances' samples as CSV, with the instance named and other filesystems kept" do
+  it "downloads the listed instances' samples as CSV, each by its own tenant and name, with both named and other filesystems kept" do
+    Instance.create!(tenant: "legacy/homealert", name: "app-1", address: "module.app-1", in_git: true, in_state: true)
+    sample("app-1", "/", 2, 1, tenant: "legacy/homealert")
+    sample("db-1", "/", 9, 1, tenant: "legacy/homealert") # a listed tenant and a listed name, but no instance of the two
     sample("web-1", "/", 7, 1)
     sample("web-1", "/boot/efi", 1, 1)
     sample("web-1", "=HYPERLINK(1)", 3, 1, kind: "database")
@@ -91,8 +94,10 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(response.media_type).to eq("text/csv")
     expect(response.headers["Content-Disposition"]).to include("sizes.csv")
     lines = response.body.lines(chomp: true)
-    expect(lines.first).to eq("instance,taken_at,kind,subject,bytes,capacity")
-    expect(lines.drop(1).map { _1.split(",").values_at(0, 2, 3, 4) }).to eq([ %w[db-1 filesystem / 5], [ "web-1", "database", "'=HYPERLINK(1)", "3" ], %w[web-1 filesystem / 7], %w[web-1 filesystem /boot/efi 1] ])
+    expect(lines.first).to eq("tenant,instance,taken_at,kind,subject,bytes,capacity")
+    expect(lines.drop(1).map { _1.split(",").values_at(0, 1, 3, 4, 5) }).to eq([ %w[legacy/homealert app-1 filesystem / 2], %w[legacy/fleet db-1 filesystem / 5],
+                                                                               [ "legacy/fleet", "web-1", "database", "'=HYPERLINK(1)", "3" ], %w[legacy/fleet web-1 filesystem / 7],
+                                                                               %w[legacy/fleet web-1 filesystem /boot/efi 1] ])
     get disks_path(format: :csv, instance: "db-1")
     expect(response.headers["Content-Disposition"]).to include("db-1-sizes.csv")
     expect(response.body.lines.size).to eq(2)
@@ -126,9 +131,30 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(form.submit!(actor: operator).files.sole["write"]).to include("num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 50)
   end
 
-  it "refuses a size that isn't larger, a bad number, and one past the host's capacity, showing the dialog again" do
-    grow("40")
+  it "checks the host's capacity for an instance whose memory isn't a whole GB: refused past the host, warned past 80%" do
+    web.update!(memory_mb: 3000)
+    grow("5000")
     expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("dialog").text).to include("Disk would need")
+    grow("440")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("dialog").text).to include("Grow anyway, past 80% of the host")
+    expect(ChangeRequest.count).to eq(1)
+  end
+
+  it "refuses a grow whose capacity couldn't be checked, never letting it through" do
+    form = ResizeRequest.new(instance: web, disk_only: true, disk_gb: 50)
+    allow(form).to receive(:capacity_result).and_return(nil)
+    expect(form).not_to be_valid
+    expect(form.errors[:base]).to eq([ "The host's capacity couldn't be checked: refresh, then grow." ])
+  end
+
+  it "refuses a size that isn't larger, a bad number, and one past the host's capacity, showing the dialog again" do
+    post grow_disk_path(web), params: { resize_request: { disk_gb: "40" }, q: "web", instance: "web-1" }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(rows.map { _1.at_css(".c-inst").text }).to eq(%w[web-1]) # the list's filters kept
+    expect(page.css("dialog#grow_dialog input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("q" => "web", "instance" => "web-1")
+    expect(page.at_css("dialog#grow_dialog a.btn-outline")["href"]).to eq(disks_path(q: "web", instance: "web-1"))
     expect(page.at_css("dialog#grow_dialog #resize_request_disk_gb_error").text).to eq("Disk must be more than 40 GB: a disk can grow, never shrink")
     expect(page.at_css("input#resize_request_disk_gb")["aria-invalid"]).to eq("true")
     grow("")
@@ -148,6 +174,8 @@ RSpec.describe "Disks", :signed_in, type: :request do
     open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("num_cpus" => 4) } ], actor: operator, kind: "resize")
     get disks_path(grow: "web-1")
     expect(page.at_css("dialog").text).to include("Can't grow it here", "already has a change waiting (##{open.id})")
+    db.update!(memory_mb: nil)
+    expect(ResizeRequest.new(instance: db, disk_only: true).refusal).to eq("Its size isn't known yet: refresh, then grow.") # grow, not resize
     expect(page.at_css("dialog button[type=submit]")).to be_nil
     grow("60")
     expect(response).to have_http_status(:unprocessable_content)

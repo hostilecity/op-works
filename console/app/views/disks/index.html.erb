@@ -49,4 +49,4 @@
   </table>
 </div>
 <p class="hint text-xs">Use is read daily over SSH once Instance access is set up.</p>
-<% if @grow %><%= render "grow", grow: @grow, back: disks_list_path(@filters) %><% end %>
+<% if @grow %><%= render "grow", grow: @grow, filters: @filters %><% end %>

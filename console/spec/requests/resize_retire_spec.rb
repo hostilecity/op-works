@@ -41,8 +41,17 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(ChangeRequest.count).to eq(1)
   end
 
+  it "refuses a resize that still sends a disk, pointing to Disks (VOLUME-DISKS)" do
+    resize(disk_gb: "60")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#resize").text).to include("Resize doesn't change the disk: grow the system disk on Disks.")
+    resize(disk_gb: "")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(ChangeRequest.count).to eq(1)
+  end
+
   it "opens a resize that writes the file again with the console's values and the new vCPU and memory, never the disk (AC-2.2)" do
-    resize(disk_gb: "60") # not Resize's to change: ignored
+    resize
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
     expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 2 vCPU, 4 GB", state: "proposing")
@@ -63,10 +72,10 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(change.file_operations.sole.last.content).to include("network_ids.private")
   end
 
-  it "keeps the disk when none is typed, even for a catalog size with a smaller one" do
-    resize(size: small.id.to_s, disk_gb: "")
+  it "keeps the disk it has, even for a catalog size with a smaller one" do
+    resize(size: small.id.to_s)
     expect(page.text).to include("That is the size it has")
-    resize(size: SizeFields::CUSTOM, vcpus: "1", memory_gb: "3", disk_gb: "")
+    resize(size: SizeFields::CUSTOM, vcpus: "1", memory_gb: "3")
     expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("memory_mb" => 3072, "disk_gb" => 40)
   end
 
