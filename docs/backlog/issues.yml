@@ -1165,6 +1165,38 @@
   - "Restart runner is a confirmed worker run in Activity that never cuts a running job; request specs cover each status."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: RUNNER-REGISTRATION-SCOPE
+  title: "FR-4.1, FR-4.2: a GitHub runner install registers a count of runners to one organization or one repository"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/runner-registration-scope.md
+  goal: "Installing the GitHub runner registers a chosen number of runners to one organization or one repository, picked from the GitHub App's installations, and the target and count can be changed or removed later without cutting a job."
+  done:
+  - "The owner has approved the services-v3-runner-* and integrations-github-app mockups and the ADR 0003 amendment; the GitHub App integration, dialogs and tab match them at 1400 and 390 px."
+  - "Install, change and remove use tokens the worker mints at apply, never in git, logs, Activity or the DB; the card is Not offered without a passing GitHub integration; re-registering waits for each runner's job."
+  - "The role runs the count's runner services for one target with #312's protections for each; the tab shows each runner's status and job and every runner's jobs; specs cover org, repo and count changes."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: GITHUB-APP-REPLACES-TOKEN
+  title: "FR-S.5, NFR-1: the GitHub App replaces the fine-grained token for the infrastructure repository's work"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "security"
+  covers: [FR-S.5, NFR-1]
+  spec: specs/github-app-replaces-token.md
+  goal: "The worker does the infrastructure repository's clone, push, pull requests and CI reads with installation tokens from the one GitHub App integration, narrowed to that repository and use, and the fine-grained token integration goes."
+  done:
+  - "Clone, push, pull requests and workflow-run reads use installation tokens minted per use for the configured infrastructure repository only, sent in the environment, never on a command line or in a log."
+  - "The fine-grained token integration and its check are removed once nothing uses it; specs cover each use with the app and a token lacking a permission."
+  blocked_by: [RUNNER-REGISTRATION-SCOPE]
+
 - key: SERVICE-TABS-DOCKER
   title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
   milestone: 8
