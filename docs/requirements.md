@@ -252,6 +252,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
+- The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
 - Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
@@ -447,6 +448,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
 - Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
+- All disk management is on one Disks screen in the main navigation: every instance's system disk and every volume, attached or not, with their use and fill dates. Growing a system disk, and adding, growing, deleting and attaching a volume, happen there (owner, 2026-12-19, ADR 0017 amendment).
 
 ### FR-7.2 Rebuild
 
@@ -459,13 +461,13 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-7.4 Retire
 
-- Retiring an instance detaches and keeps its volumes, listed as detached. A new instance requested with the same name can take them back; otherwise each is deleted on its own.
+- Retiring an instance detaches and keeps its volumes, listed as unattached on the Disks screen. A volume goes on an instance only when attached explicitly, on the Disks screen or in Request instance, and any instance can attach it; otherwise each is deleted on its own (owner, 2026-12-19, ADR 0017 amendment).
 
 ### Persistent volume acceptance criteria
 
 - [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
 - [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
-- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, and a new instance of the same name mounts them.
+- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, unattached, and a volume attached to another instance (from the Disks screen or Request instance) is mounted there with its data (owner, 2026-12-19).
 
 ## 10c. Ubuntu 26.04 LTS images
 
