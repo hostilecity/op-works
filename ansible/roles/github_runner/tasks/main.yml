@@ -34,7 +34,7 @@
       - github_runner_labels | reject('match', '^[a-z][a-z0-9-]{0,62}$') | list | length == 0
       - github_runner_user is match('^[a-z_][a-z0-9_-]{0,31}$')
       - github_runner_user not in github_runner_catalog.inputs.user.reserved
-      - github_runner_user != (ansible_user | default(''))
+      - github_runner_user != (ansible_user | default('engineer'))
     fail_msg: >-
       The target must be org:<login> or repo:<owner>/<name>, the runners 1 to {{ github_runner_catalog.inputs.runners.max }}, each label
       lowercase letters, digits and hyphens, and the user a Linux user name that isn't root, the admin user or one
@@ -46,6 +46,59 @@
     github_runner_docker: "{{ inventory_hostname in (groups['docker'] | default([])) }}"
     github_runner_names: "{{ instance_name | github_runner_names(github_runner_runners) }}"
     github_runner_wanted: "{{ github_runner_target | github_runner_record(github_runner_labels) }}"
+
+# Everything the role refuses, it refuses before it changes anything on the instance: only reads above the install.
+- name: Refuse what the role won't change
+  become: true
+  block:
+    # The units are the ones systemd lists, never a name in a runner's folder (.service), which a job can rewrite.
+    - name: Find the runners' services
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
+      register: github_runner_unit_files
+      changed_when: false
+      check_mode: false
+
+    - name: Name the runners' services
+      ansible.builtin.set_fact:
+        github_runner_found: "{{ github_runner_unit_files.stdout_lines | github_runner_units(instance_name) }}"
+
+    # Exactly the count's services, all for the one target: a unit of another naming (svc.sh's, from a runner set up by
+    # hand) is left for a person to remove.
+    - name: Refuse another runner service
+      ansible.builtin.fail:
+        msg: >-
+          systemd has runner services this role didn't write ({{ github_runner_found.others | join(', ') }}): remove them
+          (svc.sh uninstall in their runner's folder, and the runner in GitHub) and run this again.
+      when: github_runner_found.others | length > 0
+
+    # The user is the role's only if the role created it: its name is in root's record. Any other account that already
+    # exists (a person's, a system one) is refused, and so is another name once the role made one (fixed after install:
+    # Remove, then install again).
+    - name: Read which user the role created
+      ansible.builtin.slurp:
+        src: "{{ github_runner_records }}/user"
+      register: github_runner_created
+      failed_when: false
+
+    - name: Look the runners' user up
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ github_runner_user }}"
+        fail_key: false
+
+    - name: Refuse a user the role didn't create
+      vars:
+        github_runner_created_user: "{{ (github_runner_created.content | default('') | b64decode).strip() }}"
+      ansible.builtin.fail:
+        msg: >-
+          {{ (github_runner_created_user | length > 0) | ternary(
+               'The runners run as ' ~ github_runner_created_user ~ ', fixed at install: to use ' ~ github_runner_user
+               ~ ', Remove the runner and install it again.',
+               github_runner_user ~ ' is an account on this instance that the role did not create: choose another user.') }}
+      when: >-
+        (github_runner_created_user | length > 0 and github_runner_created_user != github_runner_user)
+        or (github_runner_created_user | length == 0 and (ansible_facts.getent_passwd[github_runner_user] | default(none)) is not none)
 
 - name: Install the runners
   become: true
@@ -79,34 +132,6 @@
         - "{{ github_runner_records }}"
         - "{{ github_runner_home }}"
 
-    # The user is the role's only if the role created it: its name is in root's record. Any other account that already
-    # exists (a person's, a system one) is refused, and so is another name once the role made one (fixed after install:
-    # Remove, then install again).
-    - name: Read which user the role created
-      ansible.builtin.slurp:
-        src: "{{ github_runner_records }}/user"
-      register: github_runner_created
-      failed_when: false
-
-    - name: Look the runners' user up
-      ansible.builtin.getent:
-        database: passwd
-        key: "{{ github_runner_user }}"
-        fail_key: false
-
-    - name: Refuse a user the role didn't create
-      vars:
-        github_runner_created_user: "{{ (github_runner_created.content | default('') | b64decode).strip() }}"
-      ansible.builtin.fail:
-        msg: >-
-          {{ (github_runner_created_user | length > 0) | ternary(
-               'The runners run as ' ~ github_runner_created_user ~ ', fixed at install: to use ' ~ github_runner_user
-               ~ ', Remove the runner and install it again.',
-               github_runner_user ~ ' is an account on this instance that the role did not create: choose another user.') }}
-      when: >-
-        (github_runner_created_user | length > 0 and github_runner_created_user != github_runner_user)
-        or (github_runner_created_user | length == 0 and (ansible_facts.getent_passwd[github_runner_user] | default(none)) is not none)
-
     # The docker group only with the docker service. The runners' user has no other supplementary group, so the list
     # is whole (append: false): taking docker out of the services takes the user out of the group too. A running
     # listener and its jobs keep the groups systemd gave them at its start, so a change restarts the runners (below).
@@ -127,27 +152,6 @@
         owner: root
         group: root
         mode: '0644'
-
-    # The units are the ones systemd lists, never a name in a runner's folder (.service), which a job can rewrite.
-    - name: Find the runners' services
-      ansible.builtin.command:
-        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
-      register: github_runner_unit_files
-      changed_when: false
-      check_mode: false
-
-    - name: Name the runners' services
-      ansible.builtin.set_fact:
-        github_runner_found: "{{ github_runner_unit_files.stdout_lines | github_runner_units(instance_name) }}"
-
-    # Exactly the count's services, all for the one target: a unit of another naming (svc.sh's, from a runner set up by
-    # hand) is left for a person to remove.
-    - name: Refuse another runner service
-      ansible.builtin.fail:
-        msg: >-
-          systemd has runner services this role didn't write ({{ github_runner_found.others | join(', ') }}): remove them
-          (svc.sh uninstall in their runner's folder, and the runner in GitHub) and run this again.
-      when: github_runner_found.others | length > 0
 
     - name: Find what the runners were registered with
       ansible.builtin.find:

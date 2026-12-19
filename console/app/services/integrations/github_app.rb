@@ -84,15 +84,18 @@ module Integrations
       response.json.fetch("token").to_s.tap { @on_token.call(_1) }
     end
 
-    # Deletes the target's runners named in names, as GitHub lists them now; returns the names deleted.
+    # Deletes the target's runners named in names, as GitHub lists them now; returns the names deleted. One running a
+    # job GitHub won't delete (422): it is left, and the others still go.
     def delete_runners(target, names)
       token = installation_token(target, runner_permissions(target))
       found = runners(target, token).select { names.include?(_1["name"]) }
-      found.each do |runner|
+      found.filter_map do |runner|
         response = call(:delete, "#{target.api_path}/actions/runners/#{Integer(runner['id'])}", token:)
+        next if response.status == 422
+
         refuse(response, "delete runner #{runner['name']} from #{target.name}") unless response.status == 204 || response.status == 404
+        runner["name"]
       end
-      found.map { _1["name"] }
     end
 
     # The repositories whose workflow runs hold target's jobs, and a token that reads them (Actions and Metadata, read):

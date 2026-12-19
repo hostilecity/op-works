@@ -34,14 +34,14 @@
     get_attributes: false
   register: github_runner_registration
 
+# The token on stdin, never in a command line or the play's environment (tasks/runner.yml).
 - name: Deregister the runner
   become: true
   become_user: "{{ github_runner_user }}"
   ansible.builtin.command:
-    argv: [./config.sh, remove]
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove]
     chdir: "{{ github_runner_folder }}"
-  environment:
-    ACTIONS_RUNNER_INPUT_TOKEN: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
   changed_when: true
   failed_when: false
   no_log: true
@@ -54,7 +54,17 @@
     enabled: false
   when: github_runner_service in github_runner_found.ours.values()
 
-# Removing a link a job left in its folder removes only the link.
+# Its folder's contents as the runners' user, never following a link (find -delete): root never writes inside it.
+- name: Empty the runner's folder
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.command:
+    argv: [find, "{{ github_runner_folder }}", -mindepth, '1', -delete]
+  changed_when: true
+  failed_when: false
+  when: not ansible_check_mode
+
+# Then the empty folder from root's parent, the unit and the record, all root's.
 - name: Remove the runner's unit, folder and record
   ansible.builtin.file:
     path: "{{ item }}"

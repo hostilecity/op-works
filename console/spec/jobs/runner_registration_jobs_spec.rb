@@ -33,10 +33,10 @@ RSpec.describe "The GitHub runner's registration at apply" do
   def runner_env(call) = call["env"].select { |name, _| name.start_with?("OP_WORKS_RUNNER_") }
 
   # An approved services change of stg-shadetree's file, its apply run done.
-  def apply!(services, before: nil, uninstall: nil)
+  def apply!(services, before: nil, uninstall: nil, runner_change: true, main: nil)
     content = file(services).content
     main_has(content)
-    values = { "name" => "stg-shadetree", "services" => services, "uninstall" => uninstall, "runner_before" => before }.compact
+    values = { "name" => "stg-shadetree", "services" => services, "uninstall" => uninstall, "runner_before" => before, "runner_change" => (true if runner_change), "main" => main }.compact
     change = ChangeRequest.create!(root: "legacy/shadetree", title: "Services on stg-shadetree", kind: "services", state: "waiting_for_approval", plan_hash: fingerprint(content),
                                    head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", files: [ { "services" => values } ],
                                    **ChangeRequest.requested_by(operator))
@@ -90,11 +90,12 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(change.state).to eq("applied")
     play = tool_calls("ansible-playbook").sole
     expect(play["args"].first).to eq("playbook.yml")
-    expect(runner_env(play)).to eq("OP_WORKS_RUNNER_REGISTRATION_TOKEN_1" => "ORGREGISTRATIONTOKEN1", "OP_WORKS_RUNNER_REGISTRATION_TOKEN_2" => "ORGREGISTRATIONTOKEN2",
-                                   "OP_WORKS_RUNNER_REMOVAL_TOKEN_1" => "ORGREMOVETOKEN1", "OP_WORKS_RUNNER_REMOVAL_TOKEN_2" => "ORGREMOVETOKEN2")
+    # An install: registration tokens only, as nothing is replaced.
+    expect(runner_env(play)).to eq("OP_WORKS_RUNNER_REGISTRATION_TOKEN_1" => "ORGREGISTRATIONTOKEN1", "OP_WORKS_RUNNER_REGISTRATION_TOKEN_2" => "ORGREGISTRATIONTOKEN2")
     expect(play["args"].join(" ")).not_to include("TOKEN") # never on a command line
     log = lines(change.apply_run).join("\n")
-    expect(log).to include("Minting 2 registration tokens for example-org.", "Minting 2 removal tokens for example-org.")
+    expect(log).to include("Minting 2 registration tokens for example-org.")
+    expect(log).not_to include("removal tokens")
     expect(log).not_to include("ORGREGISTRATIONTOKEN", "ORGREMOVETOKEN", "ghs_org")
     expect(change.attributes.to_json + change.apply_run.attributes.to_json + AuditEvent.all.to_json + RunLogLine.all.to_json).not_to include("TOKEN1", "ghs_")
     expect(a_request(:get, %r{/actions/runners\?})).not_to have_been_made # nothing replaced: nothing to sweep
@@ -153,13 +154,16 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ]).failure).to end_with("(0 unreachable, 1 failed): nothing else was applied")
   end
 
-  it "sweeps nothing after a failed apply, and only logs a sweep GitHub refuses" do
+  it "sweeps once the role has run, finished or not, leaving a runner GitHub won't delete while it runs a job, and only logs a sweep GitHub refuses" do
     repo!
     org!
+    runners!("/orgs/example-org", %w[stg-shadetree-1 stg-shadetree-2])
+    stub_request(:delete, "#{github}/orgs/example-org/actions/runners/1").to_return(status: 204)
+    stub_request(:delete, "#{github}/orgs/example-org/actions/runners/2").to_return(json({ message: "Runner is still running a job" }, status: 422))
     answer("recap_main", "#{host_name} : ok=1 changed=0 unreachable=0 failed=1 skipped=0")
     change = apply!({ "github_runner" => repo }, before: org)
     expect(change.state).to eq("failed")
-    expect(a_request(:get, %r{/actions/runners\?})).not_to have_been_made # a runner still busy keeps its job
+    expect(lines(change.apply_run)).to include("Deleted stg-shadetree-1 from example-org: their removal didn't reach GitHub.") # no orphan on the old target
     FileUtils.rm_f(fake.join("recap_main"))
     change.update_columns(state: "rejected")
     stub_request(:get, "#{github}/orgs/example-org/actions/runners?per_page=100&page=1").to_return(json({ message: "Forbidden" }, status: 403))
@@ -170,9 +174,10 @@ RSpec.describe "The GitHub runner's registration at apply" do
 
   it "refuses to apply the runner without the GitHub integration, or when GitHub won't mint a token, saying why" do
     Integration.for("github_app").destroy!
-    change = apply!({ "github_runner" => org })
+    change = apply!({ "github_runner" => org }, before: org.merge("runners" => 1))
     expect(change.failure).to eq("The GitHub runner needs the GitHub integration: set it up and test it in Settings, Integrations")
     expect(tool_calls("ansible-playbook")).to be_empty
+    expect(a_request(:any, %r{api.github.com/(app|orgs)/})).not_to have_been_made # the role didn't run: nothing to sweep
 
     change.update_columns(state: "rejected")
     github_app!(actor: operator).update_columns(credential_box: Integration.for("vm_access").credential_box)
@@ -199,6 +204,43 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(job.send(:runner_inputs, "- [not yaml")).to be_nil
     expect(job.send(:runner_inputs, "- a list")).to be_nil
     expect(job.send(:runner_inputs, "github_runner: text")).to be_nil
+  end
+
+  it "mints no token for an apply that doesn't change the runner, and both kinds for Check and approve's apply of main" do
+    change = apply!({ "docker" => {}, "github_runner" => org }, runner_change: false)
+    expect(change.state).to eq("applied")
+    expect(runner_env(tool_calls("ansible-playbook").sole)).to be_empty
+    expect(a_request(:any, %r{api.github.com/(app|orgs)/})).not_to have_been_made
+    expect(lines(change.apply_run).join).not_to include("Minting")
+
+    change.update_columns(state: "rejected")
+    FileUtils.rm_f(fake.join("calls"))
+    org!
+    change = apply!({ "github_runner" => org }, runner_change: false, main: true)
+    expect(runner_env(tool_calls("ansible-playbook").sole).keys).to eq(%w[OP_WORKS_RUNNER_REGISTRATION_TOKEN_1 OP_WORKS_RUNNER_REGISTRATION_TOKEN_2
+                                                                        OP_WORKS_RUNNER_REMOVAL_TOKEN_1 OP_WORKS_RUNNER_REMOVAL_TOKEN_2])
+  end
+
+  it "removes the runner even when GitHub won't mint removal tokens, or the GitHub integration is gone, minting before any play" do
+    stub_request(:get, "#{github}/orgs/example-org/installation").to_return(json({ message: "Not Found" }, status: 404))
+    change = apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ])
+    expect(change.state).to eq("applied")
+    expect(playbooks).to eq(%w[github_runner_remove.yml playbook.yml])
+    expect(tool_calls("ansible-playbook").map { runner_env(_1) }).to all(be_empty)
+    log = lines(change.apply_run)
+    said = "No removal tokens for example-org: GitHub wouldn't find the GitHub App's installation on example-org (HTTP 404: Not Found). " \
+           "The runners are removed from the instance all the same; any GitHub still lists is deleted after the play, or by hand in its settings (Actions, Runners)."
+    expect(log).to include(said)
+    expect(log.index(said)).to be < log.index { _1.include?("ansible-playbook") || _1.start_with?("PLAY RECAP") }
+    expect(lines(change.apply_run)).to include(start_with("Couldn't check example-org for runners left behind"))
+
+    change.update_columns(state: "rejected")
+    FileUtils.rm_f(fake.join("calls"))
+    Integration.for("github_app").destroy!
+    change = apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ])
+    expect(change.state).to eq("applied")
+    expect(lines(change.apply_run)).to include(start_with("No removal tokens for example-org: The GitHub runner needs the GitHub integration"))
+    expect(playbooks).to eq(%w[github_runner_remove.yml playbook.yml])
   end
 
   it "checks a Remove's deregistration too, before approval" do

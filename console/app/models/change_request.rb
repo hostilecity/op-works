@@ -270,6 +270,9 @@ class ChangeRequest < ApplicationRecord
   # its apply mints the removal tokens for the target they name.
   def runner_before = kind == "services" ? files.first.to_h.dig("services", "runner_before") : nil
 
+  # Whether a services change installs, changes or removes the GitHub runner: only its apply mints the runners' tokens.
+  def runner_change? = kind == "services" && files.first.to_h.dig("services", "runner_change") == true
+
   # Whether the change deletes the instance's tunnel file: a Remove of Cloudflare Tunnel, or a retire.
   def deletes_tunnel? = %w[services retire].include?(kind) && files.drop(1).any? { _1["delete"] == Generated::TunnelFile.path_for(root, instance_name) }
 

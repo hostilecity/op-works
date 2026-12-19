@@ -65,7 +65,16 @@
         - /etc/systemd/system/op-works-runner-cleanup.timer
       notify: Reload systemd
 
-    # With its home; its processes are the runners', stopped above.
+    # Anything a job left running as the user (the runners are stopped above), by the name the role recorded, so
+    # userdel can go ahead.
+    - name: Stop the runners' user's leftover processes
+      ansible.builtin.command:
+        argv: [pkill, -KILL, -u, "{{ github_runner_user }}"]
+      register: github_runner_killed
+      changed_when: github_runner_killed.rc == 0
+      failed_when: github_runner_killed.rc not in [0, 1]
+      when: github_runner_user | length > 0 and not ansible_check_mode
+
     - name: Remove the runners' user
       ansible.builtin.user:
         name: "{{ github_runner_user }}"

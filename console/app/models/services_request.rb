@@ -18,8 +18,9 @@
 #
 # The GitHub runner (RUNNER-REGISTRATION-SCOPE) registers to one target, an organization or one repository, chosen from
 # what the GitHub App integration's last passing test found; its install fills in its user (runner unless another is
-# typed), which no edit changes (fixed after install). A change of it records the inputs main had (runner_before), so its
-# apply mints removal tokens for the target being replaced, taken from the last applied services file, never the VM.
+# typed), which no edit changes (fixed after install). A change that installs, changes or removes it says so
+# (runner_change), so only its apply mints the runners' tokens, and records the inputs main had (runner_before), so the
+# removal tokens are for the target being replaced, taken from the last applied services file, never the VM.
 #
 # The marketplace (SERVICES-MARKETPLACE; mockups services-v3-*.html) changes one service at a time: install adds it with
 # the dependencies main hasn't got (and, for PostgreSQL, its backups, which are part of it), edit replaces its inputs,
@@ -195,7 +196,8 @@ class ServicesRequest
       names = services.keys
       title ||= operation_title
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
-      file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before }.compact
+      file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before,
+               "runner_change" => (true if services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER]) }.compact
       ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file }, *tunnel_files ], actor:,
                              audit: { "services" => [ current.keys, names ] })
     end

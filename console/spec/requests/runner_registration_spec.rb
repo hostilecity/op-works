@@ -84,6 +84,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     expect(change).to have_attributes(title: "Install GitHub Actions runner on runner in runner", kind: "services")
     expect(change.files.sole.dig("services", "services")).to eq("github_runner" => installed)
     expect(change.runner_before).to be_nil
+    expect(change.runner_change?).to be(true)
     expect(change.removes_runner?).to be(false)
     change.update!(state: "rejected")
 
@@ -143,7 +144,8 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     edit(scope: "repo", repository: "example-org/web-app")
     change = ChangeRequest.last
     expect(change.title).to eq("Change GitHub Actions runner's settings on runner in runner")
-    expect(change.files.sole["services"]).to include("services" => { "github_runner" => installed.merge("target" => "repo:example-org/web-app") }, "runner_before" => installed)
+    expect(change.files.sole["services"]).to include("services" => { "github_runner" => installed.merge("target" => "repo:example-org/web-app") }, "runner_before" => installed,
+                                                     "runner_change" => true)
     expect(change.runner_before).to eq(installed)
     change.update!(state: "rejected")
 
@@ -171,11 +173,17 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     expect(dialog.at_css(".svc-df").text.squish).to eq("Opens a change for you to approve Cancel Open change")
     post remove_service_instance_path(vm), params: { services_request: { service: "github_runner" } }
     change = ChangeRequest.last
-    expect(change.files.sole["services"]).to include("services" => { "docker" => {} }, "uninstall" => [ "github_runner" ], "runner_before" => installed)
+    expect(change.files.sole["services"]).to include("services" => { "docker" => {} }, "uninstall" => [ "github_runner" ], "runner_before" => installed, "runner_change" => true)
     expect(change).to have_attributes(removes_runner?: true, removes_agent?: false, runner_before: installed)
 
-    InstanceService.update_all(services: { "github_runner" => installed.merge("runners" => 1) })
+    # A change of another service on a runner's instance doesn't touch the runner: its apply mints no token.
     change.update!(state: "rejected")
+    post remove_service_instance_path(vm), params: { services_request: { service: "docker" } }
+    expect(ChangeRequest.last.files.sole["services"].keys).not_to include("runner_change", "runner_before")
+    expect(ChangeRequest.last).to have_attributes(runner_change?: false, runner_before: nil)
+    ChangeRequest.last.update!(state: "rejected")
+
+    InstanceService.update_all(services: { "github_runner" => installed.merge("runners" => 1) })
     get instance_path(vm, tab: "github_runner", remove: "github_runner")
     expect(dialog.at_css(".svc-db").text.squish).to eq("The runner is deregistered from GitHub after its running job, then removed.")
   end

@@ -192,6 +192,33 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(yaml.safe_load((ROLE / "defaults/main.yml").read_text())["github_runner_user"], "runner")
 
 
+class OrderTest(unittest.TestCase):
+    """Everything the role refuses, it refuses before it changes anything on the instance."""
+
+    READ_ONLY = {"ansible.builtin.assert", "ansible.builtin.set_fact", "ansible.builtin.command", "ansible.builtin.slurp", "ansible.builtin.getent", "ansible.builtin.fail"}
+
+    def test_refusals_come_before_any_change(self):
+        plays = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+        names = [task["name"] for task in plays]
+        self.assertLess(names.index("Refuse what the role won't change"), names.index("Install the runners"))
+        before = [inner for task in plays[:names.index("Install the runners")] for inner in task.get("block", [task])]
+        self.assertEqual([task["name"] for task in before if "ansible.builtin.fail" in task], ["Refuse another runner service", "Refuse a user the role didn't create"])
+        for task in before:
+            modules = set(task) & {key for key in task if key.startswith("ansible.")}
+            self.assertTrue(modules <= self.READ_ONLY, task["name"])
+            if "ansible.builtin.command" in task:
+                self.assertIs(task["changed_when"], False, task["name"])
+        install = [inner["name"] for inner in plays[names.index("Install the runners")]["block"]]
+        self.assertNotIn("Refuse another runner service", install)
+
+    def test_the_admin_user_has_a_default(self):
+        task = tasks()["Check the inputs"]
+        self.assertIn("github_runner_user != (ansible_user | default('engineer'))", task["ansible.builtin.assert"]["that"])
+        base = {"github_runner_user": "engineer", "github_runner_target": "org:example-org", "github_runner_runners": 1, "github_runner_labels": ["deploy"], "role_path": str(ROLE)}
+        templating = with_vars(engine(base), task)
+        self.assertFalse(templating.evaluate_conditional(trust_as_template("github_runner_user != (ansible_user | default('engineer'))")))
+
+
 class InputsTest(unittest.TestCase):
     def check(self, **variables):
         task = tasks()["Check the inputs"]
@@ -354,18 +381,48 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse({"Unpack the release for the runner", "Stop the runner after its job", "Deregister the runner", "Register the runner",
                           "Check the runner's registration token is set", "Clear the runner's old registration"} & ran)
 
-    def test_tokens_only_through_the_environment_and_never_logged(self):
-        found = tasks("runner.yml")
-        for name, kind in (("Register the runner", "REGISTRATION"), ("Deregister the runner", "REMOVAL")):
+    def test_tokens_only_on_stdin_and_never_logged(self):
+        """The play's environment goes into the remote command line, which ps shows: tokens go in on stdin, read into
+        config.sh's own environment by the shell that runs it."""
+        found = {**{f"remove {name}": task for name, task in tasks("remove_runner.yml").items()}, **tasks("runner.yml")}
+        for name, kind in (("Register the runner", "REGISTRATION"), ("Deregister the runner", "REMOVAL"), ("remove Deregister the runner", "REMOVAL")):
             task = found[name]
             self.assertIs(task["no_log"], True)
             self.assertEqual(task["become_user"], "{{ github_runner_user }}")
-            self.assertEqual(task["environment"]["ACTIONS_RUNNER_INPUT_TOKEN"], f"{{{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_{kind}_TOKEN_' ~ github_runner_number) }}}}")
-            self.assertFalse([arg for arg in task["ansible.builtin.command"]["argv"] if "token" in str(arg).lower()])
+            self.assertNotIn("environment", task)
+            command = task["ansible.builtin.command"]
+            self.assertEqual(command["stdin"], f"{{{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_{kind}_TOKEN_' ~ github_runner_number) }}}}")
+            self.assertEqual(command["argv"][:4], ["sh", "-c", 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', "sh"])
         argv = found["Register the runner"]["ansible.builtin.command"]["argv"]
         variables = self.runner("register").available_variables
-        self.assertEqual([render(variables, arg) for arg in argv],
-                         ["./config.sh", "--unattended", "--url", "https://github.com/example-org", "--name", "runner-2", "--labels", "deploy", "--work", "_work", "--replace"])
+        self.assertEqual([render(variables, arg) for arg in argv[4:]],
+                         ["--unattended", "--url", "https://github.com/example-org", "--name", "runner-2", "--labels", "deploy", "--work", "_work", "--replace"])
+
+    def test_no_task_passes_a_token_in_its_environment_or_command_line(self):
+        def walk(items):
+            for item in items or []:
+                yield item
+                for key in ("block", "rescue", "always", "tasks"):
+                    yield from walk(item.get(key))
+        files = [*(ROLE / "tasks").glob("*.yml"), *(ROOT / name for name in ("runner_read.yml", "runner_restart.yml", "github_runner_remove.yml", "playbook.yml"))]
+        for path in files:
+            for task in walk(yaml.safe_load(path.read_text())):
+                self.assertNotIn("TOKEN", yaml.safe_dump(task.get("environment", {})), f"{path.name}: {task.get('name')}")
+                for module in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script"):
+                    args = task.get(module)
+                    shown = yaml.safe_dump({k: v for k, v in args.items() if k != "stdin"} if isinstance(args, dict) else args)
+                    self.assertNotIn("_TOKEN_", shown, f"{path.name}: {task.get('name')}")
+
+    def test_root_writes_nothing_inside_a_runners_folder(self):
+        found = tasks("runner.yml")
+        unpack = found["Unpack the release for the runner"]
+        self.assertEqual(unpack["become_user"], "{{ github_runner_user }}")
+        self.assertNotIn("owner", unpack["ansible.builtin.unarchive"])
+        self.assertEqual(found["Clear the runner's old registration"]["become_user"], "{{ github_runner_user }}")
+        self.assertEqual(found["Run the clean-up after every job"]["become_user"], "{{ github_runner_user }}")
+        empty = tasks("remove_runner.yml")["Empty the runner's folder"]
+        self.assertEqual((empty["become_user"], empty["ansible.builtin.command"]["argv"]),
+                         ("{{ github_runner_user }}", ["find", "{{ github_runner_folder }}", "-mindepth", "1", "-delete"]))
 
     def test_root_runs_nothing_from_a_runners_folder(self):
         """Root's own unit, whose program runs as the runners' user; installdependencies.sh from root's own copy; the
@@ -440,7 +497,7 @@ class RemoveTest(unittest.TestCase):
         deregister = found["Deregister the runner"]
         self.assertIs(deregister["no_log"], True)
         self.assertIs(deregister["failed_when"], False) # the worker deletes what's left in GitHub
-        self.assertEqual(deregister["environment"]["ACTIONS_RUNNER_INPUT_TOKEN"], "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}")
+        self.assertEqual(deregister["ansible.builtin.command"]["stdin"], "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}")
         self.assertEqual(found["Remove the runner's unit, folder and record"]["loop"],
                          ["/etc/systemd/system/{{ github_runner_service }}", "{{ github_runner_folder }}", "{{ github_runner_records }}/{{ github_runner_name }}.registered"])
         self.assertEqual(found["Leave the runner while it runs a job"]["when"], "(github_runner_stop.rc | default(0)) == 3")
@@ -452,6 +509,13 @@ class RemoveTest(unittest.TestCase):
         self.assertEqual(render(variables, found["Remove each runner"]["loop"]), ["runner-10", "runner-3", "runner-2", "runner-1"])
         self.assertEqual(found["Read which user the role created"]["ansible.builtin.slurp"]["src"], "{{ github_runner_records }}/user")
         self.assertEqual(found["Remove the runners' user"]["when"], "github_runner_user | length > 0")
+        names = list(found)
+        kill = found["Stop the runners' user's leftover processes"]
+        self.assertLess(names.index("Stop the runners' user's leftover processes"), names.index("Remove the runners' user"))
+        self.assertEqual(kill["ansible.builtin.command"]["argv"], ["pkill", "-KILL", "-u", "{{ github_runner_user }}"])
+        self.assertEqual(kill["failed_when"], "github_runner_killed.rc not in [0, 1]") # 1: nothing left to kill
+        self.assertEqual(found["Note the runners' user"]["ansible.builtin.set_fact"]["github_runner_user"],
+                         "{{ (github_runner_created.content | default('') | b64decode).strip() }}") # the name the role recorded
         play = yaml.safe_load((ROOT / "github_runner_remove.yml").read_text())[0]
         self.assertEqual(play["hosts"], "all")
         self.assertEqual(play["tasks"][0]["ansible.builtin.assert"]["that"], ["ansible_limit is defined", "ansible_play_hosts_all | length == 1"])

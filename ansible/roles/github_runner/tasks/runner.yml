@@ -30,13 +30,15 @@
          | github_runner_action((github_runner_record.content | b64decode) if github_runner_record.content is defined else none,
                                 github_runner_wanted) }}
 
+# As the runners' user, from root's 0644 copy of the checked release: root never writes inside a runner's folder, which a
+# job can change.
 - name: Unpack the release for the runner
+  become: true
+  become_user: "{{ github_runner_user }}"
   ansible.builtin.unarchive:
     src: "{{ github_runner_records }}/actions-runner-{{ github_runner_version }}.tar.gz"
     dest: "{{ github_runner_folder }}"
     remote_src: true
-    owner: "{{ github_runner_user }}"
-    group: "{{ github_runner_user }}"
     extra_opts: [--no-overwrite-dir] # keeps the folder's 0750 (R118-12)
     creates: "{{ github_runner_folder }}/config.sh"
   when: github_runner_action == 'register' and not ansible_check_mode
@@ -62,14 +64,15 @@
 # With a removal token for the target it was registered to, as its user. A failed removal (the runner already gone
 # from GitHub, say) doesn't stop the run: --replace registers it again by name, and the worker deletes any runner of
 # the install's names still left on the old target after the apply.
+# The token goes in on stdin (read into config.sh's environment), never in a command line or the play's environment,
+# which Ansible would put in the remote command ps shows.
 - name: Deregister the runner
   become: true
   become_user: "{{ github_runner_user }}"
   ansible.builtin.command:
-    argv: [./config.sh, remove]
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove]
     chdir: "{{ github_runner_folder }}"
-  environment:
-    ACTIONS_RUNNER_INPUT_TOKEN: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
   register: github_runner_removed
   changed_when: true
   failed_when: false
@@ -78,6 +81,8 @@
 
 # Removed locally either way, so the registration below starts clean. Removing a link a job left removes only the link.
 - name: Clear the runner's old registration
+  become: true
+  become_user: "{{ github_runner_user }}"
   ansible.builtin.file:
     path: "{{ github_runner_folder }}/{{ item }}"
     state: absent
@@ -95,14 +100,17 @@
     quiet: true
   when: github_runner_action != 'keep' and not ansible_check_mode
 
-# The token is a one-hour registration token. It goes through the environment, never a command line (R118-11), and
-# stays out of the log.
+# The token is a one-hour registration token. It goes in on stdin, never a command line (R118-11) or the play's
+# environment, and stays out of the log.
 - name: Register the runner
   become: true
   become_user: "{{ github_runner_user }}"
   ansible.builtin.command:
     argv:
-      - ./config.sh
+      - sh
+      - -c
+      - 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"'
+      - sh
       - --unattended
       - --url
       - "{{ github_runner_target | github_runner_url }}"
@@ -114,8 +122,7 @@
       - _work
       - --replace
     chdir: "{{ github_runner_folder }}"
-  environment:
-    ACTIONS_RUNNER_INPUT_TOKEN: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) }}"
   changed_when: true
   no_log: true
   when: github_runner_action != 'keep' and not ansible_check_mode

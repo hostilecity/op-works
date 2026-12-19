@@ -188,7 +188,9 @@ RSpec.describe Integrations::GithubApp do
       expect { client.delete_runners(target, %w[runner-1]) }.to raise_error(Runs::Failure, "GitHub wouldn't list example-org's runners (HTTP 403: Forbidden)")
       stub_request(:get, "#{github}/orgs/example-org/actions/runners?per_page=100&page=1").to_return(json({ runners: [ { id: 1, name: "runner-1" } ] }))
       stub_request(:delete, "#{github}/orgs/example-org/actions/runners/1").to_return(json({ message: "Busy" }, status: 422))
-      expect { client.delete_runners(target, %w[runner-1]) }.to raise_error(Runs::Failure, "GitHub wouldn't delete runner runner-1 from example-org (HTTP 422: Busy)")
+      expect(client.delete_runners(target, %w[runner-1])).to eq([]) # running a job: left, GitHub won't delete it
+      stub_request(:delete, "#{github}/orgs/example-org/actions/runners/1").to_return(json({ message: "Server Error" }, status: 500))
+      expect { client.delete_runners(target, %w[runner-1]) }.to raise_error(Runs::Failure, "GitHub wouldn't delete runner runner-1 from example-org (HTTP 500: Server Error)")
       token!({ permissions: { actions: "read", metadata: "read" } })
       stub_request(:get, "#{github}/installation/repositories?per_page=100&page=1").to_return(json({ message: "Bad credentials" }, status: 401))
       expect { client.jobs_access(target) }.to raise_error(Runs::Failure, "GitHub wouldn't list the installation's repositories (HTTP 401: Bad credentials)")

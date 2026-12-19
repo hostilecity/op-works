@@ -14,10 +14,11 @@ module Runs
   # its approval to the root's plan too, and applies Terraform, then Ansible, with the tunnel's credential in the
   # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel.
   #
-  # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): the play gets a registration token for each
-  # of its runners and removal tokens for the target being replaced, minted with the GitHub App; its Remove plays
-  # github_runner_remove.yml first, which deregisters every runner after its job. Once applied, any runner of the
-  # install's names left on a target it no longer belongs to is deleted.
+  # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): a change of the runner (or Check and
+  # approve's apply) gets a registration token for each of its runners and, best effort, removal tokens for the target
+  # being replaced, minted with the GitHub App before any play runs; its Remove plays github_runner_remove.yml first,
+  # which deregisters every runner after its job. Once the role has run, finished or not, any runner of the install's
+  # names left on a target it no longer belongs to is deleted.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
     include FleetEnrollment
@@ -62,20 +63,26 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
-          remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
-          remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+          # The runner's tokens first, before any play that removes something: a Remove's deregistration needs them.
           runner = runner_inputs(content)
-          env = env.merge(runner_env(log, change.instance_name, runner, change.runner_before))
-          remove_runner!(log, workspace, host, env, change) if change.removes_runner?
-          apply_tunnel(change, log, workspace) if terraform
-          env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
-          recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
-          drop_unused_host(run, log, change.root, change.instance_name)
-          unless recap&.finished?
-            raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
+          env = env.merge(runner_env(log, change, runner))
+          begin
+            remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
+            remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+            @runner_played = true
+            remove_runner!(log, workspace, host, env, change) if change.removes_runner?
+            apply_tunnel(change, log, workspace) if terraform
+            env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
+            drop_unused_host(run, log, change.root, change.instance_name)
+            unless recap&.finished?
+              raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
+            end
+          ensure
+            # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
+            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played
           end
 
-          sweep_runners(log, change.instance_name, runner, change.runner_before)
           change.update!(state: "applied")
           read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")
