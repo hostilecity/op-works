@@ -692,29 +692,29 @@
   blocked_by: []
 
 - key: VOLUMES-MOCKUPS
-  title: "Mockups: an instance's Storage card, rebuild and detached volumes"
+  title: "Mockups: the Disks screen, rebuild and unattached volumes"
   milestone: 9
   labels:
   - "area:console"
   covers: [FR-7.1, FR-7.2, FR-7.4]
   goal: "Screens for an instance's volumes, adding, growing and deleting one, placing services' paths on them, rebuilding on the current image, and detached volumes are approved before any view is built."
   done:
-  - "The storage*, request-volumes and services-v3-install-volumes mockups show the Settings tab's Storage card, its dialogs and states, Request instance's volumes and placement at install, at desktop and phone widths."
+  - "The disks*, storage, request-volumes and services-v3-install-volumes mockups show the Disks screen, its dialogs and states, the Settings tab, Request instance's volumes and placement at install, at desktop and phone widths."
   - "The rebuild says what is kept and replaced, the backup it runs first, and the second-factor skip."
   blocked_by: []
 
 - key: VOLUME-DISKS
-  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Storage card"
+  title: "FR-7.1, FR-7.4: volumes in the vm module, instance files and the Disks screen"
   milestone: 9
   labels:
   - "area:terraform"
   - "area:console"
   covers: [FR-7.1, FR-7.4, FR-5.5, AC-7.3]
-  goal: "An instance's volumes are added (from Settings or Request instance), grown and deleted through change requests, mounted at `/srv/<name>` by label, shown with their use on the Settings tab's Storage card, and kept detached on retire."
+  goal: "A top-level Disks screen lists every system disk and volume with its use; volumes are added, grown, deleted and attached there through change requests, mounted at `/srv/<name>` by label, and kept unattached on retire."
   done:
   - "Adding a volume writes it to the instance file, and after the apply it is mounted at `/srv/<name>`; growing it grows the filesystem online; the plan check refuses a shrink, a relabel and a deletion the change doesn't ask for."
-  - "Retiring keeps the volume's file; a new instance with the same name mounts it (AC-7.3). Deleting takes the typed name and a second factor, and is refused while a service has a path on the volume."
-  - "The Storage card and Request instance's Volumes step match the approved mockups at 1400 and 390 px; the Sizes card is off the Services tab, and the Disk signal and fill alert link to the Storage card."
+  - "Retiring keeps the volume's file, unattached; Attach puts it on any instance (AC-7.3). Deleting takes the typed name and a second factor, and is refused while a service has a path on the volume."
+  - "The Disks screen and Request instance's Volumes step match the approved mockups at 1400 and 390 px; Resize keeps vCPU and memory; the Sizes card is off the Services tab and the Disk signal and fill alert link to Disks."
   blocked_by: [VOLUMES-SPIKE, VOLUMES-MOCKUPS]
 
 - key: VOLUME-ROLES
@@ -743,6 +743,22 @@
   - "A VM with Postgres on a volume is rebuilt on a newer image and serves the same data with no restore (AC-7.1); the plan replaces only the VM (AC-7.2)."
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
+
+- key: MOUNT-MOVE
+  title: "FR-7.3: move one mount point from one disk to another"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "risk:high"
+  covers: [FR-7.3]
+  spec: specs/mount-move.md
+  goal: "A service path placed at install moves to another disk on the same instance (system disk to volume, volume to volume, or back): copied with rsync while it runs, a final sync with the service stopped, then the mount swapped."
+  done:
+  - "PostgreSQL's data directory moves from the system disk to a volume and back, serving the same data each time, with downtime only for the final sync; mockups are approved first."
+  - "A move to a disk without room is refused before anything changes; a failed copy leaves the service on its old path; the old copy stays until removed on purpose."
+  blocked_by: [VOLUME-DISKS, VOLUME-ROLES]
 
 - key: UBI-SPIKE
   title: "DEC-20: prove an Ubuntu 26.04 image on this ESXi host by hand"

@@ -29,11 +29,12 @@ Rejected:
 - A volume holds data that only its database backup covers; anything else on a volume is kept across rebuilds but not backed up.
 - Instances from before the console keep their data on the root disk until a runbook moves it onto a volume.
 
-## Amendment: shared volumes, placement at install, where volumes are added (VOLUMES-MOCKUPS, 2026-12-19; owner, 2026-12-19)
+## Amendment: shared volumes, placement at install, one Disks screen, explicit attach (VOLUMES-MOCKUPS, 2026-12-19; owner, 2026-12-19)
 
-Added on top of the decision above, which stands as it is: volumes are their own disk files kept across rebuild and retire, only grow, mount at `/srv/<name>` by label, and are deleted only by their own change with the name typed and a second factor.
+Added on top of the decision above, which stands except where the last point says otherwise. Volumes are still their own disk files, kept across rebuild and retire. They only grow, mount at `/srv/<name>` by label, and are deleted only by their own change, with the name typed and a second factor.
 
 - **A volume can be shared.** Several services' paths can be on one volume, each in its own folder under its mount, for example `/srv/data/postgresql/17` beside `/srv/data/docker` (owner, 2026-12-19).
-- **Paths are placed only at install.** A catalog role's data paths are placed when the service is installed: on a volume, or on the system disk by default. Nothing already on an instance is moved, and there is no move between volumes (owner, 2026-12-19).
-- **Where volumes are added:** the instance's Settings tab and Request instance (owner, 2026-12-19).
+- **Paths are placed only at install.** A catalog role's data paths are placed when the service is installed: on a volume, or on the system disk by default. Neither install nor edit moves anything already on an instance. Moving one mount point to another disk is MOUNT-MOVE, in the backlog; until it is built, placement at install is the only placement (owner, 2026-12-19).
+- **All disk management is on one Disks screen** in the main navigation. It lists every instance's system disk and every volume, attached or not. Growing a system disk, adding, growing, deleting and attaching a volume all happen there, and Resize keeps vCPU and memory only. Request instance can also add volumes (owner, 2026-12-19).
 - **Delete is refused while a service has a path on the volume** (owner, 2026-12-19).
+- **Volumes are attached only explicitly.** A volume goes on an instance only through Attach on the Disks screen, and **any current instance** can attach an unattached volume. This replaces two parts of the "Owned by one instance" point above: that a new instance requested with the same name can take a retired instance's volumes back, and that a volume is attached only to the instance named in its path. Retiring an instance still detaches and keeps its volumes, which show as unattached on the Disks screen (owner, 2026-12-19).

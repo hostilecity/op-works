@@ -17,6 +17,5 @@ Mockups: [`services-v3-install-volumes.html`](../../mockups/console/services-v3-
 - **Only at install.** The install dialog's Storage section, and the same inputs in Request instance's Services step, show each path with a dropdown: System disk (the default) and each volume with its mount point, and under it the path it will use. A dependency added with the service (Docker with PostgreSQL) shows its paths too. Editing an installed service shows the placement read-only; a services change that would change an installed service's path is refused on the server. Nothing is ever moved.
 - The services file records each placed path by volume name under the service; a path not listed is on the system disk.
 
-## Open questions
-
-1. **An instance with no volumes.** The install dialog's Storage section is left out (not drawn).
+- **An instance with no volumes** shows no Storage section: every path stays on the system disk (owner, 2026-12-19).
+- Moving a placed path later is MOUNT-MOVE, not this issue.

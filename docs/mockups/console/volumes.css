@@ -55,3 +55,26 @@
 .ip .kr > div{flex:1 1 220px}
 .ip .kr ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.6}
 .ip ol.steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;line-height:1.5}
+/* The Disks screen (owner, 2026-12-19): every disk in one table. */
+.ip .dh-top{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.ip .dh-top h1{margin:0;font-size:24px;font-weight:500}
+.ip .dh-top .aside{margin-left:auto}
+.ip .tw{overflow-x:auto;padding:4px 16px}
+.ip table.dt td.u{min-width:150px}
+.ip table.dt td.u .bar{margin:4px 0 5px}
+.ip table.dt td.hl .chip{margin:0 4px 4px 0}
+.ip table.dt td.ac{text-align:right}
+.ip table.dt td.ac > *{margin-left:6px}
+.ip table.dt .btn2[disabled]{opacity:.45;cursor:not-allowed}
+.ip .mk-top select.fld{height:36px}
+.ip .stack-figs{display:flex;flex-direction:column;gap:28px}
+.ip .stack-figs figure{margin:0;display:flex;flex-direction:column;gap:10px}
+.ip .stack-figs figcaption{font-size:12.5px;color:var(--muted)}
+.ip .stack-figs figcaption b{color:var(--ink);font-weight:600}
+.dlg .fld.bad{border-color:var(--bad)}
+@media (max-width:760px){
+  .ip .dh-top .aside{margin-left:0;order:3;flex-basis:100%}
+  .ip table.dt td.u{min-width:0;flex-basis:100%}
+  .ip table.dt td.ac{margin-left:0;text-align:left}
+  .ip table.dt td.ac > *:first-child{margin-left:0}
+}
