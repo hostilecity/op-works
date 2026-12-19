@@ -1,0 +1,28 @@
+---
+# Removing the GitHub runner (RUNNER-REGISTRATION-SCOPE): a services change that takes github_runner out of an
+# instance's services file is applied by the worker's service_apply run, which plays this, limited to that instance,
+# before playbook.yml (which no longer lists the runner for it), with a removal token for each runner in the
+# environment (OP_WORKS_RUNNER_REMOVAL_TOKEN_<n>), minted for the target of the last applied services file. Each
+# runner is deregistered after its running job, then its service and folder are removed (roles/github_runner,
+# tasks/uninstall.yml). The inventory no longer groups the instance under github_runner, so this play names every host
+# and relies on --limit:
+#   ansible-playbook github_runner_remove.yml --limit <host> [--check]
+- name: Remove the GitHub runner
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  tasks:
+    # Never every host at once: without --limit this play would remove every instance's runners.
+    - name: Refuse more than one host
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+        fail_msg: Name exactly one host with --limit.
+        quiet: true
+      run_once: true
+
+    - name: Remove the runners
+      ansible.builtin.include_role:
+        name: github_runner
+        tasks_from: uninstall

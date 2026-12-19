@@ -1,0 +1,4 @@
+---
+# The runners' one shared user, when the services file names none (the console always writes it: the User input,
+# runner by default, fixed after install). A default, so the inventory's github_runner_user comes first.
+github_runner_user: runner

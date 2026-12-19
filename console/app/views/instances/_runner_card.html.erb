@@ -1,26 +1,30 @@
-<%# The Runner card (SERVICE-TABS-RUNNER): what the VM says of the runner, and Restart runner, which opens its dialog. %>
-<%# locals: (instance:, read:) %>
+<%# The Registration card (RUNNER-REGISTRATION-SCOPE; mockup services-v3-runner-registered.html): the one target, the count
+    and the shared labels as main has them, the runners' version, user and Docker from the instance; Change registration
+    and Restart runners, which restarts every runner after its own job. %>
+<%# locals: (instance:, marketplace:, entry:, read:) %>
+<% inputs = marketplace.current[entry.name].to_h %>
+<% target = RunnerTarget.parse(inputs["target"]) %>
 <% vm = read&.vm || {} %>
 <% restart = runner_run(instance, "runner_restart") %>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="runner_heading" id="runner_card">
-  <h2 id="runner_heading" class="text-base font-medium">Runner</h2>
-  <dl class="svc-dl">
-    <dt>Name</dt><dd class="font-mono text-xs"><%= vm["runner_name"] || "—" %></dd>
-    <dt>Repository</dt><dd><%= vm["repository"] || "—" %></dd>
-    <dt>Labels</dt><dd><% if read %><% read.labels.each do |label| %><span class="chip rn-label"><%= label %></span> <% end %><% else %>—<% end %></dd>
+<section class="pg-sec" aria-labelledby="runner_heading" id="runner_card">
+  <div class="pg-sec-h"><h2 id="runner_heading">Registration</h2></div>
+  <dl class="pg-kv">
+    <dt>Registered to</dt><dd><% if target %><%= target.org? ? "Organization" : "Repository" %> <%= link_to target.name, target.url, class: "text-primary", rel: "noopener" %><% else %>—<% end %></dd>
+    <dt>Runners</dt><dd><%= inputs["runners"] || "—" %></dd>
+    <dt>Labels</dt><dd class="font-mono text-xs"><%= (RunnerRead::DEFAULT_LABELS + Array(inputs["labels"])).join(", ") %></dd>
     <dt>Version</dt><dd><%= vm["version"] || "—" %></dd>
-    <dt>Runs as</dt><dd class="font-mono text-xs"><%= vm["user"].presence || "—" %></dd>
+    <dt>Runs as</dt><dd class="font-mono text-xs"><%= inputs["user"].presence || vm["user"].presence || "—" %></dd>
     <dt>Docker</dt><dd><%= read ? runner_docker(vm) : "—" %></dd>
   </dl>
   <% if restart && !restart.finished? %>
-    <p class="text-[13px]" id="runner_restarting"><%= status(:warn, "Restarting") %> once the current job ends: <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "text-primary" %></p>
-  <% else %>
-    <% if restart&.state == "failed" %>
-      <p class="text-[13px]" id="runner_restart_failed" role="status"><%= status(:fail, "The last restart failed") %>: <%= restart.summary.presence || restart.failure_text %> <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "text-primary" %></p>
-    <% end %>
-    <div class="flex flex-wrap gap-2">
-      <%= link_to restart&.state == "failed" ? "Retry restart" : "Restart runner", instance_path(instance, tab: "github_runner", restart: "runner"), id: "restart_runner", class: "btn-outline btn-sm2" %>
-    </div>
-    <p class="hint text-[12.5px]">Waits for the current job to end, then restarts the service.</p>
+    <p class="mt-3 text-[13px]" id="runner_restarting"><%= status(:warn, "Restarting") %> each runner once its job ends: <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "text-primary" %></p>
+  <% elsif restart&.state == "failed" %>
+    <p class="mt-3 text-[13px]" id="runner_restart_failed" role="status"><%= status(:fail, "The last restart failed") %>: <%= restart.summary.presence || restart.failure_text %> <%= link_to "#{restart.job_type.humanize} ##{restart.id}", run_path(restart), class: "text-primary" %></p>
   <% end %>
+  <div class="pg-actions">
+    <%= link_to "Change registration", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "btn-outline btn-sm2" %>
+    <% unless restart && !restart.finished? %>
+      <%= link_to restart&.state == "failed" ? "Retry restart" : "Restart runners", instance_path(instance, tab: entry.name, restart: "runner"), id: "restart_runner", class: "btn-outline btn-sm2" %>
+    <% end %>
+  </div>
 </section>

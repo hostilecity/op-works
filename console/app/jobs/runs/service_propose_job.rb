@@ -69,10 +69,11 @@ module Runs
 
     # The fleet agent's uninstall, checked too when the change removes it (FLEET-AGENT-SERVICE); Cloudflare Tunnel's
     # (CLOUDFLARE-TUNNEL-SERVICE).
-    def removal_summary(recap, tunnel: false)
-      what = tunnel ? "Cloudflare Tunnel's removal" : "The fleet agent's uninstall"
+    def removal_summary(recap, tunnel: false, runner: false)
+      what = if tunnel then "Cloudflare Tunnel's removal" elsif runner then "The GitHub runner's removal" else "The fleet agent's uninstall" end
       return "#{what}: its check didn't finish; read the log before approving." unless recap&.finished?
       return "#{what} checked: on apply, Ansible stops cloudflared, then Terraform destroys the tunnel." if tunnel
+      return "#{what} checked: on apply, each runner is deregistered from GitHub after its running job, then removed." if runner
 
       "#{what} checked: on apply, Ansible runs fleet-agent uninstall, then the worker retires its host in fleet-cmdb."
     end
@@ -87,10 +88,12 @@ module Runs
       env = secret_env(log)
       removal = change.removes_agent? ? playbook(log, workspace, host, env, check: true, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? playbook(log, workspace, host, env, check: true, file: "cloudflare_tunnel_remove.yml") : nil
+      runner_removal = change.removes_runner? ? playbook(log, workspace, host, env, check: true, file: "github_runner_remove.yml") : nil
       recap = playbook(log, workspace, host, env, check: true)
       summary = check_summary(recap)
       summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
       summary = "#{summary} #{removal_summary(tunnel_removal, tunnel: true)}" if change.removes_tunnel?
+      summary = "#{summary} #{removal_summary(runner_removal, runner: true)}" if change.removes_runner?
       services = ServicesPlan.for(content, ansible_tree(log, workspace), summary)
       plan = terraform ? TunnelPlan.for(services, terraform) : services
       run.update_columns(summary: plan.summary)

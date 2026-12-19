@@ -1,0 +1,161 @@
+module Integrations
+  # The GitHub App integration (RUNNER-REGISTRATION-SCOPE, ADR 0003 as amended): the console's GitHub integration for
+  # runner registration. Two halves:
+  #
+  # - What its last passing test found (accounts, ready?), read from the integration row by the web app, which never
+  #   calls GitHub: the accounts the app is installed on, each with its type and repositories, for the runner's dropdowns.
+  # - The worker's client (new), with the app's private key, which only the worker opens: it signs in as the app (a JWT)
+  #   and mints an installation token for each use, narrowed to that use's repository and permissions: Self-hosted
+  #   runners for one organization, or Administration for one repository, to mint a runner's registration or removal
+  #   token, list the target's runners or delete one; Actions and Metadata, read only, to read jobs. Every failure is
+  #   Runs::Failure with GitHub's own short message, never a header or a token.
+  class GithubApp
+    API = "https://api.github.com".freeze
+    KEY = "github_app".freeze
+    Account = Data.define(:login, :type, :repositories) do
+      def org? = type == "Organization"
+    end
+    # The permissions each installation needs (Checks::GithubApp), by GitHub's names: the infrastructure repository's
+    # (GITHUB-APP-REPLACES-TOKEN), repository runners' and the jobs read; organizations also need Self-hosted runners.
+    PERMISSIONS = { "contents" => "write", "pull_requests" => "write", "administration" => "write", "actions" => "read", "metadata" => "read" }.freeze
+    ORG_PERMISSIONS = { "organization_self_hosted_runners" => "write" }.freeze
+    PERMISSION_LABELS = { "contents" => "Contents", "pull_requests" => "Pull requests", "administration" => "Administration", "actions" => "Actions",
+                          "metadata" => "Metadata", "organization_self_hosted_runners" => "Self-hosted runners" }.freeze
+    LEVELS = %w[read write admin].freeze
+    PAGES = 10
+
+    def self.integration = Integration.for(KEY)
+
+    # Its last test passed, after the private key now saved was set.
+    def self.ready?(integration = self.integration)
+      integration.set_up? && integration.last_check_state == "passed" && integration.last_checked_at.present? && integration.last_checked_at >= integration.credential_set_at
+    end
+
+    # The accounts the last passing test found, in login order; [] without one.
+    def self.accounts(integration = self.integration)
+      return [] unless ready?(integration)
+
+      found = integration.check_results.filter_map { _1["installations"] if _1["ok"] }.first.to_h
+      found.map { |login, values| Account.new(login:, type: values.to_h["type"].to_s, repositories: values.to_h["repositories"].to_s.split(",").sort) }.sort_by { _1.login.downcase }
+    end
+
+    def self.account(login, integration = self.integration) = accounts(integration).find { _1.login.casecmp?(login.to_s) }
+
+    # Why target can't be registered, or nil: an account the last test didn't find, an organization's whole for a user
+    # account, or a repository the app can't see.
+    def self.target_refusal(target, integration = self.integration)
+      return "Set up the GitHub integration in Settings, Integrations first." unless ready?(integration)
+
+      account = account(target.account, integration)
+      return "The GitHub App isn't installed on #{target.account}, as of its last test." unless account
+      return "#{account.login} is a user account: register its runners to one repository." if target.org? && !account.org?
+      return nil if target.org? || account.repositories.any? { _1.casecmp?(target.name) }
+
+      "The GitHub App can't see #{target.name}, as of its last test."
+    end
+
+    # GitHub's levels compared: write grants read, admin grants write.
+    def self.grants?(granted, needed) = LEVELS.index(granted.to_s).to_i >= LEVELS.index(needed.to_s).to_i && LEVELS.include?(granted.to_s)
+
+    # The JWT GitHub accepts for an app: RS256, issued a minute back for clock drift, valid nine minutes.
+    def self.jwt(app_id, key, now: Time.current)
+      encode = ->(value) { Base64.urlsafe_encode64(value, padding: false) }
+      signed = [ { alg: "RS256", typ: "JWT" }, { iat: now.to_i - 60, exp: now.to_i + 540, iss: app_id.to_s } ].map { encode.(_1.to_json) }.join(".")
+      "#{signed}.#{encode.(key.sign(OpenSSL::Digest.new('SHA256'), signed))}"
+    end
+
+    # The worker's client. settings: the integration's; key: its private key, as the worker opened it. on_token: called
+    # with each token minted, before it is used, so the run's log masks it.
+    def initialize(settings:, key:, beat: -> { }, on_token: ->(_) { })
+      @app_id = settings.fetch("app_id")
+      @key = OpenSSL::PKey::RSA.new(key)
+      @http = Http.new(beat:)
+      @on_token = on_token
+    rescue OpenSSL::PKey::PKeyError
+      raise Runs::Failure.new("error", "the GitHub App's private key can't be read: save it again in Settings, Integrations")
+    end
+
+    # A registration or removal token for a runner of target (kind: :registration or :remove), with a token narrowed to
+    # what minting it needs.
+    def runner_token(target, kind)
+      token = installation_token(target, runner_permissions(target))
+      response = call(:post, "#{target.api_path}/actions/runners/#{kind == :remove ? 'remove-token' : 'registration-token'}", token:)
+      refuse(response, "mint a #{kind == :remove ? 'removal' : 'registration'} token for #{target.name}") unless response.status == 201
+      response.json.fetch("token").to_s.tap { @on_token.call(_1) }
+    end
+
+    # Deletes the target's runners named in names, as GitHub lists them now; returns the names deleted.
+    def delete_runners(target, names)
+      token = installation_token(target, runner_permissions(target))
+      found = runners(target, token).select { names.include?(_1["name"]) }
+      found.each do |runner|
+        response = call(:delete, "#{target.api_path}/actions/runners/#{Integer(runner['id'])}", token:)
+        refuse(response, "delete runner #{runner['name']} from #{target.name}") unless response.status == 204 || response.status == 404
+      end
+      found.map { _1["name"] }
+    end
+
+    # The repositories whose workflow runs hold target's jobs, and a token that reads them (Actions and Metadata, read):
+    # the one repository, or every repository the installation sees in the organization.
+    def jobs_access(target)
+      permissions = { "actions" => "read", "metadata" => "read" }
+      return [ [ target.name ], installation_token(target, permissions) ] unless target.org?
+
+      token = installation_token(target, permissions)
+      [ installation_repositories(token).select { _1.split("/").first.casecmp?(target.name) }, token ]
+    end
+
+    private
+
+    def runner_permissions(target) = target.org? ? { "organization_self_hosted_runners" => "write" } : { "administration" => "write" }
+
+    # An installation token for target's account, narrowed to permissions and, for a repository, to that repository.
+    def installation_token(target, permissions)
+      found = call(:get, "#{target.api_path}/installation", jwt: true)
+      refuse(found, "find the GitHub App's installation on #{target.name}") unless found.ok?
+      body = { permissions:, repositories: ([ target.repository_name ] unless target.org?) }.compact
+      response = call(:post, "/app/installations/#{Integer(found.json.fetch('id'))}/access_tokens", body:, jwt: true)
+      refuse(response, "mint an installation token for #{target.name}") unless response.status == 201
+      response.json.fetch("token").to_s.tap { @on_token.call(_1) }
+    end
+
+    def runners(target, token)
+      (1..PAGES).each_with_object([]) do |page, found|
+        response = call(:get, "#{target.api_path}/actions/runners?per_page=100&page=#{page}", token:)
+        refuse(response, "list #{target.name}'s runners") unless response.ok?
+        listed = Array(response.json["runners"]).select { _1.is_a?(Hash) }
+        found.concat(listed)
+        break found if listed.size < 100
+      end
+    end
+
+    def installation_repositories(token)
+      (1..PAGES).each_with_object([]) do |page, found|
+        response = call(:get, "/installation/repositories?per_page=100&page=#{page}", token:)
+        refuse(response, "list the installation's repositories") unless response.ok?
+        listed = Array(response.json["repositories"]).filter_map { _1["full_name"].to_s.presence if _1.is_a?(Hash) }
+        found.concat(listed)
+        break found if listed.size < 100
+      end
+    end
+
+    def call(method, path, token: nil, body: nil, jwt: false)
+      bearer = jwt ? self.class.jwt(@app_id, @key) : token
+      headers = { "Authorization" => "Bearer #{bearer}", "Accept" => "application/vnd.github+json", "X-GitHub-Api-Version" => "2022-11-28" }
+      return @http.public_send(method, "#{API}#{path}", headers:) if %i[get delete].include?(method)
+
+      @http.post("#{API}#{path}", body: (body || {}).to_json, headers: headers.merge("Content-Type" => "application/json"))
+    rescue Http::Unreachable => e
+      raise Runs::Failure.new("error", "GitHub: #{e.message}")
+    end
+
+    def refuse(response, what)
+      said = begin
+        response.json["message"].to_s.first(200).presence
+      rescue Http::Unreachable
+        nil
+      end
+      raise Runs::Failure.new("error", "GitHub wouldn't #{what} (HTTP #{response.status}#{": #{said}" if said})")
+    end
+  end
+end

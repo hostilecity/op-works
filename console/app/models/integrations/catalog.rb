@@ -18,7 +18,11 @@ module Integrations
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
     end
-    Provider = Data.define(:key, :label, :fields, :secret, :checker_name, :checks) do
+    # note: one line under the credential (the GitHub App's permissions). compact: its page shows only its fields and its
+    # last test, as its mockup has it (integrations-github-app.html, owner 2026-12-19: help text kept to a minimum).
+    Provider = Data.define(:key, :label, :fields, :secret, :checker_name, :checks, :note, :compact) do
+      def initialize(note: nil, compact: false, **rest) = super
+
       def checker = checker_name.constantize
 
       def field(name) = fields.find { _1.name == name.to_s }
@@ -42,6 +46,9 @@ module Integrations
     UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
     # A :key_secret credential's two boxes, each with what it must look like: typed apart, sealed together as key:secret.
     KEY_SECRET = { "key" => [ "API key", /\A[A-Za-z0-9+\/=]{16,128}\z/ ], "secret" => [ "API secret", /\A[A-Za-z0-9+\/=]{16,256}\z/ ] }.freeze
+    # A GitHub App's private key as GitHub gives it (the .pem file): PKCS#1, or PKCS#8.
+    PEM_PRIVATE_KEY = /\A-----BEGIN (RSA )?PRIVATE KEY-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END \1PRIVATE KEY-----\z/
+    APP_ID = /\A[1-9][0-9]{0,11}\z/
     SSH_PRIVATE_KEY = /\A-----BEGIN OPENSSH PRIVATE KEY-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END OPENSSH PRIVATE KEY-----\z/
 
     PROVIDERS = [
@@ -67,8 +74,20 @@ module Integrations
         secret: Secret.new(name: "password", label: "Password"),
         checks: [ "Signs in to the host's vSphere API", "Holds Host.Config.Network for tenants' port groups, and can't manage VMs, change other host configuration or change permissions" ]
       ),
+      # The GitHub App (RUNNER-REGISTRATION-SCOPE, ADR 0003 as amended): it registers runners and fills their dropdowns.
+      # The infrastructure repository is for GITHUB-APP-REPLACES-TOKEN; until then the token below does that work.
       Provider.new(
-        key: "github", label: "GitHub", checker_name: "Integrations::Checks::Github",
+        key: "github_app", label: "GitHub", checker_name: "Integrations::Checks::GithubApp", compact: true,
+        fields: [
+          Field.new(name: "app_id", label: "App ID", kind: :app_id),
+          Field.new(name: "repository", label: "Infrastructure repository", kind: :repository, hint: "owner/name")
+        ],
+        secret: Secret.new(name: "private_key", label: "Private key", kind: :pem, hint: "The .pem file from the app's settings"),
+        note: "Permissions: Contents, Pull requests, Self-hosted runners, Administration (read/write); Actions, Metadata (read)",
+        checks: [ "Signs in as the app and lists its installations and their repositories", "Each installation has the app's permissions" ]
+      ),
+      Provider.new(
+        key: "github", label: "GitHub token", checker_name: "Integrations::Checks::Github",
         fields: [ Field.new(name: "repository", label: "Repository", kind: :repository, hint: "owner/name") ],
         secret: Secret.new(name: "token", label: "Fine-grained token",
                            hint: "Only this repository. Repository permissions: Contents and Pull requests, Read and write; Actions, Read-only (NFR-1)"),
@@ -193,6 +212,7 @@ module Integrations
       when :username then match(value, USERNAME, "must be a user name: letters, digits and . _ @ \\ -")
       when :unix_user then match(value, UNIX_USER, "must be a Linux user name: lowercase letters, digits, _ and -")
       when :repository then match(value, REPOSITORY, "must be owner/name")
+      when :app_id then match(value, APP_ID, "must be the app's ID, a number")
       when :bucket then match(value, BUCKET, "must be a bucket name")
       when :prefixes then prefixes(value)
       when :url then url(value)
@@ -274,6 +294,9 @@ module Integrations
       return [ nil, "is too long" ] if value.bytesize > 16_384
 
       case secret.kind
+      when :pem
+        value = value.strip.gsub("\r\n", "\n")
+        value.match?(PEM_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be the app's private key (-----BEGIN RSA PRIVATE KEY-----)" ]
       when :ssh_private_key
         value = value.strip.gsub("\r\n", "\n")
         value.match?(SSH_PRIVATE_KEY) ? [ "#{value}\n", nil ] : [ nil, "must be an OpenSSH private key (-----BEGIN OPENSSH PRIVATE KEY-----)" ]

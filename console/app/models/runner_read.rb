@@ -1,10 +1,12 @@
-# What the latest runner_read found on one VM with the GitHub runner (SERVICE-TABS-RUNNER, FR-4.2): one row per VM,
-# replaced by each read. Status and the current job come from the VM (vm); the last jobs from GitHub's jobs API (jobs),
-# kept for a week, with the workflow runs already read (scanned_runs) so a read asks GitHub only about new ones.
+# What the latest runner_read found on one VM with the GitHub runner (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE,
+# FR-4.2): one row per VM, replaced by each read. Each runner's status and current job come from the VM (vm, its
+# runners); the last jobs of every runner from GitHub's jobs API (jobs, each with its repository and runner), kept for a
+# week, with the workflow runs already read (scanned_runs) so a read asks GitHub only about new ones.
 #
-# online: the service is active and no job runs. busy: a job runs. offline: the service isn't active, or the runner
-# isn't installed or registered. unreachable: the read couldn't reach the VM. failed: the read failed otherwise. The
-# last two keep what the read before them found (vm, jobs), which the tab shows as older.
+# A runner is online when its service is active and registered and no job runs, busy while a job runs, and offline
+# otherwise. The read's state: busy while any runner is busy, online while any is online, offline otherwise (no runner,
+# or none active); unreachable when the read couldn't reach the VM, failed when it failed otherwise. The last two keep
+# what the read before them found (vm, jobs), which the tab shows as older.
 class RunnerRead < ApplicationRecord
   STATES = %w[online busy offline unreachable failed].freeze
   # The jobs kept, and counted on the tab.
@@ -21,6 +23,19 @@ class RunnerRead < ApplicationRecord
   validates :tenant, :name, presence: true
 
   def self.for(instance) = find_by(tenant: instance.tenant, name: instance.name)
+
+  # A runner's status from the VM: online, busy or offline.
+  def self.status_of(runner)
+    return "offline" unless runner["service"] && runner["registered"] && runner["active_state"] == "active"
+
+    runner["worker_seconds"] ? "busy" : "online"
+  end
+
+  # The read's state from the VM's runners.
+  def self.state_of(vm)
+    statuses = Array(vm["runners"]).map { status_of(_1) }
+    %w[busy online].find { statuses.include?(_1) } || "offline"
+  end
 
   # Saves a read of the VM over the one before it. vm: nil keeps the previous read's (an unreachable or failed read).
   def self.record!(tenant:, name:, run:, state:, vm: nil, github: nil, now: Time.current)
@@ -40,13 +55,17 @@ class RunnerRead < ApplicationRecord
 
   def labels = DEFAULT_LABELS + Array(vm["labels"])
 
-  # The job running now, from the VM (its name and how long it has run), with what GitHub says of it when GitHub lists
-  # it as in progress on this runner: workflow, run, ref and link. nil unless busy.
-  def current_job
-    return nil unless busy?
+  # The install's one target, as main's services file had it at the read.
+  def target = RunnerTarget.parse(vm["target"])
 
-    github = jobs.find { _1["status"] == "in_progress" && (vm["job"].nil? || _1["name"] == vm["job"]) }
-    { "name" => vm["job"] || github&.dig("name"), "seconds" => vm["worker_seconds"], "github" => github }
+  # Each runner from the VM with its status and, while busy, its job: its name and how long it has run, with what GitHub
+  # says of it when GitHub lists it as in progress on that runner (workflow, repository, link).
+  def runners
+    Array(vm["runners"]).map do |runner|
+      status = self.class.status_of(runner)
+      github = jobs.find { _1["status"] == "in_progress" && _1["runner"] == runner["name"] && (runner["job"].nil? || _1["name"] == runner["job"]) } if status == "busy"
+      runner.merge("status" => status, "github" => github)
+    end
   end
 
   # The kept jobs started within the window before now, newest first.

@@ -15,7 +15,9 @@
 <% else %>
   <%= render "service_about", instance:, marketplace:, entry: %>
 <% end %>
-<% if params[:edit] == entry.name && entry.inputs.any? %>
+<% if params[:edit] == entry.name && entry.runner? %>
+  <%= render "runner_dialog", instance:, marketplace:, entry:, operation: "edit" %>
+<% elsif params[:edit] == entry.name && entry.inputs.any? %>
   <%= render "service_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:remove] == entry.name %>
   <%= render "service_remove", instance:, marketplace:, entry: %>

@@ -452,12 +452,16 @@
   .rn-tile .v { @apply text-[17px] font-semibold break-words; }
   .rn-tile .s { @apply text-[12.5px] text-muted; }
   .rn-label { @apply mr-1 mb-1 font-mono; }
+  /* RUNNER-REGISTRATION-SCOPE (mockup services-v3-runner-registered.html): each runner's row and job's repository. */
+  .rn-sub { @apply block font-mono text-xs leading-[17px] text-muted; }
   /* The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel.html): a state with its dot, and the journal. */
   .tn-stt { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
   .tn-stt::before { @apply size-2 rounded-full bg-ok content-['']; }
   .tn-stt.warn::before { @apply bg-[#d29b00]; }
   .tn-stt.bad::before { @apply bg-fail; }
   .tn-stt.off::before { @apply bg-[#b7c0c9]; }
+  .tn-stt.busy::before { @apply bg-primary; }
+  .tn-stt.info::before { @apply bg-primary; }
   .tn-logs { @apply m-0 overflow-x-auto rounded-lg bg-[#1b1f24] px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d7dde3]; }
   .tn-logs .t { @apply text-[#8b949e]; }
   .tn-logs .e { @apply text-[#ff9b93]; }
@@ -480,6 +484,7 @@
   .svc-db { @apply flex flex-col gap-3.5 px-5 pt-2 pb-[18px]; }
   .svc-db h3 { @apply text-[12.5px] font-semibold tracking-[.02em] text-muted; }
   .svc-df { @apply flex flex-wrap items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3; }
+  .svc-df .l { @apply mr-auto text-[12.5px] text-muted; }
   .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
   .svc-dep .t { @apply min-w-0 flex-1; }
   .svc-callout { @apply rounded-lg bg-[#fff4d6] px-3 py-2.5 text-[13px] text-[#3d2c00]; }
@@ -488,6 +493,9 @@
   .svc-grid2 { @apply grid grid-cols-2 gap-3 max-sm:grid-cols-1; }
   .svc-f { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
   .svc-f .fld, .pk-x .fld { @apply w-full; }
+  .svc-f .h { @apply text-xs text-muted; }
+  .svc-f legend { @apply p-0; }
+  .svc-opt[hidden], .svc-f[hidden] { @apply hidden; }
   .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
   .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
   .svc-opt span { @apply text-[12.5px] text-muted; }

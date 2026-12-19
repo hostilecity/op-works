@@ -132,12 +132,26 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
 
     def test_runner_inputs(self):
-        good = "docker: {}\ngithub_runner:\n  repository: hostilecity/op-works\n  labels: [op-works-ci]\n"
+        """RUNNER-REGISTRATION-SCOPE: one target (an organization or one repository), a count of runners up to the entry's
+        max, the shared labels, and a user that is never root or a name the entry reserves."""
+        good = "docker: {}\ngithub_runner:\n  target: org:example-org\n  runners: 3\n  labels: [deploy]\n  user: runner\n"
         self.path.write_text(generated(good))
         found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
-        self.assertEqual((found["github_runner_labels"], roles), (["op-works-ci"], ["docker", "github_runner"]))
-        self.refused(generated(good.replace("op-works-ci", "Op_CI")), "valid labels")
-        self.refused(generated(good.replace("hostilecity/op-works", "op-works")), "valid repository")
+        self.assertEqual((found["github_runner_target"], found["github_runner_runners"], found["github_runner_labels"], found["github_runner_user"], roles),
+                         ("org:example-org", 3, ["deploy"], "runner", ["docker", "github_runner"]))
+        self.path.write_text(generated(good.replace("org:example-org", "repo:example-org/web-app").replace("  user: runner\n", "")))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual(found["github_runner_target"], "repo:example-org/web-app")
+        self.assertNotIn("github_runner_user", found)
+        self.refused(generated(good.replace("deploy", "Op_CI")), "valid labels")
+        for target in ("example-org", "org:example-org/web-app", "repo:example-org", "user:jane-doe", "org:-bad"):
+            self.refused(generated(good.replace("org:example-org", target)), "valid runner_target")
+        for runners in ("0", "21", "'2'", "true"):
+            self.refused(generated(good.replace("runners: 3", f"runners: {runners}")), "valid count")
+        for user in ("root", "postgres", "cloudflared", "Runner", "9runner", "a" * 33):
+            self.refused(generated(good.replace("user: runner", f"user: {user}")), "valid unix_user")
+        self.refused(generated(good.replace("  runners: 3\n", "")), "github_runner.runners is required")
+        self.refused(generated(good + "  registration_token: {secret: RUNNER_TOKEN}\n"), "has no input registration_token")
 
     def test_fleet_agent(self):
         """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, its token never in the file. Its one input is the

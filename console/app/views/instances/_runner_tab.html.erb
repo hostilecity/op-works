@@ -1,13 +1,22 @@
-<%# The GitHub runner tab (SERVICE-TABS-RUNNER; mockup services-v3-runner.html): the read's age and tiles, then the
-    current and last jobs beside the Runner card and the About card. %>
+<%# The GitHub runner tab (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE; mockup services-v3-runner-registered.html): the
+    read's age and tiles, then each runner and the last jobs of every runner beside the Registration card (with Change
+    registration and Restart runners) and About (Remove). %>
 <%# locals: (instance:, marketplace:, entry:, read:) %>
 <div class="flex flex-col gap-4">
   <%= render "runner_status", instance:, read: %>
-  <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
-    <div class="flex min-w-0 flex-col gap-4"><%= render "runner_jobs", instance:, read: %></div>
-    <div class="flex min-w-0 flex-col gap-4">
-      <%= render "runner_card", instance:, read: %>
-      <%= render "service_about", instance:, marketplace:, entry: %>
+  <div class="pg-cols">
+    <div class="pg-panel"><%= render "runner_jobs", instance:, marketplace:, read: %></div>
+    <div class="pg-panel">
+      <%= render "runner_card", instance:, marketplace:, entry:, read: %>
+      <section class="pg-sec" aria-labelledby="about_heading" id="runner_about">
+        <div class="pg-sec-h"><h2 id="about_heading">About</h2></div>
+        <% if (refusal = marketplace.request.refusal) %>
+          <p class="pg-small mb-2.5"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
+        <% end %>
+        <div class="flex flex-wrap gap-2">
+          <%= link_to "Remove GitHub runner", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
+        </div>
+      </section>
     </div>
   </div>
 </div>

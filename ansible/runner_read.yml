@@ -1,12 +1,14 @@
 ---
-# A GitHub runner's state, read-only (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_read run, limited to one host,
-# every 5 minutes and by the tab's Refresh. Prints one line the worker reads back: OP_WORKS_RUNNER {...}.
+# The GitHub runners' state, read-only (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE, FR-4.2): the console's
+# runner_read run, limited to one host, every 5 minutes and by the tab's Refresh. Every runner of the install, each
+# with its own unit, registration and job. Prints one line the worker reads back: OP_WORKS_RUNNER {...}.
 #
-# The runner's folder is the runner user's, so a job can put anything there, a symlink to /etc/shadow included. This
-# play reads no file's content from it: only whether .runner is a regular file (registered), as root never following a
-# link. The service's name comes from systemd's unit files, not the folder's .service. What the runner's processes
-# print (its version, its journal lines) is reduced on the VM to the shapes the tab shows, so nothing else reaches the
-# console's log. Repository and labels come from main's services file, not the VM.
+# Each runner's folder is the runners' user's, so a job can put anything there, a symlink to /etc/shadow included. This
+# play reads no file's content from one: only whether .runner is a regular file (registered), as root never following
+# a link. The services' names come from systemd's unit files, strictly of the role's naming, not a folder's .service;
+# any other actions.runner.* unit is reported. What the runners' processes print (the version, journal lines) is
+# reduced on the VM to the shapes the tab shows, so nothing else reaches the console's log. Target and labels come from
+# main's services file, not the VM.
 - name: GitHub runner
   hosts: github_runner
   remote_user: engineer
@@ -14,8 +16,10 @@
   become: true
   vars_files:
     - roles/github_runner/vars/main.yml
+  vars:
+    runner_user: "{{ github_runner_user | default('runner') }}"
   tasks:
-    - name: Find the runner's service
+    - name: Find the runners' services
       ansible.builtin.command:
         argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
       register: runner_units
@@ -23,79 +27,83 @@
       failed_when: false
       check_mode: false
 
-    # Exactly one unit of svc.sh's naming, or none: two would make the read ambiguous, so it reads as not installed.
-    - name: Name the runner's service
-      vars:
-        runner_any: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
-        runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
+    - name: Name the runners' services
       ansible.builtin.set_fact:
-        runner_service: "{{ runner_names[0] if runner_names | length == 1 and runner_any | length == 1 else '' }}"
+        runner_found: "{{ runner_units.stdout_lines | default([]) | github_runner_units(instance_name) }}"
 
-    - name: Look for the runner's registration
+    - name: Look for each runner's registration
       ansible.builtin.stat:
-        path: "{{ github_runner_home }}/.runner"
+        path: "{{ github_runner_home }}/{{ item }}/.runner"
         follow: false
         get_checksum: false
         get_mime: false
         get_attributes: false
+      loop: "{{ runner_found.ours.keys() | list }}"
       register: runner_registration
 
-    - name: Read the service's state
+    - name: Read each service's state
       ansible.builtin.command:
-        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp,MainPID', --, "{{ runner_service }}"]
+        argv: [systemctl, show, --timestamp=unix, '--property=LoadState,ActiveState,SubState,ActiveEnterTimestamp,MainPID', --, "{{ item }}"]
+      loop: "{{ runner_found.ours.values() | list }}"
       register: runner_unit
       changed_when: false
       check_mode: false
-      when: runner_service | length > 0
 
     # A job runs in its own Runner.Worker process, the listener's child, for as long as the job lasts; its age is the
     # job's. runner_job.sh (roles/github_runner/files) finds it under the service's own processes only, so a job can't
     # pose as another without replacing the runner's own programs.
-    - name: Look for a running job
+    - name: Look for each runner's job
       ansible.builtin.script:
-        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
+        cmd: roles/github_runner/files/runner_job.sh {{ item | quote }} {{ runner_user | quote }}
+      loop: "{{ runner_found.ours.values() | list }}"
       register: runner_worker
       changed_when: false
       failed_when: false
       check_mode: false
-      when: runner_service | length > 0
 
-    # Only what the service's main process logged (_PID, which journald sets from the kernel's credentials): the
+    # Only what each service's main process logged (_PID, which journald sets from the kernel's credentials): the
     # listener's lines reach the journal through the stream systemd opened for that process. A job in the service's
     # cgroup can log too (logger, systemd-cat), and can set any identifier, but never another process's _PID. Lines
     # from before the service's last restart or the VM's last boot had another main process, so they are left out: the
     # current job is always the one started since.
-    - name: Read the runner's lines about its jobs
+    - name: Read each runner's lines about its jobs
       vars:
-        runner_main_pid: "{{ (runner_unit.stdout | default('')) | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | default(['0'], true) | first }}"
+        runner_main_pid: "{{ item.stdout | default('') | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | default(['0'], true) | first }}"
       ansible.builtin.command:
-        argv: [journalctl, --unit, "{{ runner_service }}", "_PID={{ runner_main_pid }}", --lines, '400', --output, cat, --no-pager]
+        argv: [journalctl, --unit, "{{ item.item }}", "_PID={{ runner_main_pid }}", --lines, '400', --output, cat, --no-pager]
+      loop: "{{ runner_unit.results }}"
+      loop_control:
+        label: "{{ item.item }}"
       register: runner_journal
       changed_when: false
       failed_when: false
       check_mode: false
       no_log: true
-      when: runner_service | length > 0 and runner_main_pid | int > 0
+      when: runner_main_pid | int > 0
 
-    # As the runner's user: its own program, which a job could replace.
-    - name: Read the runner's version
+    # As the runners' user: its own program, which a job could replace. The first runner's: they update themselves alike.
+    - name: Read the runners' version
       become: true
-      become_user: "{{ github_runner_user }}"
+      become_user: "{{ runner_user }}"
       ansible.builtin.command:
-        argv: ["{{ github_runner_home }}/bin/Runner.Listener", --version]
+        argv: ["{{ github_runner_home }}/{{ runner_found.ours.keys() | first }}/bin/Runner.Listener", --version]
       register: runner_version
       changed_when: false
       failed_when: false
       check_mode: false
       no_log: true
+      when: runner_found.ours | length > 0
 
-    - name: Measure the work folder
+    - name: Measure the work folders
       ansible.builtin.command:
-        argv: [du, -sb, --one-file-system, "{{ github_runner_home }}/_work"]
+        argv: >-
+          {{ ['du', '-sbc', '--one-file-system']
+             + (runner_found.ours.keys() | map('regex_replace', '^(.*)$', github_runner_home ~ '/\1/_work') | list) }}
       register: runner_work
       changed_when: false
       failed_when: false
       check_mode: false
+      when: runner_found.ours | length > 0
 
     - name: Read the disk's usage
       ansible.builtin.command:
@@ -111,38 +119,54 @@
       changed_when: false
       check_mode: false
 
-    # Whether jobs can use Docker: the runner's user is in the docker group only on an instance whose services include
+    # Whether jobs can use Docker: the runners' user is in the docker group only on an instance whose services include
     # docker (RUNNER-DOCKER-OPTIONAL); Docker left installed after docker was taken out of them isn't theirs. This reads
-    # the user's groups as configured; the listener and its jobs take them at its start, and the role restarts the
-    # runner (after its job) when they change, so the two differ only while a job kept that restart waiting.
-    - name: Read the runner user's groups
+    # the user's groups as configured; the listeners and their jobs take them at their start, and the role restarts the
+    # runners (after their jobs) when they change, so the two differ only while a job kept that restart waiting.
+    - name: Read the runners' user's groups
       ansible.builtin.command:
-        argv: [id, -nG, --, "{{ github_runner_user }}"]
+        argv: [id, -nG, --, "{{ runner_user }}"]
       register: runner_groups
       changed_when: false
       failed_when: false
       check_mode: false
 
-    - name: Report the runner
+    - name: Gather each runner
       vars:
         runner_job_text: '[A-Za-z0-9 ._()/-]{1,100}'
         runner_line: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}Z: (Running job: {{ runner_job_text }}|Job {{ runner_job_text }} completed with result: [A-Za-z]+)$'
-        runner_job_lines: "{{ (runner_journal.stdout_lines | default([])) | select('match', runner_line) | list }}"
+        runner_worker_text: "{{ runner_worker.results[runner_index].stdout | default('') | trim }}"
+        runner_stat: "{{ runner_registration.results[runner_index].stat }}"
+      ansible.builtin.set_fact:
+        runner_report: >-
+          {{ (runner_report | default([])) + [{
+            'name': item,
+            'service': runner_found.ours[item],
+            'unit': runner_unit.results[runner_index].stdout | default(''),
+            'registered': (runner_stat.exists | default(false)) and (runner_stat.isreg | default(false)),
+            'worker_seconds': (runner_worker_text | int)
+                              if (runner_worker.results[runner_index].rc | default(1)) == 0 and runner_worker_text is match('^[0-9]+$') else none,
+            'job_lines': ((runner_journal.results[runner_index].stdout_lines | default([])) | select('match', runner_line) | list)[-20:]
+          }] }}
+      loop: "{{ runner_found.ours.keys() | list }}"
+      loop_control:
+        index_var: runner_index
+
+    - name: Report the runners
+      vars:
         runner_version_text: "{{ runner_version.stdout | default('') | trim }}"
-        runner_worker_text: "{{ runner_worker.stdout | default('') | trim }}"
+        runner_work_total: >-
+          {{ runner_work.stdout_lines | default([]) | select('match', '^[0-9]+\s+total$') | map('split') | map('first') | list | last | default('') }}
       ansible.builtin.debug:
         msg: >-
           OP_WORKS_RUNNER {{ {
-            'service': runner_service,
-            'unit': runner_unit.stdout | default(''),
-            'registered': runner_registration.stat.exists and runner_registration.stat.isreg,
-            'worker_seconds': (runner_worker_text | int) if (runner_worker.rc | default(1)) == 0 and runner_worker_text is match('^[0-9]+$') else none,
-            'job_lines': runner_job_lines[-20:],
+            'runners': runner_report | default([]),
+            'others': runner_found.others[:10],
             'version': runner_version_text if runner_version_text is match('^[0-9]{1,4}([.][0-9]{1,6}){1,3}$') else none,
-            'work_bytes': (runner_work.stdout.split()[0] | int) if runner_work.rc == 0 else none,
+            'work_bytes': (runner_work_total | int) if runner_work_total is match('^[0-9]+$') else none,
             'disk': runner_disk.stdout_lines[1] | trim | split | map('int') | list,
             'disk_limit': github_runner_disk_limit if inventory_hostname in (groups['docker'] | default([])) else none,
-            'user': github_runner_user,
+            'user': runner_user,
             'docker': runner_docker.stdout,
             'docker_group': runner_groups.rc == 0 and 'docker' in runner_groups.stdout.split()
           } | to_json }}

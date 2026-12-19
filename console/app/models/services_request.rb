@@ -16,6 +16,11 @@
 # routes' hostnames writes both (TunnelRoute), and its Remove, refused while it has routes, deletes the tunnel file. Its
 # settings aren't edited here: its routes are on its Tunnel tab, and its name is the tunnel's in Cloudflare.
 #
+# The GitHub runner (RUNNER-REGISTRATION-SCOPE) registers to one target, an organization or one repository, chosen from
+# what the GitHub App integration's last passing test found; its install fills in its user (runner unless another is
+# typed), which no edit changes (fixed after install). A change of it records the inputs main had (runner_before), so its
+# apply mints removal tokens for the target being replaced, taken from the last applied services file, never the VM.
+#
 # The marketplace (SERVICES-MARKETPLACE; mockups services-v3-*.html) changes one service at a time: install adds it with
 # the dependencies main hasn't got (and, for PostgreSQL, its backups, which are part of it), edit replaces its inputs,
 # and remove takes it out with the roles that are part of it, refused while another service needs it. Each is still one
@@ -31,6 +36,7 @@ class ServicesRequest
   attr_reader :instance, :services, :operation, :service, :backups
 
   validate :changeable
+  validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
   validate :something_changes, if: -> { errors.none? }
@@ -38,6 +44,7 @@ class ServicesRequest
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
   validate :agent_possible, if: -> { errors.none? && services.key?(ServiceCatalog::FLEET_AGENT) && !current.key?(ServiceCatalog::FLEET_AGENT) }
   validate :tunnel_possible, if: -> { errors.none? && (services.key?(ServiceCatalog::TUNNEL) || current.key?(ServiceCatalog::TUNNEL)) }
+  validate :runner_possible, if: -> { errors.none? && services.key?(ServiceCatalog::RUNNER) && services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER] }
 
   # selected: { role => "1" } for the services to have. inputs: { role => { input => text } } as typed, a list's items
   # separated by commas or spaces.
@@ -188,10 +195,17 @@ class ServicesRequest
       names = services.keys
       title ||= operation_title
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
-      file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence }.compact
+      file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before }.compact
       ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file }, *tunnel_files ], actor:,
                              audit: { "services" => [ current.keys, names ] })
     end
+  end
+
+  # The GitHub runner's inputs on main when this change replaces or removes them, or nil: its apply mints the removal
+  # tokens for the target they name.
+  def runner_before
+    before = current[ServiceCatalog::RUNNER]
+    before if before && services[ServiceCatalog::RUNNER] != before
   end
 
   # The roles this change takes out whose Remove really uninstalls them (the fleet agent).
@@ -280,6 +294,12 @@ class ServicesRequest
     typed = {} unless typed.is_a?(Hash)
     spec = catalog&.entries&.dig(service)&.inputs || {}
     typed.each_with_object({}) do |(input, text), values|
+      if spec.dig(input.to_s, "type") == "runner_target"
+        target = runner_target(text)
+        values[input.to_s] = target if target.present?
+        next
+      end
+
       text = text.to_s.strip
       next if text.empty?
 
@@ -294,6 +314,16 @@ class ServicesRequest
     end
   end
 
+  # A runner target as the dialog sends it: { account, scope, repository }, the account's whole organization (scope org)
+  # or the repository chosen; or as text. Checked against the catalog, and the GitHub App's last test, later.
+  def self.runner_target(form)
+    return form.to_s.strip unless form.respond_to?(:to_h) && !form.is_a?(String)
+
+    form = form.to_h.transform_keys(&:to_s)
+    form["scope"].to_s == "org" ? "org:#{form['account'].to_s.strip}" : "repo:#{form['repository'].to_s.strip}"
+  end
+  private_class_method :runner_target
+
   def operate(operation, service, backups)
     @operation = operation
     @service = service
@@ -303,13 +333,29 @@ class ServicesRequest
 
     @services = case operation
     when "install" then install_services
-    when "edit" then entry.tunnel? ? current : current.merge(service => self.class.parse_inputs(catalog, service, @inputs))
+    when "edit" then entry.tunnel? ? current : current.merge(service => keep_fixed(self.class.parse_inputs(catalog, service, @inputs)))
     else current.except(service, *catalog.parts_of(service).map(&:name))
     end
   end
 
+  # An edit keeps a fixed input as installed (the GitHub runner's user): one typed otherwise is refused.
+  def keep_fixed(inputs)
+    installed = current[service].to_h
+    entry.fixed_inputs.each do |key|
+      @fixed_changed = entry.inputs.dig(key, "label") if inputs.key?(key) && inputs[key] != installed[key]
+      installed.key?(key) ? inputs[key] = installed[key] : inputs.delete(key)
+    end
+    inputs
+  end
+
+  # An install's inputs with each blank one that has a default filled in (the GitHub runner's user).
+  def self.with_defaults(entry, inputs)
+    entry.inputs.each { |key, spec| inputs[key] = spec["default"] if spec.key?("default") && !inputs.key?(key) }
+    inputs
+  end
+
   def install_services
-    added = (added_dependencies + [ service ]).index_with { self.class.parse_inputs(catalog, _1, @inputs) }
+    added = (added_dependencies + [ service ]).index_with { self.class.with_defaults(catalog.fetch(_1), self.class.parse_inputs(catalog, _1, @inputs)) }
     added[service] = agent_inputs(added[service]) if entry.agent?
     found = current.merge(added)
     return found unless backup_part?
@@ -369,6 +415,22 @@ class ServicesRequest
     elsif self.class.route_hostnames(after) != self.class.route_hostnames(before) && tunnel_on_main.nil?
       errors.add(:base, "No merged change wrote #{instance.name}'s tunnel file, so the console can't change its records: install Cloudflare Tunnel again.")
     end
+  end
+
+  # The GitHub runner's new or changed target is one the GitHub App's last passing test found; its user isn't the
+  # instances' admin user, and an edit doesn't change it (fixed after install). The rest is the catalog's check.
+  def runner_possible
+    inputs = services[ServiceCatalog::RUNNER]
+    if inputs["target"] != current[ServiceCatalog::RUNNER].to_h["target"]
+      problem = Integrations::GithubApp.target_refusal(RunnerTarget.parse(inputs["target"]))
+      return errors.add(:base, problem) if problem
+    end
+    admin = Integration.for("vm_access").settings["user"]
+    errors.add(:base, "#{inputs['user']} is the instances' admin user: choose another user.") if admin.present? && inputs["user"] == admin
+  end
+
+  def fixed_kept
+    errors.add(:base, "#{@fixed_changed} is fixed after install: remove #{entry.title} and install it again to change it.")
   end
 
   def changeable

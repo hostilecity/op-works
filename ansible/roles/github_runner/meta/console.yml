@@ -1,31 +1,46 @@
 # The console's catalog entry for this role (ADR 0009, FR-4.1; #50). Each input is the role variable
-# github_runner_<input>. One runner per VM, with the labels workflows pick it by: op-works-deploy for the Deploy workflow
-# (trusted); CI runs on GitHub's hosted runners (spec/config/workflows_spec.rb).
+# github_runner_<input>. One install registers a count of runners to one target, an organization or one repository
+# (RUNNER-REGISTRATION-SCOPE, owner 2026-12-19), all with the same labels and one shared user. The registration and
+# removal tokens are minted by the worker at apply with the GitHub App integration and reach the play only through its
+# environment: no input holds one.
 # No depends_on (RUNNER-DOCKER-OPTIONAL, #296): the role reads whether the instance has docker and only then puts the
-# runner in the docker group and installs the Docker clean-up.
+# runners' user in the docker group and installs the Docker clean-up.
+# Remove deregisters every runner (removes: uninstall, github_runner_remove.yml).
 name: github_runner
 title: GitHub Actions runner
-version: 1
-description: A self-hosted GitHub Actions runner for one repository, running jobs as its own user. Add Docker to the instance for jobs that need it.
+version: 2
+description: Self-hosted GitHub Actions runners for one organization or repository.
 installed_by: ansible
 category: ci
 icon: runner
 depends_on: []
+removes: uninstall
 inputs:
-  repository:
-    label: Repository
-    type: repository
+  target:
+    label: Registered to
+    type: runner_target
     required: true
+  runners:
+    label: Runners
+    type: count
+    required: true
+    max: 20
   labels:
     label: Labels
     type: labels
     required: true
-    description: Besides self-hosted, Linux and X64. Workflows choose a runner by these.
-  registration_token:
-    label: Registration token
-    type: secret
+    description: Added to self-hosted, Linux, X64
+  # Checked by the console and again by the role on the instance: never root, the instances' admin user, an account
+  # the role didn't create, or a name another role or the system uses (this list).
+  user:
+    label: User
+    type: unix_user
     required: false
-    description: Only to register; GitHub's token lasts an hour (Settings, Actions, Runners, New runner).
+    fixed: true
+    default: runner
+    description: Fixed after install
+    reserved: [root, daemon, bin, sys, sync, games, man, lp, mail, news, uucp, proxy, www-data, backup, list, irc, nobody, _apt, sshd, messagebus,
+               systemd-network, systemd-timesync, systemd-resolve, polkitd, docker, cloudflared, postgres]
 ports: []
-check: The runner's files, user and service are as the role sets them, checked with --check --diff.
-uninstall: The runner keeps taking jobs until you remove it in GitHub (Settings, Actions, Runners); then retire the VM.
+check: Each runner's folder, registration and service, and their user, are as the role sets them, checked with --check --diff.
+uninstall: Each runner is deregistered from GitHub after its running job, then its service and folder are removed.

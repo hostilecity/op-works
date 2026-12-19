@@ -4,6 +4,10 @@ module IntegrationsHelper
   }.freeze
 
   def integration_status(integration, state = integration.status)
+    # The fine-grained token still does the infrastructure repository's work until GITHUB-APP-REPLACES-TOKEN; once the
+    # GitHub App is set up, a working token's row says it is being replaced (mockup integrations-github-app.html).
+    return status(:off, "Replaced by GitHub App") if integration.provider == "github" && state == :passed && Integration.for(Integrations::GithubApp::KEY).set_up?
+
     case state
     when :not_set_up then tag.span("Not set up", class: "chip")
     when :checking then tag.span("Checking", class: "chip")
@@ -38,11 +42,22 @@ module IntegrationsHelper
     case integration.provider
     when "vsphere" then settings["server"] && "#{settings['server']}, user #{settings['user']}"
     when "github" then settings["repository"]
+    when "github_app" then integration_app_summary(integration)
     when "cloudflare" then Array(settings["zones"]).join(", ").presence
     when "state_bucket" then settings["bucket"] && Integrations::Checks::StateBucket.prefixes(settings).map { "gs://#{settings['bucket']}/#{_1}" }.join(", ")
     when "fleet_cmdb", "opnsense" then settings["url"]
     end || "—"
   end
+
+  # "GitHub App example-op-works, 2 accounts", as its last passing test found it; the App ID before one.
+  def integration_app_summary(integration)
+    found = integration.check_results.find { _1["ok"] && _1["installations"] }
+    return settings_app_id(integration) unless found && Integrations::GithubApp.ready?(integration)
+
+    "GitHub App #{found.dig('app', 'slug')}, #{pluralize(found['installations'].size, 'account')}"
+  end
+
+  def settings_app_id(integration) = integration.settings["app_id"] && "GitHub App #{integration.settings['app_id']}"
 
   def integration_setting_value(integration, field)
     value = integration.settings[field.name]

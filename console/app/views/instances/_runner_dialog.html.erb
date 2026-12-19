@@ -1,0 +1,93 @@
+<%# Install the GitHub runner, or change its registration (RUNNER-REGISTRATION-SCOPE; mockups services-v3-runner-install.html,
+    services-v3-runner-change.html): one target, an organization or one repository, from the accounts and repositories the
+    GitHub integration's last passing test found; a count of runners with shared labels; and at install, the runners'
+    user, fixed after. Open change opens the change of the VM's services file. The runner-target controller shows the
+    repository list only for One repository, and only that account's repositories; without script, the server checks
+    the choice the same way. %>
+<%# locals: (instance:, marketplace:, entry:, operation:) %>
+<% install = operation == "install" %>
+<% refused = @services_request if @services_request&.operation == operation && @services_request.service == entry.name %>
+<% form = refused || ServicesRequest.new(instance:) %>
+<% back = install ? instance_path(instance, tab: "services", q: params[:q].presence, show: params[:show].presence, category: params[:category].presence) : instance_path(instance, tab: entry.name) %>
+<% current = marketplace.current[entry.name].to_h %>
+<% values = refused ? refused.services[entry.name].to_h : current %>
+<% integration = Integrations::GithubApp.integration %>
+<% accounts = Integrations::GithubApp.accounts(integration) %>
+<% refusal = form.refusal || (ServiceMarketplace::RUNNER_NEEDS if accounts.empty?) %>
+<% target = RunnerTarget.parse(values["target"]) %>
+<% account = accounts.find { target && _1.login.casecmp?(target.account) } || accounts.first %>
+<% scope = target ? (target.org? ? "org" : "repo") : (account&.org? ? "org" : "repo") %>
+<% name = "services_request[inputs][#{entry.name}]" %>
+<% labels = Array(values["labels"]).join(", ") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= install ? "install_#{entry.name}" : "edit_#{entry.name}" %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: install ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request,
+                data: { turbo: false, controller: "runner-target", runner_target_instance_value: instance.name, runner_target_target_value: current["target"].to_s,
+                        runner_target_count_value: current["runners"].to_i, runner_target_labels_value: Array(current["labels"]).join(",") } do %>
+    <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
+    <div class="svc-dh">
+      <%= service_icon(entry, size: 16, small: true) %>
+      <h2 id="service_dialog_title"><%= install ? "Install #{entry.title} on #{instance.name}" : "Change #{instance.name}'s registration" %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if refused&.errors&.any? %>
+        <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+      <% elsif refusal == ServiceMarketplace::RUNNER_NEEDS %>
+        <p class="svc-callout"><%= runner_integration_words %>.</p>
+      <% elsif refusal %>
+        <p class="svc-callout"><%= refusal %><% if form.pending_change %> <%= link_to "Open change ##{form.pending_change.id}", change_request_path(form.pending_change), class: "underline" %><% end %></p>
+      <% end %>
+      <% if accounts.any? %>
+        <div class="svc-f">
+          <label for="runner_account">Account</label>
+          <%= select_tag "#{name}[target][account]", options_for_select(accounts.map { [ "#{_1.login} · #{_1.org? ? 'Organization' : 'User'}", _1.login, { data: { type: _1.type } } ] }, account&.login),
+                         id: "runner_account", class: "fld", data: { runner_target_target: "account", action: "runner-target#account" } %>
+          <span class="h" id="runner_account_hint">As of the last test, <%= integration.last_checked_at.utc.strftime("%H:%M UTC") %></span>
+        </div>
+        <fieldset class="svc-f">
+          <legend class="mb-1">Registered to</legend>
+          <div class="flex flex-col gap-2">
+            <label class="svc-opt" data-runner-target-target="org"<%= " hidden" unless account&.org? %>>
+              <%= radio_button_tag "#{name}[target][scope]", "org", scope == "org", id: "runner_scope_org", data: { action: "runner-target#scope" } %>
+              <b>The whole organization</b><span data-runner-target-target="orgWords">Any of <%= account&.login %>'s repositories can use it.</span>
+            </label>
+            <label class="svc-opt">
+              <%= radio_button_tag "#{name}[target][scope]", "repo", scope == "repo", id: "runner_scope_repo", data: { action: "runner-target#scope" } %>
+              <b>One repository</b>
+            </label>
+          </div>
+        </fieldset>
+        <div class="svc-f" data-runner-target-target="repositoryField"<%= " hidden" unless scope == "repo" %>>
+          <label for="runner_repository">Repository</label>
+          <%= select_tag "#{name}[target][repository]",
+                         options_for_select(accounts.flat_map { |found| found.repositories.map { [ _1, _1, { data: { account: found.login } } ] } }, (target.name unless target.nil? || target.org?)),
+                         id: "runner_repository", class: "fld font-mono", data: { runner_target_target: "repository" } %>
+        </div>
+      <% end %>
+      <div class="svc-grid2">
+        <div class="svc-f"><label for="runner_runners">Runners</label>
+          <%= number_field_tag "#{name}[runners]", values["runners"] || 1, id: "runner_runners", min: 1, max: entry.inputs.dig("runners", "max"), step: 1, class: "fld",
+                               data: { runner_target_target: "count", action: "runner-target#note" } %></div>
+        <div class="svc-f"><label for="runner_labels">Labels</label>
+          <%= text_field_tag "#{name}[labels]", labels, id: "runner_labels", class: "fld font-mono", spellcheck: false, autocomplete: "off", "aria-describedby": "runner_labels_hint",
+                             data: { runner_target_target: "labels", action: "runner-target#note" } %>
+          <span class="h" id="runner_labels_hint"><%= entry.inputs.dig("labels", "description") %></span></div>
+      </div>
+      <% if install %>
+        <div class="svc-f"><label for="runner_user">User (optional)</label>
+          <%= text_field_tag "#{name}[user]", values.fetch("user", entry.inputs.dig("user", "default")), id: "runner_user", class: "fld max-w-[240px] font-mono", spellcheck: false,
+                             autocomplete: "off", "aria-describedby": "runner_user_hint" %>
+          <span class="h" id="runner_user_hint"><%= entry.inputs.dig("user", "description") %></span></div>
+      <% else %>
+        <p class="text-[12.5px] text-muted" data-runner-target-target="words" aria-live="polite"></p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="l">Opens a change for you to approve</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
+    </div>
+  <% end %>
+</dialog>
