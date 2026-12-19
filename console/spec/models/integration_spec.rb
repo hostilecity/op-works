@@ -110,6 +110,20 @@ RSpec.describe Integration do
     expect { cloudflare.update_columns(credential_set_at: nil) }.to raise_error(ActiveRecord::StatementInvalid, /integrations_credential_has_time/)
   end
 
+  it "binds the GitHub App's key to its infrastructure repository: another repository needs the key typed again, and a box moved to one won't open" do
+    github_app!(actor: operator)
+    app = described_class.for("github_app")
+    expect(app.credential).to eq(GithubAppSupport.pem)
+    expect { app.change!(settings: { app_id: "1048213", repository: "example-org/other" }, secret: "", actor: operator) }
+      .to raise_error(Integrations::Invalid, /private_key must be typed again: infrastructure repository changed/)
+    app.update_columns(settings: { "app_id" => "1048213", "repository" => "example-org/other" })
+    expect { app.reload.credential }.to raise_error(CredentialBox::Unreadable)
+    app.update_columns(credential_box: CredentialBox.seal(GithubAppSupport.pem, context: "integration:github_app")) # saved before the repository was bound
+    expect { app.reload.credential }.to raise_error(CredentialBox::Unreadable)
+    app.change!(settings: { app_id: "1048213", repository: "example-org/other" }, secret: GithubAppSupport.pem, actor: operator) # saved again, once
+    expect(app.reload.credential).to eq(GithubAppSupport.pem)
+  end
+
   it "lets the database hold every provider in the catalog, and nothing else (ACCESS-PROVIDER)" do
     Integrations::Catalog.keys.each { |key| expect { described_class.new(provider: key).save!(validate: false) }.not_to raise_error, key }
     expect { described_class.new(provider: "aws").save!(validate: false) }.to raise_error(ActiveRecord::CheckViolation)

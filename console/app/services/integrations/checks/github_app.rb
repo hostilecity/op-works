@@ -5,8 +5,8 @@ module Integrations
     # installation was granted the app's permissions (GithubApp::PERMISSIONS, and Self-hosted runners for an
     # organization), failing with the one missing named. On the infrastructure repository it mints a token narrowed to it
     # with the permissions the worker's uses need there (Contents and Pull requests, read and write; Actions and Metadata,
-    # read), which GitHub refuses for a permission the installation lacks, and reads Infra CI's workflow runs with it, as
-    # the worker does before a merge. What it found (logins, account types, repositories and permissions, nothing
+    # read), which GitHub refuses for a permission the installation lacks, reads Infra CI's workflow runs with it, as
+    # the worker does before a merge, and revokes it. What it found (logins, account types, repositories and permissions, nothing
     # secret) is kept with its result, so the runner's dropdowns list only those, and the web app never calls GitHub.
     # Permissions are checked here only: the install assumes this passed (owner, 2026-12-19).
     class GithubApp < Check
@@ -72,9 +72,17 @@ module Integrations
         token = secret("infrastructure_token", minted.json.fetch("token").to_s)
         name, file = Integrations::Github::REQUIRED.first
         runs = get("/repos/#{repository}/actions/workflows/#{file}/runs?per_page=1", token)
+        revoke(token)
         return passed("Reads #{name}'s workflow runs on #{repository}") if runs.ok?
 
         failed("Can't read #{name}'s workflow runs on #{repository} (.github/workflows/#{file} on its default branch): #{said(runs, 'message')}")
+      end
+
+      # The infrastructure repository's token, revoked once read with. Best effort: it expires within the hour anyway.
+      def revoke(token)
+        http.delete("#{API}/installation/token", headers: headers(token))
+      rescue Http::Unreachable
+        nil
       end
 
       def pluralize(count, one, many) = "#{count} #{count == 1 ? one : many}"

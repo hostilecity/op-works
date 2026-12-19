@@ -116,14 +116,17 @@ module Runs
       { "HOME" => workspace.join("home").to_s, "GIT_CONFIG_NOSYSTEM" => "1", "GIT_CONFIG_GLOBAL" => "/dev/null" }
     end
 
-    # git's environment for one clone, fetch or push (push: true): a token minted for it alone, as git sends it (base64
-    # with its user name, masked as sent).
-    def git_env(workspace, push: false)
+    # One git command that reaches the repository (a clone, fetch or push: push: true), with a token minted for it alone,
+    # as git sends it (base64 with its user name, masked as sent), and revoked once the command is over.
+    def remote_git(log, workspace, args, chdir:, push: false)
       token = @github_app.repository_token(repository, push ? Integrations::GithubApp::PUSH : Integrations::GithubApp::CLONE)
       auth = Base64.strict_encode64("x-access-token:#{token}")
       @run_log.add_secret("github_header", auth)
-      base_env(workspace).merge("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
-                                "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{auth}")
+      env = base_env(workspace).merge("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
+                                      "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{auth}")
+      git(log).run(args, env:, chdir:)
+    ensure
+      @github_app.revoke(token) if token
     end
 
     def git(log) = command(log, timeout: self.class::GIT_TIMEOUT)
@@ -141,8 +144,8 @@ module Runs
     end
 
     def clone(log, workspace, depth: 1)
-      git(log).run([ "git", "clone", *([ "--depth", depth.to_s ] if depth), "--branch", "main", "--single-branch",
-                     "https://github.com/#{repository}.git", "repo" ], env: git_env(workspace), chdir: workspace.to_s)
+      remote_git(log, workspace, [ "git", "clone", *([ "--depth", depth.to_s ] if depth), "--branch", "main", "--single-branch",
+                                     "https://github.com/#{repository}.git", "repo" ], chdir: workspace.to_s)
       rev_parse(log, workspace, "HEAD")
     end
 

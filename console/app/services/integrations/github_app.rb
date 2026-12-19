@@ -9,8 +9,9 @@ module Integrations
   #   runners for one organization, or Administration for one repository, to mint a runner's registration or removal
   #   token, list the target's runners or delete one; Actions and Metadata, read only, to read jobs; and for the
   #   infrastructure repository alone (repository_token), Contents, read only, to clone it, Contents and Pull requests,
-  #   read and write, to push and for its pull requests, and Actions and Metadata, read only, for its CI. Every failure
-  #   is Runs::Failure with GitHub's own short message, never a header or a token.
+  #   read and write, to push and for its pull requests, Pull requests, read only, to read one, and Actions and
+  #   Metadata, read only, for its CI, each revoked once its use is over (revoke). Every failure is Runs::Failure with
+  #   GitHub's own short message, never a header or a token.
   class GithubApp
     API = "https://api.github.com".freeze
     KEY = "github_app".freeze
@@ -25,9 +26,10 @@ module Integrations
                           "metadata" => "Metadata", "organization_self_hosted_runners" => "Self-hosted runners" }.freeze
     LEVELS = %w[read write admin].freeze
     # The infrastructure repository's uses (GITHUB-APP-REPLACES-TOKEN): a clone or fetch; a push or a pull request's
-    # work; a read of its workflow runs.
+    # work; a read of a pull request alone; a read of its workflow runs.
     CLONE = { "contents" => "read" }.freeze
     PUSH = { "contents" => "write", "pull_requests" => "write" }.freeze
+    PULL_READ = { "pull_requests" => "read" }.freeze
     CI = { "actions" => "read", "metadata" => "read" }.freeze
     PAGES = 10
 
@@ -121,6 +123,13 @@ module Integrations
     # An installation token for the infrastructure repository (repository, owner/name) alone, with permissions alone:
     # CLONE, PUSH or CI.
     def repository_token(repository, permissions) = installation_token(RunnerTarget.new(kind: "repo", name: repository), permissions)
+
+    # Revokes an installation token once its use is over. Best effort: one GitHub doesn't revoke expires within the hour.
+    def revoke(token)
+      call(:delete, "/installation/token", token:)
+    rescue Runs::Failure
+      nil
+    end
 
     private
 

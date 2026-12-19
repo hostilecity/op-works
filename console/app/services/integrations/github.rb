@@ -2,9 +2,9 @@ module Integrations
   # The worker's GitHub client for changes (P2-APPROVE-APPLY, ADR 0001): open a pull request, read its checks, merge it.
   # Only on the worker. For the infrastructure repository, each use (a method below) gets an installation token the
   # GitHub App mints for it alone (GITHUB-APP-REPLACES-TOKEN), narrowed to the repository and to Contents and Pull
-  # requests, read and write, for pull requests, or Actions and Metadata, read only, for CI; a runner's jobs are read with
-  # the token the runner's read was given. Every failure becomes Runs::Failure with GitHub's own short message, never a
-  # header or a token.
+  # requests, read and write, for pull requests, Pull requests, read only, to read one, or Actions and Metadata, read
+  # only, for CI, and revoked once the use is over; a runner's jobs are read with the token the runner's read was given.
+  # Every failure becomes Runs::Failure with GitHub's own short message, never a header or a token.
   class Github
     API = "https://api.github.com".freeze
     PASSING = %w[success neutral skipped].freeze
@@ -76,7 +76,7 @@ module Integrations
 
     # The merge commit of a pull request merged at head, or nil: for a merge whose answer was lost (review R88-2).
     def merged_commit(number, head:)
-      using(GithubApp::PUSH) do
+      using(GithubApp::PULL_READ) do
         pull = pull(number)
         sha = pull["merge_commit_sha"].to_s
         pull["merged"] == true && pull.dig("head", "sha") == head && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
@@ -85,7 +85,7 @@ module Integrations
 
     # The head a merged pull request was merged at, whatever it is, or nil when it isn't merged.
     def merged_head(number)
-      using(GithubApp::PUSH) do
+      using(GithubApp::PULL_READ) do
         pull = pull(number)
         pull["merged"] == true ? pull.dig("head", "sha").to_s : nil
       end
@@ -127,7 +127,7 @@ module Integrations
     # Where the change's own pull request stands (CHANGE-PR-CLEANUP): :merged, :closed, :conflicted (open, and GitHub
     # says it conflicts with main, so it can never merge) or :open. Another pull request is refused, as close_pull does.
     def pull_status(number, branch:)
-      using(GithubApp::PUSH) do
+      using(GithubApp::PULL_READ) do
         pull = own_pull(number, branch:, what: "planned")
         return :merged if pull["merged"] == true
         return :closed if pull["state"] == "closed"
@@ -139,7 +139,7 @@ module Integrations
     # Whether the pull request conflicts with main: GitHub's definite answer only, never its "not computed yet" (null).
     def conflicted?(pull) = pull["mergeable"] == false && pull["mergeable_state"] == "dirty"
 
-    def pull_conflicted?(number) = using(GithubApp::PUSH) { conflicted?(pull(number)) }
+    def pull_conflicted?(number) = using(GithubApp::PULL_READ) { conflicted?(pull(number)) }
 
     # The console's open pull requests into main (CHANGE-PR-CLEANUP): those from a console/change-<id> branch in this
     # repository, as [{ number:, branch:, change_id: }]. Every other one is left out, never touched.
@@ -292,17 +292,26 @@ module Integrations
         run.dig("head_repository", "full_name").to_s.casecmp?(@repository)
     end
 
-    # The calls inside the block are one use, with one token: the one given, or one minted for permissions alone. A use
-    # inside another goes on with that one's token.
+    # The calls inside the block are one use, with one token: the one given, or one minted for permissions alone and
+    # revoked when the use is over. A use inside another goes on with that one's token, which must hold its permissions.
     def using(permissions)
-      return yield if @bearer
+      return nested(permissions) { yield } if @bearer
 
       begin
+        @permissions = permissions
         @bearer = @token || @app.repository_token(@repository, permissions)
         yield
       ensure
+        @app.revoke(@bearer) if @bearer && !@token
         @bearer = nil
       end
+    end
+
+    def nested(permissions)
+      held = permissions.all? { |permission, level| GithubApp.grants?(@permissions[permission], level) }
+      raise ArgumentError, "a use needing #{permissions} inside one holding #{@permissions}" unless held
+
+      yield
     end
 
     def call(method, path, body = nil)

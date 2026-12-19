@@ -47,6 +47,7 @@ RSpec.describe Integrations::GithubApp do
       body = { repositories: [ "infra" ], permissions: { contents: "write", pull_requests: "write", actions: "read", metadata: "read" } }
       stub_request(:post, "#{github}/app/installations/11/access_tokens").with(body: body.to_json) { jwt?(_1) }.to_return(minted)
       stub_request(:get, "#{github}/repos/example-org/infra/actions/workflows/infra-ci.yml/runs?per_page=1").with(headers: { "Authorization" => "Bearer ghs_#{'f' * 36}" }).to_return(runs)
+      stub_request(:delete, "#{github}/installation/token").with(headers: { "Authorization" => "Bearer ghs_#{'f' * 36}" }).to_return(status: 204)
     end
 
     it "passes an app installed with its permissions, recording each installation's account, type, repositories and permissions" do
@@ -54,6 +55,7 @@ RSpec.describe Integrations::GithubApp do
              installation(12, "jane-doe", "User", permissions: all_permissions.merge(administration: "admin", nested: { x: 1 })) ])
       found = outcome
       expect(results(found)).to eq([ [ true, "Installed on example-org (2 repositories) and jane-doe (1 repository)" ], [ true, "Reads Infra CI's workflow runs on example-org/infra" ] ])
+      expect(a_request(:delete, "#{github}/installation/token")).to have_been_made.once # the infrastructure repository's token, revoked once read with
       expect(found.results.first).to include("app" => { "slug" => "example-op-works" }, "installations" => {
         "example-org" => { "type" => "Organization", "id" => "11", "repositories" => "example-org/infra,example-org/web-app",
                            "permissions" => "actions:read,administration:write,contents:write,members:read,metadata:read,organization_self_hosted_runners:write,pull_requests:write" },
@@ -71,6 +73,7 @@ RSpec.describe Integrations::GithubApp do
       infrastructure!(runs: json({ message: "Not Found" }, status: 404))
       expect(results.last).to eq([ false, "Can't read Infra CI's workflow runs on example-org/infra (.github/workflows/infra-ci.yml on its default branch): HTTP 404: Not Found" ])
       infrastructure!(runs: { status: 502, body: "<html>" })
+      stub_request(:delete, "#{github}/installation/token").to_raise(SocketError) # a revocation that fails changes nothing
       expect(results.last).to eq([ false, "Can't read Infra CI's workflow runs on example-org/infra (.github/workflows/infra-ci.yml on its default branch): HTTP 502" ])
       expect(run.log_lines.pluck(:text).join("\n")).not_to include("ghs_")
     end

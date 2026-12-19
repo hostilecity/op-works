@@ -9,7 +9,6 @@ RSpec.describe "GitHub runner jobs" do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:token) { "ghs_#{'g' * 36}" }
   let(:app_token) { "ghs_#{'a' * 36}" }
   let(:github) { "https://api.github.com" }
   let(:api) { "#{github}/repos/example-org/web-app/actions" }
@@ -64,7 +63,7 @@ RSpec.describe "GitHub runner jobs" do
   before do
     travel_to(now)
     Tenant.new_tenant(name: "runner", posture: "public", vlan_id: 2801, subnet: "10.28.192.16/28", state: "ready", root_written: true).save!
-    infrastructure_app!("example-org/infra", token:, actor: operator)
+    infrastructure_app!("example-org/infra", actor: operator)
     save("vm_access", { user: "admin" }, ssh_key)
     github_app!(actor: operator)
     inputs!("target" => "repo:example-org/web-app", "runners" => 2, "labels" => %w[deploy ci], "user" => "runner")
@@ -129,7 +128,7 @@ RSpec.describe "GitHub runner jobs" do
       # The next read asks only about the run still in progress and a new one; one past the week is dropped.
       expect(infrastructure_token_request("infra", "contents" => "read")).to have_been_made.once # the clone's, for the infrastructure repository alone
       WebMock.reset!
-      stub_infrastructure_tokens("example-org/infra", token:)
+      stub_infrastructure_tokens("example-org/infra")
       app_token!
       runs!([ workflow_run(813), workflow_run(812), workflow_run(811) ])
       done = [ jobs!(813, []), jobs!(812, [ github_job(3, 812, started: now - 3.minutes) ]) ]

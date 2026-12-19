@@ -80,7 +80,9 @@ module Integrations
         key: "github_app", label: "GitHub", checker_name: "Integrations::Checks::GithubApp", compact: true,
         fields: [
           Field.new(name: "app_id", label: "App ID", kind: :app_id),
-          Field.new(name: "repository", label: "Infrastructure repository", kind: :repository, hint: "owner/name")
+          # Bound into the sealed key (a destination): the worker's tokens are narrowed to this repository alone, so
+          # changing it needs the key typed again (review of #348).
+          Field.new(name: "repository", label: "Infrastructure repository", kind: :repository, hint: "owner/name", destination: true)
         ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :pem, hint: "The .pem file from the app's settings"),
         note: "Permissions: Contents, Pull requests, Self-hosted runners, Administration (read/write); Actions, Metadata (read)",

@@ -6,7 +6,7 @@ RSpec.describe Runs::PlanJob do
   let(:operator) { create(:operator) }
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
-  let(:token) { "ghs_#{'g' * 36}" }
+  let(:token) { infrastructure_token("clone") }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:cloudflare_token) { "cf-token-#{'c' * 30}" }
   let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
@@ -20,7 +20,7 @@ RSpec.describe Runs::PlanJob do
   def lines(run) = run.log_lines.pluck(:text)
 
   before do
-    infrastructure_app!("hostilecity/op-works", token:, actor: operator)
+    infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
     save("cloudflare", { zones: "example.net" }, cloudflare_token)
     save("state_bucket", { bucket: "tf-state-example", prefixes: "projects/, tenants/" }, key)
@@ -98,6 +98,15 @@ RSpec.describe Runs::PlanJob do
     # The clone's token: the GitHub App's, minted for it alone, for the infrastructure repository and Contents, read only.
     expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
     expect(a_request(:post, %r{/access_tokens})).to have_been_made.once
+  end
+
+  it "fails closed, cloning nothing, when the GitHub App's repository was changed without its key typed again" do
+    Integration.for("github_app").update_columns(settings: { "app_id" => "1048213", "repository" => "example-org/other" })
+    run = plan
+    described_class.perform_now(run.id)
+    expect(lines(run)).to eq([ "Failed: a saved credential can't be opened by this worker: test the integrations in Settings" ])
+    expect(fake.join("calls")).not_to exist
+    expect(a_request(:any, /api.github.com/)).not_to have_been_made
   end
 
   it "fails before cloning when GitHub won't mint the clone's token, as for an app without Contents" do

@@ -11,21 +11,36 @@ RSpec.describe Integrations::Github do
     let(:app) { Integrations::GithubApp.new(settings: { "app_id" => "1048213", "repository" => "hostilecity/op-works" }, key: GithubAppSupport.pem) }
     let(:client) { described_class.new(repository: "hostilecity/op-works", app:) }
 
-    before { stub_infrastructure_tokens(token:) }
+    before { stub_infrastructure_tokens }
 
     it "mints a token for each use alone: Contents and Pull requests for pull requests, Actions and Metadata for CI" do
       ours = { head: { ref: "console/change-1", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false }
-      stub_request(:get, "#{api}/pulls/7").with(headers: { "Authorization" => "Bearer #{token}" }).to_return(status: 200, body: ours.to_json)
+      stub_request(:get, "#{api}/pulls/7").with(headers: { "Authorization" => "Bearer #{infrastructure_token('push')}" }).to_return(status: 200, body: ours.to_json)
       stub_request(:get, "#{api}/issues/7/comments?per_page=100").to_return(status: 200, body: "[]")
       stub_request(:post, "#{api}/issues/7/comments").to_return(status: 201, body: "{}")
       stub_request(:patch, "#{api}/pulls/7").to_return(status: 200, body: "{}")
       expect(client.close_pull(7, branch: "console/change-1", comment: "Closed by the Homelab Cloud console: x")).to eq(:closed)
       push = infrastructure_token_request("op-works", "contents" => "write", "pull_requests" => "write")
       expect(push).to have_been_made.once # one use, one token, for its four calls
+      expect(token_revocation("push")).to have_been_made.once
       stub_ci([ { status: "completed", conclusion: "success" } ])
       expect(client.checks("b" * 40, branch: "console/change-1")).to eq(:passed)
       expect(infrastructure_token_request("op-works", "actions" => "read", "metadata" => "read")).to have_been_made.once
       expect(push).to have_been_made.once
+    end
+
+    it "reads a pull request with Pull requests, read only, revokes each use's token after it, and refuses a use inside one that holds less" do
+      stub_request(:get, "#{api}/pulls/42").with(headers: { "Authorization" => "Bearer #{infrastructure_token('pull_read')}" })
+                                          .to_return(status: 200, body: { merged: true, head: { sha: "b" * 40 }, merge_commit_sha: "c" * 40 }.to_json)
+      expect(client.merged_commit(42, head: "b" * 40)).to eq("c" * 40)
+      expect(client.merged_head(42)).to eq("b" * 40)
+      expect(client.pull_conflicted?(42)).to be(false)
+      expect(token_revocation("pull_read")).to have_been_made.times(3)
+      expect { client.send(:using, Integrations::GithubApp::PULL_READ) { client.send(:using, Integrations::GithubApp::PUSH) { nil } } }
+        .to raise_error(ArgumentError, /inside one holding/)
+      expect(client.send(:using, Integrations::GithubApp::PUSH) { client.send(:using, Integrations::GithubApp::PULL_READ) { :held } }).to eq(:held) # write holds read
+      stub_request(:delete, "https://api.github.com/installation/token").to_raise(SocketError)
+      expect(client.merged_head(42)).to eq("b" * 40) # a revocation GitHub can't be reached for changes nothing: the token expires within the hour
     end
 
     it "fails, calling nothing else, when GitHub won't mint a token with the permissions a use needs" do
@@ -35,7 +50,7 @@ RSpec.describe Integrations::Github do
         .to raise_error(Runs::Failure, "GitHub wouldn't mint an installation token for hostilecity/op-works (HTTP 422: The permissions requested are not granted to this installation.)")
       expect { client.check_states("b" * 40, branch: "console/change-1") }.to raise_error(Runs::Failure, /wouldn't mint an installation token/)
       expect(a_request(:any, %r{\A#{api}/(pulls|actions)})).not_to have_been_made
-      stub_infrastructure_tokens(token:)
+      stub_infrastructure_tokens
       stub_request(:put, "#{api}/pulls/7/merge").to_return(status: 403, body: { message: "Resource not accessible by integration" }.to_json)
       expect { client.merge(7, sha: "b" * 40, title: "t") }.to raise_error(Runs::Failure, "GitHub wouldn't merge pull request #7 (HTTP 403: Resource not accessible by integration)")
     end

@@ -5,7 +5,6 @@ RSpec.shared_context "terraform stand-ins" do
   let(:operator) { create(:operator) }
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
-  let(:token) { "ghs_#{'g' * 36}" } # what the GitHub App mints for each use
   let(:main_sha) { "a" * 40 }
 
   def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
@@ -47,7 +46,7 @@ RSpec.shared_context "terraform stand-ins" do
                           { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
-    infrastructure_app!(token:, actor: operator)
+    infrastructure_app!(actor: operator)
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     answer("plan_exit", "2")
     answer("head", main_sha) # what HEAD is after clone; a commit writes the next one

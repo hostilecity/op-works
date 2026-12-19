@@ -226,7 +226,7 @@ RSpec.describe "The GitHub runner's registration at apply" do
     ChangeRequest.update_all(state: "rejected")
     FileUtils.rm_f(fake.join("calls"))
     WebMock.reset!
-    stub_infrastructure_tokens(token:)
+    stub_infrastructure_tokens
     stub_ci(ci_passed)
     stub_request(:put, "#{github}/repos/hostilecity/op-works/pulls/42/merge").to_return(json({ merged: true, sha: "c" * 40 }))
     org!

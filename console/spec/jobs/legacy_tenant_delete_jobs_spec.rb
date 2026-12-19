@@ -225,6 +225,9 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(lines(change.apply_run).last).to eq("homealert (Legacy) is deleted: its folder left main with merge ccccccc, and nothing was applied. " \
                                                  "Its empty state object projects/homealert/default.tfstate stays in the bucket for you to delete by hand.")
       expect(tool_calls("git", "fetch").sole["args"]).to eq([ "fetch", "--quiet", "--depth=1", "origin", merge_sha ])
+      header = ->(use) { "AUTHORIZATION: basic #{Base64.strict_encode64("x-access-token:#{infrastructure_token(use)}")}" }
+      expect(tool_calls("git", "fetch").sole["env"]["GIT_CONFIG_VALUE_0"]).to eq(header.("clone")) # a fetch's own token, Contents read only
+      expect(tool_calls("git", "push").map { _1["env"]["GIT_CONFIG_VALUE_0"] }).to all(eq(header.("push")))
       event = AuditEvent.where(action: Audit::Actions::TENANT_DELETED).sole
       expect(event).to have_attributes(target_label: "Tenant homealert (Legacy)", changeset: { "root" => folder, "change_request" => change.id, "merge" => merge_sha })
       expect(Tenants::Roots.vm).not_to include("legacy/homealert")
