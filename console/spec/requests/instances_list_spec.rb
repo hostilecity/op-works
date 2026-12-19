@@ -55,7 +55,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(chips("zulu").map { _1.text.squish }).to eq([ "Failure: Services: Check failed", "Warning: Disk: 85% used" ])
     expect(chips("zulu").map { _1.at_css(".sr-only").text }).to eq([ "Failure: ", "Warning: " ])
     expect(chips("zulu").map { _1["class"] }).to eq(%w[fail warn].map { "attention-chip attention-#{_1}" })
-    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), instance_path(vm, tab: "services", anchor: "sizes_heading") ])
+    expect(chips("zulu").pluck("href")).to eq([ instance_path(vm, tab: "services"), disks_path(instance: "zulu") ])
     expect(chips("calm")).to be_empty
     expect(page.css("td.c-issues.c-empty").size).to eq(1)
   end

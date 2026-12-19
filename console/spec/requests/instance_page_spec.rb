@@ -36,11 +36,12 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading sizes_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
+    { "services" => %w[services_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }
       expect(page.at_css("#drift_heading")).to be_nil
+      expect(page.at_css("#sizes_heading")).to be_nil # disks are on Disks (VOLUME-DISKS)
     end
     get instance_path(fleet, tab: "nope")
     expect(tabs.to_h.key("page")).to eq("Overview")
@@ -59,7 +60,8 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     get instance_path(fleet)
     expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Services | Not recorded | The next plan records them" ],
                          [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview services services])
+    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq([ "overview", "services", nil ])
+    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "fleet"))
     expect(page.at_css(".signal-rail").text).not_to include("needs attention", "Backups", "Fleet agent")
   end
 
@@ -195,7 +197,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     get instance_path(fleet)
     level, text = rail.last
     expect([ level, text ]).to eq([ "fail", "Disk | 90% used of /var (needs attention) | Fills by #{SizeSample.series_for('legacy/fleet', 'fleet').find { _1.subject == '/var' }.full_at.utc.to_date.to_fs(:long)}" ])
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "services", anchor: "sizes_heading"))
+    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "fleet"))
 
     SizeSample.delete_all
     disk(36.gigabytes, 40.gigabytes, days_ago: 5)

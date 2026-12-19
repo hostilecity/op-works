@@ -69,9 +69,17 @@ module InstancesHelper
     end
   end
 
-  # A Needs attention chip: the rail's label and value, linking to the tab that explains it, its level said in words.
+  # Where a rail signal links: the tab where it is acted on, or for the Disk signal, in every state, Disks filtered to the
+  # instance (VOLUME-DISKS).
+  def instance_signal_path(instance, signal)
+    return disks_path(instance: instance.name) if signal.label == "Disk"
+
+    instance_path(instance, tab: signal.tab, anchor: signal.anchor)
+  end
+
+  # A Needs attention chip: the rail's label and value, linking to where it is explained, its level said in words.
   def instance_chip(instance, signal)
-    link_to instance_path(instance, tab: signal.tab, anchor: signal.anchor), class: "attention-chip attention-#{signal.level}" do
+    link_to instance_signal_path(instance, signal), class: "attention-chip attention-#{signal.level}" do
       safe_join([ tag.span(signal.level == :fail ? "Failure: " : "Warning: ", class: "sr-only"), "#{signal.label}: #{signal.value}" ])
     end
   end
@@ -177,7 +185,8 @@ module InstancesHelper
     safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ])
   end
 
-  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on. The
+  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on (none
+  # for the Disk signal, which links to Disks: instance_signal_path). The
   # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
   # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
   # Backups group lists already and still show the rest (service_summary). A detail that says when the services check ran
@@ -320,17 +329,18 @@ module InstancesHelper
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
 
   # The filesystem that fills soonest, else the root, else the fullest; only one measured within STALE_AFTER is current.
+  # It links to Disks (instance_signal_path), so it has no tab.
   def disk_signal(series)
     disks = series.select { _1.kind == "filesystem" && _1.latest.capacity.to_i.positive? }
     filling = disks.select { _1.full_at && _1.full_at < Time.current + SizeSample::ALERT_WITHIN }
     disk = filling.min_by(&:full_at) || disks.find { _1.subject == "/" } || disks.max_by { _1.latest.bytes.to_f / _1.latest.capacity }
-    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "services") unless disk
+    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: nil) unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round
     name = disk.subject == "/" ? "" : " of #{disk.subject}"
     if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
       return InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
-                                tab: "services", anchor: "sizes_heading", subject: disk.subject)
+                                tab: nil, subject: disk.subject)
     end
 
     level = if filling.include?(disk) then :fail
@@ -338,6 +348,6 @@ module InstancesHelper
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: "services", anchor: "sizes_heading", subject: disk.subject)
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used#{name}", detail:, level:, tab: nil, subject: disk.subject)
   end
 end

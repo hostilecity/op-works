@@ -2,6 +2,12 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1, FR-7.4, AC-7.3. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md).
 
+## Status
+
+- **Built: the system-disk part of the Disks screen** (FR-2.3, FR-7.1). Disks is in the main navigation below Instances and lists every current instance's system disk: its size, mount point `/`, used % and fill date from the size check's `/` filesystem, or "Not measured yet", with a search, the Instance filter and Download CSV (every sample of the instances listed, other filesystems and databases included). Grow opens a resize of the disk alone, a larger size only, through Resize's change and the plan check's disk refusals as they are. Resize keeps vCPU and memory, with a link to Disks. The Sizes card is off the Services tab; the Disk signal, the instance list's disk chip, the bell and the disk-fill alert ("See <instance> on Disks.") go to Disks filtered to the instance. The PostgreSQL tab doesn't change.
+- **Not built yet: the Service data column.** The catalog doesn't record where a role keeps its data until VOLUME-ROLES, so the screen leaves the column out.
+- **Remaining: everything about volumes**, blocked on the ESXi spike (#142, OQ-10): the vm module's volumes, cloud-init and the `volumes` Ansible step, `disk.EnableUUID`, Add, Grow, Delete and Attach, the Attached / Unattached filter and the volume rows, the waiting states, and Request instance's Volumes step.
+
 ## Scope
 
 - **vm module.** A `volumes` input (name, size in GB); each becomes a `vsphere_virtual_disk` at `volumes/<instance>/<name>.vmdk` with `prevent_destroy`, and an attached `disk` (unit 1 onward, in name order so units don't move). `disk.EnableUUID = "TRUE"`.

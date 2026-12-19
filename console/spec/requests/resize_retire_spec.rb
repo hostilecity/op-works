@@ -23,29 +23,30 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   before { HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com") }
 
-  it "shows both cards with the size it has picked, the disk floor and the name to type" do
+  it "shows both cards with the size it has picked, a link to Disks in place of the disk, and the name to type" do
     get instance_path(instance, tab: "settings")
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
-    expect(page.at_css("input#resize_request_disk_gb")).to have_attributes(attributes: include("value" => have_attributes(value: "40"), "min" => have_attributes(value: "40")))
-    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disk at least 40 GB", "grows inside the guest by itself", "Type sandbox to confirm",
+    expect(page.at_css("input#resize_request_disk_gb")).to be_nil # the disk grows on Disks (VOLUME-DISKS)
+    expect(page.at_css("#resize a[href='#{disks_path(instance: 'sandbox')}']").text).to eq("Disks")
+    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disks are on Disks.", "Type sandbox to confirm",
                                  "tf-config/projects/fleet/instance_sandbox.tf", "the console retires its host in fleet-cmdb too", "the change's page says which")
     expect(page.text).not_to include("Needs the instance off")
   end
 
   it "checks without opening anything: power-off notice and the capacity net of the size it has" do
-    resize(check: true, disk_gb: "60")
+    resize(check: true)
     expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Needs the instance off", "Fits", "Adds 1 vCPU, 2 GB memory, 20 GB disk")
+    expect(page.text).to include("Needs the instance off", "Fits", "Adds 1 vCPU, 2 GB memory")
     expect(ChangeRequest.count).to eq(1)
   end
 
-  it "opens a resize that writes the file again with the console's values and the new size (AC-2.2)" do
-    resize(disk_gb: "60")
+  it "opens a resize that writes the file again with the console's values and the new vCPU and memory, never the disk (AC-2.2)" do
+    resize(disk_gb: "60") # not Resize's to change: ignored
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
-    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 2 vCPU, 4 GB, 60 GB", state: "proposing")
-    expect(change.files).to eq([ { "write" => values.merge("num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60) } ])
+    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 2 vCPU, 4 GB", state: "proposing")
+    expect(change.files).to eq([ { "write" => values.merge("num_cpus" => 2, "memory_mb" => 4096) } ])
     # A VM requested before FLEET-AGENT-SERVICE keeps its file's fleet_agent line; its first-boot token is gone (FLEET-AGENT-SERVICE).
     expect(change.file_operations.sole.last.content).to include("  fleet_agent = true\n").and(satisfy { !_1.include?("fleet_token") })
     expect(Run.order(:id).last).to have_attributes(job_type: "propose")
@@ -72,29 +73,27 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "listens for live refreshes on the page, not on a refused form's answer, whose address takes only POST (R154-1)" do
     get instance_path(instance, tab: "settings")
     expect(page.at_css("turbo-cable-stream-source")).to be_present
-    resize(disk_gb: "30")
+    resize(size: SizeFields::CUSTOM, vcpus: "0", memory_gb: "2")
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("turbo-cable-stream-source")).to be_nil
   end
 
-  it "refuses a shrinking disk, a protected shrink, a bad number and a size over capacity" do
-    resize(disk_gb: "30")
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("Disk can't shrink: 30 GB is less than the 40 GB it has")
+  it "refuses a protected shrink, a bad number and a size over capacity" do
     resize(size: SizeFields::CUSTOM, vcpus: "1.5", memory_gb: "2")
+    expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("must be a whole number")
     instance.update!(protected: true, num_cpus: 4)
-    resize(size: SizeFields::CUSTOM, vcpus: "2", memory_gb: "4", disk_gb: "40")
+    resize(size: SizeFields::CUSTOM, vcpus: "2", memory_gb: "4")
     expect(page.text).to include("vCPU can't shrink: sandbox is protected")
-    resize(size: SizeFields::CUSTOM, vcpus: "4", memory_gb: "40", disk_gb: "40")
+    resize(size: SizeFields::CUSTOM, vcpus: "4", memory_gb: "40")
     expect(page.text).to include("Memory would need")
     expect(ChangeRequest.count).to eq(1)
   end
 
   it "asks to accept a warning past 80% of the host" do
-    resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2", disk_gb: "40")
+    resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2")
     expect(page.text).to include("Resize anyway, past 80% of the host")
-    resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2", disk_gb: "40", accept_warning: "1")
+    resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2", accept_warning: "1")
     expect(ChangeRequest.order(:id).last).to have_attributes(kind: "resize")
   end
 
@@ -128,22 +127,15 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(page.text).to include("sandbox is no longer in git")
   end
 
-  it "says when its image doesn't grow the disk by itself, as its instance records it (VM-ONE-SHAPE)" do
-    instance.update!(guest_grows_disk: false) # created before the grow-root timer (review R91-4)
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("follow the README's disk-resize runbook")
-  end
-
-  it "grows an imported VM's disk like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
+  it "grows an imported VM's disk from Disks like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
     requested.update!(state: "rejected", merge_sha: nil, merged_at: nil) # no request: the VM was imported (#102)
     imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")
     instance.update!(guest_grows_disk: false, file_values: imported, observed_at: Time.current)
-    resize(check: true, size: small.id.to_s, disk_gb: "60")
-    expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Fits", "Disk at least 40 GB: a disk can grow, never shrink.", "follow the README's disk-resize runbook")
-    resize(size: small.id.to_s, disk_gb: "60")
+    get disks_path(grow: "sandbox")
+    expect(page.at_css("dialog").text).to include("follow the README's disk-resize runbook")
+    post grow_disk_path(instance), params: { resize_request: { disk_gb: "60" } }
     change = ChangeRequest.order(:id).last
-    expect(change).to have_attributes(kind: "resize", title: "Resize sandbox in fleet (Legacy) to 1 vCPU, 2 GB, 60 GB")
+    expect(change).to have_attributes(kind: "resize", title: "Grow sandbox's system disk in fleet (Legacy) to 60 GB")
     expect(change.files).to eq([ { "write" => imported.merge("disk_gb" => 60) } ])
     expect(change.file_operations.sole.last.body).to include(%(source = "../../modules/vm"\n), %(disk_gb     = 60\n), %(disk_label  = "Hard disk 1"\n))
   end
@@ -152,7 +144,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     requested.update!(files: [ { "write" => values.except("disk_label") } ])
     get instance_path(instance, tab: "settings")
     expect(page.at_css("#resize").text).to include("Can't resize here", "Its disk label isn't known yet: refresh, then resize.")
-    resize(disk_gb: "60")
+    resize
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(1)
   end
@@ -183,8 +175,8 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     get instance_path(instance, tab: "settings")
     expect(page.text).to include("already has a change waiting (##{merged.id})")
     merged.update!(state: "applied")
-    resize(disk_gb: "60")
-    expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_gb" => 60, "num_cpus" => 2)
+    resize
+    expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_gb" => 50, "num_cpus" => 2) # main's disk, not vSphere's
     expect(ResizeRequest.new(instance:).generated_values).to include("disk_gb" => 50)
   end
 
@@ -202,7 +194,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "turns the database's refusal of a second pending change into the form's error" do
     ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
     allow(ChangeRequest).to receive(:pending_for).and_return(nil) # as if the check had raced
-    resize(disk_gb: "60")
+    resize
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("Another change for this instance was opened just now")
     expect(ChangeRequest.pending.count).to eq(1)

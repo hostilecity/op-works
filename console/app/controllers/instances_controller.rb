@@ -152,19 +152,10 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
 
-  # The Sizes card's samples as CSV (P5-SIZES): its table view, every sample in the window.
+  # An instance's samples as CSV (P5-SIZES): every sample in the window, from the PostgreSQL tab's Databases section.
   def sizes
     rows = SizeSample.for_instance(@instance.tenant, @instance.name).where(taken_at: (Time.current - SizeSample::WINDOW)..).order(:taken_at, :kind, :subject)
-    # A cell a spreadsheet would read as a formula is prefixed with ' (review R157-5); one with a quote, comma or line
-    # break is quoted.
-    cell = lambda do |value|
-      text = value.to_s
-      text = "'#{text}" if text.match?(/\A[=+\-@\t\r]/)
-      text.match?(/[",\r\n]/) ? "\"#{text.gsub('"', '""')}\"" : text
-    end
-    lines = [ %w[taken_at kind subject bytes capacity], *rows.map { [ _1.taken_at.utc.iso8601, _1.kind, _1.subject, _1.bytes, _1.capacity ] } ]
-    csv = lines.map { |line| line.map(&cell).join(",") }.join("\n") + "\n"
-    send_data csv, type: "text/csv", filename: "#{@instance.name}-sizes.csv"
+    send_data SizeSample.csv(rows), type: "text/csv", filename: "#{@instance.name}-sizes.csv"
   end
 
   # Expose port and Remove (ACCESS-PORTS, FR-6.2; mockups access-v4-expose.html, access-v4-vm-states.html): saved at once
@@ -247,7 +238,7 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
-  # Resize (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card E). Check shows the capacity check and any problem
+  # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. Check shows the capacity check and any problem
   # without opening anything.
   def resize
     @resize = ResizeRequest.new(instance: @instance, **resize_params.to_h.symbolize_keys)
@@ -420,12 +411,12 @@ class InstancesController < ApplicationController
     current = ResizeRequest.new(instance: @instance).current
     type = InstanceType.by_size.find { _1.vcpus == current[:vcpus] && _1.memory_gb == current[:memory_gb] }
     ResizeRequest.new(instance: @instance, size: type ? type.id.to_s : SizeFields::CUSTOM, vcpus: current[:vcpus],
-                      memory_gb: current[:memory_gb].is_a?(Integer) ? current[:memory_gb] : nil, disk_gb: current[:disk_gb])
+                      memory_gb: current[:memory_gb].is_a?(Integer) ? current[:memory_gb] : nil)
   end
 
   def resize_params
     form = params[:resize_request].is_a?(ActionController::Parameters) ? params[:resize_request] : ActionController::Parameters.new
-    form.permit(:size, :vcpus, :memory_gb, :disk_gb, :accept_warning)
+    form.permit(:size, :vcpus, :memory_gb, :accept_warning) # the disk grows on Disks (DisksController)
   end
 
   # Refresh's roots: the tenant the list's Tenant filter names, if its root is written, or every tenant's root that is.

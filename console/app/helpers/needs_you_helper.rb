@@ -144,6 +144,6 @@ module NeedsYouHelper
 
     first = signals.first
     Item.new(level: chips.any? { _1.first == :fail } ? :fail : :warn, title: row.instance.name, tenant: row.instance.tenant, chips:,
-             href: first ? instance_path(row.instance, tab: first.tab, anchor: first.anchor) : instance_path(row.instance), action: "Open")
+             href: first ? instance_signal_path(row.instance, first) : instance_path(row.instance), action: "Open")
   end
 end

@@ -81,7 +81,7 @@ RSpec.describe Alerts do
       sample.(90_000, 0)
       described_class.perform_now
       expect(subjects).to eq([ "[Homelab Cloud] shadetree: /srv/pgdata fills by about #{20.days.from_now.utc.to_date.iso8601}" ])
-      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space")
+      expect(ActionMailer::Base.deliveries.last.body.to_s).to include("Grow the disk or clear space. See shadetree on Disks.")
       sample.(50_000, 0)
       SizeSample.where(bytes: 90_000).delete_all
       described_class.perform_now

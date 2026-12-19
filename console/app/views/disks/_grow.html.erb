@@ -1,0 +1,45 @@
+<%# Grow a system disk (VOLUME-DISKS, FR-2.3; mockup disks-dialogs.html#grow-system): a larger size only, through a
+    resize's pull request. A refusal is said in place of the field. %>
+<%# locals: (grow:, back:) %>
+<% instance = grow.instance %>
+<% errors = grow.errors %>
+<% error_for = ->(field) { errors[field].any? ? tag.span(errors.full_messages_for(field).first, id: "resize_request_#{field}_error", class: "text-xs text-fail") : nil } %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="grow_dialog" class="svc-dialog" open aria-labelledby="grow_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="grow_<%= instance.name %>" data-action="cancel->drawer#cancel">
+  <%= form_with model: grow, scope: :resize_request, url: grow_disk_path(instance), method: :post, data: { turbo: false } do |f| %>
+    <div class="svc-dh">
+      <h2 id="grow_dialog_title">Grow <%= instance.name %>'s system disk</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if (refusal = grow.refusal) %>
+        <p><%= status(:warn, "Can't grow it here") %></p>
+        <p class="hint"><%= refusal %></p>
+      <% else %>
+        <% if errors[:base].any? %>
+          <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
+        <% end %>
+        <p><strong><%= instance.name %></strong>'s system disk, now <%= grow.current[:disk_gb] %> GB.</p>
+        <div class="svc-f">
+          <%= f.label :disk_gb, "New size" %>
+          <span class="flex items-center gap-1.5 text-ink">
+            <%= f.number_field :disk_gb, min: grow.current[:disk_gb] + 1, step: 1, required: true, class: "fld w-28",
+                               "aria-invalid": ("true" if errors[:disk_gb].any?), "aria-describedby": ("resize_request_disk_gb_error" if errors[:disk_gb].any?) %> GB
+          </span>
+          <%= error_for.(:disk_gb) %>
+        </div>
+        <% if errors[:accept_warning].any? %>
+          <label class="flex items-start gap-2"><%= f.check_box :accept_warning, class: "mt-1" %> Grow anyway, past 80% of the host</label>
+          <%= error_for.(:accept_warning) %>
+        <% end %>
+        <p class="hint"><%= grow.grows_in_guest? ? "The guest grows its filesystem by itself within a few minutes." : "This instance's image doesn't grow its filesystem by itself: follow the README's disk-resize runbook after the apply." %></p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="l">Opens a pull request</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% unless grow.refusal %><button type="submit" class="btn">Open pull request</button><% end %>
+    </div>
+  <% end %>
+</dialog>

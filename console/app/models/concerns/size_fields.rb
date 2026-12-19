@@ -29,11 +29,15 @@ module SizeFields
       next if field != :disk_gb && !custom?
       next if field == :disk_gb && disk_gb.nil? && !disk_required?
 
-      value = public_send(field)
-      typed = @attributes[field.to_s].value_before_type_cast # "1.5" casts to 1: what was typed decides
-      whole = typed.is_a?(Integer) || typed.to_s.strip.match?(/\A\d{1,9}\z/)
-      errors.add(field, "must be a whole number from #{range.first} to #{range.last.to_fs(:delimited)}") unless whole && value.is_a?(Integer) && range.cover?(value)
+      check_range(field, range)
     end
+  end
+
+  def check_range(field, range)
+    value = public_send(field)
+    typed = @attributes[field.to_s].value_before_type_cast # "1.5" casts to 1: what was typed decides
+    whole = typed.is_a?(Integer) || typed.to_s.strip.match?(/\A\d{1,9}\z/)
+    errors.add(field, "must be a whole number from #{range.first} to #{range.last.to_fs(:delimited)}") unless whole && value.is_a?(Integer) && range.cover?(value)
   end
 
   # Forgets what the first check remembered (RequestLock).
