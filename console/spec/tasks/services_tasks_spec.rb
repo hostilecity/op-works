@@ -6,7 +6,7 @@ RSpec.describe "services tasks" do
   before(:all) { Rails.application.load_tasks if Rake::Task.tasks.none? { _1.name == "services:write" } }
 
   let(:root) { Pathname(Dir.mktmpdir) }
-  let(:runner) { { "docker" => {}, "github_runner" => { "repository" => "hostilecity/op-works", "labels" => [ "op-works-deploy" ] } } }
+  let(:runner) { { "docker" => {}, "github_runner" => { "target" => "repo:example-org/infra", "runners" => 1, "labels" => [ "deploy" ], "user" => "runner" } } }
 
   before do
     FileUtils.cp_r(Rails.root.join("../ansible"), root)

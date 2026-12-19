@@ -39,12 +39,22 @@ RSpec.describe ServiceCatalog do
     [ "v0.2.0", "0.2", "1.3.0-rc.1", 2 ].each do |version|
       expect { catalog.check_inputs("fleet_agent", { "version" => version }) }.to raise_error(described_class::Invalid, "fleet_agent.version isn't a valid release"), version.inspect
     end
-    runner = { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci], "registration_token" => { "secret" => "RUNNER_TOKEN" } }
+    # RUNNER-REGISTRATION-SCOPE: one target, a count up to the entry's max, the shared labels and an optional user; no token.
+    runner = { "target" => "org:example-org", "runners" => 3, "labels" => %w[deploy], "user" => "runner" }
     expect(catalog.check_inputs("github_runner", runner)).to eq(runner)
-    expect(catalog.check_inputs("github_runner", runner.except("registration_token"))).to be_present # only to register (#50)
+    expect(catalog.check_inputs("github_runner", runner.merge("target" => "repo:jane-doe/side-project").except("user"))).to be_present
     expect { catalog.check_inputs("github_runner", runner.merge("labels" => [ "Op_Works" ])) }.to raise_error(described_class::Invalid, /labels isn't a valid labels/)
     expect { catalog.check_inputs("github_runner", runner.merge("labels" => %w[a a])) }.to raise_error(described_class::Invalid, /labels isn't a valid labels/)
-    expect { catalog.check_inputs("github_runner", runner.merge("repository" => "op-works")) }.to raise_error(described_class::Invalid, /repository isn't a valid repository/)
+    [ "example-org", "org:example-org/web-app", "repo:example-org", "user:jane-doe", 7 ].each do |target|
+      expect { catalog.check_inputs("github_runner", runner.merge("target" => target)) }.to raise_error(described_class::Invalid, /target isn't a valid runner_target/), target.inspect
+    end
+    [ 0, 21, "2" ].each { expect { catalog.check_inputs("github_runner", runner.merge("runners" => _1)) }.to raise_error(described_class::Invalid, /runners isn't a valid count/) }
+    [ "root", "postgres", "cloudflared", "Runner", 1 ].each do |user|
+      expect { catalog.check_inputs("github_runner", runner.merge("user" => user)) }.to raise_error(described_class::Invalid, /user isn't a valid unix_user/), user.inspect
+    end
+    expect { catalog.check_inputs("github_runner", runner.merge("registration_token" => { "secret" => "RUNNER_TOKEN" })) }.to raise_error(described_class::Invalid, "github_runner has no input registration_token")
+    expect(catalog.fetch("github_runner")).to have_attributes(runner?: true, fixed_inputs: [ "user" ], removes: "uninstall", uninstalls?: true)
+    expect(catalog.fetch("docker")).to have_attributes(runner?: false, fixed_inputs: [])
     {
       good.merge("shell" => "rm -rf /") => "postgres has no input shell",
       good.except("app_user") => "postgres.app_user is required",
@@ -69,6 +79,13 @@ RSpec.describe ServiceCatalog do
     expect { catalog.check_inputs("postgres", "x") }.to raise_error(described_class::Invalid, "postgres's inputs must be a mapping")
     expect(catalog.check_inputs("fleet_agent", {})).to eq({})
     expect { catalog.check_inputs("fleet_agent", { "token" => "x" }) }.to raise_error(described_class::Invalid, "fleet_agent has no input token") # its token is never in a file
+  end
+
+  it "checks a repository input, which no role of the repository has now" do
+    role("x", entry("x", "inputs" => { "repo" => { "label" => "Repository", "type" => "repository", "required" => true } }))
+    found = described_class.new(root)
+    expect(found.check_inputs("x", { "repo" => "example-org/web-app" })).to eq("repo" => "example-org/web-app")
+    expect { found.check_inputs("x", { "repo" => "web-app" }) }.to raise_error(described_class::Invalid, "x.repo isn't a valid repository")
   end
 
   it "checks the backup agent's choice, time and count inputs (P5-AGENT)" do
@@ -98,7 +115,13 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user",
+      entry("x", "inputs" => { "a" => input.merge("max" => 3) }) => "x.a: max is for a count, a whole number from 1 to 3650",
+      entry("x", "inputs" => { "a" => input.merge("type" => "count", "max" => 4000) }) => "x.a: max is for a count, a whole number from 1 to 3650",
+      entry("x", "inputs" => { "a" => input.merge("reserved" => [ "root" ]) }) => "x.a: reserved is for a unix_user, a list of user names",
+      entry("x", "inputs" => { "a" => input.merge("type" => "unix_user", "reserved" => [ "Root" ]) }) => "x.a: reserved is for a unix_user, a list of user names",
+      entry("x", "inputs" => { "a" => input.merge("fixed" => "yes") }) => "x.a: fixed is true or false",
+      entry("x", "inputs" => { "a" => input.merge("type" => "unix_user", "default" => "root") }) => "x.a: its default isn't a valid unix_user",
       entry("x", "inputs" => { "a" => input.merge("label" => "") }) => "x.a: label is required",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice") }) => "x.a: a choice lists its choices",
       entry("x", "inputs" => { "a" => input.merge("type" => "choice", "choices" => [ "Bad Choice" ]) }) => "x.a: a choice lists its choices",

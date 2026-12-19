@@ -63,15 +63,15 @@ RSpec.describe Alerts do
       travel 1.second
       integration.record_check!(run:, results: [ { "ok" => false, "text" => "Can also write to x/y" } ])
       described_class.perform_now
-      expect(subjects).to eq([ "[Homelab Cloud] GitHub: its connection test failed" ])
+      expect(subjects).to eq([ "[Homelab Cloud] GitHub token: its connection test failed" ])
       expect(ActionMailer::Base.deliveries.last.body.to_s).to include("- Can also write to x/y", "Settings, Integrations, GitHub")
 
       integration.record_check!(run:, results: [ { "ok" => true, "text" => "fine" } ])
       integration.update!(credential_expires_at: 5.days.from_now, credential_set_at: 200.days.ago)
       described_class.perform_now
-      expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: GitHub: its connection test failed",
-                                                  "[Homelab Cloud] GitHub: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
-                                                  "[Homelab Cloud] GitHub: its credential is due for rotation")
+      expect(subjects.drop(1)).to contain_exactly("[Homelab Cloud] Resolved: GitHub token: its connection test failed",
+                                                  "[Homelab Cloud] GitHub token: its credential expires #{5.days.from_now.utc.to_date.iso8601}",
+                                                  "[Homelab Cloud] GitHub token: its credential is due for rotation")
     end
 
     it "alerts on a filesystem expected to fill within 30 days, and resolves it when it stops (P5-SIZES, AC-5.4)" do

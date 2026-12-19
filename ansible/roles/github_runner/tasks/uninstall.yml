@@ -1,0 +1,101 @@
+---
+# Remove (RUNNER-REGISTRATION-SCOPE): github_runner_remove.yml plays this before playbook.yml, whose inventory no
+# longer lists the runner for the instance. What is installed comes from systemd and root's records, never from the
+# services file or a runner's folder: each runner is deregistered after its running job and its service, folder and
+# record removed (tasks/remove_runner.yml), then the clean-up and the user the role created. The instance stays.
+- name: Remove the runners
+  become: true
+  block:
+    - name: Read which user the role created
+      ansible.builtin.slurp:
+        src: "{{ github_runner_records }}/user"
+      register: github_runner_created
+      failed_when: false
+
+    - name: Note the runners' user
+      ansible.builtin.set_fact:
+        github_runner_user: "{{ (github_runner_created.content | default('') | b64decode).strip() }}"
+
+    - name: Find the runners' services
+      ansible.builtin.command:
+        argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
+      register: github_runner_unit_files
+      changed_when: false
+      check_mode: false
+
+    - name: Name the runners' services
+      ansible.builtin.set_fact:
+        github_runner_found: "{{ github_runner_unit_files.stdout_lines | github_runner_units(instance_name) }}"
+
+    - name: Find what the runners were registered with
+      ansible.builtin.find:
+        paths: "{{ github_runner_records }}"
+        patterns: "{{ instance_name }}-*.registered"
+      register: github_runner_record_files
+
+    - name: Remove each runner
+      ansible.builtin.include_tasks: remove_runner.yml
+      loop: >-
+        {{ (github_runner_found.ours.keys() | list
+            + (github_runner_record_files.files | map(attribute='path') | map('basename') | map('regex_replace', '[.]registered$', '') | list))
+           | github_runner_to_remove([]) }}
+      loop_control:
+        loop_var: github_runner_name
+      when: github_runner_user | length > 0
+
+    - name: Stop the Docker clean-up's timer
+      ansible.builtin.systemd_service:
+        name: op-works-runner-cleanup.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove the clean-up and root's records
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/lib/op-works/runner-docker-cleanup.sh
+        - /usr/local/lib/op-works/runner-disk-limit
+        - /usr/local/lib/op-works/runner-job-completed.sh
+        - /usr/local/lib/op-works/runner-cleanup.lock
+        - /usr/local/lib/op-works/runner-hook-changed
+        - /usr/local/lib/op-works/runner-groups-changed
+        - /etc/systemd/system/op-works-runner-cleanup.service
+        - /etc/systemd/system/op-works-runner-cleanup.timer
+      notify: Reload systemd
+
+    # The recorded name is root's, but checked again before anything is killed or removed by it.
+    - name: Check the recorded user
+      vars:
+        github_runner_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - github_runner_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - github_runner_user not in github_runner_catalog.inputs.user.reserved
+          - github_runner_user != (ansible_user | default('engineer'))
+        fail_msg: The recorded runners' user isn't one the role would have made, so it is neither stopped nor removed.
+        quiet: true
+      when: github_runner_user | length > 0
+
+    # Anything a job left running as the user (the runners are stopped above), by the name the role recorded, so
+    # userdel can go ahead.
+    - name: Stop the runners' user's leftover processes
+      ansible.builtin.command:
+        argv: [pkill, -KILL, -u, "{{ github_runner_user }}"]
+      register: github_runner_killed
+      changed_when: github_runner_killed.rc == 0
+      failed_when: github_runner_killed.rc not in [0, 1]
+      when: github_runner_user | length > 0 and not ansible_check_mode
+
+    - name: Remove the runners' user
+      ansible.builtin.user:
+        name: "{{ github_runner_user }}"
+        state: absent
+        remove: true
+      when: github_runner_user | length > 0
+
+    - name: Remove root's record of the user
+      ansible.builtin.file:
+        path: "{{ github_runner_records }}"
+        state: absent

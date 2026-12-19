@@ -68,6 +68,10 @@ IDENTIFIER = re.compile(r"\A[a-z_][a-z0-9_]{0,62}\Z")
 ENV_NAME = re.compile(r"\A[A-Z][A-Z0-9_]{0,62}\Z")
 LABEL = re.compile(r"\A[a-z][a-z0-9-]{0,62}\Z")
 REPOSITORY = re.compile(r"\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\Z")
+# A GitHub runner install's one target (RUNNER-REGISTRATION-SCOPE): org:<login> or repo:<owner>/<name>.
+RUNNER_TARGET = re.compile(r"\A(?:org:[A-Za-z0-9][A-Za-z0-9-]{0,38}|repo:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})\Z")
+# A Linux user name, and never root or a name the input reserves (the GitHub runners' shared user).
+UNIX_USER = re.compile(r"\A[a-z_][a-z0-9_-]{0,31}\Z")
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
 # A fleet agent release (the fleet_agent role's version input, chosen at install): X.Y.Z, as the role checks it.
 RELEASE = re.compile(r"\A\d{1,4}\.\d{1,4}\.\d{1,4}\Z")
@@ -155,7 +159,11 @@ def value(path, role, key, spec, given):
         return given
     if kind == "release" and isinstance(given, str) and RELEASE.match(given):
         return given
-    if kind == "count" and isinstance(given, int) and not isinstance(given, bool) and 1 <= given <= 3650:
+    if kind == "count" and isinstance(given, int) and not isinstance(given, bool) and 1 <= given <= spec.get("max", 3650):
+        return given
+    if kind == "runner_target" and isinstance(given, str) and RUNNER_TARGET.match(given):
+        return given
+    if kind == "unix_user" and isinstance(given, str) and UNIX_USER.match(given) and given != "root" and given not in (spec.get("reserved") or []):
         return given
     raise Refused(f"{path}: {role}.{key} isn't a valid {kind}")
 

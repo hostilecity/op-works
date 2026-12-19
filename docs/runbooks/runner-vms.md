@@ -57,26 +57,21 @@ To check from it:
 - `curl -s --max-time 5 https://storage.googleapis.com` fails.
 - `curl -6 -s --max-time 5 https://github.com` fails.
 
-## 3. Write its services file
+## 3. Install the runner
 
-From a laptop checkout of main, once its instance file is merged:
+With the GitHub integration set up and its test passing (Settings › Integrations › GitHub: the GitHub App, installed on this repository), open the instance's Services tab in the console and install **GitHub Actions runner**: Account `hostilecity`, Registered to **One repository**, `hostilecity/op-works`, Runners 1, Labels `op-works-deploy` (RUNNER-REGISTRATION-SCOPE). Install Docker on it first: the runner no longer brings Docker by itself (RUNNER-DOCKER-OPTIONAL), and Deploy's Kamal builds need it, so without `docker` the runner would have no Docker, no docker group and no Docker clean-up.
 
-```
-cd console
-bin/rails services:write TENANT=legacy/platform NAME=runner SERVICES='{"docker":{},"github_runner":{"repository":"hostilecity/op-works","labels":["op-works-deploy"],"registration_token":{"secret":"RUNNER_REGISTRATION_TOKEN"}}}'
-```
+The change's pull request shows the services file, which names the target, count, labels and user, never a token. On apply, the worker mints the runner's registration token with the GitHub App and hands it to the play's environment alone.
 
-Commit it through a pull request. It names the token variable; it never holds a token. Keep `docker` in it: the runner no longer brings Docker by itself (RUNNER-DOCKER-OPTIONAL), and Deploy's Kamal builds need it, so without `docker` here the runner would have no Docker, no docker group and no Docker clean-up.
+## 4. Check it
 
-## 4. Install and register
+Check that `runner-1` (the instance's name, then its number) shows as Idle in Settings → Actions → Runners, with its label, and add it to the runner group above. The instance's GitHub runner tab shows it Online. A later apply of the same services file reports `changed=0`.
 
-Get a registration token: the repository's Settings → Actions → Runners → New self-hosted runner. It is the `--token` value and lasts an hour. Then, in `ansible/`:
+By hand, from `ansible/`, a run needs the token in the environment for each runner it registers (`OP_WORKS_RUNNER_REGISTRATION_TOKEN_1`, a token from the repository's Settings → Actions → Runners → New self-hosted runner; it lasts an hour):
 
 ```
-RUNNER_REGISTRATION_TOKEN=… ansible-playbook playbook.yml --limit runner-vm.hostilecity.net --tags docker,github_runner --ask-become-pass
+OP_WORKS_RUNNER_REGISTRATION_TOKEN_1=… ansible-playbook playbook.yml --limit runner-vm.hostilecity.net --tags docker,github_runner --ask-become-pass
 ```
-
-Check that it shows as Idle in Settings → Actions → Runners, with its label, and add it to the runner group above. A second run of the command, with or without the token, should report `changed=0`.
 
 ## 5. Move the label off lb, and the runner
 
@@ -95,5 +90,5 @@ Check that it shows as Idle in Settings → Actions → Runners, with its label,
 
 ## Afterwards
 
-- To change a runner's labels or repository, the role refuses and says how. Remove the registration (`./config.sh remove`), then run it again with a new token.
+- To change the runners' target, count or labels, use Change registration on the instance's GitHub runner tab: each runner re-registers after its running job, and a smaller count removes the highest-numbered runners after theirs. Remove, on the same tab, deregisters every runner. The runners' user is fixed after install.
 - A new runner release needs no action, because the runner updates itself. `github_runner_version` in the role pins only what a fresh install starts from.

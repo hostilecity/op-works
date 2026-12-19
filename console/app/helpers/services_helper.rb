@@ -59,10 +59,17 @@ module ServicesHelper
     when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
     when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
     when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]
-    when :not_offered then [ "off", "Not offered", card.message || "Ansible doesn't install it" ]
+    when :not_offered then [ "off", "Not offered", service_not_offered_words(card) ]
     else [ "off", "Available", nil ]
     end
   end
+
+  # Why a card isn't offered, in one line: the GitHub runner links to the GitHub integration (RUNNER-REGISTRATION-SCOPE).
+  def service_not_offered_words(card)
+    card.message == ServiceMarketplace::RUNNER_NEEDS ? runner_integration_words : card.message || "Ansible doesn't install it"
+  end
+
+  def runner_integration_words = safe_join([ "Set up the ", link_to("GitHub integration", edit_integration_path(Integrations::GithubApp::KEY), class: "text-primary"), " first" ])
 
   def service_change_words(change)
     { "proposing" => "is being opened", "waiting_for_approval" => "waits for your approval", "applying" => "is being applied" }.fetch(change.state, "is open")

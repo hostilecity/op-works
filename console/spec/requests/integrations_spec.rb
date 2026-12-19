@@ -19,8 +19,9 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
-    expect(rows[2]).to eq([ "GitHub", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
+    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "GitHub token", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
+    expect(rows[2]).to eq([ "GitHub", "—", "Not set up", "never", "—" ]) # the GitHub App (RUNNER-REGISTRATION-SCOPE)
+    expect(rows[3]).to eq([ "GitHub token", "hostilecity/op-works", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "fine-grained token, 0 days" ])
     expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
     expect(rows[1]).to eq([ "ESXi host networking", "—", "Not set up", "never", "—" ]) # tenants' port groups (ADR 0021)
     expect(response.body).not_to include(token)
@@ -30,18 +31,18 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.transaction { Integration.for("github").change!(settings: { repository: "hostilecity/op-works" }, secret: token, actor: operator) }
     Integration.for("github").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
-    expect(page.css("tbody tr")[2].text.squish).to include("Not tested since it changed", "200 days rotate")
+    expect(page.css("tbody tr")[3].text.squish).to include("Not tested since it changed", "200 days rotate")
     expires = 3.days.from_now
     Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
-    expect(page.css("tbody tr")[2].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
+    expect(page.css("tbody tr")[3].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
     Integration.for("github").update!(credential_expires_at: Time.current.utc.end_of_day)
     get integrations_path
-    expect(page.css("tbody tr")[2].text.squish).to include("Expires today")
+    expect(page.css("tbody tr")[3].text.squish).to include("Expires today")
     run = Runs.start!(job_type: "integration_check", parameters: { integration: "github" }, actor: operator)
     Integration.for("github").update!(last_check_run: run)
     get integrations_path
-    expect(page.css("tbody tr")[2].text.squish).to include("Checking")
+    expect(page.css("tbody tr")[3].text.squish).to include("Checking")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do
@@ -76,7 +77,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     freeze_time do
       expect { save }.to change(Run, :count).by(1)
       expect(response).to redirect_to(edit_integration_path("github"))
-      expect(flash[:notice]).to eq("Saved GitHub. Testing it now.")
+      expect(flash[:notice]).to eq("Saved GitHub token. Testing it now.")
       integration = Integration.for("github")
       expect(integration.credential).to eq(token)
       run = Run.last
@@ -94,7 +95,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     save
     box = Integration.for("github").credential_box
     expect { save(secret: "") }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Nothing changed. Testing GitHub again.")
+    expect(flash[:notice]).to eq("Nothing changed. Testing GitHub token again.")
     expect(Integration.for("github").credential_box).to eq(box)
   end
 
@@ -125,14 +126,14 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   it "tests the saved settings with the button, and only once they're saved" do
     post test_integration_path("github")
     expect(response).to redirect_to(edit_integration_path("github"))
-    expect(flash[:alert]).to eq("Save GitHub's settings and credential first.")
+    expect(flash[:alert]).to eq("Save GitHub token's settings and credential first.")
     expect(Run.count).to eq(0)
     save
     expect { post test_integration_path("github") }.not_to change(Run, :count) # the save's test is still queued (R73-9)
-    expect(flash[:notice]).to eq("A test of GitHub is already running.")
+    expect(flash[:notice]).to eq("A test of GitHub token is already running.")
     Run.update_all(state: "succeeded", finished_at: Time.current)
     expect { post test_integration_path("github") }.to change(Run, :count).by(1)
-    expect(flash[:notice]).to eq("Testing GitHub.")
+    expect(flash[:notice]).to eq("Testing GitHub token.")
   end
 
   it "makes the credential be typed again when its destination changes, so it's never sent elsewhere (R73-1)" do
@@ -246,7 +247,64 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
     expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
     get integrations_path
-    expect(page.css("tbody tr")[6].css("td")[1].text).to eq("https://opnsense.lan")
+    expect(page.css("tbody tr")[7].css("td")[1].text).to eq("https://opnsense.lan")
+  end
+
+  # RUNNER-REGISTRATION-SCOPE (mockup integrations-github-app.html): the GitHub App, called GitHub, with its App ID, the
+  # infrastructure repository and a write-only private key; the fine-grained token's row says it is being replaced.
+  def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
+
+  it "saves the GitHub App with a code, its key write-only, and lists it with the token it replaces" do
+    get edit_integration_path("github_app")
+    expect(page.at_css("#edit_heading").text).to eq("GitHub")
+    expect(page.css(".flex-wrap > div > label").map(&:text)).to eq([ "App ID", "Infrastructure repository" ])
+    expect(page.at_css("#integration_settings_repository")["placeholder"]).to eq("owner/name")
+    expect(page.at_css("#integration_secret")).to have_attributes(name: "textarea").and(satisfy { _1["rows"] == "3" })
+    expect(page.at_css("#integration_secret_hint").text).to eq("The .pem file from the app's settings")
+    expect(page.at_css("#integration_note").text).to eq("Permissions: Contents, Pull requests, Self-hosted runners, Administration (read/write); Actions, Metadata (read)")
+    expect(page.at_css("section[aria-labelledby=checks_heading]")).to be_nil # help kept to a minimum (owner, 2026-12-19)
+    expect(page.text).not_to include("write-only", "audit log")
+    expect(page.at_css("#second_factor_code")).to be_present
+
+    save("github_app", settings: { app_id: "12x", repository: "example-org/infra" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----
+x
+-----END OPENSSH PRIVATE KEY-----")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#integration_settings_app_id_hint").text).to include("App ID must be the app's ID, a number")
+    expect(page.at_css("#integration_secret_hint").text).to include("Private key must be the app's private key (-----BEGIN RSA PRIVATE KEY-----)")
+    travel 31.seconds # each code once
+    save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem, code: "000000")
+    expect(Integration.for("github_app")).not_to be_persisted # a code typed for this save, even within the window an earlier one opened
+    travel 31.seconds
+    save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem)
+    expect(flash[:notice]).to eq("Saved GitHub. Testing it now.")
+    integration = Integration.for("github_app")
+    expect(integration.credential).to eq(GithubAppSupport.pem)
+    expect(AuditEvent.where(action: "integration.changed").last).to have_attributes(target_label: "GitHub", secrets_changed: [ "private_key" ])
+    expect(integration.last_check_run).to have_attributes(job_type: "integration_check", parameters: { "integration" => "github_app" })
+    get edit_integration_path("github_app")
+    expect(response.body).not_to include(GithubAppSupport.pem.lines[1].strip)
+
+    get integrations_path
+    expect(page.css("tbody tr")[2].css("td").map { _1.text.squish }.first(2)).to eq([ "GitHub", "GitHub App 1048213" ])
+    Integration.transaction { Integration.for("github").change!(settings: { repository: "example-org/infra" }, secret: token, actor: operator) }
+    Integration.for("github").update!(last_check_state: "passed", last_checked_at: Time.current, last_success_at: Time.current)
+    integration.last_check_run.update!(state: "succeeded", finished_at: Time.current)
+    github_app!(actor: operator)
+    get integrations_path
+    dump("integrations-github-app")
+    rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
+    expect(rows[2].first(3)).to eq([ "GitHub", "GitHub App example-op-works, 2 accounts", "Working" ])
+    expect(rows[3].first(3)).to eq([ "GitHub token", "example-org/infra", "Replaced by GitHub App" ])
+    Integration.for("github").update!(last_check_state: "failed")
+    get integrations_path
+    expect(page.css("tbody tr")[3].text.squish).to include("Failed") # a failing token, which still does the work, says so
+
+    get edit_integration_path("github_app")
+    dump("integrations-github-app-edit")
+    expect(page.at_css("#integration_settings_app_id")["value"]).to eq("1048213")
+    expect(page.at_css("label[for=second_factor_code]").text).to eq("Code from your authenticator app") # asked again, though a code opened a window
+    expect(page.css("#check_heading + * li, section[aria-labelledby=check_heading] li").map { _1.text.squish }).to include("Installed on example-org and jane-doe")
   end
 
   it "has no route for an unknown provider" do

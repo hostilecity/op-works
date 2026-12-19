@@ -11,13 +11,20 @@ class ServiceCatalog
   # HH:MM, UTC. count: a whole number from 1 to 3650. label: one name of that form. routes: Cloudflare Tunnel's routes
   # (CLOUDFLARE-TUNNEL-SERVICE), a non-empty list of { hostname, vm, port, scheme }, no hostname twice. release: a fleet
   # agent release, X.Y.Z, which the form offers from fleet-cmdb (Integrations::FleetReleases, owner 2026-12-17).
-  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release].freeze
+  # runner_target: a GitHub runner install's one target, org:<login> or repo:<owner>/<name> (RUNNER-REGISTRATION-SCOPE),
+  # which the form offers from the GitHub App integration's last passing test (Integrations::GithubApp). unix_user: a
+  # Linux user name, never root or one of the input's reserved names. A count may set its max (up to 3650); an input may
+  # be fixed: set at install, never changed by an edit; and have a default, which an install fills in when it is left blank.
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
   REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
   ENV_NAME = /\A[A-Z][A-Z0-9_]{0,62}\z/
   RELEASE = /\A\d{1,4}\.\d{1,4}\.\d{1,4}\z/
+  RUNNER_TARGET = %r{\A(?:org:[A-Za-z0-9][A-Za-z0-9-]{0,38}|repo:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})\z}
+  UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
+  MAX_COUNT = 3650
   # A route's hostname: lowercase labels under a top-level domain, no wildcard (ansible/inventory.py has the same).
   HOSTNAME = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
   SCHEMES = %w[https http].freeze
@@ -37,8 +44,11 @@ class ServiceCatalog
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): its tunnel and routes' records are Terraform beside its services file
   # (Generated::TunnelFile), so its install, routes and Remove each change both.
   TUNNEL = "cloudflare_tunnel".freeze
+  # The GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen from the GitHub App integration's last test, so it
+  # is installed from an instance's Services tab, not a request's Services step, and its apply mints its runners' tokens.
+  RUNNER = "github_runner".freeze
   FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress].freeze
-  INPUT_FIELDS = %w[label type required together_with description choices].freeze
+  INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default].freeze
 
   class Invalid < StandardError; end
 
@@ -60,6 +70,11 @@ class ServiceCatalog
     def agent? = name == FLEET_AGENT
 
     def tunnel? = name == TUNNEL
+
+    def runner? = name == RUNNER
+
+    # The inputs an edit keeps as installed (fixed: true): the GitHub runner's user.
+    def fixed_inputs = inputs.select { |_, spec| spec["fixed"] == true }.keys
 
     # Its tab's label: Cloudflare Tunnel's is Tunnel, Cloudflare Access's Access Control (owner, 2026-12-17); the others'
     # their title.
@@ -189,6 +204,10 @@ class ServiceCatalog
     end
     partner = spec["together_with"]
     raise Invalid, "#{role}.#{key}: together_with must name an input that names it back" if partner && inputs.dig(partner, "together_with") != key
+    raise Invalid, "#{role}.#{key}: max is for a count, a whole number from 1 to #{MAX_COUNT}" if spec.key?("max") && !(spec["type"] == "count" && spec["max"].is_a?(Integer) && spec["max"].between?(1, MAX_COUNT))
+    raise Invalid, "#{role}.#{key}: reserved is for a unix_user, a list of user names" if spec.key?("reserved") && !(spec["type"] == "unix_user" && list_of?(spec["reserved"], UNIX_USER))
+    raise Invalid, "#{role}.#{key}: fixed is true or false" if spec.key?("fixed") && ![ true, false ].include?(spec["fixed"])
+    raise Invalid, "#{role}.#{key}: its default isn't a valid #{spec['type']}" if spec.key?("default") && !valid?(spec["type"], spec["default"], spec)
   end
 
   def valid?(type, value, spec = {})
@@ -196,7 +215,9 @@ class ServiceCatalog
     when "choice" then value.is_a?(String) && Array(spec["choices"]).include?(value)
     when "time" then value.is_a?(String) && TIME.match?(value)
     when "release" then value.is_a?(String) && RELEASE.match?(value)
-    when "count" then value.is_a?(Integer) && (1..3650).cover?(value)
+    when "count" then value.is_a?(Integer) && (1..spec.fetch("max", MAX_COUNT)).cover?(value)
+    when "runner_target" then value.is_a?(String) && RUNNER_TARGET.match?(value)
+    when "unix_user" then value.is_a?(String) && UNIX_USER.match?(value) && value != "root" && Array(spec["reserved"]).exclude?(value)
     when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
     when "identifiers" then list_of?(value, IDENTIFIER)
     when "labels" then list_of?(value, LABEL)

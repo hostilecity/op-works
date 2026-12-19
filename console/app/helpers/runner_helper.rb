@@ -1,5 +1,5 @@
-# The GitHub runner tab (SERVICE-TABS-RUNNER, FR-4.2; mockup services-v3-runner.html): its status, jobs and restart, as
-# RunnerRead and the runner's runs have them.
+# The GitHub runner tab (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE, FR-4.2; mockup services-v3-runner-registered.html):
+# its runners, jobs and restart, as RunnerRead and the runner's runs have them.
 module RunnerHelper
   RESULTS = { "success" => [ "Succeeded", "" ], "failure" => [ "Failed", "bad" ], "cancelled" => [ "Cancelled", "off" ], "skipped" => [ "Skipped", "off" ],
               "timed_out" => [ "Timed out", "bad" ], "action_required" => [ "Action required", "warn" ] }.freeze
@@ -9,27 +9,26 @@ module RunnerHelper
     Run.where(job_type:, root: instance.tenant).where("parameters->>'instance' = ?", instance.name).order(:id).last
   end
 
-  # [words, pill class, detail] for the Status tile.
-  def runner_status(read)
-    return [ "Not read yet", "off", "Read every #{RunnerRead::EVERY.in_minutes.to_i} minutes" ] unless read
+  STATES = { "online" => [ "Online", "" ], "busy" => [ "Busy", "busy" ], "offline" => [ "Offline", "off" ] }.freeze
 
-    vm = read.vm
-    case read.state
-    when "online" then [ "Online", "", runner_since(vm) ]
-    when "busy" then [ "Busy", "info", runner_since(vm) ]
-    when "unreachable" then [ "Offline", "bad", "The instance couldn't be reached" ]
-    when "failed" then [ "Not known", "warn", "The last read failed" ]
-    else [ "Offline", "bad", runner_offline_reason(vm) ]
-    end
+  # [words, dot class] for a runner's status.
+  def runner_state(runner) = STATES.fetch(runner["status"])
+
+  # "2 busy, 1 online": how many runners are in each status.
+  def runner_counts(runners)
+    counts = runners.map { _1["status"] }.tally
+    %w[busy online offline].filter_map { "#{counts[_1]} #{_1}" if counts[_1] }.join(", ").presence || "None on the instance"
   end
 
-  def runner_since(vm) = vm["active_since"] && "Online since #{Time.zone.parse(vm['active_since']).utc.strftime('%-d %b')}"
+  # A busy runner's job: GitHub's workflow / job and repository when GitHub lists it, else the job's name the runner
+  # logged; nil when none runs.
+  def runner_current(runner)
+    return nil unless runner["status"] == "busy"
 
-  def runner_offline_reason(vm)
-    return "The runner isn't installed" unless vm["service"]
-    return "The runner isn't registered" unless vm["registered"]
+    github = runner["github"]
+    return { name: "#{github['workflow']} / #{github['name']}", repository: github["repository"].presence } if github
 
-    "Its service is #{vm['active_state'] || 'not known'}#{" (#{vm['sub_state']})" if vm['sub_state'].present? && vm['sub_state'] != vm['active_state']}"
+    { name: runner["job"] || "A job", repository: nil }
   end
 
   # "3 min", "6 min 40 s", "2 h 5 min", "40 s".
@@ -63,7 +62,6 @@ module RunnerHelper
     clock(Time.zone.parse(job["completed_at"].to_s)) || "—"
   end
 
-  def runner_ref(job) = [ job["branch"].presence, job["sha"].to_s.first(7).presence ].compact.join(" @ ").presence || "—"
 
   # Docker as jobs see it: only some workflows need it, and the runner's role doesn't install it (RUNNER-DOCKER-OPTIONAL).
   # Jobs get it only on an instance whose services include docker, which puts the runner's user in the docker group.
@@ -72,11 +70,11 @@ module RunnerHelper
 
   def runner_docker(vm) = RUNNER_DOCKER.fetch(vm["docker"].to_s, "Not known")
 
-  # "24 GB" and "31% of the disk used; cleaned at 80%", as far as the read has them.
+  # "31% of the disk; cleaned at 80%", as far as the read has it.
   def runner_disk(vm)
     used, size, limit = vm.values_at("disk_used", "disk_size", "disk_limit")
     return nil unless used && size&.positive?
 
-    "#{(100.0 * used / size).round}% of the disk used#{"; cleaned at #{limit}%" if limit}"
+    "#{(100.0 * used / size).round}% of the disk#{"; cleaned at #{limit}%" if limit}"
   end
 end

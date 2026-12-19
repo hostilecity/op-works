@@ -291,8 +291,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     it "shows the catalog's cards, PostgreSQL's inputs and backups, and adds and locks what a service needs" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       get new_vm_request_path(tenant: "fleet")
-      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "GitHub Actions runner", "Fleet agent" ])
-      expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "CI/CD 1", "Agents 1" ])
+      # Not the GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen on the instance's Services tab.
+      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Fleet agent" ])
+      expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 3", "Runtime 1", "Databases 1", "Agents 1" ])
       expect(page.at_css("#vm_request_inputs_postgres_app_user")["name"]).to eq("vm_request[services][inputs][postgres][app_user]")
       expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:weekly")
       expect(page.at_css("#vm_request_backups_at")["value"]).to eq("03:00")
@@ -341,8 +342,8 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       post vm_request_path, params: { vm_request: { tenant: "fleet", name: "stg-fleet", size: small.id.to_s, services: { selected: "x", inputs: "y", backups: "z" } } }
       expect(ChangeRequest.sole.paths.size).to eq(1)
       ChangeRequest.sole.destroy!
-      ask(name: "stg-runner", services: services(%w[github_runner nope], { github_runner: { repository: "hostilecity/op-works", labels: "op-works-ci" } }))
-      expect(ChangeRequest.sole.services_file["services"]).to eq("github_runner" => { "repository" => "hostilecity/op-works", "labels" => %w[op-works-ci] }) # no Docker (RUNNER-DOCKER-OPTIONAL)
+      ask(name: "stg-box", services: services(%w[docker github_runner nope], { github_runner: { target: "org:example-org", runners: "1", labels: "ci" } }))
+      expect(ChangeRequest.sole.services_file["services"]).to eq("docker" => {}) # the runner is installed from the Services tab (RUNNER-REGISTRATION-SCOPE)
     end
 
     # FLEET-AGENT-SERVICE: picked at request, the agent is in the services file and installs with the others after the

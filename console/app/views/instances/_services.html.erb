@@ -98,7 +98,7 @@
   <% end %>
 </section>
 <% if (name = params[:install].presence) && (dialog_entry = marketplace.card(name.to_s)&.entry) && dialog_entry.ansible? %>
-  <%= render "service_dialog", instance:, marketplace:, entry: dialog_entry, operation: "install" %>
+  <%= render dialog_entry.runner? ? "runner_dialog" : "service_dialog", instance:, marketplace:, entry: dialog_entry, operation: "install" %>
 <% elsif params[:install] == AccessControl::SERVICE && marketplace.card(AccessControl::SERVICE)&.state == :available %>
   <%= render "access_control_install", instance:, form: @access_form %>
 <% end %>

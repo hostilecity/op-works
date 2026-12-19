@@ -1,52 +1,62 @@
-<%# The runner's current job and last jobs (SERVICE-TABS-RUNNER): the job from the VM, with what GitHub says of it, and the
-    jobs GitHub lists for this runner in the last week, each linking to GitHub. %>
-<%# locals: (instance:, read:) %>
-<% current = read&.current_job %>
-<% github = current&.dig("github") %>
-<% repository = Integration.for("github").settings["repository"].to_s[%r{\A[\w.-]+/[\w.-]+\z}] %>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="runner_job_heading" id="runner_job">
-  <h2 id="runner_job_heading" class="text-base font-medium">Current job</h2>
-  <% if current %>
-    <dl class="svc-dl">
-      <dt>Job</dt><dd><%= [ github&.dig("workflow"), current["name"] ].compact.join(", job ").presence || "A job" %><% if github&.dig("url") %> · <%= link_to "run #{github['run_number']} on GitHub", github["url"], class: "text-primary", rel: "noopener" %><% end %></dd>
-      <% if github %>
-        <dt>Ref</dt><dd class="font-mono text-xs"><%= runner_ref(github) %></dd>
-        <dt>Started</dt><dd><%= clock(Time.zone.parse(github["started_at"].to_s)) %><%= ", by #{github['event'].humanize(capitalize: false).sub('_', ' ')}" if github["event"].present? %></dd>
-      <% else %>
-        <dt>Running</dt><dd><%= runner_duration(current["seconds"]) || "Not known" %> <span class="hint">· GitHub doesn't list it yet</span></dd>
-      <% end %>
-    </dl>
-  <% else %>
-    <p class="text-[13px] text-ink-soft">No job is running.</p>
-  <% end %>
-</section>
-<section class="card flex min-w-0 flex-col gap-3" aria-labelledby="runner_jobs_heading" id="runner_jobs">
-  <div class="flex flex-wrap items-baseline gap-2">
-    <h2 id="runner_jobs_heading" class="text-base font-medium">Last jobs</h2>
-    <% if repository %><%= link_to "All on GitHub", "https://github.com/#{repository}/actions", class: "ml-auto text-[13px] text-primary", rel: "noopener" %><% end %>
-  </div>
-  <% jobs = read ? read.recent_jobs.first(10) : [] %>
-  <% if jobs.any? %>
+<%# Each runner of the install and the last jobs of every runner (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE; mockup
+    services-v3-runner-registered.html): a runner's status and current job from the instance, with what GitHub says of
+    it; the jobs GitHub lists for the install's runners in the last week, each with its repository and runner. %>
+<%# locals: (instance:, marketplace:, read:) %>
+<% runners = read ? read.runners : [] %>
+<% target = RunnerTarget.parse(marketplace.current.dig("github_runner", "target")) %>
+<section class="pg-sec" aria-labelledby="runner_runners_heading" id="runner_runners">
+  <div class="pg-sec-h"><h2 id="runner_runners_heading">Runners</h2></div>
+  <% if runners.any? %>
     <div class="overflow-x-auto">
-      <table class="data-table rn-jobs text-[13px]">
-        <thead><tr><th>Workflow / job</th><th class="max-sm:hidden">Ref</th><th>Result</th><th class="max-sm:hidden">Took</th><th>Finished</th><th class="max-sm:hidden"><span class="sr-only">Link</span></th></tr></thead>
+      <table class="pg-table">
+        <thead><tr><th>Runner</th><th>Status</th><th>Current job</th><th class="hide-sm"><span class="sr-only">Running for</span></th></tr></thead>
         <tbody>
-          <% jobs.each do |job| %>
-            <% result, pill = runner_result(job) %>
+          <% runners.each do |runner| %>
+            <% words, css = runner_state(runner) %>
             <tr>
-              <td class="font-medium whitespace-nowrap text-ink"><%= job["workflow"] %> / <%= job["name"] %></td>
-              <td class="font-mono text-xs whitespace-nowrap max-sm:hidden"><%= runner_ref(job) %></td>
-              <td><span class="svc-pill <%= pill %>"><%= result %></span></td>
-              <td class="whitespace-nowrap max-sm:hidden"><%= runner_took(job) || "—" %></td>
-              <td class="whitespace-nowrap"><%= runner_finished(job) %></td>
-              <td class="max-sm:hidden"><% if job["url"] %><%= link_to "On GitHub", job["url"], class: "whitespace-nowrap text-primary", rel: "noopener" %><% end %></td>
+              <td class="nw font-mono text-xs"><%= runner["name"] %></td>
+              <td><span class="tn-stt <%= css %>"><%= words %></span></td>
+              <td><% if (job = runner_current(runner)) %><b class="font-medium"><%= job[:name] %></b><% if job[:repository] %><span class="rn-sub"><%= job[:repository] %></span><% end %><% else %>—<% end %></td>
+              <td class="nw hide-sm"><%= "Running #{runner_duration(runner['worker_seconds'])}" if runner["status"] == "busy" && runner["worker_seconds"] %></td>
             </tr>
           <% end %>
         </tbody>
       </table>
     </div>
   <% else %>
-    <p class="text-[13px] text-ink-soft"><%= read&.jobs_read_at ? "No jobs on this runner in the last #{RunnerRead::WINDOW.in_days.to_i} days." : "No jobs read from GitHub yet." %></p>
+    <p class="pg-small"><%= read ? "No runner service on the instance." : "Not read yet." %></p>
   <% end %>
-  <% if read&.jobs_note %><p class="hint text-[12.5px]" id="runner_jobs_note"><%= read.jobs_note %></p><% end %>
+  <% if read && read.vm["others"].present? %>
+    <p class="pg-small mt-2" id="runner_others"><%= status(:warn, "Not the role's: #{read.vm['others'].join(', ')}") %></p>
+  <% end %>
+</section>
+<section class="pg-sec" aria-labelledby="runner_jobs_heading" id="runner_jobs">
+  <div class="pg-sec-h">
+    <h2 id="runner_jobs_heading">Last jobs</h2>
+    <% if target %><%= link_to "All on GitHub", target.org? ? "https://github.com/organizations/#{target.name}/settings/actions/runners" : "#{target.url}/actions", class: "aside text-primary!", rel: "noopener" %><% end %>
+  </div>
+  <% jobs = read ? read.recent_jobs.first(10) : [] %>
+  <% if jobs.any? %>
+    <div class="overflow-x-auto">
+      <table class="pg-table">
+        <thead><tr><th>Workflow / job</th><th class="hide-sm">Runner</th><th>Result</th><th class="hide-sm">Took</th><th>Finished</th><th class="hide-sm"><span class="sr-only">Link</span></th></tr></thead>
+        <tbody>
+          <% jobs.each do |job| %>
+            <% result, pill = runner_result(job) %>
+            <tr>
+              <td><b class="font-medium"><%= job["workflow"] %> / <%= job["name"] %></b><% if job["repository"].present? %><span class="rn-sub"><%= job["repository"] %></span><% end %></td>
+              <td class="hide-sm font-mono text-xs"><%= job["runner"].presence || "—" %></td>
+              <td><span class="tn-stt <%= pill %>"><%= result %></span></td>
+              <td class="nw hide-sm"><%= runner_took(job) || "—" %></td>
+              <td class="nw"><%= runner_finished(job) %></td>
+              <td class="hide-sm"><% if job["url"] %><%= link_to "On GitHub", job["url"], class: "nw text-primary", rel: "noopener" %><% end %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% else %>
+    <p class="pg-small"><%= read&.jobs_read_at ? "No jobs on these runners in the last #{RunnerRead::WINDOW.in_days.to_i} days." : "No jobs read from GitHub yet." %></p>
+  <% end %>
+  <% if read&.jobs_note %><p class="pg-small mt-2" id="runner_jobs_note"><%= read.jobs_note %></p><% end %>
 </section>

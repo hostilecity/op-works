@@ -10,7 +10,7 @@
 #   removing     taken out by the open change
 #   failed       on main, but the latest apply stopped at one of its tasks (or, for a VM's first install, at any)
 #   not_offered  not on main, and not for this VM: its image family has no fleet agent release (the catalog's family_gate,
-#                ADR 0020), or a role Ansible doesn't install
+#                ADR 0020), the GitHub runner without a passing GitHub App integration, or a role Ansible doesn't install
 #
 # The fleet agent (FLEET-AGENT-SERVICE) is a card like the others, without a tab: installed, it says whether fleet-cmdb
 # has the host online and links to it; Remove is on the card.
@@ -32,6 +32,7 @@ class ServiceMarketplace
   Failure = Data.define(:run, :task, :role, :message)
 
   SHOWS = %w[installed available].freeze
+  RUNNER_NEEDS = "Set up the GitHub integration first".freeze
   # A failed task's line, and the task line before it, in Ansible's default output.
   FAILED_LINE = '^(fatal|failed): \\['.freeze
   TASK = /\ATASK \[(?:(?<role>[a-z_][a-z0-9_]*) : )?(?<task>[^\]]+)\]/
@@ -140,6 +141,8 @@ class ServiceMarketplace
     if pending.is_a?(Hash) && pending.key?(name) != on_main
       return Card.new(entry:, state: on_main ? :removing : :installing, change:)
     end
+    # The GitHub runner (RUNNER-REGISTRATION-SCOPE) registers to what the GitHub App integration's last test found.
+    return Card.new(entry:, state: :not_offered, message: RUNNER_NEEDS) if !on_main && entry.runner? && !Integrations::GithubApp.ready?
     return Card.new(entry:, state: :available) if !on_main && entry.family_refusal(instance.family).nil?
     return Card.new(entry:, state: :not_offered, message: entry.family_refusal(instance.family)) unless on_main
     return Card.new(entry:, state: :installing, run: installing_run) if installing_run

@@ -1,82 +1,89 @@
 ---
-# Restart a GitHub runner's service, waiting for its job (SERVICE-TABS-RUNNER, FR-4.2): the console's runner_restart
-# run, confirmed on the runner's tab and limited to one host. It waits for the current job's Runner.Worker process to
-# end (up to 30 minutes), then restarts the service, checking again in the same command right before it
-# (roles/github_runner/files/runner_job.sh). A job still running, or one seen starting in between, leaves the service
-# alone; a job the runner accepts in the instant between that check and the restart, before its Worker starts, could
-# still be cut (the window is narrowed, not closed). The service's name comes from systemd's unit files, never from the
-# runner's own folder, which a job can write. Prints one line the worker reads back: OP_WORKS_RUNNER_RESTART {...}.
-- name: Restart the GitHub runner
+# Restart the GitHub runners, each after its own job (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE, FR-4.2): the
+# console's runner_restart run, confirmed on the runner's tab and limited to one host. Every runner of the install is
+# restarted once its current job's Runner.Worker process has ended, checked again in the same command right before
+# (roles/github_runner/files/runner_job.sh --each); a runner still busy after 30 minutes is left running and the run
+# fails, the others restarted. A job a runner accepts in the instant between that check and the restart, before its
+# Worker starts, could still be cut (the window is narrowed, not closed). The services' names come from systemd's unit
+# files, strictly of the role's naming, never from a runner's folder, which a job can write. Prints one line the
+# worker reads back: OP_WORKS_RUNNER_RESTART {...}.
+- name: Restart the GitHub runners
   hosts: github_runner
   remote_user: engineer
   gather_facts: false
   become: true
   vars_files:
     - roles/github_runner/vars/main.yml
+  vars:
+    runner_user: "{{ github_runner_user | default('runner') }}"
   tasks:
-    - name: Find the runner's service
+    - name: Find the runners' services
       ansible.builtin.command:
         argv: [systemctl, list-unit-files, --type=service, --no-legend, --plain]
       register: runner_units
       changed_when: false
       check_mode: false
 
-    - name: Name the runner's service
-      vars:
-        runner_any: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions[.]runner[.]') | list }}"
-        runner_names: "{{ runner_units.stdout_lines | map('split') | map('first') | select('match', '^actions\\.runner\\.[A-Za-z0-9._-]+\\.service$') | list }}"
+    - name: Name the runners' services
       ansible.builtin.set_fact:
-        runner_service: "{{ runner_names[0] if runner_names | length == 1 and runner_any | length == 1 else '' }}"
-        runner_service_count: "{{ runner_any | length }}"
+        runner_found: "{{ runner_units.stdout_lines | github_runner_units(instance_name) }}"
 
     # Said in the report, so the run's summary names it, and the play ends here with nothing restarted.
-    - name: Report there isn't one runner service
+    - name: Report there are no runner services to restart
       ansible.builtin.debug:
         msg: >-
-          OP_WORKS_RUNNER_RESTART {{ {'restarted': false, 'busy': false, 'active': '',
-          'error': 'systemd has ' ~ ('no runner service (actions.runner.*.service)' if runner_service_count | int == 0 else 'more than one runner service')
-                   ~ ', so none was restarted.'} | to_json }}
-      when: runner_service | length == 0
+          OP_WORKS_RUNNER_RESTART {{ {'restarted': [], 'busy': [], 'active': {},
+          'error': ('systemd has runner services the role did not write (' ~ (runner_found.others[:5] | join(', ')) ~ ')' if runner_found.others | length > 0
+                    else 'systemd has no runner service') ~ ', so none was restarted.'} | to_json }}
+      when: runner_found.others | length > 0 or runner_found.ours | length == 0
 
-    - name: Stop when there isn't one runner service
+    - name: Stop when there are no runner services to restart
       ansible.builtin.meta: end_host
-      when: runner_service | length == 0
+      when: runner_found.others | length > 0 or runner_found.ours | length == 0
 
-    # runner_job.sh (roles/github_runner/files) finds the job under the service's own processes (its listener's
-    # Worker), so a job can't keep the restart waiting, nor hide from it, by naming a process.
-    - name: Wait for the current job to end
+    # Each runner restarted since this time is done; the instance's own clock, as systemd's timestamps are.
+    - name: Read the instance's clock
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: runner_since
+      changed_when: false
+
+    - name: Restart each runner after its job
       ansible.builtin.script:
-        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }}
-      register: runner_worker
-      until: runner_worker.rc != 0
+        cmd: >-
+          roles/github_runner/files/runner_job.sh --each {{ runner_user | quote }} {{ runner_since.stdout | int }}
+          {{ runner_found.ours.values() | map('quote') | join(' ') }}
+      register: runner_restart
+      until: runner_restart.rc != 3
       retries: 180
       delay: 10
-      changed_when: false
-      failed_when: false
-
-    - name: Restart the service unless a job runs
-      ansible.builtin.script:
-        cmd: roles/github_runner/files/runner_job.sh {{ runner_service | quote }} {{ github_runner_user | quote }} restart
-      register: runner_restart
-      changed_when: runner_restart.rc == 0
+      changed_when: true
       failed_when: runner_restart.rc not in [0, 3]
-      when: runner_worker.rc != 0
 
-    - name: Read the service's state
+    - name: Read each service's state
       ansible.builtin.command:
-        argv: [systemctl, is-active, --, "{{ runner_service }}"]
+        argv: [systemctl, show, --timestamp=unix, '--property=ActiveState,ActiveEnterTimestamp', --, "{{ item }}"]
+      loop: "{{ runner_found.ours.values() | list }}"
       register: runner_active
-      until: runner_active.stdout != 'activating'
+      until: "'ActiveState=activating' not in runner_active.stdout"
       retries: 6
       delay: 5
       changed_when: false
       failed_when: false
 
     - name: Report the restart
+      vars:
+        runner_started: >-
+          {{ runner_active.results | map(attribute='stdout') | map('regex_search', '(?m)^ActiveEnterTimestamp=@([0-9]+)$', '\1')
+             | map('default', ['0'], true) | map('first') | map('int') | list }}
+        runner_states: >-
+          {{ runner_active.results | map(attribute='stdout') | map('regex_search', '(?m)^ActiveState=([a-z-]{1,20})$', '\1')
+             | map('default', [''], true) | map('first') | list }}
+        runner_names: "{{ runner_found.ours.keys() | list }}"
       ansible.builtin.debug:
         msg: >-
           OP_WORKS_RUNNER_RESTART {{ {
-            'restarted': (runner_restart.rc | default(1)) == 0,
-            'busy': runner_worker.rc == 0 or (runner_restart.rc | default(0)) == 3,
-            'active': runner_active.stdout | default('') | truncate(20)
+            'restarted': runner_names | zip(runner_started) | selectattr(1, 'ge', runner_since.stdout | int) | map(attribute=0) | list,
+            'busy': runner_names | zip(runner_started) | rejectattr(1, 'ge', runner_since.stdout | int) | map(attribute=0) | list,
+            'active': dict(runner_names | zip(runner_states))
           } | to_json }}

@@ -1,0 +1,80 @@
+---
+# Remove one runner (RUNNER-REGISTRATION-SCOPE): github_runner_name, from a smaller count (tasks/main.yml) or Remove
+# (tasks/uninstall.yml). After its running job (up to 30 minutes; still busy, the run fails with it unchanged), it is
+# deregistered from GitHub with a removal token for the target it was registered to, then its service, folder and
+# record go. A failed removal doesn't stop it: the worker deletes any runner of the install's names left in GitHub.
+- name: Note the runner's paths
+  ansible.builtin.set_fact:
+    github_runner_folder: "{{ github_runner_home }}/{{ github_runner_name }}"
+    github_runner_service: "{{ github_runner_name | github_runner_unit }}"
+    github_runner_number: "{{ github_runner_name | github_runner_number }}"
+
+- name: Stop the runner after its job
+  ansible.builtin.script:
+    cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} stop
+  register: github_runner_stop
+  until: github_runner_stop.rc != 3
+  retries: 180
+  delay: 10
+  changed_when: github_runner_stop.rc == 0
+  failed_when: github_runner_stop.rc not in [0, 3]
+  when: github_runner_service in github_runner_found.ours.values() and not ansible_check_mode
+
+- name: Leave the runner while it runs a job
+  ansible.builtin.fail:
+    msg: "{{ github_runner_name }} still ran a job after 30 minutes, so it wasn't removed. Apply again once it ends."
+  when: (github_runner_stop.rc | default(0)) == 3
+
+- name: Look for the runner's registration
+  ansible.builtin.stat:
+    path: "{{ github_runner_folder }}/.runner"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: github_runner_registration
+
+# The token on stdin, never in a command line or the play's environment (tasks/runner.yml).
+- name: Deregister the runner
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.command:
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove, --unattended]
+    chdir: "{{ github_runner_folder }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
+  changed_when: true
+  failed_when: false
+  timeout: 120
+  no_log: true
+  when:
+    - github_runner_registration.stat.isreg | default(false) and not ansible_check_mode
+    - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) | length > 0
+
+- name: Disable the runner's service
+  ansible.builtin.systemd_service:
+    name: "{{ github_runner_service }}"
+    state: stopped
+    enabled: false
+  when: github_runner_service in github_runner_found.ours.values()
+
+# Its folder's contents as the runners' user, never following a link (find -delete): root never writes inside it.
+- name: Empty the runner's folder
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.command:
+    argv: [find, "{{ github_runner_folder }}", -mindepth, '1', -delete]
+  changed_when: true
+  failed_when: false
+  when: not ansible_check_mode
+
+# Then the folder itself from root's parent, with a link-safe recursive delete (it never follows a link a job left), and
+# the unit and the record, all root's. The folder is empty by now unless a job of another runner wrote to it since.
+- name: Remove the runner's unit, folder and record
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/{{ github_runner_service }}
+    - "{{ github_runner_folder }}"
+    - "{{ github_runner_records }}/{{ github_runner_name }}.registered"
+  notify: Reload systemd

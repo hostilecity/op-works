@@ -3,7 +3,9 @@
 # its age. Saving needs a recent second factor and is audited with the secret by name only. Each save, and the Test
 # button, starts a connection test on the worker (Runs::IntegrationCheckJob).
 class IntegrationsController < ApplicationController
-  require_second_factor "change_integration", only: :update
+  require_second_factor "change_integration", only: :update, unless: :github_app?
+  # The GitHub App's key reaches every account the app is installed on: a code typed for this save (RUNNER-REGISTRATION-SCOPE).
+  require_second_factor "change_integration", fresh: true, only: :update, if: :github_app?
 
   before_action :set_integration, except: :index
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[edit update]
@@ -38,6 +40,8 @@ class IntegrationsController < ApplicationController
   end
 
   private
+
+  def github_app? = params[:id] == Integrations::GithubApp::KEY
 
   def set_integration
     @integration = Integration.for(params[:id])

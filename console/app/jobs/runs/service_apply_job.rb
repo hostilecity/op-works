@@ -13,10 +13,17 @@ module Runs
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork): a change that writes or deletes its tunnel file binds
   # its approval to the root's plan too, and applies Terraform, then Ansible, with the tunnel's credential in the
   # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel.
+  #
+  # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): a change of the runner (or Check and
+  # approve's apply) gets a registration token for each of its runners and, best effort, removal tokens for the target
+  # being replaced, minted with the GitHub App before any play runs; its Remove plays github_runner_remove.yml first,
+  # which deregisters every runner after its job. Once the role has run, finished or not, any runner of the install's
+  # names left on a target it no longer belongs to is deleted.
   class ServiceApplyJob < ApplyJob
     include AnsibleWork
     include FleetEnrollment
     include TunnelWork
+    include RunnerRegistration
 
     job_type "service_apply"
     NEEDED = %w[github vm_access].freeze
@@ -27,7 +34,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets).merge(runner_secrets) }
 
     def execute(run, log)
       change = change_request(run)
@@ -56,14 +63,24 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
-          remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
-          remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
-          apply_tunnel(change, log, workspace) if terraform
-          env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
-          recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
-          drop_unused_host(run, log, change.root, change.instance_name)
-          unless recap&.finished?
-            raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
+          # The runner's tokens first, before any play that removes something: a Remove's deregistration needs them.
+          runner = runner_inputs(content)
+          env = env.merge(runner_env(log, change, runner))
+          begin
+            remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
+            remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+            @runner_played = true
+            remove_runner!(log, workspace, host, env, change) if change.removes_runner?
+            apply_tunnel(change, log, workspace) if terraform
+            env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
+            drop_unused_host(run, log, change.root, change.instance_name)
+            unless recap&.finished?
+              raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
+            end
+          ensure
+            # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
+            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played
           end
 
           change.update!(state: "applied")
@@ -84,6 +101,16 @@ module Runs
       return retire_removed_agent(change, run, log) if recap&.finished?
 
       raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
+                                             "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
+    end
+
+    # Remove deregisters every runner (RUNNER-REGISTRATION-SCOPE), each after its job, before the services; nothing else
+    # is applied when it doesn't finish.
+    def remove_runner!(log, workspace, host, env, change)
+      recap = playbook(log, workspace, host, env, check: false, file: "github_runner_remove.yml")
+      return if recap&.finished?
+
+      raise Runs::Failure.new("exit_status", "Ansible didn't remove the GitHub runner from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
 

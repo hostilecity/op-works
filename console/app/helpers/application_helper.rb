@@ -52,9 +52,9 @@ module ApplicationHelper
             "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true")
   end
 
-  STATUS_COLORS = { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)" }.freeze
+  STATUS_COLORS = { ok: "var(--color-ok)", warn: "var(--color-warn)", fail: "var(--color-fail)", off: "#80868b" }.freeze
 
-  # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn or :fail.
+  # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn, :fail or :off (an empty ring).
   def status(kind, text)
     tag.span(class: "inline-flex items-center gap-1.5 whitespace-nowrap") do
       tag.svg(status_mark(kind), width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true") + text
@@ -68,6 +68,7 @@ module ApplicationHelper
     when :ok then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M7 12.5l3 3 7-7", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round")
     when :fail then tag.circle(cx: 12, cy: 12, r: 10, fill: color) + tag.path(d: "M12 7v6M12 16.5v.5", fill: "none", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round")
     when :warn then tag.path(d: "M12 2.5L22.5 20.5H1.5z", fill: color) + tag.path(d: "M12 9.5v5M12 17.3v.3", fill: "none", stroke: "#202124", "stroke-width": "2.2", "stroke-linecap": "round")
+    when :off then tag.circle(cx: 12, cy: 12, r: 9, fill: "none", stroke: color, "stroke-width": 2)
     end
   end
 

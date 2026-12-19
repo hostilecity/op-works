@@ -62,12 +62,13 @@ class InstancesController < ApplicationController
   end
 
   # Remove asks for the VM's name when the service has parts that stop with it (PostgreSQL's backups), or when it really
-  # uninstalls (the fleet agent, FLEET-AGENT-SERVICE, whose host is retired in fleet-cmdb too). The fleet agent has no tab:
+  # uninstalls (the fleet agent, FLEET-AGENT-SERVICE, whose host is retired in fleet-cmdb too), but the GitHub runner's
+  # (RUNNER-REGISTRATION-SCOPE, as its mockup has it), whose runners are deregistered, not the instance. The fleet agent has no tab:
   # its dialog is on the Services tab.
   def remove_service
     request = ServicesRequest.remove(instance: @instance, service: service_form[:service])
     tab = request.entry && !request.entry.tab? ? "services" : request.service
-    if request.entry && (request.catalog.parts_of(request.service).any? || request.entry.uninstalls?) && !name_confirmed?(@instance.name)
+    if request.entry && (request.catalog.parts_of(request.service).any? || (request.entry.uninstalls? && !request.entry.runner?)) && !name_confirmed?(@instance.name)
       show_service_dialog(request, tab:, dialog: :remove)
       return refuse_unconfirmed_name(@instance.name, action: :show)
     end
@@ -214,7 +215,7 @@ class InstancesController < ApplicationController
   def refresh_runner = start_runner_run(:read_runner!, "Reading #{@instance.name}'s runner.", "A read of #{@instance.name}'s runner is already on its way.")
 
   def restart_runner
-    start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runner once its current job ends.", "A restart of #{@instance.name}'s runner is already on its way.")
+    start_runner_run(:restart_runner!, "Restarting #{@instance.name}'s runners, each once its job ends.", "A restart of #{@instance.name}'s runners is already on its way.")
   end
 
   # The Tunnel tab's Refresh (CLOUDFLARE-TUNNEL-SERVICE, FR-6.8): a read of cloudflared on the instance, which changes

@@ -77,11 +77,12 @@ class VmRequest
 
   # The cards the step offers: every catalog entry Ansible installs that isn't part of another, in the marketplace's
   # order. None before a plan has recorded the catalog. Not Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): its tunnel is
-  # Terraform of its own, created by its install's change once the instance exists, from its Services tab.
+  # Terraform of its own, created by its install's change once the instance exists, from its Services tab. Nor the GitHub
+  # runner (RUNNER-REGISTRATION-SCOPE): its target is chosen from the GitHub App's installations, on its Services tab.
   def service_cards
     return [] unless catalog
 
-    catalog.cards.select { _1.ansible? && !_1.tunnel? }.sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
+    catalog.cards.select { _1.ansible? && !_1.tunnel? && !_1.runner? }.sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
   end
 
   # Why the step doesn't offer entry for the VM's image family, or nil (ADR 0020): the fleet agent where no agent release
@@ -92,7 +93,7 @@ class VmRequest
   def chosen
     return [] unless catalog
 
-    Array(@service_selected).select { (entry = catalog.entries[_1]) && entry.card? && entry.ansible? && !entry.tunnel? && self.class.gated(entry).nil? }
+    Array(@service_selected).select { (entry = catalog.entries[_1]) && entry.card? && entry.ansible? && !entry.tunnel? && !entry.runner? && self.class.gated(entry).nil? }
   end
 
   # The dependencies the services ticked add: { role => the title of the first service that needs it }.

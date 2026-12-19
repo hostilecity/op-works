@@ -1,0 +1,239 @@
+---
+# One runner of the install (RUNNER-REGISTRATION-SCOPE), from tasks/main.yml: github_runner_name (<instance>-<n>).
+# Its folder, its registration (kept, made, or made again after its running job when the target
+# or labels changed), the job-completed hook, its unit and its service.
+- name: Note the runner's paths
+  ansible.builtin.set_fact:
+    github_runner_folder: "{{ github_runner_home }}/{{ github_runner_name }}"
+    github_runner_service: "{{ github_runner_name | github_runner_unit }}"
+    github_runner_number: "{{ github_runner_name | github_runner_number }}"
+
+- name: Create the runner's folder
+  ansible.builtin.file:
+    path: "{{ github_runner_folder }}"
+    state: directory
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: '0750'
+
+# Root's own record, outside the runner's folder: a job can't change what root compares.
+- name: Read what the runner was registered with
+  ansible.builtin.slurp:
+    src: "{{ github_runner_records }}/{{ github_runner_name }}.registered"
+  register: github_runner_record
+  failed_when: false
+
+- name: Decide what the runner needs
+  ansible.builtin.set_fact:
+    github_runner_action: >-
+      {{ (github_runner_name in github_runner_registered)
+         | github_runner_action((github_runner_record.content | b64decode) if github_runner_record.content is defined else none,
+                                github_runner_wanted) }}
+
+# Again here, before anything of this runner is stopped or cleared (tasks/main.yml checks every runner first).
+- name: Check the runner's registration token is set
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) | length > 0
+    fail_msg: >-
+      {{ (github_runner_action == 'reregister') | ternary(
+           github_runner_name ~ " needs registering again and has no registration token: Check and approve to finish the runner's change.",
+           github_runner_name ~ " isn't registered and has no registration token: the console's apply sets OP_WORKS_RUNNER_REGISTRATION_TOKEN_"
+           ~ github_runner_number ~ '; by hand, set it to a registration token for ' ~ github_runner_target ~ ' (it lasts an hour).') }}
+    quiet: true
+  when: github_runner_action != 'keep' and not ansible_check_mode
+
+# As the runners' user, from root's 0644 copy of the checked release: root never writes inside a runner's folder, which a
+# job can change.
+- name: Unpack the release for the runner
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.unarchive:
+    src: "{{ github_runner_records }}/actions-runner-{{ github_runner_version }}.tar.gz"
+    dest: "{{ github_runner_folder }}"
+    remote_src: true
+    extra_opts: [--no-overwrite-dir] # keeps the folder's 0750 (R118-12)
+    creates: "{{ github_runner_folder }}/config.sh"
+  when: github_runner_action == 'register' and not ansible_check_mode
+
+# Never cut a job: the service stops only once its job has ended (up to 30 minutes; runner_job.sh checks and stops in
+# one command). Still busy then, the run fails with this runner unchanged.
+- name: Stop the runner after its job
+  ansible.builtin.script:
+    cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} stop
+  register: github_runner_stop
+  until: github_runner_stop.rc != 3
+  retries: 180
+  delay: 10
+  changed_when: github_runner_stop.rc == 0
+  failed_when: github_runner_stop.rc not in [0, 3]
+  when: github_runner_action == 'reregister' and github_runner_service in github_runner_found.ours.values() and not ansible_check_mode
+
+- name: Leave the runner unchanged while it runs a job
+  ansible.builtin.fail:
+    msg: "{{ github_runner_name }} still ran a job after 30 minutes, so it wasn't registered again and is unchanged. Apply again once it ends."
+  when: (github_runner_stop.rc | default(0)) == 3
+
+# With a removal token for the target it was registered to, as its user. A failed removal (the runner already gone
+# from GitHub, say) doesn't stop the run: --replace registers it again by name, and the worker deletes any runner of
+# the install's names still left on the old target after the apply.
+# The token goes in on stdin (read into config.sh's environment), never in a command line or the play's environment,
+# which Ansible would put in the remote command ps shows.
+- name: Deregister the runner
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.command:
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove, --unattended]
+    chdir: "{{ github_runner_folder }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
+  register: github_runner_removed
+  changed_when: true
+  failed_when: false
+  timeout: 120
+  no_log: true
+  when:
+    - github_runner_action == 'reregister' and not ansible_check_mode
+    - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) | length > 0
+
+# Removed locally either way, so the registration below starts clean. Removing a link a job left removes only the link.
+- name: Clear the runner's old registration
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.file:
+    path: "{{ github_runner_folder }}/{{ item }}"
+    state: absent
+  loop: [.runner, .credentials, .credentials_rsaparams]
+  when: github_runner_action == 'reregister' and not ansible_check_mode
+
+# The token is a one-hour registration token. It goes in on stdin, never a command line (R118-11) or the play's
+# environment, and stays out of the log.
+- name: Register the runner
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"'
+      - sh
+      - --unattended
+      - --url
+      - "{{ github_runner_target | github_runner_url }}"
+      - --name
+      - "{{ github_runner_name }}"
+      - --labels
+      - "{{ github_runner_labels | join(',') }}"
+      - --work
+      - _work
+      - --replace
+    chdir: "{{ github_runner_folder }}"
+    stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) }}"
+  changed_when: true
+  no_log: true
+  when: github_runner_action != 'keep' and not ansible_check_mode
+
+# What it was registered with: GitHub holds the labels, so this record is what a run (and --check --diff) compares.
+- name: Record what the runner was registered with
+  ansible.builtin.copy:
+    content: "{{ github_runner_wanted }}"
+    dest: "{{ github_runner_records }}/{{ github_runner_name }}.registered"
+    owner: root
+    group: root
+    mode: '0644'
+
+# As the runners' user: .env is in the runner's folder, and root writing there would follow whatever a job left in its
+# place. A running listener keeps the hook it read at its start, so a changed line takes a restart (below).
+- name: Run the clean-up after every job
+  become: true
+  become_user: "{{ github_runner_user }}"
+  ansible.builtin.lineinfile:
+    path: "{{ github_runner_folder }}/.env"
+    regexp: ^ACTIONS_RUNNER_HOOK_JOB_COMPLETED=
+    line: ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/lib/op-works/runner-job-completed.sh
+    create: true
+    mode: '0644'
+  register: github_runner_hook
+
+# Root's own unit, as svc.sh would write it but without running svc.sh, which is in the runner's folder: its program
+# runs as the runners' user, never as root.
+- name: Write the runner's unit
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Description=GitHub Actions runner {{ github_runner_name }} (op-works github_runner role)
+      After=network-online.target
+
+      [Service]
+      ExecStart={{ github_runner_folder }}/bin/runsvc.sh
+      User={{ github_runner_user }}
+      WorkingDirectory={{ github_runner_folder }}
+      KillMode=process
+      KillSignal=SIGTERM
+      TimeoutStopSec=5min
+
+      [Install]
+      WantedBy=multi-user.target
+    dest: /etc/systemd/system/{{ github_runner_service }}
+    owner: root
+    group: root
+    mode: '0644'
+  register: github_runner_unit_file
+
+# In --check on a new host the unit isn't there yet.
+- name: Start the runner
+  ansible.builtin.systemd_service:
+    name: "{{ github_runner_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# A runner kept as it was, whose hook, unit or user's groups changed, restarts to take them once its job ends (up to
+# 10 minutes; runner_job.sh checks and restarts in one command). Without the restart, jobs would keep the docker group
+# after docker left the services (root-equivalent), or not get it after docker was added. Still busy then, it keeps
+# them until the next run, which restarts it while a marker is newer than its start, or until Restart runners.
+- name: Read when the runner started, before any restart
+  ansible.builtin.command:
+    argv: [systemctl, show, --timestamp=unix, --property=ActiveEnterTimestamp, --value, --, "{{ github_runner_service }}"]
+  register: github_runner_started_at
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Restart the runner for its new hook, unit or groups
+  vars:
+    github_runner_start: "{{ github_runner_started_at.stdout | default('') }}"
+    github_runner_newer: >-
+      {{ github_runner_start is match('^@[0-9]+$')
+         and (github_runner_markers.results | selectattr('stat.exists') | map(attribute='stat.mtime') | map('int')
+              | select('gt', github_runner_start[1:] | int) | list | length > 0) }}
+  ansible.builtin.script:
+    cmd: runner_job.sh {{ github_runner_service | quote }} {{ github_runner_user | quote }} restart
+  register: github_runner_restart
+  until: github_runner_restart.rc != 3
+  retries: 60
+  delay: 10
+  changed_when: github_runner_restart.rc == 0
+  failed_when: github_runner_restart.rc not in [0, 3]
+  when: # noqa: no-handler
+    - github_runner_action == 'keep'
+    - github_runner_service in github_runner_found.ours.values()
+    - (github_runner_hook is changed or github_runner_unit_file is changed or github_runner_account is changed) or github_runner_newer | bool
+    - not ansible_check_mode
+
+- name: Note when the runner's hook changed but it wasn't restarted
+  ansible.builtin.file:
+    path: /usr/local/lib/op-works/runner-hook-changed
+    state: touch
+    owner: root
+    group: root
+    mode: '0644'
+  when: (github_runner_restart.rc | default(0)) == 3 and (github_runner_hook is changed or github_runner_unit_file is changed) # noqa: no-handler
+
+- name: Say the runner still has its old hook, unit or groups
+  ansible.builtin.debug:
+    msg: >-
+      A job kept {{ github_runner_name }} busy for 10 minutes, so it wasn't restarted and still runs its old job-completed
+      hook, unit or user's groups (with or without docker). The role's next run restarts it, or use Restart runners on its
+      tab in the console.
+  when: (github_runner_restart.rc | default(0)) == 3

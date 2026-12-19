@@ -161,7 +161,7 @@ module Integrations
     # A self-hosted runner's jobs (SERVICE-TABS-RUNNER), with Actions read alone: GitHub lists jobs by workflow run, not
     # by runner, so this lists the repository's runs created since since (newest first, up to RUN_PAGES pages) and reads
     # the jobs of each run not in known ("id/attempt" of a completed run read before: its jobs can't change), at most
-    # max_reads of them, keeping the jobs runner_name ran. Returns { jobs:, seen:, read:, completed:, complete:,
+    # max_reads of them, keeping the jobs runner ran (a runner's name, or the names of an install's runners). Returns { jobs:, seen:, read:, completed:, complete:,
     # listed_all:, errors: }: seen, every run listed ("id/attempt"); read, the runs whose jobs were read; completed, those
     # of them that had finished; listed_all, false when the week has more runs than RUN_PAGES list (only the
     # newest are ever read); complete, false when max_reads stopped it (the next read goes on); errors, GitHub's answer for each run whose jobs couldn't be read (it is tried
@@ -189,7 +189,7 @@ module Integrations
 
         found[:read] << run_key(run)
         found[:completed] << run_key(run) if run["status"] == "completed"
-        found[:jobs].concat(jobs.select { _1["runner_name"] == runner }.map { runner_job(run, _1) })
+        found[:jobs].concat(jobs.select { Array(runner).include?(_1["runner_name"]) }.map { runner_job(run, _1) })
       end
       found
     end
@@ -214,7 +214,8 @@ module Integrations
 
     # What the runner's tab shows of one job, and nothing else of GitHub's answer.
     def runner_job(run, job)
-      { "id" => job["id"], "run" => run_key(run), "run_number" => run["run_number"], "workflow" => (job["workflow_name"] || run["name"]).to_s.first(100),
+      { "id" => job["id"], "run" => run_key(run), "run_number" => run["run_number"], "repository" => @repository, "runner" => job["runner_name"].to_s.first(100),
+        "workflow" => (job["workflow_name"] || run["name"]).to_s.first(100),
         "name" => job["name"].to_s.first(100), "branch" => (job["head_branch"] || run["head_branch"]).to_s.first(100),
         "sha" => (job["head_sha"] || run["head_sha"]).to_s.first(40), "event" => run["event"].to_s.first(40), "status" => job["status"].to_s.first(20),
         "conclusion" => job["conclusion"]&.to_s&.first(20), "started_at" => job["started_at"], "completed_at" => job["completed_at"],

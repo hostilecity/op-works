@@ -14,7 +14,7 @@ RSpec.describe Integration do
   it "lists every provider in catalog order, saved or not" do
     save_github
     expect(described_class.all_providers.map { [ _1.provider, _1.persisted? ] })
-      .to eq([ [ "vsphere", false ], [ "vsphere_network", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ], [ "opnsense", false ], [ "vm_access", false ], [ "backup_bucket", false ] ])
+      .to eq([ [ "vsphere", false ], [ "vsphere_network", false ], [ "github_app", false ], [ "github", true ], [ "cloudflare", false ], [ "state_bucket", false ], [ "fleet_cmdb", false ], [ "opnsense", false ], [ "vm_access", false ], [ "backup_bucket", false ] ])
     expect { described_class.for("aws") }.to raise_error(KeyError)
   end
 
@@ -26,7 +26,7 @@ RSpec.describe Integration do
       expect(saved.credential_box).not_to include(token)
       expect(saved.credential).to eq(token)
       event = AuditEvent.sole
-      expect(event).to have_attributes(action: "integration.changed", target_label: "GitHub", secrets_changed: [ "token" ],
+      expect(event).to have_attributes(action: "integration.changed", target_label: "GitHub token", secrets_changed: [ "token" ],
                                        changeset: { "repository" => [ nil, "hostilecity/op-works" ] })
       expect(event.attributes.to_json).not_to include(token)
     end
@@ -51,7 +51,7 @@ RSpec.describe Integration do
 
   it "refuses what an operator typed, saving nothing" do
     expect { save_github(settings: { repository: "not a repo", extra: "x" }, secret: "short") }.to raise_error(Integrations::Invalid) { |error|
-      expect(error.errors).to eq("extra" => "is not a setting of GitHub", "repository" => "must be owner/name", "token" => "must be at least 8 characters, with no spaces")
+      expect(error.errors).to eq("extra" => "is not a setting of GitHub token", "repository" => "must be owner/name", "token" => "must be at least 8 characters, with no spaces")
     }
     expect { save_github(secret: "") }.to raise_error(Integrations::Invalid, /token can't be blank: there is no saved fine-grained token/)
     expect(described_class.count + AuditEvent.count).to eq(0)

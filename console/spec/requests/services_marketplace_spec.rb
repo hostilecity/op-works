@@ -12,7 +12,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   let!(:fleet) { Instance.create!(tenant: "fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", family: "debian13") }
   let!(:sandbox) { Instance.create!(tenant: "fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, power_state: "on", family: "debian13") }
   let(:postgres) { { "app_user" => "cmdb", "app_databases" => %w[cmdb_production cmdb_production_queue], "app_password" => { "secret" => "CMDB_DB" } } }
-  let(:runner) { { "repository" => "hostilecity/op-works", "labels" => %w[op-works-deploy] } }
+  let(:runner) { { "target" => "org:example-org", "runners" => 1, "labels" => %w[deploy], "user" => "runner" } }
+  let(:runner_form) { { target: { account: "example-org", scope: "org", repository: "" }, runners: "1", labels: "deploy", user: "runner" } }
 
   before do
     StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
@@ -53,12 +54,17 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     # Backups are part of PostgreSQL: no card of their own.
     # Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE) is a card too, though generated Terraform rather than a role.
     expect(cards).to eq([ [ "Docker", "Installed", "In step" ], [ "PostgreSQL", "Installed", "In step" ], [ "Cloudflare Access", "Available", "" ],
-                          [ "GitHub Actions runner", "Available", "" ], [ "Cloudflare Tunnel", "Available", "" ], [ "Fleet agent", "Available", "" ] ])
+                          [ "GitHub Actions runner", "Not offered", "Set up the GitHub integration first" ], [ "Cloudflare Tunnel", "Available", "" ], [ "Fleet agent", "Available", "" ] ])
+    # RUNNER-REGISTRATION-SCOPE: without a passing GitHub integration, the runner links to it.
+    expect(page.css("article.svc-card")[3].at_css(".note a")["href"]).to eq(edit_integration_path("github_app"))
     expect(page.css("#services_installed, #services_available").map(&:text)).to eq(%w[Installed Available])
     expect(page.css(".mk-seg a").map(&:text)).to eq([ "All 6", "Installed 2", "Available 4" ])
     expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 6", "Runtime 1", "Databases 1", "Security 1", "CI/CD 1", "Networking 1", "Agents 1" ])
     expect(page.css("article.svc-card")[1].at_css(".svc-meta").text).to eq("Needs Docker")
     expect(page.css("article.svc-card")[0].at_css("a")["href"]).to eq(instance_path(fleet, tab: "docker"))
+    github_app!
+    get instance_path(fleet, tab: "services")
+    expect(card("GitHub Actions runner")).to eq([ "GitHub Actions runner", "Available", "" ])
     expect(page.css("article.svc-card")[3].at_css("a")["href"]).to eq(instance_path(fleet, tab: "services", install: "github_runner"))
     # A tab per service on main and applied, after Services, in the marketplace's order.
     expect(tabs).to eq(%w[Overview Services Docker PostgreSQL Settings])
@@ -122,26 +128,28 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(sandbox, tab: "services", install: "github_runner")
     expect(page.at_css("dialog#service_dialog .svc-callout").text).to include("Change ##{change.id} for sandbox's services is still open.")
     expect(page.at_css("dialog#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
-    expect(page.at_css("dialog#service_dialog").text).to include("Repository (required)")
+    expect(page.at_css("dialog#service_dialog").text).to include("Runners")
   end
 
   # RUNNER-DOCKER-OPTIONAL (#296): the runner needs no Docker, so the marketplace doesn't add it.
   it "installs the GitHub runner alone, without adding Docker" do
+    github_app!(actor: operator)
     record("sandbox", {})
     get instance_path(sandbox, tab: "services")
     runner_card = page.css("article.svc-card").find { _1.at_css("b").text == "GitHub Actions runner" }
     expect(runner_card.at_css(".svc-meta")&.text.to_s).not_to include("Docker")
     get instance_path(sandbox, tab: "services", install: "github_runner")
     expect(page.at_css("dialog#service_dialog").text).not_to include("is needed and isn't on sandbox")
-    post install_service_instance_path(sandbox), params: { services_request: { service: "github_runner", inputs: { github_runner: { repository: "hostilecity/op-works", labels: "op-works-deploy" } } } }
+    post install_service_instance_path(sandbox), params: { services_request: { service: "github_runner", inputs: { github_runner: runner_form } } }
     change = ChangeRequest.last
     expect(change.title).to eq("Install GitHub Actions runner on sandbox in fleet")
     expect(change.files.sole.dig("services", "services")).to eq("github_runner" => runner)
   end
 
   it "installs a service without backups, and refuses one already there, one with no card, or one the catalog hasn't got" do
+    github_app!(actor: operator)
     record("fleet", "docker" => {})
-    post install_service_instance_path(fleet), params: { services_request: { service: "github_runner", inputs: { github_runner: { repository: "hostilecity/op-works", labels: "op-works-deploy" } } } }
+    post install_service_instance_path(fleet), params: { services_request: { service: "github_runner", inputs: { github_runner: runner_form } } }
     expect(ChangeRequest.last.files.sole.dig("services", "services")).to eq("docker" => {}, "github_runner" => runner)
     ChangeRequest.last.update!(state: "rejected")
 
