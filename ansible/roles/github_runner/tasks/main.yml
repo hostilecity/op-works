@@ -100,6 +100,54 @@
         (github_runner_created_user | length > 0 and github_runner_created_user != github_runner_user)
         or (github_runner_created_user | length == 0 and (ansible_facts.getent_passwd[github_runner_user] | default(none)) is not none)
 
+    - name: Find what the runners were registered with
+      ansible.builtin.find:
+        paths: "{{ github_runner_records }}"
+        patterns: "{{ instance_name }}-*.registered"
+      register: github_runner_record_files
+
+    - name: Look for each runner's registration
+      ansible.builtin.stat:
+        path: "{{ github_runner_home }}/{{ item }}/.runner"
+        follow: false
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      loop: "{{ github_runner_names }}"
+      register: github_runner_registrations
+
+    - name: Note which runners are registered
+      ansible.builtin.set_fact:
+        github_runner_registered: >-
+          {{ github_runner_registrations.results | selectattr('stat.exists') | selectattr('stat.isreg') | map(attribute='item') | list }}
+
+    # What each runner was registered with, from root's records, and so what each needs; a runner the run would register
+    # (again) with no registration token in the environment fails the run here, before anything is stopped or cleared.
+    - name: Read what each runner was registered with
+      ansible.builtin.slurp:
+        src: "{{ github_runner_records }}/{{ item }}.registered"
+      loop: "{{ github_runner_names }}"
+      register: github_runner_records_read
+      failed_when: false
+
+    - name: Decide what each runner needs
+      ansible.builtin.set_fact:
+        github_runner_actions: >-
+          {{ github_runner_names | github_runner_actions(github_runner_registered, github_runner_records_read.results, github_runner_wanted) }}
+
+    - name: Refuse a runner to register without its token
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ (item | github_runner_number)) | length > 0
+        fail_msg: >-
+          {{ (github_runner_actions[item] == 'reregister') | ternary(
+               item ~ " needs registering again and has no registration token: Check and approve to finish the runner's change.",
+               item ~ " isn't registered and has no registration token: the console's apply sets OP_WORKS_RUNNER_REGISTRATION_TOKEN_"
+               ~ (item | github_runner_number) ~ '; by hand, set it to a registration token for ' ~ github_runner_target ~ ' (it lasts an hour).') }}
+        quiet: true
+      loop: "{{ github_runner_actions | dict2items | rejectattr('value', 'equalto', 'keep') | map(attribute='key') | list }}"
+      when: not ansible_check_mode
+
 - name: Install the runners
   become: true
   block:
@@ -152,27 +200,6 @@
         owner: root
         group: root
         mode: '0644'
-
-    - name: Find what the runners were registered with
-      ansible.builtin.find:
-        paths: "{{ github_runner_records }}"
-        patterns: "{{ instance_name }}-*.registered"
-      register: github_runner_record_files
-
-    - name: Look for each runner's registration
-      ansible.builtin.stat:
-        path: "{{ github_runner_home }}/{{ item }}/.runner"
-        follow: false
-        get_checksum: false
-        get_mime: false
-        get_attributes: false
-      loop: "{{ github_runner_names }}"
-      register: github_runner_registrations
-
-    - name: Note which runners are registered
-      ansible.builtin.set_fact:
-        github_runner_registered: >-
-          {{ github_runner_registrations.results | selectattr('stat.exists') | selectattr('stat.isreg') | map(attribute='item') | list }}
 
     # Only for a runner that isn't registered yet: a registered runner updates itself, so its files no longer match the
     # release. The release stays in root's folder, unpacked there only for installdependencies.sh, and both are removed

@@ -65,6 +65,19 @@
         - /etc/systemd/system/op-works-runner-cleanup.timer
       notify: Reload systemd
 
+    # The recorded name is root's, but checked again before anything is killed or removed by it.
+    - name: Check the recorded user
+      vars:
+        github_runner_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - github_runner_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - github_runner_user not in github_runner_catalog.inputs.user.reserved
+          - github_runner_user != (ansible_user | default('engineer'))
+        fail_msg: The recorded runners' user isn't one the role would have made, so it is neither stopped nor removed.
+        quiet: true
+      when: github_runner_user | length > 0
+
     # Anything a job left running as the user (the runners are stopped above), by the name the role recorded, so
     # userdel can go ahead.
     - name: Stop the runners' user's leftover processes

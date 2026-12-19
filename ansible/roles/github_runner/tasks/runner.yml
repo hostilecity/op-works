@@ -30,6 +30,19 @@
          | github_runner_action((github_runner_record.content | b64decode) if github_runner_record.content is defined else none,
                                 github_runner_wanted) }}
 
+# Again here, before anything of this runner is stopped or cleared (tasks/main.yml checks every runner first).
+- name: Check the runner's registration token is set
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) | length > 0
+    fail_msg: >-
+      {{ (github_runner_action == 'reregister') | ternary(
+           github_runner_name ~ " needs registering again and has no registration token: Check and approve to finish the runner's change.",
+           github_runner_name ~ " isn't registered and has no registration token: the console's apply sets OP_WORKS_RUNNER_REGISTRATION_TOKEN_"
+           ~ github_runner_number ~ '; by hand, set it to a registration token for ' ~ github_runner_target ~ ' (it lasts an hour).') }}
+    quiet: true
+  when: github_runner_action != 'keep' and not ansible_check_mode
+
 # As the runners' user, from root's 0644 copy of the checked release: root never writes inside a runner's folder, which a
 # job can change.
 - name: Unpack the release for the runner
@@ -70,14 +83,17 @@
   become: true
   become_user: "{{ github_runner_user }}"
   ansible.builtin.command:
-    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove]
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove, --unattended]
     chdir: "{{ github_runner_folder }}"
     stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
   register: github_runner_removed
   changed_when: true
   failed_when: false
+  timeout: 120
   no_log: true
-  when: github_runner_action == 'reregister' and not ansible_check_mode
+  when:
+    - github_runner_action == 'reregister' and not ansible_check_mode
+    - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) | length > 0
 
 # Removed locally either way, so the registration below starts clean. Removing a link a job left removes only the link.
 - name: Clear the runner's old registration
@@ -88,17 +104,6 @@
     state: absent
   loop: [.runner, .credentials, .credentials_rsaparams]
   when: github_runner_action == 'reregister' and not ansible_check_mode
-
-- name: Check the runner's registration token is set
-  ansible.builtin.assert:
-    that:
-      - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ github_runner_number) | length > 0
-    fail_msg: >-
-      {{ github_runner_name }} isn't registered as its services file says: the console's apply sets
-      OP_WORKS_RUNNER_REGISTRATION_TOKEN_{{ github_runner_number }}; by hand, set it to a registration token for
-      {{ github_runner_target }} (it lasts an hour).
-    quiet: true
-  when: github_runner_action != 'keep' and not ansible_check_mode
 
 # The token is a one-hour registration token. It goes in on stdin, never a command line (R118-11) or the play's
 # environment, and stays out of the log.

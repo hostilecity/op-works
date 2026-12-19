@@ -39,13 +39,16 @@
   become: true
   become_user: "{{ github_runner_user }}"
   ansible.builtin.command:
-    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove]
+    argv: [sh, -c, 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN; exec ./config.sh "$@"', sh, remove, --unattended]
     chdir: "{{ github_runner_folder }}"
     stdin: "{{ lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) }}"
   changed_when: true
   failed_when: false
+  timeout: 120
   no_log: true
-  when: github_runner_registration.stat.isreg | default(false) and not ansible_check_mode
+  when:
+    - github_runner_registration.stat.isreg | default(false) and not ansible_check_mode
+    - lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) | length > 0
 
 - name: Disable the runner's service
   ansible.builtin.systemd_service:
@@ -64,7 +67,8 @@
   failed_when: false
   when: not ansible_check_mode
 
-# Then the empty folder from root's parent, the unit and the record, all root's.
+# Then the folder itself from root's parent, with a link-safe recursive delete (it never follows a link a job left), and
+# the unit and the record, all root's. The folder is empty by now unless a job of another runner wrote to it since.
 - name: Remove the runner's unit, folder and record
   ansible.builtin.file:
     path: "{{ item }}"

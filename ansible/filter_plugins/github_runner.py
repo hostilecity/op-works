@@ -3,6 +3,7 @@ one target, an organization or one repository, each with its own folder, registr
 <instance>-1, <instance>-2 and so on. Used by roles/github_runner, runner_read.yml and runner_restart.yml, and tested by
 tests/test_github_runner.py. Nothing here reads a file a job can write: units come from systemd's list, and what each
 runner was registered with from root's own records."""
+import base64
 import re
 
 # org:<login> or repo:<owner>/<name>, as the console writes them (ServiceCatalog's runner_target, inventory.py).
@@ -77,6 +78,13 @@ def runner_action(registered, recorded, wanted):
     return "keep" if recorded == wanted else "reregister"
 
 
+def runner_actions(names, registered, records, wanted):
+    """{name: action} for each runner, from which are registered and root's records as slurp read them (each result's
+    item, and its base64 content, absent when there is no record)."""
+    found = {result.get("item"): base64.b64decode(result["content"]).decode() for result in records or [] if result.get("content") is not None}
+    return {name: runner_action(name in registered, found.get(name), wanted) for name in names}
+
+
 def runners_to_remove(installed, names):
     """The runners installed (a unit or a record) that the count no longer has, highest-numbered first."""
     return sorted(set(installed) - set(names), key=runner_number, reverse=True)
@@ -93,5 +101,6 @@ class FilterModule:
             "github_runner_units": runner_units,
             "github_runner_record": runner_record,
             "github_runner_action": runner_action,
+            "github_runner_actions": runner_actions,
             "github_runner_to_remove": runners_to_remove,
         }

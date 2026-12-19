@@ -206,17 +206,35 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(job.send(:runner_inputs, "github_runner: text")).to be_nil
   end
 
-  it "mints no token for an apply that doesn't change the runner, and both kinds for Check and approve's apply of main" do
+  it "mints registration tokens best effort for any apply that lists the runner, removal tokens only for a change of it or Check and approve" do
+    org!
     change = apply!({ "docker" => {}, "github_runner" => org }, runner_change: false)
     expect(change.state).to eq("applied")
-    expect(runner_env(tool_calls("ansible-playbook").sole)).to be_empty
-    expect(a_request(:any, %r{api.github.com/(app|orgs)/})).not_to have_been_made
-    expect(lines(change.apply_run).join).not_to include("Minting")
+    expect(runner_env(tool_calls("ansible-playbook").sole).keys).to eq(%w[OP_WORKS_RUNNER_REGISTRATION_TOKEN_1 OP_WORKS_RUNNER_REGISTRATION_TOKEN_2])
+    expect(lines(change.apply_run).join).not_to include("removal tokens")
 
     change.update_columns(state: "rejected")
     FileUtils.rm_f(fake.join("calls"))
+    stub_request(:get, "#{github}/orgs/example-org/installation").to_return(json({ message: "Not Found" }, status: 404))
+    change = apply!({ "docker" => {}, "github_runner" => org }, runner_change: false)
+    expect(change.state).to eq("applied") # best effort: the role fails only if a runner needs registering
+    expect(runner_env(tool_calls("ansible-playbook").sole)).to be_empty
+    expect(lines(change.apply_run)).to include("No registration tokens for example-org: GitHub wouldn't find the GitHub App's installation on example-org (HTTP 404: Not Found). " \
+                                               "A runner this apply would register fails the play before anything changes.")
+    change.update_columns(state: "rejected")
+    expect(apply!({ "github_runner" => org }).failure).to eq("GitHub wouldn't find the GitHub App's installation on example-org (HTTP 404: Not Found)") # required for a change of it
+    ChangeRequest.update_all(state: "rejected")
+    Integration.for("github_app").destroy!
+    expect(apply!({ "docker" => {}, "github_runner" => org }, runner_change: false).state).to eq("applied")
+
+    ChangeRequest.update_all(state: "rejected")
+    FileUtils.rm_f(fake.join("calls"))
+    github_app!(actor: operator)
+    WebMock.reset!
+    stub_ci(ci_passed)
+    stub_request(:put, "#{github}/repos/hostilecity/op-works/pulls/42/merge").to_return(json({ merged: true, sha: "c" * 40 }))
     org!
-    change = apply!({ "github_runner" => org }, runner_change: false, main: true)
+    apply!({ "github_runner" => org }, runner_change: false, main: true)
     expect(runner_env(tool_calls("ansible-playbook").sole).keys).to eq(%w[OP_WORKS_RUNNER_REGISTRATION_TOKEN_1 OP_WORKS_RUNNER_REGISTRATION_TOKEN_2
                                                                         OP_WORKS_RUNNER_REMOVAL_TOKEN_1 OP_WORKS_RUNNER_REMOVAL_TOKEN_2])
   end

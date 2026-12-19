@@ -160,7 +160,7 @@ class FilterTest(unittest.TestCase):
     def test_the_filters_are_registered(self):
         self.assertEqual(set(github_runner.FilterModule().filters()), {
             "github_runner_target_ok", "github_runner_url", "github_runner_names", "github_runner_number", "github_runner_unit",
-            "github_runner_units", "github_runner_record", "github_runner_action", "github_runner_to_remove"})
+            "github_runner_units", "github_runner_record", "github_runner_action", "github_runner_actions", "github_runner_to_remove"})
 
 
 class CatalogTest(unittest.TestCase):
@@ -195,7 +195,8 @@ class CatalogTest(unittest.TestCase):
 class OrderTest(unittest.TestCase):
     """Everything the role refuses, it refuses before it changes anything on the instance."""
 
-    READ_ONLY = {"ansible.builtin.assert", "ansible.builtin.set_fact", "ansible.builtin.command", "ansible.builtin.slurp", "ansible.builtin.getent", "ansible.builtin.fail"}
+    READ_ONLY = {"ansible.builtin.assert", "ansible.builtin.set_fact", "ansible.builtin.command", "ansible.builtin.slurp", "ansible.builtin.getent", "ansible.builtin.fail",
+                 "ansible.builtin.find", "ansible.builtin.stat"}
 
     def test_refusals_come_before_any_change(self):
         plays = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -210,6 +211,29 @@ class OrderTest(unittest.TestCase):
                 self.assertIs(task["changed_when"], False, task["name"])
         install = [inner["name"] for inner in plays[names.index("Install the runners")]["block"]]
         self.assertNotIn("Refuse another runner service", install)
+
+    def test_a_runner_to_register_without_its_token_fails_before_any_change(self):
+        """Every runner the run would register (again) needs its token, checked in the read-only block, so a missing one
+        fails before anything is stopped or cleared; a runner to re-register says to Check and approve."""
+        found = tasks()
+        task = found["Refuse a runner to register without its token"]
+        names = list(found)
+        self.assertLess(names.index("Refuse a runner to register without its token"), names.index("Install the tools jobs use on the host"))
+        wanted = github_runner.runner_record("org:example-org", ["deploy"])
+        records = [{"item": "runner-1", "content": b64(wanted)}, {"item": "runner-2", "content": b64("target: org:other\nlabels: deploy\n")}, {"item": "runner-3", "failed": False}]
+        variables = {**templar(["github_runner"]).available_variables, "github_runner_registered": ["runner-1", "runner-2"],
+                     "github_runner_records_read": {"results": records}}
+        actions = render(variables, found["Decide what each runner needs"]["ansible.builtin.set_fact"]["github_runner_actions"])
+        self.assertEqual(actions, {"runner-1": "keep", "runner-2": "reregister", "runner-3": "register"})
+        variables["github_runner_actions"] = actions
+        self.assertEqual(render(variables, task["loop"]), ["runner-2", "runner-3"])
+        self.assertIn("Check and approve to finish the runner's change.", render({**variables, "item": "runner-2"}, task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertIn("isn't registered and has no registration token", render({**variables, "item": "runner-3"}, task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertEqual(task["ansible.builtin.assert"]["that"], ["lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REGISTRATION_TOKEN_' ~ (item | github_runner_number)) | length > 0"])
+        # And again for each runner, before its unpack, stop, deregistration or clearing.
+        runner = list(tasks("runner.yml"))
+        for later in ("Unpack the release for the runner", "Stop the runner after its job", "Deregister the runner", "Clear the runner's old registration"):
+            self.assertLess(runner.index("Check the runner's registration token is set"), runner.index(later), later)
 
     def test_the_admin_user_has_a_default(self):
         task = tasks()["Check the inputs"]
@@ -366,6 +390,8 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse({"Stop the runner after its job", "Deregister the runner"} & ran)
 
     def test_a_new_target_or_labels_waits_for_the_job_then_registers_again(self):
+        os.environ["OP_WORKS_RUNNER_REMOVAL_TOKEN_2"] = "AREMOVAL"
+        self.addCleanup(os.environ.pop, "OP_WORKS_RUNNER_REMOVAL_TOKEN_2", None)
         ran = self.ran("reregister")
         self.assertTrue({"Stop the runner after its job", "Deregister the runner", "Clear the runner's old registration", "Register the runner"} <= ran)
         self.assertNotIn("Unpack the release for the runner", ran)
@@ -412,6 +438,21 @@ class RunnerTest(unittest.TestCase):
                     args = task.get(module)
                     shown = yaml.safe_dump({k: v for k, v in args.items() if k != "stdin"} if isinstance(args, dict) else args)
                     self.assertNotIn("_TOKEN_", shown, f"{path.name}: {task.get('name')}")
+
+    def test_deregistration_is_unattended_bounded_and_skipped_without_a_token(self):
+        for file in ("runner.yml", "remove_runner.yml"):
+            task = tasks(file)["Deregister the runner"]
+            self.assertEqual(task["ansible.builtin.command"]["argv"][-2:], ["remove", "--unattended"], file)
+            self.assertEqual(task["timeout"], 120, file)
+            self.assertIn("lookup('ansible.builtin.env', 'OP_WORKS_RUNNER_REMOVAL_TOKEN_' ~ github_runner_number) | length > 0", task["when"], file)
+        task = tasks("runner.yml")["Deregister the runner"]
+        os.environ.pop("OP_WORKS_RUNNER_REMOVAL_TOKEN_2", None)
+        self.assertFalse(runs(task, self.runner("reregister")))
+        os.environ["OP_WORKS_RUNNER_REMOVAL_TOKEN_2"] = "AREMOVAL"
+        try:
+            self.assertTrue(runs(task, self.runner("reregister")))
+        finally:
+            del os.environ["OP_WORKS_RUNNER_REMOVAL_TOKEN_2"]
 
     def test_root_writes_nothing_inside_a_runners_folder(self):
         found = tasks("runner.yml")
@@ -511,6 +552,11 @@ class RemoveTest(unittest.TestCase):
         self.assertEqual(found["Remove the runners' user"]["when"], "github_runner_user | length > 0")
         names = list(found)
         kill = found["Stop the runners' user's leftover processes"]
+        self.assertLess(names.index("Check the recorded user"), names.index("Stop the runners' user's leftover processes"))
+        check = found["Check the recorded user"]
+        for user, ok in (("runner", True), ("root", False), ("postgres", False), ("engineer", False), ("Bad User", False)):
+            templating = with_vars(engine({"github_runner_user": user, "role_path": str(ROLE)}), check)
+            self.assertIs(all(templating.evaluate_conditional(trust_as_template(c)) for c in check["ansible.builtin.assert"]["that"]), ok, user)
         self.assertLess(names.index("Stop the runners' user's leftover processes"), names.index("Remove the runners' user"))
         self.assertEqual(kill["ansible.builtin.command"]["argv"], ["pkill", "-KILL", "-u", "{{ github_runner_user }}"])
         self.assertEqual(kill["failed_when"], "github_runner_killed.rc not in [0, 1]") # 1: nothing left to kill

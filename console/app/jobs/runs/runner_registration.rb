@@ -51,27 +51,35 @@ module Runs
       nil
     end
 
-    # The play's environment for the runner on main (after, its inputs in main's services file), for a change of the
-    # runner (installed, changed or removed: the change's runner_change) or Check and approve's apply of main as it is;
-    # {} for any other apply, whose role registers and removes nothing. Registration tokens for after's runners, which
-    # the apply needs. Removal tokens, best effort, for the target being replaced (before, the change's runner_before),
-    # or after's own for Check and approve: a removal GitHub won't mint for is logged and the play goes on, since
-    # config.sh remove may fail anyway and the sweep, or the owner, deletes what is left in GitHub. Remove is always
-    # possible.
+    # The play's environment for the runner on main (after, its inputs in main's services file). Registration tokens for
+    # after's runners on every apply whose file lists the runner, so a runner a job or a person deregistered is
+    # registered again: required for a change of the runner (the change's runner_change), best effort for any other
+    # apply, whose role fails before changing anything if a runner it must register has none. Removal tokens only for a
+    # change of the runner (installed, changed or removed) or Check and approve's apply of main as it is, best effort:
+    # for the target being replaced (before, the change's runner_before), or after's own for Check and approve. A
+    # removal GitHub won't mint for is logged and the play goes on, since config.sh remove may fail anyway and the
+    # sweep, or the owner, deletes what is left in GitHub. Remove is always possible.
     def runner_env(log, change, after)
       before = change.runner_before
-      return {} unless change.runner_change? || (change.checks_main? && after)
+      changed = change.runner_change? || change.checks_main?
+      return {} unless after || (changed && before)
 
       @run_log = log
-      env = {}
-      if after
-        runner_app!
-        target = RunnerTarget.parse(after["target"])
-        log.console("Minting #{after['runners']} registration #{after['runners'] == 1 ? 'token' : 'tokens'} for #{target.name}.")
-        (1..after["runners"].to_i).each { |n| env["OP_WORKS_RUNNER_REGISTRATION_TOKEN_#{n}"] = @runner_app.runner_token(target, :registration) }
-      end
-      removed = before || (after if change.checks_main?)
+      env = after ? registration_env(log, after, required: change.runner_change?) : {}
+      removed = before || (after if change.checks_main?) if changed
       removed ? env.merge(removal_env(log, removed, after)) : env
+    end
+
+    def registration_env(log, after, required:)
+      target = RunnerTarget.parse(after["target"])
+      runner_app!
+      log.console("Minting #{after['runners']} registration #{after['runners'] == 1 ? 'token' : 'tokens'} for #{target.name}.")
+      (1..after["runners"].to_i).to_h { [ "OP_WORKS_RUNNER_REGISTRATION_TOKEN_#{_1}", @runner_app.runner_token(target, :registration) ] }
+    rescue Runs::Failure => e
+      raise if required
+
+      log.console("No registration tokens for #{target.name}: #{e.message}. A runner this apply would register fails the play before anything changes.")
+      {}
     end
 
     def removal_env(log, removed, after)
@@ -94,7 +102,9 @@ module Runs
 
     # Once the role has run, finished or not: the install's runners left registered where they no longer belong,
     # deleted. Before's on its target when the target changed or the runner was removed; past after's count on the same
-    # target. GitHub refuses to delete a runner that is running a job, which stays. Failures are only logged.
+    # target. GitHub refuses to delete a runner that is running a job, which stays. This deregisters on the old target
+    # even an idle runner the play didn't reach (it failed earlier): until an apply registers it again (Check and
+    # approve finishes the change), that runner's service keeps restarting, unable to sign in. Failures are only logged.
     def sweep_runners(log, name, after, before)
       return unless before && @runner_app
 
