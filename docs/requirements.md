@@ -461,13 +461,13 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### FR-7.4 Retire
 
-- Retiring an instance detaches and keeps its volumes, listed as unattached on the Disks screen. A volume goes on an instance only when attached there explicitly, to any current instance; otherwise each is deleted on its own (owner, 2026-12-19, ADR 0017 amendment).
+- Retiring an instance detaches and keeps its volumes, listed as unattached on the Disks screen. A volume goes on an instance only when attached explicitly, on the Disks screen or in Request instance, and any instance can attach it; otherwise each is deleted on its own (owner, 2026-12-19, ADR 0017 amendment).
 
 ### Persistent volume acceptance criteria
 
 - [ ] **AC-7.1** A VM with Postgres on a volume is rebuilt on a newer image, and afterwards Postgres serves the same data with no restore.
 - [ ] **AC-7.2** The rebuild's plan replaces only the VM, and the volume's file is unchanged on the datastore.
-- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, unattached, and a volume attached to another instance from the Disks screen is mounted there with its data (owner, 2026-12-19).
+- [ ] **AC-7.3** A retired instance's volumes stay on the datastore, unattached, and a volume attached to another instance (from the Disks screen or Request instance) is mounted there with its data (owner, 2026-12-19).
 
 ## 10c. Ubuntu 26.04 LTS images
 

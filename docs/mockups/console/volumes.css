@@ -78,3 +78,6 @@
   .ip table.dt td.ac{margin-left:0;text-align:left}
   .ip table.dt td.ac > *:first-child{margin-left:0}
 }
+.ip .ddr.att{padding:6px 0;font-size:13.5px}
+.ip .ddr.att b{font-weight:500}
+@media (max-width:760px){.ip .ddr.att > span:nth-child(2){grid-column:2}}

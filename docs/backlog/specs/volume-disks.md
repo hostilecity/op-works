@@ -23,21 +23,22 @@ Mockups: [`disks.html`](../../mockups/console/disks.html), [`disks-dialogs.html`
   - **Add volume:** an instance, a name and a size. The mount point is `/srv/<name>`. A name already used on that instance is refused.
   - **Grow a volume:** a larger size only.
   - **Delete a volume:** ADR 0017's own change, with the name typed and a fresh second factor. It is **refused while any service in main's services file has a path on the volume**; the button is disabled and says why.
-  - **Attach an unattached volume** to **any current instance** (owner, 2026-12-19). It is refused when the instance already has a volume of that name. Attach is the only way a volume goes on an instance: a new instance with a retired instance's name doesn't take its volumes back.
+  - **Attach an unattached volume** to **any instance** (owner, 2026-12-19). It is refused when the instance already has a volume of that name. An explicit Attach, here or in Request instance, is the only way a volume goes on an instance: a new instance with a retired instance's name doesn't take its volumes back.
 - While a change is open, its disk shows Adding, Growing, Deleting or Attaching, linked to its pull request.
 - **Sizes.** The Sizes card (`_sizes.html.erb`) comes off the Services tab. Its filesystem rows give the screen's use and fill dates, matched by mount point; before the first sample a row says "Not measured yet". The database rows stay on the PostgreSQL tab, which doesn't change. Filesystems that are neither a system disk nor a volume (such as `/boot/efi`) stay off the screen and are kept in the CSV (owner, 2026-12-19).
 - **Links:** the rail's Disk signal (`disk_signal`), the instance list's disk chip that uses it, and the disk-fill alert (`Alerts::CheckJob#check_sizes`) link to the Disks screen filtered to that instance, in every state. The alert ends "See <instance> on Disks."
 - The instance's Settings tab has no disk card. Size says where disks are, and Rebuild and Retire stay as they are.
-- **Request instance** keeps an optional Volumes step after size and image: rows of name and size, each showing its `/srv/<name>`, checked as Add volume is. The Services step's path dropdowns list them (VOLUME-ROLES). See Open questions.
+- **Request instance keeps an optional Volumes step** after size and image (owner, 2026-12-19). It has two parts, and each row shows its `/srv/<name>`:
+  - **Add volume** gives a row of name and size, checked as Add volume is on Disks.
+  - **Attach unattached volume** picks an unattached volume, refused as Attach is. That is an explicit attach, so it fits the explicit-attach rule.
+
+  The Services step's path dropdowns list the new volumes and the attached ones (VOLUME-ROLES).
 
 ### Approved implementation choices (owner, 2026-12-19)
 
 - **A volume added to a running instance** is formatted and mounted by an Ansible step, `volumes`, after the Terraform apply and before the services. It finds each volume's device by SCSI unit, runs `mkfs.ext4 -L opw-<name>` only when the device is blank (no filesystem signature and no partitions; it never reformats), and adds an fstab line by `LABEL=opw-<name>` at `/srv/<name>` with `nofail`. After a grow, it rescans the device and grows the filesystem online. cloud-init still does the same at first boot.
 - **Units:** each volume gets the next free SCSI unit (1 to 6, then 8 to 15) when it is added or attached. The unit is written in the instance file and never changed, which replaces "in name order" above.
 - **Before a Delete**, the worker unmounts the volume and drops its fstab line, and stops the apply if the unmount fails.
-- **`disk.EnableUUID`** is set on every instance. On an existing instance, the first volume change turns it on, which needs the instance powered off: the plan shows it, and approval asks for a confirmation, as for Resize's CPU change.
+- **`disk.EnableUUID`** is set on every instance. On an existing instance, the first volume change turns it on, which powers the instance off: the plan shows it, and approval asks for a confirmation, as for Resize's CPU change (owner, 2026-12-19).
 - **The plan check** (`Runs::TerraformPlan#disk_refusals`) refuses, for every volume, a smaller size, a changed label or unit, and a deletion of the disk or its `vsphere_virtual_disk`, unless the change is that volume's Delete.
 
-## Open questions
-
-1. **Request instance's Volumes step.** The owner decided earlier that volumes can be added in Request instance. Should that step stay now that all disk management is on the Disks screen, or should a new instance get its volumes from Disks after it is created?
