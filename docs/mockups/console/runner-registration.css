@@ -1,0 +1,14 @@
+/* RUNNER-REGISTRATION-SCOPE: the install and change dialogs' lists, drawn open. */
+.dlg .opts{display:flex;flex-direction:column;gap:8px}
+.dlg .f > span:first-child{font-size:12.5px;color:var(--muted)}
+.dlg div.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.dlg div.f .h{font-size:12px}
+.dlg .opt b{color:var(--ink);font-weight:500}
+.dlg .dd-btn{display:flex;align-items:center;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.dlg ul.dd{list-style:none;margin:2px 0 0;padding:4px 0;border:1px solid var(--rule);border-radius:8px;background:#fff;box-shadow:0 4px 14px rgba(27,31,36,.14)}
+.dlg ul.dd li{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13.5px;color:var(--ink)}
+.dlg ul.dd li[aria-selected="true"]{background:#e8f0fe}
+.dlg ul.dd li b{font-weight:500}
+.dlg ul.dd li .muted{margin-left:auto;font-size:12.5px}
+.dlg ul.dd .ck{display:inline-flex;width:14px;color:var(--accent)}
+.ip table.d td .sub.mono{font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12px}

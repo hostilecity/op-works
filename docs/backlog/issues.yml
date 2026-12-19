@@ -1165,6 +1165,23 @@
   - "Restart runner is a confirmed worker run in Activity that never cuts a running job; request specs cover each status."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: RUNNER-REGISTRATION-SCOPE
+  title: "FR-4.1, FR-4.2: a GitHub runner install registers a count of runners to one organization or one repository"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.1, FR-4.2]
+  spec: specs/runner-registration-scope.md
+  goal: "Installing the GitHub runner registers a chosen number of runners to one organization or one repository, picked from the GitHub App's installations, and the target and count can be changed or removed later without cutting a job."
+  done:
+  - "The owner has approved the services-v3-runner-{install,registered,change,remove} mockups and the ADR 0003 amendment; the built dialogs and tab match them at 1400 and 390 px."
+  - "Install, change and remove use tokens the worker mints at apply, never in git, logs, Activity or the DB; install is refused naming a missing app permission; re-registering waits for each runner's job."
+  - "The role runs the count's runner services for one target with #312's protections for each; the tab shows each runner's status and job and every runner's jobs; specs cover org, repo and count changes."
+  blocked_by: [SERVICES-MARKETPLACE]
+
 - key: SERVICE-TABS-DOCKER
   title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
   milestone: 8
