@@ -1182,6 +1182,21 @@
   - "The role runs the count's runner services for one target with #312's protections for each; the tab shows each runner's status and job and every runner's jobs; specs cover org, repo and count changes."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: GITHUB-APP-REPLACES-TOKEN
+  title: "FR-S.5, NFR-1: the GitHub App replaces the fine-grained token for the infrastructure repository's work"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "security"
+  covers: [FR-S.5, NFR-1]
+  spec: specs/github-app-replaces-token.md
+  goal: "The worker does the infrastructure repository's clone, push, pull requests and CI reads with installation tokens from the one GitHub App integration, narrowed to that repository and use, and the fine-grained token integration goes."
+  done:
+  - "Clone, push, pull requests and workflow-run reads use installation tokens minted per use for the configured infrastructure repository only, sent in the environment, never on a command line or in a log."
+  - "The fine-grained token integration and its check are removed once nothing uses it; specs cover each use with the app and a token lacking a permission."
+  blocked_by: [RUNNER-REGISTRATION-SCOPE]
+
 - key: SERVICE-TABS-DOCKER
   title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
   milestone: 8
