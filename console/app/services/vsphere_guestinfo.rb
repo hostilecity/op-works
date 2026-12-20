@@ -12,6 +12,10 @@ class VsphereGuestinfo
   NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze
   # A standalone host's only datacenter (ADR 0005); the VM is at the top of its VM folder, as Terraform creates it.
   DATACENTER = "ha-datacenter".freeze
+  # The datastore volumes are on, as modules/placement names it (a spec keeps them equal).
+  DATASTORE = "datastore1".freeze
+  TASK_WAIT = 10.minutes
+  TASK_POLL = 2
 
   Reading = Data.define(:tools_running, :values)
 
@@ -19,6 +23,7 @@ class VsphereGuestinfo
   def initialize(settings:, password:, beat: -> { })
     @settings = settings
     @password = password
+    @beat = beat
     @http = Integrations::Http.new(pin: settings["certificate_sha256"], beat:)
   end
 
@@ -63,30 +68,128 @@ class VsphereGuestinfo
     end || false
   end
 
+  # Volumes (VOLUME-DISKS, ADR 0017): what an attached volume's Grow and an unattached volume's size need. Each signs in
+  # afresh, as above.
+
+  # The VM's power state, as vSphere names it: poweredOn, poweredOff or suspended; nil when no VM has that name.
+  def power_state(vm_name)
+    session(vm_name) { |content, vm| properties(content, vm, "runtime.powerState").at_xpath("//vim25:propSet/vim25:val", NS)&.text }
+  end
+
+  # Whether the VM's guest tools run, so its guest has booted; false when no VM has that name.
+  def tools_running?(vm_name)
+    session(vm_name) { |content, vm| properties(content, vm, "guest.toolsRunningStatus").at_xpath("//vim25:propSet/vim25:val", NS)&.text == "guestToolsRunning" } || false
+  end
+
+  # Asks the guest to shut down cleanly through its tools (ShutdownGuest, VirtualMachine.Interact.PowerOff). Returns false
+  # when no VM has that name; raises Error when the host refuses, as when the tools aren't running.
+  def shutdown_guest(vm_name)
+    session(vm_name) do |_content, vm|
+      soap("<vim25:ShutdownGuest><vim25:_this type=\"VirtualMachine\">#{x(vm)}</vim25:_this></vim25:ShutdownGuest>")
+      true
+    end || false
+  end
+
+  # Powers the VM on (PowerOnVM_Task) and waits for the task. Returns false when no VM has that name; raises Error when
+  # the task fails.
+  def power_on(vm_name)
+    session(vm_name) do |content, vm|
+      task = soap("<vim25:PowerOnVM_Task><vim25:_this type=\"VirtualMachine\">#{x(vm)}</vim25:_this></vim25:PowerOnVM_Task>").at_xpath("//vim25:returnval", NS)&.text
+      wait_task(content, task)
+      true
+    end || false
+  end
+
+  # The size in GB of the VM's disk backed by path (volumes/<instance>/<name>.vmdk), as vSphere reports it now; nil when
+  # no VM has that name or none of its disks is that file.
+  def attached_disk_gb(vm_name, path)
+    session(vm_name) do |content, vm|
+      disk = properties(content, vm, "config.hardware.device").xpath("//vim25:VirtualDevice", NS).find do |device|
+        DISK_PATH.call(device.at_xpath("vim25:backing/vim25:fileName", NS)&.text) == path
+      end
+      disk && gb(disk.at_xpath("vim25:capacityInKB", NS)&.text)
+    end
+  end
+
+  # The size in GB of a disk file on the datastore, attached or not, read with the datastore's browser
+  # (SearchDatastore_Task, Datastore.Browse); nil when there is no such file.
+  def file_disk_gb(path)
+    connected do |content|
+      datastore = find(text(content, "searchIndex"), "#{DATACENTER}/datastore/#{DATASTORE}") or raise Error, "the host has no datastore #{DATASTORE}"
+      browser = object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
+      folder, file = File.split(path)
+      task = soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
+                  "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
+                  "<vim25:query xsi:type=\"vim25:VmDiskFileQuery\"><vim25:details><vim25:diskType>false</vim25:diskType><vim25:capacityKb>true</vim25:capacityKb>" \
+                  "<vim25:hardwareVersion>false</vim25:hardwareVersion></vim25:details></vim25:query><vim25:details><vim25:fileType>true</vim25:fileType>" \
+                  "<vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
+                  "<vim25:matchPattern>#{x(file)}</vim25:matchPattern></vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
+      result = wait_task(content, task)
+      found = result.xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
+      found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+    end
+  end
+
+  # A disk's path as modules/vm and vsphere_virtual_disk give it, from vSphere's "[datastore] folder/file.vmdk".
+  DISK_PATH = ->(name) { name.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/") }
+
   private
+
+  # A whole number of GB, from KB, or the exact figure when it isn't whole; nil for none.
+  def gb(kb)
+    return nil if kb.blank?
+
+    value = kb.to_i / 1_048_576.0
+    value == value.floor ? value.to_i : value.round(2)
+  end
 
   # Signs in afresh (review R108-7), finds the VM, yields the service content and the VM, and signs out. nil when no VM
   # has that name.
   def session(vm_name)
+    connected do |content|
+      vm = find(text(content, "searchIndex"), "#{DATACENTER}/vm/#{vm_name}") or next nil
+      yield content, vm
+    end
+  end
+
+  # Signs in afresh, yields the service content, and signs out.
+  def connected
     @cookie = nil
     content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")
     session_manager = text(content, "sessionManager")
     login(session_manager)
-    vm = find(text(content, "searchIndex"), vm_name) or return nil
-    yield content, vm
+    yield content
   ensure
     logout(session_manager) if @cookie
   end
 
-  def properties(content, vm, *paths)
+  def properties(content, vm, *paths) = object_properties(content, "VirtualMachine", vm, *paths)
+
+  def object_properties(content, type, object, *paths)
     soap("<vim25:RetrievePropertiesEx><vim25:_this type=\"PropertyCollector\">#{x(text(content, 'propertyCollector'))}</vim25:_this>" \
-         "<vim25:specSet><vim25:propSet><vim25:type>VirtualMachine</vim25:type>#{paths.map { "<vim25:pathSet>#{x(_1)}</vim25:pathSet>" }.join}</vim25:propSet>" \
-         "<vim25:objectSet><vim25:obj type=\"VirtualMachine\">#{x(vm)}</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>")
+         "<vim25:specSet><vim25:propSet><vim25:type>#{x(type)}</vim25:type>#{paths.map { "<vim25:pathSet>#{x(_1)}</vim25:pathSet>" }.join}</vim25:propSet>" \
+         "<vim25:objectSet><vim25:obj type=\"#{x(type)}\">#{x(object)}</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>")
   end
 
-  def find(search_index, vm_name)
+  # Waits for a task, up to TASK_WAIT, beating the run between looks: its info as XML once it succeeded, or Error.
+  def wait_task(content, task)
+    deadline = Time.current + TASK_WAIT
+    loop do
+      info = object_properties(content, "Task", task, "info")
+      case info.at_xpath("//vim25:state", NS)&.text
+      when "success" then return info
+      when "error" then raise Error, "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
+      end
+      raise Error, "the host's task didn't finish within #{TASK_WAIT.inspect}" if Time.current > deadline
+
+      @beat.call
+      sleep(TASK_POLL)
+    end
+  end
+
+  def find(search_index, inventory_path)
     found = soap("<vim25:FindByInventoryPath><vim25:_this type=\"SearchIndex\">#{x(search_index)}</vim25:_this>" \
-                 "<vim25:inventoryPath>#{x("#{DATACENTER}/vm/#{vm_name}")}</vim25:inventoryPath></vim25:FindByInventoryPath>")
+                 "<vim25:inventoryPath>#{x(inventory_path)}</vim25:inventoryPath></vim25:FindByInventoryPath>")
     found.at_xpath("//vim25:returnval", NS)&.text.presence
   end
 
@@ -114,7 +217,7 @@ class VsphereGuestinfo
   end
 
   def raw_soap(body)
-    envelope = %(<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="#{NS['soapenv']}" xmlns:vim25="urn:vim25"><soapenv:Body>#{body}</soapenv:Body></soapenv:Envelope>)
+    envelope = %(<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="#{NS['soapenv']}" xmlns:vim25="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>#{body}</soapenv:Body></soapenv:Envelope>)
     headers = { "Content-Type" => "text/xml; charset=utf-8", "SOAPAction" => "urn:vim25/6.5", "Accept" => "text/xml" }
     headers["Cookie"] = @cookie if @cookie
     @http.post("https://#{@settings['server']}/sdk", body: envelope, headers:)

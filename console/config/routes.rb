@@ -39,6 +39,8 @@ Rails.application.routes.draw do
   get "disks" => "disks#index", as: :disks
   post "disks/:id/grow" => "disks#grow", as: :grow_disk
   post "disks/volumes" => "disks#volume", as: :disk_volume
+  post "disks/volumes/:id/grow" => "disks#grow_volume", as: :grow_volume
+  post "disks/volumes/:id/delete" => "disks#delete_volume", as: :delete_volume
   post "disks/:id/mount" => "disks#mount", as: :mount_volumes
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection

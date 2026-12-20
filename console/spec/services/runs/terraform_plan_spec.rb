@@ -302,11 +302,14 @@ RSpec.describe Runs::TerraformPlan do
     it "refuses a grow of a volume attached to an instance that isn't powered off, until the worker powers it off for one" do
       %w[on suspended].each do |state|
         expect(plan_with(power_state: state, changes: [ grow(10, 12) ]).disk_refusals).to eq([
-          "The plan would grow volume volumes/web/data.vmdk while web isn't powered off: ESXi locks the disk of a running instance, and the console doesn't power one off for a grow yet. Refused."
+          "The plan would grow volume volumes/web/data.vmdk while web isn't powered off: ESXi locks the disk of a running instance, and only the volume's own Grow powers it off for one. Refused."
         ])
       end
       expect(plan_with(power_state: "off", changes: [ grow(10, 12) ]).disk_refusals).to eq([])
       expect(plan_with(disks: [ system ], power_state: "on", changes: [ grow(10, 12) ]).disk_refusals).to eq([]) # unattached: no lock
+      # The volume's own Grow: the worker powers the instance off for the apply (Runs::VolumeSequence).
+      expect(plan_with(power_state: "on", changes: [ grow(10, 12) ]).disk_refusals(growing: [ "[datastore1] volumes/web/data.vmdk" ])).to eq([])
+      expect(plan_with(power_state: "on", changes: [ grow(10, 12) ]).disk_refusals(growing: [ "volumes/web/other.vmdk" ]).size).to eq(1)
     end
 
     it "gives vSphere's size beside state's when it refuses a shrink of a volume whose state is stale" do

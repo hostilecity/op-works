@@ -16,14 +16,15 @@ module DisksHelper
 
   # A volume (VOLUME-DISKS, ADR 0017): attached to instance, or unattached (instance nil, volume.volumes_file naming the
   # retired instance it was on), with its filesystem at /srv/<name>. state: nil, or "adding" or "attaching" while its
-  # change (change) is open, before its apply; such a row has no volume yet, or the unattached one it takes. size_gb: the
+  # change (change) is open, before its apply; such a row has no volume yet, or the unattached one it takes. "growing" or
+  # "deleting": the volume's own Grow or Delete is open. size_gb: the
   # size shown, vSphere's when known. stale: Terraform's state records another size (VOLUMES-SPIKE quirk 1).
   VolumeRow = Data.define(:name, :instance, :volume, :size_gb, :filesystem, :state, :change) do
     def mount = "/srv/#{name}"
 
     def attached? = instance.present?
 
-    def stale? = volume&.stale? && state.nil?
+    def stale? = volume&.stale? || false
 
     def filling? = filesystem&.full_at.present? && filesystem.full_at < Time.current + SizeSample::ALERT_WITHIN
   end
@@ -35,16 +36,17 @@ module DisksHelper
   # The filesystem sampled at mount with a capacity, or nil before the first sample.
   def mounted(filesystems, mount) = filesystems.find { _1.subject == mount && _1.latest.capacity.to_i.positive? }
 
-  # A volume row's Use cell when it has no sample: unattached, or its change not applied yet.
+  # A volume row's Use cell when it has no sample: unattached, or its change not applied yet. A volume being grown or
+  # deleted keeps its use until the change is applied.
   def volume_use(row)
-    return tag.span("Not applied yet", class: "hint text-xs") if row.state
+    return tag.span("Not applied yet", class: "hint text-xs") if %w[adding attaching].include?(row.state)
     return tag.span("Not mounted", class: "hint text-xs") unless row.attached?
 
     disk_use(row)
   end
 
   # The waiting state's pill (mockup disks-states.html, "Changes waiting").
-  VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching" }.freeze
+  VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "deleting" => "Deleting" }.freeze
 
   def change_link(change) = link_to(change.pr_number ? "Pull request ##{change.pr_number}" : "Change ##{change.id}", change_request_path(change), class: "text-primary text-xs")
 

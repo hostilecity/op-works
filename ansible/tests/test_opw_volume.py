@@ -64,6 +64,12 @@ FAKE = textwrap.dedent('''\
         label = next(line.split()[0][6:] for line in open(root + "/etc/fstab") if line.split()[1:2] == [args[0]])
         world["mounts"][args[0]] = next(n for n, d in devices.items() if d.get("label") == label)
         save()
+    elif tool == "umount":
+        if world.get("busy"):
+            print("umount: target is busy.", file=sys.stderr)
+            code = 32
+        else:
+            world["mounts"].pop(args[0], None)
     elif tool == "dumpe2fs":
         print("Block count:              %d" % device(args[-1]).get("blocks", 0))
     elif tool == "resize2fs":
@@ -73,7 +79,8 @@ FAKE = textwrap.dedent('''\
     save()
     sys.exit(code)
 ''')
-TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "dumpe2fs", "resize2fs", "udevadm"]
+TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "umount", "dumpe2fs", "resize2fs", "udevadm"]
+UNMOUNT = ROOT / "roles/volumes/files/opw-volume-unmount.sh"
 
 
 class OpwVolumeTest(unittest.TestCase):
@@ -113,10 +120,11 @@ class OpwVolumeTest(unittest.TestCase):
     def found(self, name):
         return self.world["devices"][str(self.root / "dev" / name)]
 
-    def run_script(self, name="data", unit="1", timeout=None):
+    def run_script(self, name="data", unit="1", timeout=None, script=SCRIPT):
         (self.dir / "world.json").write_text(json.dumps(self.world))
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", OPW_VOLUME_ROOT=str(self.root), OPW_FAKE_WORLD=str(self.dir / "world.json"))
-        result = subprocess.run(["/bin/sh", str(SCRIPT), name, unit], env=env, capture_output=True, text=True, timeout=timeout)
+        argv = ["/bin/sh", str(script), name] + ([unit] if script == SCRIPT else [])
+        result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
         self.world = json.loads((self.dir / "world.json").read_text())
         return result
 
@@ -270,6 +278,36 @@ class OpwVolumeTest(unittest.TestCase):
         for name, unit in (("Data", "1"), ("-x", "1"), ("x-", "1"), ("1x", "1"), ("averylongname", "1"), ("data", "7"), ("data", "0"), ("data", "16")):
             with self.subTest((name, unit)):
                 self.assertEqual(self.run_script(name, unit).returncode, 2)
+
+
+    # opw-volume-unmount.sh: before a volume's Delete is applied (VOLUME-DISKS part 3).
+    def unmount(self, name="data"):
+        return self.run_script(name, script=UNMOUNT)
+
+    def test_unmount_unmounts_and_drops_the_fstab_line_and_is_idempotent(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertIn("/srv/data", self.world["mounts"])
+        result = self.unmount()
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+        self.assertNotIn("/srv/data", self.world["mounts"])
+        self.assertNotIn("opw-data", (self.root / "etc/fstab").read_text())
+        self.assertIn("UUID=1234 / ext4", (self.root / "etc/fstab").read_text())
+        again = self.unmount()
+        self.assertEqual((again.returncode, again.stdout), (0, ""), again.stderr)
+
+    def test_unmount_stops_when_the_volume_is_busy_and_keeps_fstab(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world["busy"] = True
+        result = self.unmount()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("couldn't unmount /srv/data: something still uses it", result.stderr)
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+
+    def test_unmount_refuses_an_fstab_line_it_didnt_write_and_names_it_doesnt_take(self):
+        (self.root / "etc/fstab").write_text("LABEL=opw-data /mnt/other ext4 defaults 0 2\n")
+        self.assertIn("mounts opw-data otherwise", self.unmount().stderr)
+        for name in ("Data", "x-", "averylongname"):
+            self.assertEqual(self.unmount(name).returncode, 2, name)
 
 
 if __name__ == "__main__":

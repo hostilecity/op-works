@@ -42,7 +42,7 @@ module Runs
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root)
-      refuse_disk_changes!(plan)
+      refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
       plan
@@ -104,8 +104,11 @@ module Runs
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
     # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
-    def refuse_disk_changes!(plan)
-      refusals = plan.disk_refusals
+    # A volume's Delete may delete that one volume; its Grow may grow it while its instance runs, as the worker powers the
+    # instance off for the apply (Runs::VolumeSequence).
+    def refuse_disk_changes!(plan, change = nil)
+      path = change&.volume_path
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing: change&.kind == "volume_grow" ? [ path ] : [])
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -125,6 +128,7 @@ module Runs
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
+      return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -132,6 +136,33 @@ module Runs
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # A volume's Grow changes its vsphere_virtual_disk's size in place to the size asked, and nothing else; its Delete
+    # deletes it and, when attached, updates its instance's VM to detach it, and nothing else (ADR 0017). Anything else
+    # on main is the owner's to apply first. A Grow whose disk the plan leaves alone is refused: state already records
+    # that size, though vSphere may not have it (a grow that failed on ESXi's lock, VOLUMES-SPIKE quirk 1).
+    def refuse_volume_plan!(plan, change)
+      path = change.volume_path
+      disk = plan.managed_changes.find { _1["type"] == "vsphere_virtual_disk" && Runs::TerraformPlan.volume_path((_1.dig("change", "before") || _1.dig("change", "after")).to_h["vmdk_path"]) == path }
+      if change.kind == "volume_grow" && disk.nil?
+        raise Runs::Failure.new("refused", "the plan leaves #{path} alone: Terraform's state already records #{change.grown_to} GB, though vSphere may not have it " \
+                                           "(a grow that failed). Grow it beyond #{change.grown_to} GB instead; nothing was changed")
+      end
+
+      expected = change.kind == "volume_grow" ? %w[update] : %w[delete]
+      vm = "module.#{change.instance_name}.vsphere_virtual_machine.this"
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions, address = resource.dig("change", "actions"), resource["address"].to_s
+        next if resource.equal?(disk) && actions == expected && (change.kind == "volume_delete" || resource.dig("change", "after", "size") == change.grown_to)
+        next if change.kind == "volume_delete" && change.attached_volume? && address == vm && actions == %w[update]
+
+        "#{actions.join(' and ')} #{address}"
+      end
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "a volume's #{change.kind == 'volume_grow' ? 'Grow' : 'Delete'} changes only #{path}, but the plan would #{wrong.first(3).to_sentence}: " \
+                                         "apply main first, then Plan again; nothing was changed", plan_again: true)
     end
 
     # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an

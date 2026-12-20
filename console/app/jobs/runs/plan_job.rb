@@ -25,6 +25,7 @@ module Runs
           Runs::InstanceSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
           Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
+          read_unattached_sizes(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
           Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
@@ -37,6 +38,20 @@ module Runs
     end
 
     private
+
+    # An unattached volume's size as vSphere has it (VOLUME-DISKS part 3): no VM reports it, and Terraform's state isn't
+    # trusted for it, so the datastore's browser reads each file (Datastore.Browse). Best effort: a reading that fails is
+    # logged, and the volume keeps its last, or none, which a Grow waits for.
+    def read_unattached_sizes(run, log)
+      volumes = Volume.unattached.where(tenant: run.root).order(:path).to_a
+      return if volumes.empty?
+
+      guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! })
+      volumes.each { _1.update!(real_gb: guest.file_disk_gb(_1.path)) }
+      log.console("Read #{volumes.size} unattached #{volumes.one? ? "volume's size" : "volumes' sizes"} from the datastore.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      log.console("Couldn't read unattached volumes' sizes from vSphere (#{e.message.first(200)}): check that the vSphere account has Datastore > Browse datastore.")
+    end
 
     # What a legacy tenant's Delete card needs (LEGACY-TENANT-DELETE), since the web app has no checkout: its state's
     # managed resources, read with the state bucket's key alone, for the bucket and the tenant's own prefix, and never

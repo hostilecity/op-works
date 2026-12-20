@@ -11,6 +11,7 @@ module Runs
   class ProposeJob < RunJob
     include TerraformWork
     include ChangeRequestWork
+    include VolumeSize
 
     job_type "propose"
     CHANGE_STATE = "proposing"
@@ -39,6 +40,7 @@ module Runs
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           rebuild_volumes_file!(change, repo, log)
+          check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -326,14 +328,21 @@ module Runs
     # its name holds and every volume main's instance file declares, whatever the change was opened with: one with a
     # volume on main writes the file even if the console hadn't seen the volume yet, and one with none on main writes
     # none.
+    #
+    # An unattached volume's Grow or Delete (VOLUME-DISKS part 3) keeps what main's volumes file holds, with that volume
+    # grown to the size asked or without it.
     def rebuild_volumes_file!(change, repo, log)
-      return unless %w[volume_attach retire].include?(change.kind)
+      return unless %w[volume_attach retire].include?(change.kind) || (ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?)
 
       entry = change.files.index { _1.key?("volumes") }
       name = change.kind == "retire" ? change.instance_name : change.files[entry]["volumes"]["name"]
       path = Generated::VolumesFile.path_for(change.root, name)
       held = main_volumes(repo, path)
-      kept = if change.kind == "volume_attach"
+      kept = if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
+        raise Runs::Failure.new("refused", "#{path} on main doesn't hold #{change.volume_path}: nothing was pushed") if held.none? { _1["path"] == change.volume_path }
+
+        held.filter_map { _1["path"] == change.volume_path ? (_1.merge("size_gb" => change.grown_to) if change.kind == "volume_grow") : _1 }
+      elsif change.kind == "volume_attach"
         taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
         raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volume this change attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
 
@@ -390,6 +399,7 @@ module Runs
     # A retire's volumes file is new, or holds volumes kept before (VOLUME-DISKS); an Add or Attach changes an instance
     # file on main, and an Attach its volume's volumes file, or deletes it with its last volume.
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
+                 "volume_grow" => [ :updated ], "volume_delete" => %i[updated deleted],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
@@ -422,7 +432,9 @@ module Runs
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
         "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change",
         "volume_add" => result == :unchanged ? "main already has this volume on #{name}: nothing to add" : "#{path} isn't on main: #{name} was retired or never created",
-        "volume_attach" => result == :unchanged ? "main already has this volume on #{name}: nothing to attach" : "#{path} isn't on main: the volume or #{name} is gone"
+        "volume_attach" => result == :unchanged ? "main already has this volume on #{name}: nothing to attach" : "#{path} isn't on main: the volume or #{name} is gone",
+        "volume_grow" => result == :unchanged ? "main already has #{change.volume_path} at this size: nothing to grow" : "#{path} isn't on main: the volume is gone",
+        "volume_delete" => result == :unchanged ? "main no longer declares #{change.volume_path}: nothing to delete" : "#{path} isn't on main: the volume is gone"
       }.fetch(change.kind))
     end
 

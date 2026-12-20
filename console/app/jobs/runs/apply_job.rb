@@ -25,6 +25,7 @@ module Runs
     include TerraformWork
     include ChangeRequestWork
     include MoveWork
+    include VolumeSequence
 
     job_type "apply"
     CHANGE_STATE = "applying"
@@ -69,7 +70,7 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
           end
 
-          apply_roots(log, workspace, change.roots)
+          volume_apply(change, run, log, workspace) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
@@ -278,9 +279,9 @@ module Runs
     end
 
     # An Add or an Attach (VOLUME-DISKS): once Terraform attached the disk, the volumes step formats a blank one and mounts
-    # it (Runs::VolumesJob). The disk stays attached whatever it finds; a failure to start it is only logged.
+    # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached whatever it finds; a failure to start it is only logged.
     def mount_volumes(change, log)
-      return unless ChangeRequest::VOLUME_KINDS.include?(change.kind) && change.applied?
+      return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?)) && change.applied?
 
       Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")

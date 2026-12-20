@@ -200,7 +200,10 @@ module InstancesHelper
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
   # (INSTANCES-TABLE), keyed by [tenant, name].
-  SignalSources = Data.define(:services, :backup_checks, :service_checks, :sizes)
+  # volume_mounts: each instance's attached volumes' mounts, which its Disk signal watches beside / (VOLUME-DISKS).
+  SignalSources = Data.define(:services, :backup_checks, :service_checks, :sizes, :volume_mounts) do
+    def initialize(volume_mounts: {}, **rest) = super
+  end
 
   # disks_only: read only what the Disk signal needs of the sizes (SizeSample.disks_by_instance), not every sample in the
   # window, as the bell does on every page (TOPBAR-BELL).
@@ -210,7 +213,8 @@ module InstancesHelper
     SignalSources.new(services: InstanceService.where(tenant: tenants, name: names).index_by { [ _1.tenant, _1.name ] },
                       backup_checks: BackupCheck.latest_by_instance("status", tenants:, names:),
                       service_checks: ServiceCheck.latest_by_instance(tenants:, names:),
-                      sizes: disks_only ? SizeSample.disks_by_instance(tenants:, names:) : SizeSample.series_by_instance(tenants:, names:))
+                      sizes: disks_only ? SizeSample.disks_by_instance(tenants:, names:) : SizeSample.series_by_instance(tenants:, names:),
+                      volume_mounts: Volume.mounts_by_instance(tenants:, names:))
   end
 
   # checking: the services check on its way (ServiceCheck.run_in_progress), which the instance's page passes.
@@ -218,7 +222,7 @@ module InstancesHelper
     key = [ instance.tenant, instance.name ]
     row = sources.services[key]
     [ configuration_signal(instance, planning), services_signal(instance, row, sources.service_checks[key], sources.backup_checks[key], checking),
-      disk_signal(sources.sizes.fetch(key, [])) ]
+      disk_signal(sources.sizes.fetch(key, []), sources.volume_mounts.fetch(key, [])) ]
   end
 
   # The fleet agent's host in fleet-cmdb as the worker last read it (FLEET-AGENT-SERVICE): "online", "stale" or "offline"
@@ -327,11 +331,13 @@ module InstancesHelper
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
 
-  # The system disk's root filesystem: only the disks that can be resized and monitored count, and other filesystems
-  # (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample::MONITORED; owner, 2026-12-19). Only one measured within
+  # The system disk's root filesystem and the instance's volumes at /srv/<name>: only the disks that can be resized and
+  # monitored count, and other filesystems (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample.monitored; owner,
+  # 2026-12-19). The worst of them speaks for the instance: the first to fill, else the fullest. Only one measured within
   # STALE_AFTER is current. It links to Disks (instance_signal_path), so it has no tab.
-  def disk_signal(series)
-    disk = series.find { _1.kind == "filesystem" && _1.subject.in?(SizeSample::MONITORED) && _1.latest.capacity.to_i.positive? }
+  def disk_signal(series, volume_mounts = [])
+    watched = series.select { _1.kind == "filesystem" && _1.subject.in?(SizeSample.monitored(volume_mounts)) && _1.latest.capacity.to_i.positive? }
+    disk = watched.min_by { [ _1.full_at || SizeSample::FAR, -(_1.latest.bytes.to_f / _1.latest.capacity) ] }
     return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: nil, disks: true) unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round

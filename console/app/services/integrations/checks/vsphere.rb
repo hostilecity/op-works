@@ -13,6 +13,10 @@ module Integrations
       # section 4; owner, 2026-12-12).
       NEEDED = %w[VirtualMachine.Inventory.Create VirtualMachine.Inventory.Delete VirtualMachine.Config.AddNewDisk
                   VirtualMachine.Interact.PowerOn Datastore.AllocateSpace Network.Assign Resource.AssignVMToPool VirtualMachine.Interact.Reset].freeze
+      # What volumes need beyond Terraform (VOLUME-DISKS part 3, ADR 0017; owner, 2026-12-20), by the names the host
+      # client shows: reading an unattached volume's size with the datastore's browser, and shutting a guest down for an
+      # attached volume's Grow.
+      VOLUMES = { "Datastore.Browse" => "Datastore > Browse datastore", "VirtualMachine.Interact.PowerOff" => "Virtual machine > Interaction > Power off" }.freeze
       FORBIDDEN = /\A(?:Host\.Config\.|Authorization\.|Global\.Settings\z|Global\.Licenses\z|Sessions\.TerminateSession\z)/
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
@@ -55,8 +59,16 @@ module Integrations
         held = held_privileges(authorization_manager, root)
         missing = self.class::NEEDED - held
         missing.empty? ? passed(self.class::HOLDS) : failed("Lacks privileges Terraform needs: #{missing.join(', ')}")
+        volumes_held(held) if self.class::VOLUMES.any?
         extra = held.grep(self.class::FORBIDDEN)
         extra.empty? ? passed(self.class::LIMITED) : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8} (NFR-1)")
+      end
+
+      def volumes_held(held)
+        missing = self.class::VOLUMES.except(*held)
+        return passed("Holds what volumes need: #{self.class::VOLUMES.values.join(' and ')}") if missing.empty?
+
+        failed("Lacks what volumes need: #{missing.map { |id, name| "#{name} (#{id})" }.join(', ')}. Grow and an unattached volume's size need it")
       end
 
       # The account's privileges on the host's root folder, by the first method the host supports.
@@ -68,7 +80,7 @@ module Integrations
         # Without the host's list the forbidden privileges it names can't be asked about: stop rather than pass (R98-2).
         listed = privilege_list(manager)
         stop("Couldn't read the host's list of privileges, so what this account must not have can't be checked") if listed.empty?
-        asked = (self.class::NEEDED + self.class::KNOWN_FORBIDDEN + listed.grep(self.class::FORBIDDEN)).uniq
+        asked = (self.class::NEEDED + self.class::VOLUMES.keys + self.class::KNOWN_FORBIDDEN + listed.grep(self.class::FORBIDDEN)).uniq
         answer = raw_soap("<vim25:HasPrivilegeOnEntity><vim25:_this type=\"AuthorizationManager\">#{x(manager)}</vim25:_this><vim25:entity type=\"Folder\">#{x(root)}</vim25:entity><vim25:sessionId>#{x(@session_key)}</vim25:sessionId>#{asked.map { "<vim25:privId>#{x(_1)}</vim25:privId>" }.join}</vim25:HasPrivilegeOnEntity>")
         if answer.ok?
           granted = Nokogiri::XML(answer.body).xpath("//vim25:returnval", NS).map { _1.text == "true" }

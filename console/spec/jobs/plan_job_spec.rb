@@ -376,6 +376,40 @@ RSpec.describe Runs::PlanJob do
     expect(locked).to eq([ File::LOCK_EX ])
   end
 
+  # VOLUME-DISKS part 3: no VM reports an unattached volume's size, and state isn't trusted for it, so the datastore's
+  # browser reads it (Datastore.Browse); best effort.
+  it "reads each unattached volume's real size from the datastore, and says so when it can't" do
+    allow_any_instance_of(Runs::VolumeSync).to receive(:call) # rubocop:disable RSpec/AnyInstance
+    made = ->(name, **rest) { Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.web-old_#{name}", path: "volumes/web-old/#{name}.vmdk", name:, observed_at: Time.current, declared_gb: 50, **rest) }
+    data = made.("data")
+    logs = made.("logs", real_gb: 3)
+    made.("other", instance_name: "web-1", attached_to: "web-1")
+    guest = instance_double(VsphereGuestinfo)
+    allow(VsphereGuestinfo).to receive(:new).and_return(guest)
+    allow(guest).to receive(:file_disk_gb).with("volumes/web-old/data.vmdk").and_return(80)
+    allow(guest).to receive(:file_disk_gb).with("volumes/web-old/logs.vmdk").and_return(nil)
+    run = plan
+    described_class.perform_now(run.id)
+    expect([ data.reload.real_gb, logs.reload.real_gb ]).to eq([ 80, nil ])
+    expect(lines(run)).to include("Read 2 unattached volumes' sizes from the datastore.")
+    expect(VsphereGuestinfo).to have_received(:new).with(settings: hash_including("server" => "esxi.lan"), password: vsphere_password, beat: kind_of(Proc))
+    allow(guest).to receive(:file_disk_gb).and_raise(VsphereGuestinfo::Error, "the host answered HTTP 500: NoPermission")
+    again = plan
+    described_class.perform_now(again.id)
+    expect(again.reload.state).to eq("succeeded")
+    expect(lines(again)).to include("Couldn't read unattached volumes' sizes from vSphere (the host answered HTTP 500: NoPermission): check that the vSphere account has Datastore > Browse datastore.")
+    Volume.unattached.update_all(removed_at: Time.current)
+    allow(guest).to receive(:file_disk_gb).and_return(1)
+    third = plan
+    described_class.perform_now(third.id)
+    expect(lines(third).grep(/unattached/)).to be_empty
+    one = made.("solo")
+    fourth = plan
+    described_class.perform_now(fourth.id)
+    expect(one.reload.real_gb).to eq(1)
+    expect(lines(fourth)).to include("Read 1 unattached volume's size from the datastore.")
+  end
+
   it "succeeds with no changes, and fails on a plan error, a root main doesn't have, or a plan with no JSON" do
     fake.join("plan_exit").write("0")
     expect { described_class.perform_now(plan.id) }.to change { Run.where(state: "succeeded").count }.by(1)

@@ -50,7 +50,7 @@
         <% else %>
           <% key = row.volume ? "volume_#{row.volume.id}" : "change_#{row.change.id}_#{row.name}" %>
           <tr id="<%= key %>">
-            <td class="c-disk"><strong class="font-medium"><%= row.name %></strong><% if row.state %> <span class="pill off"><%= DisksHelper::VOLUME_STATES.fetch(row.state) %></span><% end %><span class="sr-only">, </span><span class="inst-sub">Volume</span></td>
+            <td class="c-disk"><strong class="font-medium"><%= row.name %></strong><% if row.state %> <span class="pill <%= row.state == "deleting" ? "bad" : "off" %>"><%= DisksHelper::VOLUME_STATES.fetch(row.state) %></span><% end %><span class="sr-only">, </span><span class="inst-sub">Volume</span></td>
             <td class="c-inst">
               <% if instance %>
                 <%= link_to instance.name, instance_path(instance), class: "text-primary" %>
@@ -59,7 +59,7 @@
               <% end %>
             </td>
             <td class="c-size">
-              <%= row.size_gb ? "#{row.size_gb} GB" : "—" %>
+              <%= row.state == "growing" ? "#{row.size_gb} → #{row.change.grown_to} GB" : (row.size_gb ? "#{row.size_gb} GB" : "—") %>
               <% if row.stale? %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</span><% end %>
             </td>
             <td class="c-mount font-mono"><%= instance ? row.mount : "—" %></td>
@@ -67,8 +67,17 @@
             <td class="c-act">
               <% if row.change %>
                 <%= change_link(row.change) %>
-              <% elsif instance.nil? %>
-                <%= link_to "Attach", disks_list_path(@filters, attach: row.volume.id), id: "attach_#{row.volume.id}", class: "btn-outline btn-sm2", "aria-label": "Attach #{row.name}" %>
+              <% else %>
+                <% volume = row.volume %>
+                <% if instance.nil? %><%= link_to "Attach", disks_list_path(@filters, attach: volume.id), id: "attach_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Attach #{row.name}" %><% end %>
+                <%= link_to "Grow", disks_list_path(@filters, grow_volume: volume.id), id: "grow_volume_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Grow #{row.name}#{" on #{instance.name}" if instance}" %>
+                <% if (users = VolumeChangeRequest.new(action: "delete", volume_id: volume.id).users).any? %>
+                  <button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-45" disabled aria-describedby="<%= key %>_in_use">Delete</button>
+                  <span class="text-xs text-muted" id="<%= key %>_in_use" title="<%= users.map { |role, input| "#{role}'s #{input}" }.to_sentence %>">In use</span>
+                <% else %>
+                  <%= link_to "Delete", disks_list_path(@filters, delete_volume: volume.id), id: "delete_volume_#{volume.id}", class: "btn-outline btn-sm2 text-fail",
+                              "aria-label": "Delete #{row.name}#{" from #{instance.name}" if instance}" %>
+                <% end %>
               <% end %>
             </td>
           </tr>
@@ -85,3 +94,4 @@
 <p class="hint text-xs">Use is read daily over SSH once Instance access is set up. Volumes are kept by a resize and a retire; each is its own disk file in <span class="font-mono">volumes/&lt;instance&gt;/</span>.</p>
 <% if @grow %><%= render "grow", grow: @grow, filters: @filters %><% end %>
 <% if @volume %><%= render "volume", form: @volume, filters: @filters %><% end %>
+<% if @volume_change %><%= render "volume_change", form: @volume_change, filters: @filters %><% end %>

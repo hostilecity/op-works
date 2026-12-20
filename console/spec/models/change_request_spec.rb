@@ -76,6 +76,29 @@ RSpec.describe ChangeRequest do
     expect(described_class.pending_volumes_file("legacy/shadetree", "old")).to be_nil
   end
 
+  # VOLUME-DISKS part 3: a Grow or a Delete writes the one file that declares the volume, with it grown or without it.
+  it "takes a volume's Grow and Delete only as the one file declaring it, and only with its file" do
+    path = "volumes/stg-fleet/data.vmdk"
+    grown = { "write" => write["write"].merge("disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 9, "unit" => 1, "path" => path } ]) }
+    gone = { "write" => write["write"].merge("disk_uuid" => true, "volumes" => []) }
+    unattached = ->(kept) { { "volumes" => { "name" => "old", "volumes" => kept } } }
+    change = ->(kind, files, volume_path = path) { described_class.new(root: "legacy/fleet", kind:, title: "x", files:, volume_path:, **described_class.requested_by(operator)) }
+    expect(change.("volume_grow", [ grown ])).to be_valid
+    expect(change.("volume_delete", [ gone ])).to be_valid
+    expect(change.("volume_grow", [ unattached.([ { "name" => "data", "size_gb" => 9, "path" => "volumes/old/data.vmdk" } ]) ], "volumes/old/data.vmdk")).to be_valid
+    expect(change.("volume_delete", [ unattached.([]) ], "volumes/old/data.vmdk").file_operations.sole).to eq([ :delete, "tf-config/projects/fleet/volumes_old.tf" ])
+    {
+      [ "volume_grow", [ gone ] ] => "must still declare the volume it grows",
+      [ "volume_delete", [ grown ] ] => "must no longer declare the volume it deletes",
+      [ "volume_grow", [ grown, unattached.([ { "name" => "logs", "size_gb" => 1, "path" => "volumes/old/logs.vmdk" } ]) ] ] => "must be the file that declares the volume, alone, for a volume_grow"
+    }.each do |(kind, files), words|
+      found = change.(kind, files).tap(&:validate).errors[:files]
+      expect(found).to include(words), [ kind, files, found ].inspect
+    end
+    expect(change.("volume_grow", [ grown ], nil).tap(&:validate).errors[:volume_path]).to be_present
+    expect(change.("volume_add", [ grown ]).tap(&:validate).errors[:volume_path]).to be_present
+  end
+
   describe "resize and retire (P2-RESIZE-RETIRE)" do
     let(:instance) { Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
 

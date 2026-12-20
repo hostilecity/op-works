@@ -155,9 +155,13 @@ module Runs
     # A volume attached to a VM (attach, matched by its file) may be added, but never relabelled, moved to another unit,
     # changed otherwise or detached; its vsphere_virtual_disk may be created or grown, but never shrunk, replaced or
     # deleted. deleting: the files of volumes the change is a Delete of, whose detach and deletion alone are allowed.
-    def disk_refusals(deleting: [])
+    #
+    # growing: the files of volumes the change is a Grow of, whose instance the worker powers off for the apply
+    # (Runs::VolumeSequence): their grow isn't refused for a running instance. Any other grow of an attached volume is.
+    def disk_refusals(deleting: [], growing: [])
       deleting = deleting.map { self.class.volume_path(_1) }
-      vm_disk_refusals(deleting) + volume_refusals(deleting)
+      growing = growing.map { self.class.volume_path(_1) }
+      vm_disk_refusals(deleting) + volume_refusals(deleting, growing)
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
@@ -263,7 +267,7 @@ module Runs
 
     # Each volume's own file, a vsphere_virtual_disk: created, or grown in place beyond the size vSphere has, and nothing
     # else, unless the change is its Delete.
-    def volume_refusals(deleting)
+    def volume_refusals(deleting, growing)
       changes.filter_map do |change|
         next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_disk"
 
@@ -275,7 +279,7 @@ module Runs
         next recreate_refusal(change["address"], path) if actions == %w[create]
         next unless actions == %w[update]
 
-        volume_update_refusal(path, before, after, change.dig("change", "after_unknown"))
+        volume_update_refusal(path, before, after, change.dig("change", "after_unknown"), powers_off: growing.include?(path))
       end
     end
 
@@ -292,9 +296,9 @@ module Runs
     # file already has would plan as an extend that can't happen, and a grow that failed leaves state larger than the
     # file. When the volume isn't attached, vSphere's size isn't in the plan; the worker reads it (VOLUME-DISKS).
     #
-    # Until the worker powers an instance off for a grow (VOLUME-DISKS part 3), a grow of a volume attached to an
-    # instance that isn't powered off is refused: ESXi would refuse it on the lock, and state would record it anyway.
-    def volume_update_refusal(path, before, after, unknown)
+    # A grow of a volume attached to an instance that isn't powered off is refused, but the worker's own Grow
+    # (powers_off), which powers it off for the apply: else ESXi would refuse it on the lock, and state would record it.
+    def volume_update_refusal(path, before, after, unknown, powers_off: false)
       return "The plan would change volume #{path}, but its new size isn't known before the apply: refused." unless after["size"].is_a?(Integer)
 
       attached = attached_volumes[path] || {}
@@ -312,10 +316,10 @@ module Runs
         return "The plan would grow volume #{path} to #{after['size']} GB, but vSphere has it at #{real} GB already (Terraform's state records " \
                "#{before['size']} GB): grow it beyond #{real} GB. Refused."
       end
-      return nil if attached[:power_state] == "off"
+      return nil if attached[:power_state] == "off" || powers_off
 
       "The plan would grow volume #{path} while #{attached[:instance]} isn't powered off: ESXi locks the disk of a running instance, " \
-        "and the console doesn't power one off for a grow yet. Refused."
+        "and only the volume's own Grow powers it off for one. Refused."
     end
 
     # path => { instance:, size:, unit:, power_state: } for each volume attached to a VM, from the refreshed state the plan started
