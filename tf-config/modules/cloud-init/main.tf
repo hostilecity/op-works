@@ -53,8 +53,18 @@ variable "test_disk_gb" {
   default     = null
 }
 
+variable "volumes" {
+  description = "The instance's volumes at creation, by name, each with its SCSI unit (VOLUME-DISKS, ADR 0017): at first boot each is formatted only when blank, mounted by label at /srv/<name> with nofail, and grown to its disk, by the script the volumes Ansible step runs later."
+  type        = map(number)
+  default     = {}
+  nullable    = false
+}
+
 locals {
   test = var.test_disk_gb != null
+
+  # The volumes step's own script (ansible/roles/volumes), so first boot and later runs do the same.
+  volume_script_b64 = length(var.volumes) > 0 ? filebase64("${path.module}/../../../ansible/roles/volumes/files/opw-volume.sh") : ""
 
   verify_script = local.test && var.fleet_agent_version != null ? templatefile("${path.module}/templates/fleet-verify.sh.tftpl", {
     version       = var.fleet_agent_version
@@ -74,6 +84,8 @@ output "guestinfo" {
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
       fleet_verify_script_b64 = local.verify_script == "" ? "" : base64encode(local.verify_script)
+      volume_script_b64       = local.volume_script_b64
+      volumes                 = [for name, unit in var.volumes : { name = name, unit = unit }]
       test_script_b64 = local.test ? base64encode(templatefile("${path.module}/templates/test-boot.sh.tftpl", {
         disk_gb       = coalesce(var.test_disk_gb, 0)
         agent_version = var.fleet_agent_version == null ? "" : var.fleet_agent_version

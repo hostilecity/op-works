@@ -115,8 +115,10 @@ module Runs
     # records (recorded_gb), which the provider never reads back from vSphere, so a grow that failed on ESXi's lock still
     # records the new size (VOLUMES-SPIKE, #142, quirk 1); the size vSphere reports (real_gb), from the refreshed VM it is
     # attached to, nil when it is attached to none; the size the plan sets (planned_gb), nil when the plan deletes it; the
-    # plan's actions on it; and the instance it is attached to, at which SCSI unit.
-    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number) do
+    # plan's actions on it; and the instance it is attached to, at which SCSI unit. declared_gb: its size as git declares
+    # it, nil when git no longer does; declared_by: the instance whose module call attaches it in git, nil for a volume
+    # declared alone (unattached, in a retired instance's volumes file, VOLUME-DISKS part 2).
+    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number, :declared_gb, :declared_by) do
       # Whether state's size isn't the one vSphere has: never trusted for a grow (stale_volume_refusals).
       def stale? = !real_gb.nil? && !recorded_gb.nil? && real_gb != recorded_gb
     end
@@ -129,7 +131,8 @@ module Runs
         path = self.class.volume_path((planned[address] || recorded[address])["vmdk_path"])
         on = attached_volumes[path] || {}
         Volume.new(address:, path:, recorded_gb: recorded.dig(address, "size"), real_gb: on[:size], planned_gb: planned.dig(address, "size"),
-                   actions: actions[address] || %w[no-op], instance: on[:instance], unit_number: on[:unit])
+                   actions: actions[address] || %w[no-op], instance: on[:instance], unit_number: on[:unit],
+                   declared_gb: configured_disks.find { _1["address"] == address }&.dig("expressions", "size", "constant_value"), declared_by: attaching_calls[address])
       end
     end
 
@@ -392,6 +395,13 @@ module Runs
         { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value") }
       end
       volumes.presence
+    end
+
+    # vsphere_virtual_disk address => the plain vm module call whose volume_paths references it, in git.
+    def attaching_calls
+      @attaching_calls ||= vm_calls.reject { |_, call| indexed?(call) }.each_with_object({}) do |(name, call), found|
+        Array(call.dig("expressions", "volume_paths", "references")).grep(/\Avsphere_virtual_disk\.[^.]+\z/).each { found[_1] = name }
+      end
     end
 
     # The root's vsphere_virtual_disk resources as git declares them.

@@ -322,8 +322,10 @@ module Runs
 
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
-      change.file_operations.each do |operation, target|
-        result = operation == :write ? writer.write(target) : writer.delete(target)
+      operations = change.file_operations
+      operations.each_with_index do |(operation, target), i|
+        later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
+        result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
         refuse_unexpected!(change, operation, target, result) unless root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
@@ -338,7 +340,9 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated],
+    # A retire's volumes file is new, or holds volumes kept before (VOLUME-DISKS); an Add or Attach changes an instance
+    # file on main, and an Attach its volume's volumes file, or deletes it with its last volume.
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
@@ -369,7 +373,9 @@ module Runs
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
-        "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change"
+        "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change",
+        "volume_add" => result == :unchanged ? "main already has this volume on #{name}: nothing to add" : "#{path} isn't on main: #{name} was retired or never created",
+        "volume_attach" => result == :unchanged ? "main already has this volume on #{name}: nothing to attach" : "#{path} isn't on main: the volume or #{name} is gone"
       }.fetch(change.kind))
     end
 

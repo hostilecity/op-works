@@ -489,4 +489,30 @@ RSpec.describe Runs::ApplyJob do
       expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
     end
   end
+
+  # VOLUME-DISKS: an applied Add or Attach starts the volumes step on its instance, in a run of its own.
+  describe "a volume change" do
+    let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "update")) }
+    let(:change) do
+      write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
+                "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/stg-fleet/data.vmdk" } ] }
+      ChangeRequest.create!(root: "legacy/fleet", title: "Add volume data", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
+                            pr_number: 42, branch: "console/change-1", files: [ { "write" => write } ], kind: "volume_add", needs_power_off: true, **ChangeRequest.requested_by(operator))
+    end
+
+    it "starts the volumes step once applied, and keeps the apply when it can't" do
+      change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)
+      described_class.perform_now(run.id)
+      expect(change.reload.state).to eq("applied")
+      expect(Run.find_by!(job_type: "volumes")).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "stg-fleet" }, started_by_type: "system")
+      expect(lines(run)).to include("Mounting stg-fleet's volumes with Ansible, in a run of its own.")
+
+      allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the volumes step on stg-fleet (ConnectionTimeoutError); retry it from its run.")
+    end
+  end
 end

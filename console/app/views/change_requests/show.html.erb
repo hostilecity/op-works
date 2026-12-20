@@ -111,7 +111,7 @@
         <%= hidden_field_tag :plan_hash, @change.plan_hash %>
         <% if @change.needs_power_off %>
           <p><%= status(:warn, "Needs the instance off") %></p>
-          <label class="flex items-start gap-2"><%= check_box_tag :power_off, "1", false, required: true, class: "mt-1" %> I understand the instance is powered off and started again while vCPU or memory change.</label>
+          <label class="flex items-start gap-2"><%= check_box_tag :power_off, "1", false, required: true, class: "mt-1" %> I understand the instance is powered off and started again for this change.</label>
         <% end %>
         <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" unless @change.kind == "tidy" %>
         <button type="submit" class="btn self-start">Approve and apply</button>

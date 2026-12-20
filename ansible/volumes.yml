@@ -1,0 +1,10 @@
+---
+# The volumes step (VOLUME-DISKS, ADR 0017): the console's volumes run, after an Add or an Attach is applied, limited
+# to the instance: ansible-playbook volumes.yml --limit <host>. Every volume its instance file attaches is formatted
+# only when blank, mounted by label at /srv/<name> with nofail, and its filesystem grown to its disk.
+- name: Volumes
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  roles:
+    - role: volumes

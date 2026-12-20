@@ -1,0 +1,27 @@
+---
+# The volumes step (VOLUME-DISKS, ADR 0017): each volume the instance file attaches (instance_volumes, from the
+# inventory), formatted only when blank, mounted by label at /srv/<name> with nofail, its filesystem grown to its disk.
+# files/opw-volume.sh does each one; it never formats a disk that has anything on it.
+- name: Format and mount the volumes
+  when: instance_volumes | default([]) | length > 0
+  become: true
+  block:
+    - name: Install the volume script
+      ansible.builtin.copy:
+        src: opw-volume.sh
+        dest: /usr/local/sbin/opw-volume
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Format a blank volume, mount it and grow its filesystem
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/opw-volume
+          - "{{ item.name }}"
+          - "{{ item.unit | string }}"
+      loop: "{{ instance_volumes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: volumes_result
+      changed_when: "'changed' in volumes_result.stdout_lines"

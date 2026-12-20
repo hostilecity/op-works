@@ -1,0 +1,118 @@
+# Add a volume, or attach an unattached one, from the Disks screen (VOLUME-DISKS, FR-7.1, ADR 0017; mockup
+# disks-dialogs.html#add and #attach). Each is a change that writes the instance's generated file again with the
+# console's last values and one more volume, at the next free SCSI unit, fixed from then on. An Add makes a new disk
+# file, volumes/<instance>/<name>.vmdk; an Attach takes an unattached volume, in the same tenant's root only (owner,
+# 2026-12-20), out of its volumes file. A name already used on the instance is refused. The instance's first volume
+# turns disk.EnableUUID on, which powers it off and on again: the plan shows it and approval confirms it.
+class VolumeRequest
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+
+  ACTIONS = %w[add attach].freeze
+
+  attribute :action, :string
+  attribute :instance_id, :integer
+  attribute :name, :string
+  attribute :size_gb, :integer
+  attribute :volume_id, :integer
+
+  validates :action, inclusion: { in: ACTIONS }
+  validate :instance_allowed
+  validate :volume_allowed, if: -> { errors.none? && attach? }
+  validate :name_allowed, if: -> { errors.none? }
+  validate :size_allowed, if: -> { errors.none? && !attach? }
+
+  def attach? = action == "attach"
+
+  # The unattached volume an Attach takes.
+  def volume = (@volume ||= attach? && volume_id ? Volume.unattached.find_by(id: volume_id) : nil)
+
+  def instance = (@instance ||= instance_id ? Instance.current.find_by(id: instance_id) : nil)
+
+  # The instances it may go on: every current one for an Add, those in the volume's tenant for an Attach.
+  def instances = Instance.current.where(in_git: true, **(attach? && volume ? { tenant: volume.tenant } : {})).order(:name, :tenant)
+
+  def volume_name = attach? ? volume&.name : name.to_s.strip
+
+  def mount = "/srv/#{volume_name}"
+
+  # Whether the change turns disk.EnableUUID on, which powers the instance off for the apply.
+  def powers_off? = instance.present? && generated_values.present? && generated_values["disk_uuid"] != true
+
+  def generated_values
+    return @generated_values if defined?(@generated_values)
+
+    @generated_values = instance && ChangeRequest.generated_values(instance)
+  end
+
+  def conflict_message = "Another change for #{instance&.name || 'this instance'} was opened just now: open it from Activity, or try again."
+
+  # Creates the change and starts its propose run. Returns the change, or nil when the form has errors.
+  def submit!(actor:)
+    return nil unless valid?
+
+    RequestLock.hold(self) do
+      ChangeRequest.propose!(root: instance.tenant, title:, files:, actor:, kind: "volume_#{action}")
+    end
+  end
+
+  private
+
+  def title
+    return "Attach #{volume.name} to #{instance.name} in #{instance.tenant_label}" if attach?
+
+    "Add volume #{volume_name} (#{size_gb} GB) to #{instance.name} in #{instance.tenant_label}"
+  end
+
+  def current_volumes = Array(generated_values["volumes"])
+
+  def files
+    path = attach? ? volume.path : "volumes/#{instance.name}/#{volume_name}.vmdk"
+    added = { "name" => volume_name, "size_gb" => attach? ? volume.declared_gb : size_gb, "unit" => next_unit, "path" => path }
+    write = { "write" => generated_values.merge("disk_uuid" => true, "volumes" => current_volumes + [ added ]) }
+    return [ write ] unless attach?
+
+    left = Volume.unattached.where(tenant: volume.tenant, volumes_file: volume.volumes_file).where.not(id: volume.id).order(:path).map(&:file_values)
+    [ write, { "volumes" => { "name" => volume.volumes_file, "volumes" => left } } ]
+  end
+
+  # The first SCSI unit no volume of the instance has (ADR 0017's amendment: 1 to 6, then 8 to 15).
+  def next_unit = (Generated::InstanceFile::VOLUME_UNITS - current_volumes.map { _1["unit"] }).first
+
+  def instance_allowed
+    return errors.add(:instance_id, "Choose an instance") unless instance
+    return errors.add(:instance_id, "#{instance.name} is in another tenant: a volume is attached only within its own") if attach? && volume && volume.tenant != instance.tenant
+
+    refusal = ResizeRequest.new(instance:).refusal(verb: attach? ? "attach a volume" : "add a volume")
+    return errors.add(:instance_id, refusal) if refusal
+    return errors.add(:instance_id, "#{instance.name} has no free SCSI unit for another volume") unless next_unit
+
+    nil
+  end
+
+  def volume_allowed
+    return errors.add(:volume_id, "That volume isn't unattached any more") unless volume
+    return errors.add(:volume_id, "Its volumes file isn't on main yet: refresh, then attach it") if volume.volumes_file.blank?
+    return errors.add(:volume_id, "Its size isn't known yet: refresh, then attach it") unless volume.declared_gb
+
+    open = ChangeRequest.pending_volumes_file(volume.tenant, volume.volumes_file)
+    errors.add(:volume_id, "Change ##{open.id} changes its volumes file: finish it first") if open
+  end
+
+  def name_allowed
+    return errors.add(:name, "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter") unless Generated::InstanceFile::VOLUME_NAME.match?(volume_name)
+    return errors.add(:name, "#{instance.name} already has a volume named #{volume_name}") if current_volumes.any? { _1["name"] == volume_name }
+    return if attach?
+
+    path = "volumes/#{instance.name}/#{volume_name}.vmdk"
+    errors.add(:name, "#{path} is already an unattached volume: attach it, or choose another name") if Volume.current.exists?(tenant: instance.tenant, path:)
+  end
+
+  def size_allowed
+    errors.add(:size_gb, "Use a whole number of GB from 1 to 65,536") unless size_gb&.between?(1, 65_536)
+  end
+
+  def reset_checks
+    %i[@volume @instance @generated_values].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+  end
+end

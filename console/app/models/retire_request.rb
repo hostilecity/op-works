@@ -1,5 +1,6 @@
 # Retire an instance (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F): a change that deletes its generated file,
-# so applying main destroys the VM and its disk. Typing the name is checked by the controller (ConfirmsName). A
+# so applying main destroys the VM and its disk. Its volumes are kept (VOLUME-DISKS, ADR 0017): the same change writes
+# them, unattached, into volumes_<name>.tf in its root, which the Disks screen lists. Typing the name is checked by the controller (ConfirmsName). A
 # protected instance is never retired (FR-1.2; the plan check refuses it again), and only a file the console generated
 # is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0015).
 class RetireRequest
@@ -19,9 +20,11 @@ class RetireRequest
     return "#{instance.name} is protected: it can't be retired. Unprotect it first (an audited change)." if instance.protected
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
-    # VOLUME-DISKS: a retire keeps an instance's volumes once it moves them to their own file (part 2); until then, its
-    # plan would delete them, which the disk check refuses.
-    return "#{instance.name} has volumes, which a retire doesn't keep yet: it can't be retired." if volumes?
+    # VOLUME-DISKS: its volumes are kept, in its volumes file; a disk its file doesn't declare would be deleted with it.
+    return "#{instance.name} has disks its file doesn't declare: retire it in a pull request." if instance.disk_count.to_i > 1 + volumes.size
+    if (open = ChangeRequest.pending_volumes_file(instance.tenant, instance.name))
+      return "Change ##{open.id} changes #{instance.name}'s volumes file: finish it first."
+    end
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
     if (tidy = ChangeRequest.pending_tidy_for(instance.name))
@@ -78,7 +81,8 @@ class RetireRequest
 
     RequestLock.hold(self) do
       # With Cloudflare Tunnel or Cloudflare Access, their files go in the same change (owner, 2026-12-17).
-      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?), *AccessControl.new(instance).retire_files ]
+      files = [ { "delete" => instance.instance_file }, *([ { "delete" => Generated::TunnelFile.path_for(instance.tenant, instance.name) } ] if tunnel?), *AccessControl.new(instance).retire_files,
+                *([ { "volumes" => { "name" => instance.name, "volumes" => kept_volumes } } ] if volumes.any?) ]
       change = ChangeRequest.propose!(root: instance.tenant, title: "Retire #{instance.name} in #{instance.tenant_label}", files:, actor:, kind: "retire")
       # The host the console pre-registered for this VM, if it did: the one host its fleet-cmdb run may retire (ADR 0015),
       # stored on the instance by the services apply that installed the agent (FLEET-AGENT-SERVICE).
@@ -129,8 +133,15 @@ class RetireRequest
     ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Take #{instance.name} out of #{rules_tenant.name}'s rules (retired)", kind: "access", files:, actor:)
   end
 
-  # Whether the instance has a volume: attached, as its root's last plan found it, or in its file on main.
-  def volumes? = instance.disk_count.to_i > 1 || Array(ChangeRequest.generated_values(instance)&.fetch("volumes", nil)).any?
+  # Its volumes, as its file on main declares them (VOLUME-DISKS).
+  def volumes = Array(ChangeRequest.generated_values(instance)&.fetch("volumes", nil))
+
+  # Its volumes file after the retire: the volumes it holds already (an instance of this name retired before), then its
+  # own, unattached, at the sizes their files declare.
+  def kept_volumes
+    held = Volume.unattached.where(tenant: instance.tenant, volumes_file: instance.name).order(:path).map(&:file_values)
+    held + volumes.map { _1.slice("name", "size_gb", "path") }
+  end
 
   def generated?
     @generated = ChangeRequest.generated_values(instance).present? unless defined?(@generated)
