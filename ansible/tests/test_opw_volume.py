@@ -1,6 +1,7 @@
 """roles/volumes/files/opw-volume.sh (VOLUME-DISKS): which disk it takes, when it formats one, and what it refuses.
 The block-device tools are stand-ins answering from a world of the test's own, under OPW_VOLUME_ROOT; the script runs
 in /bin/sh as it does on an instance. Nothing here touches this machine's disks, fstab or mounts."""
+import fcntl
 import json
 import os
 import stat
@@ -35,8 +36,10 @@ FAKE = textwrap.dedent('''\
         else:
             print(world["mounts"].get(point, ""))
     elif tool == "lsblk":
-        if args[0] == "-no" and args[1] == "PKNAME":
-            print(world["pkname"])
+        if world.get("lsblk_fails") and args[0] == "-rno":
+            code = 1
+        elif args[0] == "-no" and args[1] == "PKNAME":
+            print(device(args[2]).get("pkname", ""))
         elif args[0] == "-dno":
             print(device(args[2]).get("kind", "disk"))
         elif args[0] == "-no" and args[1] == "NAME":
@@ -50,6 +53,7 @@ FAKE = textwrap.dedent('''\
             print(found.get(args[args.index("-s") + 1].lower()) or "")
     elif tool == "wipefs":
         print(device(args[-1]).get("wipefs", ""), end="")
+        code = device(args[-1]).get("wipefs_rc", 0)
     elif tool == "blockdev":
         print(os.path.getsize(os.path.realpath(args[-1])))
     elif tool == "mkfs.ext4":
@@ -88,8 +92,9 @@ class OpwVolumeTest(unittest.TestCase):
             (self.root / folder).mkdir(parents=True)
         (self.root / "sys/class/scsi_host/host0/scan").write_text("")
         (self.root / "etc/fstab").write_text("UUID=1234 / ext4 errors=remount-ro 0 1\n")
-        self.world = {"pkname": "sda", "mounts": {"/": str(self.root / "dev/sda1")}, "devices": {}, "calls": []}
-        self.disk("sda", "pci-0000:03:00.0-scsi-0:0:0:0", type="ext4", label="")
+        self.world = {"mounts": {"/": str(self.root / "dev/sda1")}, "devices": {}, "calls": []}
+        self.disk("sda", "pci-0000:03:00.0-scsi-0:0:0:0", label="")
+        self.device("sda1", kind="part", pkname="sda", type="ext4")
         self.disk("sdb", "pci-0000:03:00.0-scsi-0:0:1:0")
 
     def disk(self, name, path, data=b"", size=4 * MIB, **found):
@@ -101,13 +106,17 @@ class OpwVolumeTest(unittest.TestCase):
         self.world["devices"][str(dev)] = found
         return str(dev)
 
+    def device(self, name, **found):
+        (self.root / "dev" / name).write_bytes(b"")
+        self.world["devices"][str(self.root / "dev" / name)] = found
+
     def found(self, name):
         return self.world["devices"][str(self.root / "dev" / name)]
 
-    def run_script(self, name="data", unit="1"):
+    def run_script(self, name="data", unit="1", timeout=None):
         (self.dir / "world.json").write_text(json.dumps(self.world))
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", OPW_VOLUME_ROOT=str(self.root), OPW_FAKE_WORLD=str(self.dir / "world.json"))
-        result = subprocess.run(["/bin/sh", str(SCRIPT), name, unit], env=env, capture_output=True, text=True)
+        result = subprocess.run(["/bin/sh", str(SCRIPT), name, unit], env=env, capture_output=True, text=True, timeout=timeout)
         self.world = json.loads((self.dir / "world.json").read_text())
         return result
 
@@ -137,8 +146,10 @@ class OpwVolumeTest(unittest.TestCase):
             "a filesystem": dict(type="xfs", label="old", wipefs="xfs sig"),
             "partitions": dict(parts=1, blkid=2),
             "GPT with no partitions": dict(type=None, pttype="gpt", blkid=0, wipefs="gpt sig"),
-            "an ambivalent signature (blkid exit 2)": dict(blkid=2, wipefs="iso9660 sig"),
-            "a read error (blkid exit 4)": dict(blkid=4),
+            "a signature only wipefs lists (blkid exit 2)": dict(blkid=2, wipefs="iso9660 sig"),
+            "an ambivalent result (blkid exit 8)": dict(blkid=8),
+            "a usage error (blkid exit 4)": dict(blkid=4),
+            "wipefs failing": dict(blkid=2, wipefs_rc=1),
         }
         for words, found in cases.items():
             with self.subTest(words):
@@ -161,6 +172,51 @@ class OpwVolumeTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(self.formatted(), [])
 
+    def test_never_formats_a_disk_under_2_mib(self):
+        with open(self.root / "dev/sdb", "wb") as f:
+            f.truncate(MIB)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.formatted(), [])
+
+    def test_finds_a_unit_past_the_controllers_target(self):
+        self.disk("sdi", "pci-0000:03:00.0-scsi-0:0:8:0")  # target 8: the provider's unit_number 7
+        self.disk("sdp", "pci-0000:03:00.0-scsi-0:0:15:0")
+        result = self.run_script(name="logs", unit="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.formatted(), [["mkfs.ext4", "-q", "-L", "opw-logs", str(self.root / "dev/sdi")]])
+        result = self.run_script(name="last", unit="15")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.formatted()[-1], ["mkfs.ext4", "-q", "-L", "opw-last", str(self.root / "dev/sdp")])
+
+    def test_finds_the_system_disk_under_lvm(self):
+        self.world["mounts"]["/"] = str(self.root / "dev/dm-0")
+        self.device("dm-0", kind="lvm", pkname="sda2")
+        self.device("sda2", kind="part", pkname="sda")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.device("dm-0", kind="lvm", pkname="")
+        self.assertIn("can't find the system disk under /", self.run_script().stderr)
+
+    def test_refuses_a_partition_at_the_unit(self):
+        self.found("sdb").update(kind="part")
+        result = self.run_script()
+        self.assertIn("isn't a whole disk", result.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_stops_when_lsblk_cant_list_labels(self):
+        self.world["lsblk_fails"] = True
+        result = self.run_script()
+        self.assertIn("lsblk couldn't list the disks' labels", result.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_waits_for_another_run(self):
+        (self.root / "run").mkdir()
+        with open(self.root / "run/opw-volume.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.run_script(timeout=2)
+            self.assertEqual(self.formatted(), [])
+
     def test_refuses_another_label_or_type(self):
         for found in (dict(type="ext4", label="opw-logs", wipefs="ext4 sig"), dict(type="btrfs", label="opw-data", wipefs="btrfs sig")):
             with self.subTest(found):
@@ -180,7 +236,7 @@ class OpwVolumeTest(unittest.TestCase):
         result = self.run_script(unit="2")
         self.assertEqual(result.returncode, 1)
         self.assertIn("no disk at SCSI unit 2", result.stderr)
-        self.world["pkname"] = "sdz"
+        self.found("sda1").update(pkname="sdz")
         result = self.run_script()
         self.assertIn("can't find the system disk's SCSI controller", result.stderr)
 

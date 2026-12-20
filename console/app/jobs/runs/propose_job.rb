@@ -322,37 +322,44 @@ module Runs
     end
 
     # VOLUME-DISKS: a volumes file is written again from main's own files, never from what the web app last recorded. An
-    # Attach's keeps what main's volumes file holds but the volume it takes; a retire's holds what main's volumes file of
-    # its name holds, and the volumes main's instance file declares. A retire whose instance file declares none, with no
-    # volumes file on main, writes none.
+    # Attach's keeps what main's volumes file holds but the volume it takes. A retire's holds what main's volumes file of
+    # its name holds and every volume main's instance file declares, whatever the change was opened with: one with a
+    # volume on main writes the file even if the console hadn't seen the volume yet, and one with none on main writes
+    # none.
     def rebuild_volumes_file!(change, repo, log)
-      entry = change.files.index { _1.key?("volumes") } or return
-      values = change.files[entry]["volumes"]
-      held = main_volumes(repo, Generated::VolumesFile.path_for(change.root, values["name"]))
+      return unless %w[volume_attach retire].include?(change.kind)
+
+      entry = change.files.index { _1.key?("volumes") }
+      name = change.kind == "retire" ? change.instance_name : change.files[entry]["volumes"]["name"]
+      path = Generated::VolumesFile.path_for(change.root, name)
+      held = main_volumes(repo, path)
       kept = if change.kind == "volume_attach"
         taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
+        raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volume this change attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
+
         held.reject { taken.include?(_1["path"]) }
       else
-        own = main_volumes(repo, change.files.first["delete"])
-        held + own.reject { |volume| held.any? { _1["path"] == volume["path"] } }
-      end
-      kept = kept.sort_by { _1["path"] }
-      return if kept == Array(values["volumes"]).sort_by { _1["path"] }
-
+        own = main_volumes(repo, change.files.first["delete"]).reject { |volume| held.any? { _1["path"] == volume["path"] } }
+        own.empty? ? [] : held + own # no volume of its own: its volumes file, if any, stays as it is
+      end.sort_by { _1["path"] }
       files = change.files.dup
       if kept.empty? && change.kind == "retire"
-        files.delete_at(entry)
+        files.delete_at(entry) if entry
       else
-        files[entry] = { "volumes" => values.merge("volumes" => kept) }
+        files[entry || files.size] = { "volumes" => { "name" => name, "volumes" => kept } }
       end
+      return if files == change.files
+
       change.update!(files:)
-      log.console("#{Generated::VolumesFile.path_for(change.root, values['name'])} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+      log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
     end
 
-    # The volumes a file on main declares, in the console's form, or none when it isn't there.
+    # The volumes a file on main declares, in the console's form, or none when it isn't there. A link or anything but a
+    # regular file there is refused, never read as absent.
     def main_volumes(repo, path)
       file = repo.join(path)
-      return [] unless file.file? && !file.symlink?
+      return [] unless file.exist? || file.symlink?
+      raise Runs::Failure.new("refused", "#{path} on main isn't a regular file: nothing was pushed") if file.symlink? || !file.file?
 
       text = file.read
       raise Runs::Failure.new("refused", "#{path} isn't on main as the console wrote it: nothing was pushed") unless Generated::Header.state(text) == :intact

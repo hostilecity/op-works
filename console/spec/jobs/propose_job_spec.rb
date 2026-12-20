@@ -204,9 +204,22 @@ RSpec.describe Runs::ProposeJob do
     fake.join("files", instance_file.path).write(instance_file.content) # no volume on main after all: no volumes file
     dropped = propose.("retire", [ { "delete" => instance_file.path }, { "volumes" => { "name" => "stg-fleet", "volumes" => [ old ] } } ])
     expect(dropped.files).to eq([ { "delete" => instance_file.path } ])
+    # A volume on main the console hadn't recorded: the retire keeps it all the same.
+    fake.join("files", instance_file.path).write(Generated::InstanceFile.new(tenant: "legacy/fleet", **attached["write"].symbolize_keys).content)
+    added = propose.("retire", [ { "delete" => instance_file.path } ])
+    expect(added.files).to eq([ { "delete" => instance_file.path }, { "volumes" => { "name" => "stg-fleet", "volumes" => [ old ] } } ])
+    # A link where a volumes file would be is refused, never read as absent; so is an Attach of a volume main's file lacks.
+    File.symlink(fake.join("files", held.path), fake.join("files", kept.path))
+    expect(propose.("retire", [ { "delete" => instance_file.path } ]).failure).to eq("#{kept.path} on main isn't a regular file: nothing was pushed")
+    fake.join("files", kept.path).delete
+    plan_json(fleet_plan_with("stg-fleet", "update"))
+    fake.join("files", instance_file.path).write(instance_file.content)
+    expect(propose.("volume_attach", [ attached, { "volumes" => { "name" => "old", "volumes" => [] } } ]).failure)
+      .to eq("#{held.path} on main doesn't hold the volume this change attaches: nothing was pushed")
     fake.join("files", instance_file.path).delete
     gone = propose.("volume_add", [ { "write" => values.merge("disk_uuid" => true, "volumes" => [ old.merge("unit" => 1, "path" => "volumes/stg-fleet/data.vmdk") ]) } ])
     expect(gone.failure).to eq("#{instance_file.path} isn't on main: stg-fleet was retired or never created")
+    fake.join("files", held.path).write(held.content)
     expect(propose.("volume_attach", [ attached, { "volumes" => { "name" => "old", "volumes" => [] } } ]).failure).to eq("#{instance_file.path} isn't on main: the volume or stg-fleet is gone")
   end
 

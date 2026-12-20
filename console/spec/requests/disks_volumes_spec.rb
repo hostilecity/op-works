@@ -8,9 +8,9 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     { "name" => "web-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
       "image_ovf" => "/rails/storage/images/debian13-2026-w47.ova" }
   end
-  let!(:web) { Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40) }
+  let!(:web) { Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40, disk_count: 1) }
   let!(:db) { Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 60, disk_count: 2) }
-  let!(:other) { Instance.create!(tenant: "legacy/homealert", name: "app-1", address: "module.app-1", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 20) }
+  let!(:other) { Instance.create!(tenant: "legacy/homealert", name: "app-1", address: "module.app-1", in_git: true, in_state: true, num_cpus: 1, memory_mb: 2048, disk_gb: 20, disk_count: 1) }
   let(:data) { { "name" => "data", "size_gb" => 100, "unit" => 1, "path" => "volumes/db-1/data.vmdk" } }
   let(:db_values) { values.merge("name" => "db-1", "disk_gb" => 60, "disk_uuid" => true, "volumes" => [ data ]) }
 
@@ -154,7 +154,12 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(ChangeRequest.where(kind: "volume_add")).to be_empty
     end
 
-    it "refuses an instance whose VM has disks its file doesn't declare, and the console's own instance's first volume" do
+    it "refuses an instance whose VM has disks its file doesn't declare, or not read yet, and the console's own instance's first volume" do
+      web.update!(disk_count: nil)
+      expect(VolumeRequest.new(action: "add", instance_id: web.id, name: "logs", size_gb: 1).tap(&:valid?).errors[:instance_id])
+        .to eq([ "web-1's disks haven't been read yet: refresh, then add a volume" ])
+      expect(VolumeRequest.new(action: "attach", volume_id: kept.id, instance_id: web.id).tap(&:valid?).errors[:instance_id])
+        .to eq([ "web-1's disks haven't been read yet: refresh, then attach a volume" ])
       web.update!(disk_count: 2)
       form = VolumeRequest.new(action: "add", instance_id: web.id, name: "logs", size_gb: 1)
       expect(form).not_to be_valid

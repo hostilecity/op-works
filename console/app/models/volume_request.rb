@@ -86,6 +86,7 @@ class VolumeRequest
     refusal = ResizeRequest.new(instance:).refusal(verb: attach? ? "attach a volume" : "add a volume")
     return errors.add(:instance_id, refusal) if refusal
     return errors.add(:instance_id, "#{instance.name} has no free SCSI unit for another volume") unless next_unit
+    return errors.add(:instance_id, "#{instance.name}'s disks haven't been read yet: refresh, then #{attach? ? 'attach' : 'add'} a volume") if instance.disk_count.nil?
     return errors.add(:instance_id, "#{instance.name} has disks its file doesn't declare: add volumes once its file declares them") if instance.disk_count.to_i > 1 + current_volumes.size
     # The console's own instance: its first volume powers it off, stopping the console in the middle of the apply.
     errors.add(:instance_id, "#{instance.name} runs the console: its first volume would power it off mid-apply") if MoveRequest.console_vm?(instance) && powers_off?

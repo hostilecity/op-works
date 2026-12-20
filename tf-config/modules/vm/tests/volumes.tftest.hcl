@@ -60,8 +60,8 @@ run "volumes_attach_in_unit_order" {
     error_message = "The system disk first, then each volume in unit order, labelled volume-<name>."
   }
   assert {
-    condition     = [for d in slice(vsphere_virtual_machine.this.disk, 1, 4) : d.unit_number] == [1, 2, 10]
-    error_message = "Each volume at the unit the file fixes for it."
+    condition     = [for d in slice(vsphere_virtual_machine.this.disk, 1, 4) : d.unit_number] == [1, 2, 9]
+    error_message = "Each volume at the SCSI target the file fixes for it: target 10 is the provider's unit_number 9."
   }
   assert {
     condition     = alltrue([for d in slice(vsphere_virtual_machine.this.disk, 1, 4) : d.attach && d.io_share_count == 1000 && d.datastore_id == "ds"])
@@ -74,6 +74,20 @@ run "volumes_attach_in_unit_order" {
   assert {
     condition     = vsphere_virtual_machine.this.enable_disk_uuid == true
     error_message = "A VM with a volume always has disk.EnableUUID."
+  }
+}
+
+run "targets_past_the_controller" {
+  command = plan
+
+  variables {
+    volume_units = { low = 6, first = 8, last = 15 }
+    volume_paths = { low = "volumes/web/low.vmdk", first = "volumes/web/first.vmdk", last = "volumes/web/last.vmdk" }
+  }
+
+  assert {
+    condition     = [for d in slice(vsphere_virtual_machine.this.disk, 1, 4) : d.unit_number] == [6, 7, 14]
+    error_message = "The provider skips target 7 (assignDisk): target 6 is unit_number 6, target 8 is 7 and target 15 is 14, all on the first controller."
   }
 }
 

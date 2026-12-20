@@ -255,6 +255,17 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan_with(changes: [ grown, grow(10, 12) ]).disk_refusals).to eq([])
     end
 
+    it "reads a volume's unit back as its SCSI target: the provider's unit_number skips the controller's target 7" do
+      plan = plan_with(disks: [ system, volume(unit: 1), volume("logs", unit: 7, path: "volumes/web/logs.vmdk"), volume("last", unit: 14, path: "volumes/web/last.vmdk") ],
+                       files: [ file, file("logs", 5), file("last", 5) ])
+      expect(plan.volumes.to_h { [ _1.path, _1.unit_number ] }).to eq("volumes/web/data.vmdk" => 1, "volumes/web/last.vmdk" => 15, "volumes/web/logs.vmdk" => 8)
+      expect([ 0, 6, 7, 14, nil ].map { described_class.scsi_target(_1) }).to eq([ 0, 6, 8, 15, nil ])
+      same = vm_change([ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ], [ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ])
+      expect(plan_with(changes: [ same ]).disk_refusals).to eq([]) # unit 8 stays unit 8
+      moved = vm_change([ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ], [ system, volume("logs", unit: 8, path: "volumes/web/logs.vmdk") ])
+      expect(plan_with(changes: [ moved ]).disk_refusals.sole).to include(%("volume-logs" would move from unit 8 to 9))
+    end
+
     it "refuses a detach, a relabel, a unit change or another setting of an attached volume, unless the change is its Delete" do
       detached = vm_change([ system, volume ], [ system ])
       relabelled = vm_change([ system, volume ], [ system, volume.merge("label" => "Hard disk 2") ])

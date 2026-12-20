@@ -66,6 +66,9 @@ resource "vsphere_virtual_machine" "this" {
   # the instance file, attached here at the SCSI unit the file fixes for it, in unit order. Replacing or destroying the
   # VM detaches the file and leaves it on the datastore (VOLUMES-SPIKE, #142). io_share_count is set, as on the system
   # disk: left out, every plan would change it to 0 (spike quirk 3).
+  # A volume's unit, here and everywhere in the console, is its SCSI target on the first controller: 1 to 6 or 8 to 15,
+  # as the guest sees it (opw-volume.sh finds it there). The provider's unit_number skips the controller's own target 7
+  # (assignDisk: target = unit_number % 15, plus one from 7 on), so targets 8 to 15 are unit_numbers 7 to 14.
   dynamic "disk" {
     for_each = local.volumes_by_unit
     content {
@@ -73,7 +76,7 @@ resource "vsphere_virtual_machine" "this" {
       attach         = true
       path           = var.volume_paths[disk.value]
       datastore_id   = var.placement.datastore_id
-      unit_number    = var.volume_units[disk.value]
+      unit_number    = var.volume_units[disk.value] > 7 ? var.volume_units[disk.value] - 1 : var.volume_units[disk.value]
       io_share_count = 1000
     }
   }
