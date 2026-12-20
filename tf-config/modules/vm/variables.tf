@@ -98,3 +98,49 @@ variable "dns_record" {
   default     = true
   nullable    = false
 }
+
+variable "enable_disk_uuid" {
+  description = "Sets disk.EnableUUID, so the guest sees each disk's serial and a stable /dev/disk/by-id name (ADR 0017). True for every VM the console requests; on an existing VM, turning it on powers it off and on again. Always on while the VM has a volume."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "volume_units" {
+  description = "The instance's volumes by name, each with the SCSI unit it is attached at on the first controller: 1 to 6 or 8 to 15 (7 is the controller's own). A unit is fixed when the volume is added or attached and never changes (ADR 0017)."
+  type        = map(number)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for name in keys(var.volume_units) : can(regex("^[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?$", name))])
+    error_message = "A volume's name is 1 to 12 lower case letters, digits and hyphens, starting with a letter and not ending with a hyphen: its filesystem label opw-<name> must fit ext4's 16 characters."
+  }
+
+  validation {
+    condition     = alltrue([for unit in values(var.volume_units) : unit == floor(unit) && ((unit >= 1 && unit <= 6) || (unit >= 8 && unit <= 15))])
+    error_message = "A volume's unit is a whole number from 1 to 6 or 8 to 15: 0 is the system disk's and 7 the SCSI controller's."
+  }
+
+  validation {
+    condition     = length(distinct(values(var.volume_units))) == length(var.volume_units)
+    error_message = "Two volumes can't share a unit."
+  }
+}
+
+variable "volume_paths" {
+  description = "Each volume's disk file by name, as its vsphere_virtual_disk's vmdk_path (volumes/<instance>/<name>.vmdk): a reference to the resource, so the file exists before the VM attaches it. The same names as volume_units."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = toset(keys(var.volume_paths)) == toset(keys(var.volume_units))
+    error_message = "volume_paths and volume_units name the same volumes."
+  }
+
+  validation {
+    condition     = alltrue([for name, path in var.volume_paths : can(regex("^volumes/[a-z][a-z0-9-]{0,61}[a-z0-9]/${name}[.]vmdk$", path))])
+    error_message = "A volume's path is volumes/<instance>/<name>.vmdk, its file named as the volume."
+  }
+}

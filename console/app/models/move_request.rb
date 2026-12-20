@@ -20,7 +20,7 @@ class MoveRequest
   IMPORTED_DISK_LABEL = "Hard disk 1".freeze
   # The values the target's file keeps from the source's: the same VM, without its image or cloud-init (imported, not
   # created).
-  KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent].freeze
+  KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent disk_uuid].freeze
 
   # A tenant the select lists: its words, and why it can't be chosen (nil when it can).
   Target = Data.define(:tenant, :left, :reason) do

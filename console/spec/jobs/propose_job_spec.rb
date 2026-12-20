@@ -181,6 +181,12 @@ RSpec.describe Runs::ProposeJob do
     expect(propose.("retire", [ { "delete" => file.path } ]).failure).to eq("the plan would update module.stg-fleet, which a retire never does: nothing was changed")
     plan_json(fleet_plan_with("stg-fleet", "delete"))
     expect(propose.("retire", [ { "delete" => file.path } ])).to have_attributes(state: "rejected", failure: nil)
+    # A retire that would delete a volume's file is refused by the disk check (VOLUME-DISKS), whatever its kind allows.
+    with_volume = fleet_plan_with("stg-fleet", "delete")
+    with_volume["resource_changes"] << { "address" => "vsphere_virtual_disk.stg-fleet_data", "mode" => "managed", "type" => "vsphere_virtual_disk",
+                                         "change" => { "actions" => %w[delete], "before" => { "vmdk_path" => "volumes/stg-fleet/data.vmdk", "size" => 10 }, "after" => nil } }
+    plan_json(with_volume)
+    expect(propose.("retire", [ { "delete" => file.path } ]).failure).to eq("The plan would delete volume volumes/stg-fleet/data.vmdk, which this change doesn't ask for: refused. Nothing was changed.")
     fake.join("files", file.path).delete
     expect(propose.("retire", [ { "delete" => file.path } ]).failure).to eq("tf-config/projects/fleet/instance_stg-fleet.tf isn't on main: stg-fleet was already retired")
   end

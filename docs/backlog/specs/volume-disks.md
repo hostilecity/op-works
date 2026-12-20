@@ -7,15 +7,17 @@ Implementation details for the GitHub issue with this key. Requirements: FR-7.1,
 - **Built: the system-disk part of the Disks screen** (FR-2.3, FR-7.1). Disks is in the main navigation below Instances and lists every current instance's system disk: its size, mount point `/`, used % and fill date from the size check's `/` filesystem, or "Not measured yet", with a search, the Instance filter and Download CSV (every sample of the instances listed, other filesystems and databases included). Grow opens a resize of the disk alone, a larger size only, through Resize's change and the plan check's disk refusals as they are. Resize keeps vCPU and memory, with a link to Disks. The Sizes card is off the Services tab; the Disk signal, the instance list's disk chip, the bell and the disk-fill alert ("See <instance> on Disks.") go to Disks filtered to the instance. The PostgreSQL tab doesn't change.
 - **Only the disks that can be resized and monitored count** (owner, 2026-12-19): for now the system disk's root filesystem `/`; volumes join when they exist. The Disks screen, the rail's Disk signal, the instance list's disk chip and the disk-fill alert read only those (`SizeSample::MONITORED`). Other filesystems, such as `/boot/efi`, a separate `/var` or tmpfs, are ignored there, and an open alert for one is resolved on the next check; they stay in the CSV.
 - **Not built yet: the Service data column.** The catalog doesn't record where a role keeps its data until VOLUME-ROLES, so the screen leaves the column out.
-- **Remaining: everything about volumes**, blocked on the ESXi spike (#142, OQ-10): the vm module's volumes, cloud-init and the `volumes` Ansible step, `disk.EnableUUID`, Add, Grow, Delete and Attach, the Attached / Unattached filter and the volume rows, the waiting states, and Request instance's Volumes step.
+- **Built: volumes in Terraform and the plan check** (part 1). The spike answered OQ-10 (#142, below). modules/vm takes `volume_units` (name to SCSI unit, literals) and `volume_paths` (name to its file, a reference to the volume's `vsphere_virtual_disk`, so the file exists before the VM attaches it), and attaches each as a `disk` labelled `volume-<name>` with `attach`, its `path`, its fixed `unit_number` and `io_share_count = 1000`, in unit order. `enable_disk_uuid` is the attribute, set by the file's `enable_disk_uuid = true` and always on with a volume. An instance file declares each volume as `resource "vsphere_virtual_disk" "<origin>_<name>"` (named for its file, `volumes/<origin>/<name>.vmdk`, so its address doesn't change wherever it is attached) with `prevent_destroy`; a plan reads the file's volumes back for Resize. Every instance requested from now on sets `enable_disk_uuid`. A volume's name is 1 to 12 characters, so `opw-<name>` fits ext4's 16-character label. `tf-config/test-instance-file/example/` is a rendered file with volumes, which Infra CI checks. The plan check and the power-off confirmation are below.
+- **Remaining:** cloud-init and the `volumes` Ansible step, Add, Grow, Delete and Attach, Retire keeping volumes, the Attached / Unattached filter and the volume rows, the waiting states, and Request instance's Volumes step. Part 2 also shows a volume whose stored size has gone stale (`Volume#stale?`). Until Retire keeps volumes, Retire refuses an instance with one, and so does the plan check. Until Grow powers the instance off (part 3), the plan check refuses a grow of a volume attached to an instance that isn't powered off.
+- **To check on the host** (not yet confirmed): that `enable_disk_uuid` takes effect on a VM created from the OVF with it set, and that a plan's refresh reads an attached disk's size from vSphere (the real size the plan check uses). The spike set disk.EnableUUID through `extra_config` and didn't plan after a grow outside Terraform.
 
 ## Scope
 
-- **vm module.** A `volumes` input (name, size in GB); each becomes a `vsphere_virtual_disk` at `volumes/<instance>/<name>.vmdk` with `prevent_destroy`, and an attached `disk` (unit 1 onward, in name order so units don't move). `disk.EnableUUID = "TRUE"`.
+- **vm module.** `volume_units` (name to SCSI unit) and `volume_paths` (name to its file, a reference to the volume's `vsphere_virtual_disk`); each is attached as a `disk` at its fixed unit (Units, below). The `enable_disk_uuid` attribute, not `extra_config` (spike quirk 2). Each volume's `vsphere_virtual_disk` at `volumes/<instance>/<name>.vmdk`, with `prevent_destroy`, is in the instance file.
 - **cloud-init.** For each volume: if the device has no filesystem, `mkfs.ext4 -L opw-<name>`; then an fstab line by `LABEL=opw-<name>` at `/srv/<name>` with `nofail`, and grow the filesystem to the disk. Never formats a disk that has a filesystem.
-- **Generated instance file.** Volumes are declared there; `VmRequest`, resize and a new `VolumeChange` write them. Names: lowercase letters, digits and hyphens, unique per instance. Sizes only grow.
+- **Generated instance file.** Volumes are declared there; `VmRequest`, resize and a new `VolumeChange` write them. Names: 1 to 12 lowercase letters, digits and hyphens, unique per instance (owner, 2026-12-20: `opw-<name>` fits ext4's 16-character label). Sizes only grow.
 - **Delete.** A change request that types the volume's name and takes a fresh second factor; it removes the disk and the `prevent_destroy` in one generated change.
-- **Retire.** Removes the VM and keeps the disks: they move to `tf-config/projects/<project>/volumes_<name>.tf` (generated), listed on the Disks screen as unattached. They go on an instance only through Attach, never because a new instance has the same name (owner, 2026-12-19; below).
+- **Retire.** Removes the VM and keeps the disks: they move to `volumes_<name>.tf` (generated) in the instance's own root, `tf-config/projects/<project>/` or `tf-config/tenants/<tenant>/`, listed on the Disks screen as unattached. They go on an instance only through Attach, never because a new instance has the same name (owner, 2026-12-19; below).
 - **Disks screen.** Per VOLUMES-MOCKUPS (below).
 
 ## Additions (ADR 0017 amendment; owner, 2026-12-19)
@@ -48,4 +50,29 @@ Mockups: [`disks.html`](../../mockups/console/disks.html), [`disks-dialogs.html`
 - **Before a Delete**, the worker unmounts the volume and drops its fstab line, and stops the apply if the unmount fails.
 - **`disk.EnableUUID`** is set on every instance. On an existing instance, the first volume change turns it on, which powers the instance off: the plan shows it, and approval asks for a confirmation, as for Resize's CPU change (owner, 2026-12-19).
 - **The plan check** (`Runs::TerraformPlan#disk_refusals`) refuses, for every volume, a smaller size, a changed label or unit, and a deletion of the disk or its `vsphere_virtual_disk`, unless the change is that volume's Delete.
+
+### The spike's answers (#142, OQ-10; 2026-12-20)
+
+- **What works on standalone ESXi:** one apply creates the volume's file and attaches it beside the OVF disk; `datacenter = "dc-01"` is accepted. Replacing the VM keeps the volume at the same unit with the same `wwn-` name. Destroying the VM keeps the file. Destroy deletes it only once `prevent_destroy` is gone.
+- **A grow needs the VM off.** ESXi locks an attached disk's file while the VM runs: Terraform's grow and ESXi's own Edit settings both fail with "Unable to access file … since it is locked". With the VM off, Terraform grows the file, and `resize2fs` grows ext4 online after boot. Neither Terraform nor ESXi powers the VM off or back on for it.
+- **Provider quirks the build handles:** a grow that fails still writes the new size to state, and the provider never reads a disk file's size back (below); `disk.EnableUUID` only in `extra_config` makes every plan set `enable_disk_uuid` back to null, so the attribute is set; an attached disk without `io_share_count` plans a change to 0, so it is set.
+
+### Owner answers (2026-12-20)
+
+- **Attach is limited to the volume's own tenant:** an instance in the same Terraform root. A volume never moves between roots.
+- **Volume names are 1 to 12 characters**, so `opw-<name>` fits ext4's label.
+- **The vSphere integration's account must have Datastore › Browse datastore.** The worker reads an unattached volume's real size with it. The integration's Test checks for it and names it when it is missing, built in the part that first reads a size this way.
+- **A retired instance's volumes file** is `volumes_<instance>.tf` in the instance's own root, whichever its path (as built, ADR 0004).
+
+### Grow powers the instance off (owner, 2026-12-20)
+
+- Growing an attached volume powers its instance off for the grow. The plan shows it and approval asks for the confirmation, as for a CPU resize (`TerraformPlan#power_off?`). The instance boots straight back and the filesystem grows online. An unattached volume grows with no downtime.
+- **The worker runs the whole sequence** (Grow, part 2), because Terraform's plan for a grow doesn't include the VM: shut the guest down cleanly; wait until it is powered off; apply; power the instance back on, even if the apply failed; wait for it to boot, then grow the filesystem online through the `volumes` step; confirm the real size. If power-on fails, the run fails saying the instance is off.
+
+### State never decides a volume's size
+
+The provider records a grow's size in state even when ESXi refused it, and never reads the file's size back, so the next plan says "No changes" while the file is still its old size. So:
+
+- **The plan check compares each grow with vSphere's size.** The VM's refresh reads each attached disk's size from vSphere, so a plan holds a volume's real size through its VM (`TerraformPlan#volumes`: recorded, real and planned sizes). A grow to a size the file already has or exceeds is refused, with both sizes; a grow above the real size is applied from it, whatever state records.
+- **Grow (part 2)** reads the real size before it proposes (the plan's, or for an unattached volume the worker's read of the file through the vSphere API), offers only larger sizes, and after the apply reads it again and fails the run if the file isn't the size asked. Growing a volume whose state disagrees with vSphere (`Volume#stale?`) beyond its real size sets state right.
 

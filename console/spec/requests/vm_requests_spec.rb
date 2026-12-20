@@ -58,11 +58,12 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(change).to have_attributes(root: "fleet", title: "Request stg-fleet in fleet", state: "proposing", fleet_state: nil)
     expect(change.paths).to eq([ "tf-config/tenants/fleet/instance_stg-fleet.tf" ])
     file = change.file_operations.sole.last
-    expect(file.content).to include('ovf_path   = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo  = module.stg-fleet_cloud_init.guestinfo")
+    expect(file.content).to include('ovf_path         = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo        = module.stg-fleet_cloud_init.guestinfo", "enable_disk_uuid = true\n}")
     expect(file.content).not_to include("variable ", "fleet_agent", "fleet_token") # the agent is a service (FLEET-AGENT-SERVICE)
-    expect(file.content).to include(%(dns_zone   = "example.net"))
+    expect(file.content).to include(%(dns_zone         = "example.net"))
     expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
     expect(change.files.first.dig("write", "disk_label")).to eq("disk0") # created from the image (VM-ONE-SHAPE)
+    expect(change.files.first.dig("write", "disk_uuid")).to be(true) # disk.EnableUUID from the start (VOLUME-DISKS)
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
   end
 
@@ -122,7 +123,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       expect(page.at_css("#vm_request_dns_zone_error").text).to eq("elsewhere.org isn't a zone the Cloudflare token reached at its last check: choose another")
       expect(ChangeRequest.count).to eq(0)
       ask(dns_zone: "getshadetree.com")
-      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone   = "getshadetree.com"))
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone         = "getshadetree.com"))
     end
 
     it "refuses the form, with a link to the integration, until Cloudflare passes a check" do
@@ -180,7 +181,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     ask(name: "ci")
     change = ChangeRequest.sole
     expect(change.files.first.dig("write", "network")).to eq("tenant")
-    expect(change.file_operations.sole.last.content).to include("network_id = module.placement.tenant_network_id")
+    expect(change.file_operations.sole.last.content).to include("network_id       = module.placement.tenant_network_id")
   end
 
   it "refuses a request once the tenant's /28 is full, counting VMs on their way" do
@@ -216,9 +217,9 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
 
   it "takes a custom size or a bigger disk, and refuses sizes it doesn't know" do
     ask(size: "custom", vcpus: "2", memory_gb: "3", disk_gb: "60")
-    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus   = 2", "memory     = 3072", "disk_gb    = 60")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus         = 2", "memory           = 3072", "disk_gb          = 60")
     ask(name: "bigger", disk_gb: "80")
-    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus   = 1", "disk_gb    = 80")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus         = 1", "disk_gb          = 80")
     ask(name: "x1", size: "")
     expect(page.text).to include("Size is required")
     ask(name: "x1", size: "999999")

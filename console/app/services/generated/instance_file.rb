@@ -25,6 +25,14 @@ module Generated
     DISK_LABELS = [ "disk0", "Hard disk 1" ].freeze
     # A VM the console requests is created from an image, and its disk labelled so.
     CREATED_DISK_LABEL = "disk0".freeze
+    # A volume's name (ADR 0017): lower case letters, digits and hyphens, 1 to 12 of them, so its filesystem label
+    # opw-<name> fits ext4's 16 characters. modules/vm validates the same.
+    VOLUME_NAME = /\A[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?\z/
+    # Its disk file on the datastore: volumes/<the instance it was added to>/<name>.vmdk, kept when it is attached to
+    # another instance.
+    VOLUME_PATH = %r{\Avolumes/(?<origin>[a-z][a-z0-9-]{0,61}[a-z0-9])/(?<name>[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?)\.vmdk\z}
+    # The SCSI units a volume can take on the first controller: 0 is the system disk's, 7 the controller's own.
+    VOLUME_UNITS = [ *1..6, *8..15 ].freeze
 
     attr_reader :tenant, :name
 
@@ -41,8 +49,12 @@ module Generated
     # disk_label: one of DISK_LABELS, required for every file written; nil only to read a change recorded before
     # VM-ONE-SHAPE again, which renders the form of then (modules/vm/imported for a VM without image_ovf, no disk_label)
     # and is never written (writable?).
+    # disk_uuid: true sets modules/vm's enable_disk_uuid (disk.EnableUUID), for every VM requested since VOLUME-DISKS and
+    # any with a volume; nil, and no line, for a file written before. volumes: the instance's volumes (ADR 0017), each a
+    # hash of name, size_gb, unit (its SCSI unit, fixed once) and path (its disk file), or none. Each is declared in this
+    # file as a vsphere_virtual_disk with prevent_destroy, named for its file, and attached by the module.
     def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
-                   disk_label: nil)
+                   disk_label: nil, disk_uuid: nil, volumes: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -53,6 +65,10 @@ module Generated
       raise ArgumentError, "fleet_agent must be true, false or nil" unless [ true, false, nil ].include?(fleet_agent)
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
       raise ArgumentError, "disk_label must be #{DISK_LABELS.map(&:inspect).join(' or ')}" unless disk_label.nil? || DISK_LABELS.include?(disk_label)
+      raise ArgumentError, "disk_uuid must be true or nil" unless [ true, nil ].include?(disk_uuid)
+
+      @volumes = self.class.volumes(volumes)
+      raise ArgumentError, "an instance with a volume sets disk_uuid" if @volumes.any? && !disk_uuid
 
       @tenant = tenant
       @name = name
@@ -72,8 +88,36 @@ module Generated
         **(dns_zone ? { "dns_zone" => quoted(dns_zone) } : { "zone_id" => "var.cloudflare_zone_id" }),
         "dns_name" => dns_name && quoted(dns_name),
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
-        "fleet_agent" => fleet_agent&.to_s
+        "fleet_agent" => fleet_agent&.to_s,
+        "enable_disk_uuid" => disk_uuid&.to_s
       }.compact
+    end
+
+    # Volumes as the file takes them, checked and in unit order: [{ "name", "size_gb", "unit", "path" }], or none.
+    def self.volumes(list)
+      volumes = Array(list).map do |volume|
+        raise ArgumentError, "a volume is a hash of name, size_gb, unit and path" unless volume.is_a?(Hash)
+
+        volume.to_h.stringify_keys.slice("name", "size_gb", "unit", "path").tap { check_volume(_1) }
+      end
+      %w[name unit path].each { |key| raise ArgumentError, "two volumes share a #{key}" unless volumes.map { _1[key] }.uniq.size == volumes.size }
+      volumes.sort_by { _1["unit"] }
+    end
+
+    def self.check_volume(volume)
+      raise ArgumentError, "a volume's name is 1 to 12 lowercase letters, digits and hyphens" unless VOLUME_NAME.match?(volume["name"].to_s)
+      raise ArgumentError, "a volume's size is a whole number of GB from 1 to 65536" unless volume["size_gb"].is_a?(Integer) && volume["size_gb"].between?(1, 65_536)
+      raise ArgumentError, "a volume's unit is 1 to 6 or 8 to 15" unless VOLUME_UNITS.include?(volume["unit"])
+
+      path = VOLUME_PATH.match(volume["path"].to_s)
+      raise ArgumentError, "a volume's path is volumes/<instance>/<name>.vmdk, named as the volume" unless path && path[:name] == volume["name"]
+    end
+
+    # A volume's vsphere_virtual_disk, named for its file (volumes/<origin>/<name>.vmdk is <origin>_<name>), so its address
+    # stays the same wherever it is attached. Instance and volume names have no underscore, so it reads one way only.
+    def self.volume_resource(path)
+      match = VOLUME_PATH.match(path) or return nil
+      "#{match[:origin]}_#{match[:name]}"
     end
 
     # The networks a request may choose, key => label: console.yml's networks, each one placement has (R124-1), else
@@ -109,17 +153,18 @@ module Generated
 
     # What this file declares, which no other file of its root may (Writer).
     def declarations
-      [ [ "module", name ], [ "output", output_name ] ] + (requested? ? [ [ "module", cloud_init_name ] ] : [])
+      [ [ "module", name ], [ "output", output_name ] ] + (requested? ? [ [ "module", cloud_init_name ] ] : []) +
+        @volumes.map { [ "resource", %(vsphere_virtual_disk" "#{self.class.volume_resource(_1['path'])}) ] }
     end
 
     def content = Header.wrap(body)
 
     def body
-      [ (cloud_init_block if requested?), <<~HCL ].compact.join("\n")
+      [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { volume_block(_1) } ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
-        #{aligned(@arguments)}
+        #{aligned(@arguments)}#{volume_arguments}
         }
 
         output "#{output_name}" {
@@ -142,9 +187,34 @@ module Generated
       HCL
     end
 
-    def aligned(arguments)
+    def aligned(arguments, indent: "  ")
       width = arguments.keys.map(&:length).max
-      arguments.map { |key, value| "  #{key.ljust(width)} = #{value}" }.join("\n")
+      arguments.map { |key, value| "#{indent}#{key.ljust(width)} = #{value}" }.join("\n")
+    end
+
+    # The module's volume_units and volume_paths, each volume's file by reference, so Terraform creates it before the
+    # VM attaches it. Literal units, so a plan's configuration reads them back (TerraformPlan#declared).
+    def volume_arguments
+      return "" if @volumes.empty?
+
+      units = @volumes.to_h { [ _1["name"], _1["unit"].to_s ] }
+      paths = @volumes.to_h { [ _1["name"], "vsphere_virtual_disk.#{self.class.volume_resource(_1['path'])}.vmdk_path" ] }
+      "\n\n  volume_units = {\n#{aligned(units, indent: '    ')}\n  }\n  volume_paths = {\n#{aligned(paths, indent: '    ')}\n  }"
+    end
+
+    # A volume's own disk file (ADR 0017): never destroyed by a plan, only by its own Delete, which drops the block.
+    def volume_block(volume)
+      arguments = { "size" => volume["size_gb"].to_s, "vmdk_path" => quoted(volume["path"]), "datacenter" => "module.placement.volume_datacenter",
+                    "datastore" => "module.placement.volume_datastore", "type" => quoted("thin"), "create_directories" => "true" }
+      <<~HCL
+        resource "vsphere_virtual_disk" "#{self.class.volume_resource(volume['path'])}" {
+        #{aligned(arguments)}
+
+          lifecycle {
+            prevent_destroy = true
+          }
+        }
+      HCL
     end
 
     # Every value is validated above, so quoting needs no escapes; to_json is HCL's string syntax for these.

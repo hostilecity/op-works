@@ -120,6 +120,28 @@ RSpec.describe Runs::InstanceSync do
     end
   end
 
+  it "records the values of a generated file with volumes, so a resize writes them again (VOLUME-DISKS)" do
+    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/fleet/data.vmdk" } ]
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+               "disk_label" => "Hard disk 1", "disk_uuid" => true, "volumes" => volumes }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm",
+             "expressions" => { "name" => literal.("fleet"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+                                "dns_zone" => literal.("example.net"), "disk_label" => literal.("Hard disk 1"), "enable_disk_uuid" => literal.(true),
+                                "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] },
+                                "volume_units" => literal.({ "data" => 1 }), "volume_paths" => { "references" => %w[vsphere_virtual_disk.fleet_data.vmdk_path vsphere_virtual_disk.fleet_data] } } }
+    disk = { "address" => "vsphere_virtual_disk.fleet_data", "mode" => "managed", "type" => "vsphere_virtual_disk",
+             "expressions" => { "vmdk_path" => literal.("volumes/fleet/data.vmdk"), "size" => literal.(10) } }
+    json = { "configuration" => { "root_module" => { "module_calls" => { "fleet" => call }, "resources" => [ disk ] } } }
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join("tf-config/projects/fleet/instance_fleet.tf")
+      FileUtils.mkdir_p(path.dirname)
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to eq(values)
+    end
+  end
+
   # FLEET-AGENT-SERVICE (review of #313): a VM's fleet-cmdb host goes when the VM does, so one requested again under the
   # name, which reuses the row, never takes it for its own.
   it "forgets a removed VM's fleet-cmdb host, and a row seen again keeps none" do

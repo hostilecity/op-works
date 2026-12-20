@@ -81,3 +81,12 @@ output "tenant_network_id" {
   description = "The tenant's port group, for VMs in the tenant; null until its interface is assigned, and in a legacy root."
   value       = one(data.vsphere_network.tenant[*].id)
 }
+
+# Where a volume's own disk file lives (ADR 0017): vsphere_virtual_disk takes the datacenter and datastore by name.
+output "volume_datacenter" {
+  value = data.vsphere_datacenter.datacenter.name
+}
+
+output "volume_datastore" {
+  value = data.vsphere_datastore.datastore.name
+}

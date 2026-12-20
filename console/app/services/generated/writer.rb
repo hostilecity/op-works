@@ -181,7 +181,8 @@ module Generated
     def refuse_conflicts(file, absolute)
       return if file.declarations.empty?
 
-      declares = /^\s*(?:#{file.declarations.map { |kind, name| "#{kind}\\s+\"#{Regexp.escape(name)}\"" }.join('|')})\s*\{/
+      # A resource's name is its type and its name, two labels (InstanceFile's volumes): any space between them.
+      declares = /^\s*(?:#{file.declarations.map { |kind, name| "#{kind}\\s+\"#{name.split('" "').map { Regexp.escape(_1) }.join('"\\s+"')}\"" }.join('|')})\s*\{/
       Dir.glob(File.join(File.dirname(absolute), "*.tf")).sort.each do |other|
         next if other == absolute || File.symlink?(other) || !File.file?(other)
         next unless File.binread(other).force_encoding(Encoding::UTF_8).scrub.match?(declares)
