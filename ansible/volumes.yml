@@ -6,5 +6,10 @@
   hosts: all
   remote_user: engineer
   gather_facts: false
+  pre_tasks:
+    # Just after an apply that powered the instance off and on (its first volume turns disk.EnableUUID on).
+    - name: Wait for the instance
+      ansible.builtin.wait_for_connection:
+        timeout: 900
   roles:
     - role: volumes

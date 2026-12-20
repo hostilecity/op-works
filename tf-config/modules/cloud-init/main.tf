@@ -58,6 +58,11 @@ variable "volumes" {
   type        = map(number)
   default     = {}
   nullable    = false
+
+  validation {
+    condition     = alltrue([for name, unit in var.volumes : can(regex("^[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?$", name)) && unit == floor(unit) && ((unit >= 1 && unit <= 6) || (unit >= 8 && unit <= 15))])
+    error_message = "Each volume is a name of 1 to 12 lower case letters, digits and hyphens, starting with a letter and not ending with a hyphen, at a whole SCSI unit from 1 to 6 or 8 to 15, as modules/vm takes them."
+  }
 }
 
 locals {

@@ -132,9 +132,11 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
 
     it "refuses a name already on the instance or already a file, a bad name or size, and an instance it can't change, beside each field" do
       volume!("cache", path: "volumes/web-1/cache.vmdk", file: "web-1") # a web-1 retired before kept it
+      volume!("shared", path: "volumes/web-1/shared.vmdk", instance: "web-1", tenant: "legacy/homealert")
       {
         { instance_id: db.id, name: "data", size_gb: "10" } => [ :name, "db-1 already has a volume named data" ],
-        { instance_id: web.id, name: "cache", size_gb: "10" } => [ :name, "volumes/web-1/cache.vmdk is already an unattached volume: attach it, or choose another name" ],
+        { instance_id: web.id, name: "cache", size_gb: "10" } => [ :name, "volumes/web-1/cache.vmdk is already a volume: choose another name" ],
+        { instance_id: web.id, name: "shared", size_gb: "10" } => [ :name, "volumes/web-1/shared.vmdk is already a volume: choose another name" ], # another tenant's: one datastore
         { instance_id: web.id, name: "Data", size_gb: "10" } => [ :name, "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter" ],
         { instance_id: web.id, name: "postgres-data", size_gb: "10" } => [ :name, "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter" ],
         { instance_id: web.id, name: "logs", size_gb: "0" } => [ :size_gb, "Use a whole number of GB from 1 to 65,536" ],
@@ -150,6 +152,20 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(page.at_css("#volume_request_instance_id_error").text).to include("already has a change waiting")
       expect(page.at_css("select#volume_request_instance_id")["aria-invalid"]).to eq("true")
       expect(ChangeRequest.where(kind: "volume_add")).to be_empty
+    end
+
+    it "refuses an instance whose VM has disks its file doesn't declare, and the console's own instance's first volume" do
+      web.update!(disk_count: 2)
+      form = VolumeRequest.new(action: "add", instance_id: web.id, name: "logs", size_gb: 1)
+      expect(form).not_to be_valid
+      expect(form.errors[:instance_id]).to eq([ "web-1 has disks its file doesn't declare: add volumes once its file declares them" ])
+      web.update!(disk_count: 1)
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "web-1" }))
+      form = VolumeRequest.new(action: "add", instance_id: web.id, name: "logs", size_gb: 1)
+      expect(form).not_to be_valid
+      expect(form.errors[:instance_id]).to eq([ "web-1 runs the console: its first volume would power it off mid-apply" ])
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "db-1" }))
+      expect(VolumeRequest.new(action: "add", instance_id: db.id, name: "logs", size_gb: 1)).to be_valid # disk.EnableUUID is on already: no power-off
     end
 
     it "refuses an instance with every unit taken" do

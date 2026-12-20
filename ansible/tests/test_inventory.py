@@ -59,8 +59,12 @@ class LayoutTest(unittest.TestCase):
         for units, words in (("data = 7", "isn't as the console writes it"), ("data = 1\n    logs = 1", "share a name or a unit"), ("Data = 1", "isn't as the console writes it"),
                              ("data = 1\n    data = 2", "share a name or a unit"), ("data = var.x", "isn't as the console writes it")):
             (root / "instance_web.tf").write_text(f'module "web" {{\n  volume_units = {{\n    {units}\n  }}\n}}\n')
-            with self.assertRaisesRegex(inventory.Refused, words):
-                inventory.inventory()
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                hostvars = inventory.inventory()["_meta"]["hostvars"]
+            self.assertRegex(hostvars["web-vm.hostilecity.net"]["instance_volumes_refused"], words)
+            self.assertEqual(hostvars["web-vm.hostilecity.net"]["instance_volumes"], [])
+            self.assertIn(words, err.getvalue())
+            self.assertEqual(hostvars["db-vm.hostilecity.net"]["instance_volumes"], [])  # every other host as it was
 
     def test_no_vms_at_all(self):
         (self.dir / "projects/network").mkdir(parents=True)

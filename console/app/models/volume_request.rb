@@ -86,8 +86,9 @@ class VolumeRequest
     refusal = ResizeRequest.new(instance:).refusal(verb: attach? ? "attach a volume" : "add a volume")
     return errors.add(:instance_id, refusal) if refusal
     return errors.add(:instance_id, "#{instance.name} has no free SCSI unit for another volume") unless next_unit
-
-    nil
+    return errors.add(:instance_id, "#{instance.name} has disks its file doesn't declare: add volumes once its file declares them") if instance.disk_count.to_i > 1 + current_volumes.size
+    # The console's own instance: its first volume powers it off, stopping the console in the middle of the apply.
+    errors.add(:instance_id, "#{instance.name} runs the console: its first volume would power it off mid-apply") if MoveRequest.console_vm?(instance) && powers_off?
   end
 
   def volume_allowed
@@ -104,8 +105,9 @@ class VolumeRequest
     return errors.add(:name, "#{instance.name} already has a volume named #{volume_name}") if current_volumes.any? { _1["name"] == volume_name }
     return if attach?
 
+    # The datastore is every tenant's: a file of that path in any root is taken.
     path = "volumes/#{instance.name}/#{volume_name}.vmdk"
-    errors.add(:name, "#{path} is already an unattached volume: attach it, or choose another name") if Volume.current.exists?(tenant: instance.tenant, path:)
+    errors.add(:name, "#{path} is already a volume: choose another name") if Volume.current.exists?(path:)
   end
 
   def size_allowed

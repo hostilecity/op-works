@@ -250,7 +250,12 @@ def inventory():
         groups.setdefault(group, []).append(host)
         services = tf.with_name(f"instance_{name}.services.yml")
         found, roles = host_vars(services, body(services), entries) if services.exists() else ({}, [])
-        hostvars[host] = {"instance_name": name, "instance_tenant": key, "instance_volumes": volumes(tf, text), **found}
+        try:
+            disks = {"instance_volumes": volumes(tf, text)}
+        except Refused as e:  # that host's volumes step fails; nothing else does
+            print(f"inventory.py: {e}", file=sys.stderr)
+            disks = {"instance_volumes": [], "instance_volumes_refused": str(e)}
+        hostvars[host] = {"instance_name": name, "instance_tenant": key, **disks, **found}
         for role in roles:
             groups.setdefault(role, []).append(host)
     origins(hostvars, entries)

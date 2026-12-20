@@ -235,6 +235,12 @@ class VmRequest
     when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already requested in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})")
     end
 
+    # A retired instance of the name kept its volumes (VOLUME-DISKS): their files are volumes/<name>/ on the datastore,
+    # which every tenant shares, where the new instance's volumes would go.
+    if (kept = Volume.unattached.where(volumes_file: name).order(:tenant).first)
+      return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)} (volumes_#{name}.tf): attach or delete them, or choose another name")
+    end
+
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken
   end

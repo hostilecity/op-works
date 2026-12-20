@@ -1,7 +1,7 @@
 # Volumes on the Disks screen (VOLUME-DISKS part 2, ADR 0017): each volume's own disk file as its root's last plan found
 # it, one row per vsphere_virtual_disk, kept with removed_at once it is gone so its history stays. Two change kinds,
 # volume_add and volume_attach, and one job type, volumes: the Ansible step that formats a blank volume and mounts it
-# after the apply (ADR 0003's amendment, proposed for the owner's approval).
+# after the apply (ADR 0003's amendment; owner, 2026-12-20).
 class AddVolumes < ActiveRecord::Migration[8.1]
   KINDS_BEFORE = %w[request resize retire agent_version services access tenant move tidy revert tenant_root access_migrate access_control access_list].freeze
   KINDS_AFTER = [ *KINDS_BEFORE, "volume_add", "volume_attach" ].freeze

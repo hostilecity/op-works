@@ -24,6 +24,11 @@ module Generated
       raise ArgumentError, "two volumes share a path" unless @volumes.map { _1["path"] }.uniq.size == @volumes.size
     end
 
+    # The volumes a file in the console's form declares (this one, or an instance file): [{ "name", "size_gb", "path" }].
+    DECLARED = /^resource "vsphere_virtual_disk" "[^"]+" \{\n\s+size\s+= (?<size>\d+)\n\s+vmdk_path\s+= "(?<path>[^"]+)"$/
+
+    def self.parse(text) = text.to_enum(:scan, DECLARED).map { Regexp.last_match }.map { { "name" => File.basename(_1[:path], ".vmdk"), "size_gb" => _1[:size].to_i, "path" => _1[:path] } }
+
     def self.path_for(tenant, name) = "#{Tenants::Roots.path(tenant)}/volumes_#{name}.tf"
 
     def path = self.class.path_for(tenant, name)

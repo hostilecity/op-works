@@ -38,6 +38,7 @@ module Runs
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_imported!(change, workspace, log) if change.kind == "revert"
+          rebuild_volumes_file!(change, repo, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -318,6 +319,45 @@ module Runs
       raise Runs::Failure.new("refused", "#{change.target_label}'s state holds #{held.first(3).to_sentence}: abandon the move's import first, then revert")
     ensure
       FileUtils.rm_rf(dir) if dir
+    end
+
+    # VOLUME-DISKS: a volumes file is written again from main's own files, never from what the web app last recorded. An
+    # Attach's keeps what main's volumes file holds but the volume it takes; a retire's holds what main's volumes file of
+    # its name holds, and the volumes main's instance file declares. A retire whose instance file declares none, with no
+    # volumes file on main, writes none.
+    def rebuild_volumes_file!(change, repo, log)
+      entry = change.files.index { _1.key?("volumes") } or return
+      values = change.files[entry]["volumes"]
+      held = main_volumes(repo, Generated::VolumesFile.path_for(change.root, values["name"]))
+      kept = if change.kind == "volume_attach"
+        taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
+        held.reject { taken.include?(_1["path"]) }
+      else
+        own = main_volumes(repo, change.files.first["delete"])
+        held + own.reject { |volume| held.any? { _1["path"] == volume["path"] } }
+      end
+      kept = kept.sort_by { _1["path"] }
+      return if kept == Array(values["volumes"]).sort_by { _1["path"] }
+
+      files = change.files.dup
+      if kept.empty? && change.kind == "retire"
+        files.delete_at(entry)
+      else
+        files[entry] = { "volumes" => values.merge("volumes" => kept) }
+      end
+      change.update!(files:)
+      log.console("#{Generated::VolumesFile.path_for(change.root, values['name'])} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+    end
+
+    # The volumes a file on main declares, in the console's form, or none when it isn't there.
+    def main_volumes(repo, path)
+      file = repo.join(path)
+      return [] unless file.file? && !file.symlink?
+
+      text = file.read
+      raise Runs::Failure.new("refused", "#{path} isn't on main as the console wrote it: nothing was pushed") unless Generated::Header.state(text) == :intact
+
+      Generated::VolumesFile.parse(text)
     end
 
     def write_files(change, repo, log)

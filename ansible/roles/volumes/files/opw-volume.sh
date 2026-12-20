@@ -1,15 +1,27 @@
 #!/bin/sh
-# One volume on this instance (VOLUME-DISKS, ADR 0017): opw-volume <name> <unit>. Finds its disk by its SCSI unit on the
-# first controller, formats it ext4 with the label opw-<name> only when it is blank (no filesystem or partition-table
-# signature and no partitions; a disk with anything on it is never formatted), mounts it by label at /srv/<name> with
-# nofail, and grows its filesystem to the disk, online. Prints "changed" when it changed anything. Run as root by the
-# volumes role; the name and unit come from the instance file through the inventory, checked again here.
+# One volume on this instance (VOLUME-DISKS, ADR 0017): opw-volume <name> <unit>. Finds its disk at its SCSI unit on the
+# controller that holds the system disk (modules/vm attaches every volume there), formats it ext4 with the label
+# opw-<name> only when it is blank, mounts it by label at /srv/<name> with nofail, and grows its filesystem to the disk,
+# online. Prints "changed" when it changed anything. Run as root by the volumes role and by cloud-init at first boot;
+# the name and unit come from the instance file, and are checked again here.
+#
+# Blank means all of: no partitions, blkid finding nothing (exit 2), wipefs listing no signature, and the first and
+# last MiB reading as zeros. Anything else (a filesystem, a partition table, a signature blkid finds ambivalent, a read
+# error) is never formatted: a disk that isn't ext4 labelled opw-<name> stops the run instead. One run at a time.
+# OPW_VOLUME_ROOT prefixes the paths it reads and writes, for its tests (ansible/tests/test_opw_volume.py) only.
 set -eu
 
+root=${OPW_VOLUME_ROOT:-}
 name=$1
 unit=$2
+
+fail() {
+  echo "opw-volume: $*" >&2
+  exit 1
+}
+
 case $name in
-  *[!a-z0-9-]* | "" | -* | *-) echo "opw-volume: $name isn't a volume name" >&2; exit 2 ;;
+  *[!a-z0-9-]* | "" | [!a-z]* | *-) echo "opw-volume: $name isn't a volume name" >&2; exit 2 ;;
 esac
 if [ "${#name}" -gt 12 ]; then echo "opw-volume: $name is longer than 12 characters" >&2; exit 2; fi
 case $unit in
@@ -21,51 +33,92 @@ label="opw-$name"
 mount_point="/srv/$name"
 changed=""
 
-found=$(find /dev/disk/by-path -name "*-scsi-0:0:$unit:0" 2>/dev/null)
-if [ -z "$found" ] || [ "$(printf '%s\n' "$found" | wc -l)" -ne 1 ]; then
-  echo "opw-volume: no single disk at SCSI unit $unit for $name" >&2
-  exit 1
-fi
-disk=$(readlink -f "$found")
+mkdir -p "$root/run"
+exec 9> "$root/run/opw-volume.lock"
+flock 9
 
-# A grown disk's new size, without a reboot.
-echo 1 > "/sys/class/block/$(basename "$disk")/device/rescan"
+# A disk attached since boot, or grown: the kernel sees it once its host is rescanned.
+udevadm settle
+for scan in "$root"/sys/class/scsi_host/host*/scan; do
+  if [ -e "$scan" ]; then echo "- - -" > "$scan"; fi
+done
+udevadm settle
 
-if [ "$(lsblk -n -o TYPE "$disk" | grep -c part || true)" -eq 0 ] && ! blkid -p "$disk" > /dev/null 2>&1; then
-  mkfs.ext4 -q -L "$label" "$disk"
-  changed=yes
-fi
-
-found_label=$(blkid -p -o value -s LABEL "$disk" || true)
-found_type=$(blkid -p -o value -s TYPE "$disk" || true)
-if [ "$found_type" != "ext4" ] || [ "$found_label" != "$label" ]; then
-  echo "opw-volume: the disk at SCSI unit $unit holds ${found_type:-something} labelled ${found_label:-nothing}, not ext4 labelled $label: left alone" >&2
-  exit 1
-fi
-
-if [ ! -d "$mount_point" ]; then
-  mkdir -p "$mount_point"
-  changed=yes
-fi
-
-line="LABEL=$label $mount_point ext4 defaults,nofail 0 2"
-if ! grep -qxF "$line" /etc/fstab; then
-  if grep -q "^LABEL=${label}[[:space:]]" /etc/fstab || grep -q "[[:space:]]${mount_point}[[:space:]]" /etc/fstab; then
-    echo "opw-volume: /etc/fstab already mounts $label or $mount_point otherwise: left alone" >&2
-    exit 1
+# The system disk's controller, by its path: <pci address>-scsi-<host>:<channel>:0:0.
+system_disk=$(readlink -f "$root/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1)")
+prefix=""
+for link in "$root"/dev/disk/by-path/*-scsi-*:0:0; do
+  if [ -L "$link" ] && [ "$(readlink -f "$link")" = "$system_disk" ]; then
+    prefix=${link%0:0}
+    break
   fi
-  printf '%s\n' "$line" >> /etc/fstab
+done
+[ -n "$prefix" ] || fail "can't find the system disk's SCSI controller"
+
+link="$prefix$unit:0"
+[ -L "$link" ] || fail "no disk at SCSI unit $unit on the system disk's controller, for $name"
+disk=$(readlink -f "$link")
+[ "$disk" != "$system_disk" ] || fail "SCSI unit $unit is the system disk"
+[ "$(lsblk -dno TYPE "$disk")" = "disk" ] || fail "$disk, at SCSI unit $unit, isn't a whole disk"
+
+zeros() {
+  dd if="$disk" bs=1048576 skip="$1" count=1 2> /dev/null | cmp -s -n 1048576 - /dev/zero
+}
+
+blank() {
+  [ "$(lsblk -no NAME "$disk" | wc -l)" -eq 1 ] || return 1
+  found=0
+  blkid -p "$disk" > /dev/null 2>&1 || found=$?
+  [ "$found" -eq 2 ] || return 1
+  signatures=$(wipefs -n --noheadings "$disk") || return 1
+  [ -z "$signatures" ] || return 1
+  size=$(blockdev --getsize64 "$disk") || return 1
+  [ "$size" -ge 2097152 ] || return 1
+  zeros 0 && zeros $((size / 1048576 - 1))
+}
+
+# How many disks carry the label, as udev last read them.
+labelled() {
+  lsblk -rno LABEL | grep -cxF "$label" || true
+}
+
+if blank; then
+  [ "$(labelled)" -eq 0 ] || fail "another disk is labelled $label already: $disk was left blank"
+  mkfs.ext4 -q -L "$label" "$disk"
+  udevadm settle
+  changed=yes
+fi
+
+found_type=$(blkid -p -o value -s TYPE "$disk" 2> /dev/null || true)
+found_label=$(blkid -p -o value -s LABEL "$disk" 2> /dev/null || true)
+if [ "$found_type" != "ext4" ] || [ "$found_label" != "$label" ]; then
+  fail "the disk at SCSI unit $unit holds ${found_type:-something} labelled ${found_label:-nothing}, not ext4 labelled $label: left alone"
+fi
+[ "$(labelled)" -eq 1 ] || fail "more than one disk is labelled $label: nothing is mounted by it"
+
+fstab="$root/etc/fstab"
+line="LABEL=$label $mount_point ext4 defaults,nofail 0 2"
+if ! grep -qxF "$line" "$fstab"; then
+  if grep -q "^LABEL=${label}[[:space:]]" "$fstab" || grep -q "[[:space:]]${mount_point}[[:space:]]" "$fstab"; then
+    fail "/etc/fstab already mounts $label or $mount_point otherwise: left alone"
+  fi
+  printf '%s\n' "$line" >> "$fstab"
   changed=yes
 fi
 
 if ! findmnt -rn "$mount_point" > /dev/null; then
+  if [ -d "$root$mount_point" ] && [ -n "$(ls -A "$root$mount_point")" ]; then
+    fail "$mount_point isn't empty: nothing is mounted over it"
+  fi
+  mkdir -p "$root$mount_point"
   mount "$mount_point"
   changed=yes
 fi
+[ "$(readlink -f "$(findmnt -no SOURCE "$mount_point")")" = "$disk" ] || fail "$mount_point is mounted from another disk than SCSI unit $unit's"
 
-before=$(dumpe2fs -h "$disk" 2>/dev/null | sed -n 's/^Block count:[[:space:]]*//p')
+before=$(dumpe2fs -h "$disk" 2> /dev/null | sed -n 's/^Block count:[[:space:]]*//p')
 resize2fs "$disk" > /dev/null 2>&1
-after=$(dumpe2fs -h "$disk" 2>/dev/null | sed -n 's/^Block count:[[:space:]]*//p')
+after=$(dumpe2fs -h "$disk" 2> /dev/null | sed -n 's/^Block count:[[:space:]]*//p')
 if [ "$before" != "$after" ]; then changed=yes; fi
 
 if [ -n "$changed" ]; then echo changed; fi

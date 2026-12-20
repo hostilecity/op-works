@@ -180,10 +180,30 @@ RSpec.describe Runs::ProposeJob do
     fake.join("files", instance_file.path).write(Generated::InstanceFile.new(tenant: "legacy/fleet", **attached["write"].symbolize_keys).content)
     expect(propose.("volume_add", [ attached ]).failure).to eq("main already has this volume on stg-fleet: nothing to add")
     expect(propose.("volume_attach", [ attached, { "volumes" => { "name" => "old", "volumes" => [] } } ]).failure).to eq("main already has this volume on stg-fleet: nothing to attach")
+    # The volumes file is written from main's, not from what the console recorded: here main's holds one more volume.
+    logs = { "name" => "logs", "size_gb" => 2, "path" => "volumes/old/logs.vmdk" }
+    fake.join("files", held.path).write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "old", volumes: [ old, logs ]).content)
+    fake.join("files", instance_file.path).write(instance_file.content)
+    rebuilt = propose.("volume_attach", [ attached, { "volumes" => { "name" => "old", "volumes" => [] } } ])
+    expect(rebuilt).to have_attributes(state: "rejected", failure: nil)
+    expect(rebuilt.files.last).to eq("volumes" => { "name" => "old", "volumes" => [ logs ] })
+    expect(lines(Run.where(job_type: "propose").last)).to include("#{held.path} is written from main's files: volumes/old/logs.vmdk.")
+    # A retire: main's volumes file of its name, if any, and the volumes main's instance file declares.
+    fake.join("files", held.path).write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "old", volumes: [ logs ]).content)
+    fake.join("files", instance_file.path).write(Generated::InstanceFile.new(tenant: "legacy/fleet", **attached["write"].symbolize_keys).content)
+    kept = Generated::VolumesFile.new(tenant: "legacy/fleet", name: "stg-fleet", volumes: [ { "name" => "cache", "size_gb" => 1, "path" => "volumes/stg-fleet/cache.vmdk" } ])
+    fake.join("files", kept.path).write(kept.content)
     plan_json(fleet_plan_with("stg-fleet", "delete"))
     retired = propose.("retire", [ { "delete" => instance_file.path }, { "volumes" => { "name" => "stg-fleet", "volumes" => [ old.merge("path" => "volumes/stg-fleet/data.vmdk") ] } } ])
     expect(retired).to have_attributes(state: "rejected", failure: nil)
-    expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Created tf-config/projects/fleet/volumes_stg-fleet.tf")
+    expect(retired.files.last["volumes"]["volumes"]).to eq([ old, kept.volumes.first ])
+    expect(lines(Run.where(job_type: "propose").last).join("\n")).to include("Updated #{kept.path}")
+    fake.join("files", kept.path).write(kept.content.sub("size               = 1", "size = 1"))
+    expect(propose.("retire", [ { "delete" => instance_file.path }, { "volumes" => { "name" => "stg-fleet", "volumes" => [ old ] } } ]).failure).to eq("#{kept.path} isn't on main as the console wrote it: nothing was pushed")
+    fake.join("files", kept.path).delete
+    fake.join("files", instance_file.path).write(instance_file.content) # no volume on main after all: no volumes file
+    dropped = propose.("retire", [ { "delete" => instance_file.path }, { "volumes" => { "name" => "stg-fleet", "volumes" => [ old ] } } ])
+    expect(dropped.files).to eq([ { "delete" => instance_file.path } ])
     fake.join("files", instance_file.path).delete
     gone = propose.("volume_add", [ { "write" => values.merge("disk_uuid" => true, "volumes" => [ old.merge("unit" => 1, "path" => "volumes/stg-fleet/data.vmdk") ]) } ])
     expect(gone.failure).to eq("#{instance_file.path} isn't on main: stg-fleet was retired or never created")
