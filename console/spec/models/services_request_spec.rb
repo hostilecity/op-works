@@ -32,6 +32,17 @@ RSpec.describe ServicesRequest do
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("services" => [ [], %w[docker postgres] ])
   end
 
+  # VOLUME-DISKS part 3: a volume an open Delete deletes takes no service's path.
+  it "refuses an input on a volume an open change deletes" do
+    deleting = ChangeRequest.new(root: "legacy/shadetree", title: "Delete volume data", state: "waiting_for_approval", kind: "volume_delete", target_path: instance.instance_file,
+                                 volume_path: "volumes/stg-shadetree/data.vmdk", files: [ { "write" => { "name" => "stg-shadetree" } } ], **ChangeRequest.requested_by(operator))
+    deleting.save!(validate: false)
+    request = form(inputs: { "postgres" => postgres.merge("app_user" => "/srv/data/pg") })
+    expect(request).not_to be_valid
+    expect(request.errors[:base]).to include("postgres's app_user is on /srv/data, which change ##{deleting.id} deletes")
+    expect(form(inputs: { "postgres" => postgres.merge("app_user" => "/srv/database") }).tap(&:validate).errors[:base].grep(/deletes/)).to be_empty
+  end
+
   it "parses the backup agent's choice, time and count inputs, keeping a count that isn't a number for the catalog to refuse (P5-AGENT)" do
     backup = { "method" => "pgbackrest", "databases" => "shadetree_staging", "interval" => "weekly", "at" => "02:30", "keep_full" => "6" }
     request = form(selected: { "docker" => "1", "postgres" => "1", "backup_agent" => "1" }, inputs: { "postgres" => postgres, "backup_agent" => backup })

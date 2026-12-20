@@ -30,7 +30,7 @@
           <% if errors[:size_gb].any? %><span id="volume_change_request_size_gb_error" class="text-xs text-fail"><%= errors[:size_gb].first %></span><% end %>
         </div>
         <% if form.powers_off? %>
-          <p class="hint" id="volume_change_powers_off"><%= status(:warn, "Powers #{form.instance.name} off") %> ESXi grows a disk only with its instance off: the worker shuts it down for the apply and starts it again straight after. Approval asks you to confirm.</p>
+          <div class="hint space-y-1" id="volume_change_powers_off"><p><%= status(:warn, "Powers #{form.instance.name} off") %></p><p>ESXi grows a disk only with its instance off: the worker shuts it down for the apply and starts it again straight after. Approval asks you to confirm.</p></div>
         <% end %>
       <% else %>
         <div class="notice-alert" role="note"><p>The apply deletes <span class="font-mono"><%= volume.path %></span> and everything on it. This can't be undone.<%= " It is unmounted first." if form.instance %></p></div>

@@ -16,6 +16,17 @@ class Volume < ApplicationRecord
     current.where(tenant: tenants, instance_name: names).order(:name).group_by { [ _1.tenant, _1.instance_name ] }.transform_values { |found| found.map(&:mount) }
   end
 
+  # The services whose inputs name a path on the volume mounted at mount: [role, input] pairs, from services
+  # ({ role => { input => value } }, a services file's). Until VOLUME-ROLES records where a role keeps its data, an input
+  # naming the mount or a path under it (VOLUME-DISKS part 3): what a Delete is refused for (owner, 2026-12-19).
+  def self.users(services, mount)
+    services.to_h.flat_map do |role, inputs|
+      inputs.to_h.filter_map { |input, value| [ role, input ] if value.to_s == mount || value.to_s.start_with?("#{mount}/") }
+    end
+  end
+
+  def self.users_sentence(users, mount) = "#{users.map { |role, input| "#{role}'s #{input}" }.to_sentence} #{users.one? ? 'is' : 'are'} on #{mount}"
+
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"
 

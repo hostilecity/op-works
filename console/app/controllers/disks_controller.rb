@@ -113,9 +113,13 @@ class DisksController < ApplicationController
     by_key = instances.index_by { [ _1.tenant, _1.name ] }
     filesystems = ->(instance) { instance ? sizes.fetch([ instance.tenant, instance.name ], []) : [] }
     system = instances.map { helpers.system_disk_row(_1, filesystems.(_1)) }
-    pending, taken = pending_volume_rows(by_key)
+    current_volumes = Volume.current.order(:name, :path).to_a
+    pending, taken = pending_volume_rows(by_key, current_volumes)
+    # The services using each attached volume, which disable its Delete: every instance's recorded services, read once.
+    services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
+    @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount) ] }
     changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
-    kept = Volume.current.order(:name, :path).reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
+    kept = current_volumes.reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
       instance = volume.instance_name && by_key[[ volume.tenant, volume.instance_name ]]
       next unless instance || volume.volumes_file
 
@@ -133,11 +137,12 @@ class DisksController < ApplicationController
 
   # Rows for the volumes open changes add or attach, and the unattached volumes those attaches take ([tenant, path]): a
   # change's new volume is one its instance file has that its instance doesn't yet.
-  def pending_volume_rows(by_key)
+  def pending_volume_rows(by_key, current_volumes)
     rows, taken = [], []
+    attached = current_volumes.select(&:instance_name).group_by { [ _1.tenant, _1.instance_name ] }
     ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_KINDS).order(:id).each do |change|
       instance = by_key[[ change.root, change.instance_name ]] or next
-      have = Volume.current.where(tenant: change.root, instance_name: instance.name).pluck(:path)
+      have = attached.fetch([ change.root, instance.name ], []).map(&:path)
       Array(change.files.first.dig("write", "volumes")).reject { have.include?(_1["path"]) }.each do |added|
         taken << [ change.root, added["path"] ] if change.kind == "volume_attach"
         rows << DisksHelper::VolumeRow.new(name: added["name"], instance:, volume: nil, size_gb: added["size_gb"], filesystem: nil,

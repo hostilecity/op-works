@@ -249,6 +249,17 @@ class ChangeRequest < ApplicationRecord
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
 
+  # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, is on
+  # the volume (Volume.users; owner, 2026-12-19). Checked when it is opened and here; the apply checks main's file again
+  # just before the unmount (Runs::VolumeSequence).
+  def volume_in_use
+    return nil unless kind == "volume_delete" && attached_volume?
+
+    mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
+    users = Volume.users(InstanceService.find_by(tenant: root, name: instance_name)&.services, mount)
+    "#{Volume.users_sentence(users, mount)}: it can't be deleted while a service uses it. Reject this change." if users.any?
+  end
+
   # The size a Grow asks for.
   def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
 
@@ -405,6 +416,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
+      next false if volume_in_use
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal

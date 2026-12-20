@@ -249,6 +249,11 @@ module Runs
   def fail_change(run, message)
     from = { "propose" => "proposing", "apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
+    # A Grow's sequence stopped with its instance powered off (Runs::VolumeSequence): said loudly, and the change's next
+    # run powers it on first.
+    if change.volume_powered_off_at
+      message = "#{message} #{change.instance_name} may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client."
+    end
     from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)
   end
 

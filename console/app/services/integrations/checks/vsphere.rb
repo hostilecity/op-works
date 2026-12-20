@@ -15,7 +15,7 @@ module Integrations
                   VirtualMachine.Interact.PowerOn Datastore.AllocateSpace Network.Assign Resource.AssignVMToPool VirtualMachine.Interact.Reset].freeze
       # What volumes need beyond Terraform (VOLUME-DISKS part 3, ADR 0017; owner, 2026-12-20), by the names the host
       # client shows: reading an unattached volume's size with the datastore's browser, and shutting a guest down for an
-      # attached volume's Grow.
+      # attached volume's Grow (owner, 2026-12-20; powering it on again is VirtualMachine.Interact.PowerOn, in NEEDED).
       VOLUMES = { "Datastore.Browse" => "Datastore > Browse datastore", "VirtualMachine.Interact.PowerOff" => "Virtual machine > Interaction > Power off" }.freeze
       FORBIDDEN = /\A(?:Host\.Config\.|Authorization\.|Global\.Settings\z|Global\.Licenses\z|Sessions\.TerminateSession\z)/
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).

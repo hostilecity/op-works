@@ -51,10 +51,12 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        restore_power!(change, log) # an instance an earlier run powered off for a Grow (Runs::VolumeSequence)
         refuse_held!(change) # at once, and again once CI has passed: a move may have taken the root meanwhile
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
+        unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = merge!(change, log) unless change.merged? || change.of_main?
 
         in_workspace(run) do |workspace|
@@ -70,7 +72,7 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
           end
 
-          volume_apply(change, run, log, workspace) { apply_roots(log, workspace, change.roots) }
+          volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)

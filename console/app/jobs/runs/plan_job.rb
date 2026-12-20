@@ -40,15 +40,18 @@ module Runs
     private
 
     # An unattached volume's size as vSphere has it (VOLUME-DISKS part 3): no VM reports it, and Terraform's state isn't
-    # trusted for it, so the datastore's browser reads each file (Datastore.Browse). Best effort: a reading that fails is
-    # logged, and the volume keeps its last, or none, which a Grow waits for.
+    # trusted for it, so the datastore's browser reads each file (Datastore.Browse), signed in once. Best effort: a
+    # reading that fails is logged, and that volume keeps its last, or none, which a Grow waits for.
     def read_unattached_sizes(run, log)
       volumes = Volume.unattached.where(tenant: run.root).order(:path).to_a
       return if volumes.empty?
 
       guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! })
-      volumes.each { _1.update!(real_gb: guest.file_disk_gb(_1.path)) }
-      log.console("Read #{volumes.size} unattached #{volumes.one? ? "volume's size" : "volumes' sizes"} from the datastore.")
+      found = guest.file_disk_gbs(volumes.map(&:path))
+      read = volumes.reject { found[_1.path].is_a?(VsphereGuestinfo::Error) }
+      read.each { _1.update!(real_gb: found[_1.path]) }
+      log.console("Read #{read.size} unattached #{read.one? ? "volume's size" : "volumes' sizes"} from the datastore.")
+      (volumes - read).each { log.console("Couldn't read #{_1.path}'s size from vSphere (#{found[_1.path].message.first(200)}).") }
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       log.console("Couldn't read unattached volumes' sizes from vSphere (#{e.message.first(200)}): check that the vSphere account has Datastore > Browse datastore.")
     end

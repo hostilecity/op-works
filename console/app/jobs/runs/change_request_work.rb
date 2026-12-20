@@ -104,11 +104,12 @@ module Runs
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
     # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
-    # A volume's Delete may delete that one volume; its Grow may grow it while its instance runs, as the worker powers the
-    # instance off for the apply (Runs::VolumeSequence).
+    # A volume's Delete may delete that one volume; an attached volume's Grow may grow it while its instance runs, as the
+    # worker powers the instance off for the apply (Runs::VolumeSequence).
     def refuse_disk_changes!(plan, change = nil)
       path = change&.volume_path
-      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing: change&.kind == "volume_grow" ? [ path ] : [])
+      growing = change&.kind == "volume_grow" && change.attached_volume? ? [ path ] : []
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:)
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -139,30 +140,37 @@ module Runs
     end
 
     # A volume's Grow changes its vsphere_virtual_disk's size in place to the size asked, and nothing else; its Delete
-    # deletes it and, when attached, updates its instance's VM to detach it, and nothing else (ADR 0017). Anything else
-    # on main is the owner's to apply first. A Grow whose disk the plan leaves alone is refused: state already records
-    # that size, though vSphere may not have it (a grow that failed on ESXi's lock, VOLUMES-SPIKE quirk 1).
+    # deletes it and, when attached, updates its instance's VM only to detach it (TerraformPlan#detaches_only?), and
+    # nothing else (ADR 0017). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
+    # refused: for a Grow, state already records that size, though vSphere may not have it (a grow that failed on ESXi's
+    # lock, VOLUMES-SPIKE quirk 1); for a Delete, nothing would delete it.
     def refuse_volume_plan!(plan, change)
       path = change.volume_path
+      grow = change.kind == "volume_grow"
       disk = plan.managed_changes.find { _1["type"] == "vsphere_virtual_disk" && Runs::TerraformPlan.volume_path((_1.dig("change", "before") || _1.dig("change", "after")).to_h["vmdk_path"]) == path }
-      if change.kind == "volume_grow" && disk.nil?
-        raise Runs::Failure.new("refused", "the plan leaves #{path} alone: Terraform's state already records #{change.grown_to} GB, though vSphere may not have it " \
-                                           "(a grow that failed). Grow it beyond #{change.grown_to} GB instead; nothing was changed")
-      end
+      refuse_untouched_volume!(change, path) if disk.nil? || (!grow && disk.dig("change", "actions") != %w[delete])
 
-      expected = change.kind == "volume_grow" ? %w[update] : %w[delete]
       vm = "module.#{change.instance_name}.vsphere_virtual_machine.this"
       wrong = plan.managed_changes.filter_map do |resource|
         actions, address = resource.dig("change", "actions"), resource["address"].to_s
-        next if resource.equal?(disk) && actions == expected && (change.kind == "volume_delete" || resource.dig("change", "after", "size") == change.grown_to)
-        next if change.kind == "volume_delete" && change.attached_volume? && address == vm && actions == %w[update]
+        next if resource.equal?(disk) && (!grow || (actions == %w[update] && resource.dig("change", "after", "size") == change.grown_to))
+        next if !grow && change.attached_volume? && address == vm && actions == %w[update] && plan.detaches_only?(resource, path)
 
         "#{actions.join(' and ')} #{address}"
       end
       return if wrong.empty?
 
-      raise Runs::Failure.new("refused", "a volume's #{change.kind == 'volume_grow' ? 'Grow' : 'Delete'} changes only #{path}, but the plan would #{wrong.first(3).to_sentence}: " \
-                                         "apply main first, then Plan again; nothing was changed", plan_again: true)
+      raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}#{' and its detach' unless grow}, but the plan would " \
+                                         "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    def refuse_untouched_volume!(change, path)
+      if change.kind == "volume_grow"
+        raise Runs::Failure.new("refused", "the plan leaves #{path} alone: Terraform's state already records #{change.grown_to} GB, though vSphere may not have it " \
+                                           "(a grow that failed). Grow it beyond #{change.grown_to} GB instead; nothing was changed")
+      end
+
+      raise Runs::Failure.new("refused", "the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
     end
 
     # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an

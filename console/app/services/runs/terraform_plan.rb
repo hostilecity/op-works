@@ -165,6 +165,27 @@ module Runs
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
+    # The instance a volume's file is attached to, as the refreshed VMs show it (attached_volumes), or nil: what a Grow's
+    # power sequence goes by (Runs::VolumeSequence), not the shape of the change's files.
+    def attached_instance(path) = attached_volumes.dig(self.class.volume_path(path), :instance)
+
+    # Whether a VM's in-place update (a resource change) only detaches the volume at path, for its Delete (ADR 0017):
+    # every other setting and every other disk as before, the volume's disk gone. A setting only known after the apply
+    # (after_unknown) is the provider's, not the change's.
+    def detaches_only?(change, path)
+      path = self.class.volume_path(path)
+      before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
+      unknown = change.dig("change", "after_unknown").to_h
+      return false if differing(before.except("disk"), after.except("disk"), unknown).any?
+
+      old = Array(before["disk"]).map(&:to_h)
+      kept = old.reject { attached?(_1) && self.class.volume_path(_1["path"]) == path }
+      now = Array(after["disk"]).map(&:to_h)
+      return false unless kept.size == old.size - 1 && kept.size == now.size
+
+      kept.zip(now, Array(unknown["disk"])).all? { |was, is, computed| differing(was, is, computed).empty? }
+    end
+
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
     # Each managed resource the plan changes or imports, as resource_changes has it (TENANT-MOVE's move check).
@@ -258,6 +279,11 @@ module Runs
         return "#{old['label'].inspect}'s #{others.first(3).to_sentence} would change" if others.any?
       end
       nil
+    end
+
+    def differing(old, new, unknown)
+      computed = unknown.is_a?(Hash) ? unknown.select { _2 == true }.keys : []
+      ((old.keys | new.keys) - computed).select { old[_1] != new[_1] }
     end
 
     def changed_settings(old, new, unknown)

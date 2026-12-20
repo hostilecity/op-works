@@ -176,5 +176,24 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(dialog.at_css("#volume_change_refused").text).to eq("postgres's data_dir is on /srv/data: it can't be deleted while a service uses it")
       expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
     end
+
+    it "is refused while a services change of its instance is open, and again at approval when a service's input came onto it since" do
+      services = ChangeRequest.new(root: "legacy/fleet", title: "Services", state: "waiting_for_approval", kind: "services", target_path: Generated::ServicesFile.path_for("legacy/fleet", "db-1"),
+                                   files: [ { "services" => { "name" => "db-1", "services" => {} } } ], **ChangeRequest.requested_by(operator))
+      services.save!(validate: false) # its catalog isn't this spec's
+      get disks_path(delete_volume: db_data.id)
+      expect(dialog.at_css("#volume_change_refused").text).to include("Change ##{services.id} changes db-1's services: finish it first.")
+      services.update_columns(state: "rejected")
+      delete(db_data)
+      change = ChangeRequest.order(:id).last
+      change.update!(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40, base_sha: "a" * 40)
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => { "data_root" => "/srv/data/docker" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      post approve_change_request_path(change), params: { plan_hash: "p" * 64, power_off: "1", second_factor_code: totp_code(secret, offset: 1) }
+      expect(flash[:alert]).to eq("Nothing was approved: docker's data_root is on /srv/data: it can't be deleted while a service uses it. Reject this change.")
+      expect(change.reload.state).to eq("waiting_for_approval")
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+      InstanceService.where(name: "db-1").delete_all
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
+    end
   end
 end

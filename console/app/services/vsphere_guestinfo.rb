@@ -114,19 +114,23 @@ class VsphereGuestinfo
   # The size in GB of a disk file on the datastore, attached or not, read with the datastore's browser
   # (SearchDatastore_Task, Datastore.Browse); nil when there is no such file.
   def file_disk_gb(path)
+    found = file_disk_gbs([ path ]).fetch(path)
+    raise found if found.is_a?(Error)
+
+    found
+  end
+
+  # Each disk file's size, as file_disk_gb, signed in once: path => GB, nil when there is no such file, or the Error
+  # its search raised, so one that fails doesn't stop the others. Raises Error when the datastore itself can't be read.
+  def file_disk_gbs(paths)
     connected do |content|
       datastore = find(text(content, "searchIndex"), "#{DATACENTER}/datastore/#{DATASTORE}") or raise Error, "the host has no datastore #{DATASTORE}"
       browser = object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
-      folder, file = File.split(path)
-      task = soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
-                  "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
-                  "<vim25:query xsi:type=\"vim25:VmDiskFileQuery\"><vim25:details><vim25:diskType>false</vim25:diskType><vim25:capacityKb>true</vim25:capacityKb>" \
-                  "<vim25:hardwareVersion>false</vim25:hardwareVersion></vim25:details></vim25:query><vim25:details><vim25:fileType>true</vim25:fileType>" \
-                  "<vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
-                  "<vim25:matchPattern>#{x(file)}</vim25:matchPattern></vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
-      result = wait_task(content, task)
-      found = result.xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
-      found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+      paths.index_with do |path|
+        search_disk(content, browser, path)
+      rescue Error => e
+        e
+      end
     end
   end
 
@@ -134,6 +138,18 @@ class VsphereGuestinfo
   DISK_PATH = ->(name) { name.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/") }
 
   private
+
+  def search_disk(content, browser, path)
+    folder, file = File.split(path)
+    task = soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
+                "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
+                "<vim25:query xsi:type=\"vim25:VmDiskFileQuery\"><vim25:details><vim25:diskType>false</vim25:diskType><vim25:capacityKb>true</vim25:capacityKb>" \
+                "<vim25:hardwareVersion>false</vim25:hardwareVersion></vim25:details></vim25:query><vim25:details><vim25:fileType>true</vim25:fileType>" \
+                "<vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
+                "<vim25:matchPattern>#{x(file)}</vim25:matchPattern></vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
+    found = wait_task(content, task).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
+    found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+  end
 
   # A whole number of GB, from KB, or the exact figure when it isn't whole; nil for none.
   def gb(kb)

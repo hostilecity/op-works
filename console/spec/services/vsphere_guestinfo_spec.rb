@@ -190,6 +190,14 @@ RSpec.describe VsphereGuestinfo do
       expect(a_request(:post, sdk).with(body: %r{<vim25:inventoryPath>ha-datacenter/datastore/datastore1</vim25:inventoryPath>})).to have_been_made
       expect(a_request(:post, sdk).with(body: %r{<vim25:_this type="HostDatastoreBrowser">ha-browser</vim25:_this><vim25:datastorePath>\[datastore1\] volumes/web-old</vim25:datastorePath>.*VmDiskFileQuery.*<vim25:matchPattern>data.vmdk</vim25:matchPattern>}m)).to have_been_made
       expect(reader.file_disk_gb("volumes/web-old/logs.vmdk")).to be_nil
+      logins = a_request(:post, sdk).with(body: /<vim25:Login>/)
+      expect(logins).to have_been_made.times(2)
+      task("error", reason: "NoPermission")
+      found = reader.file_disk_gbs(%w[volumes/web-old/data.vmdk volumes/web-old/logs.vmdk])
+      expect(found.transform_values { _1.is_a?(described_class::Error) ? _1.message : _1 }).to eq("volumes/web-old/data.vmdk" => "the host's task failed: NoPermission",
+                                                                                                "volumes/web-old/logs.vmdk" => "the host's task failed: NoPermission")
+      expect(logins).to have_been_made.times(3) # both, signed in once
+      expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host's task failed: NoPermission")
       no_vm
       expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host has no datastore datastore1")
     end

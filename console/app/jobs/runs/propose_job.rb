@@ -21,6 +21,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
         next propose_joined(change, run, log) if change.joined_from && !change.merged?

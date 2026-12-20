@@ -5,13 +5,59 @@ require "rails_helper"
 RSpec.describe "Volume Grow and Delete runs" do
   include_context "terraform stand-ins"
 
+  # vSphere as the sequence sees one VM: its power state, a shutdown that takes polls, the disk sizes read in turn, and
+  # errors: an exception raised on every call of a method, or a list of them (nil for none) taken one per call.
+  class FakeEsxi
+    attr_accessor :state, :sizes, :boots, :shutdown_polls, :errors
+    attr_reader :calls
+
+    def initialize
+      @state = "poweredOn"
+      @sizes = [ 100, 200 ]
+      @boots = true
+      @shutdown_polls = 1
+      @errors = {}
+      @calls = []
+    end
+
+    def power_state(vm) = call(:power_state, vm) { settle || @state }
+    def shutdown_guest(vm) = call(:shutdown_guest, vm) { @shutting = @shutdown_polls }
+
+    def power_on(vm) = call(:power_on, vm) { @state = "poweredOn" if @state }
+    def tools_running?(vm) = call(:tools_running?, vm) { @boots }
+    def attached_disk_gb(vm, _path) = call(:attached_disk_gb, vm) { size }
+    def file_disk_gb(path) = call(:file_disk_gb, path) { size }
+
+    def called = calls.map(&:first)
+
+    private
+
+    def settle
+      return nil unless @shutting && (@shutting -= 1) <= 0
+
+      @shutting = nil
+      @state = "poweredOff"
+      nil
+    end
+
+    def size = @sizes.size > 1 ? @sizes.shift : @sizes.first
+
+    def call(name, *args)
+      @calls << [ name, *args ]
+      error = @errors[name].is_a?(Array) ? @errors[name].shift : @errors[name]
+      raise error if error
+
+      yield
+    end
+  end
+
   let(:merge_sha) { "c" * 40 }
   let(:path) { "volumes/db-1/data.vmdk" }
   let(:values) do
     { "name" => "db-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "disk_uuid" => true }
   end
   let(:data) { { "name" => "data", "size_gb" => 100, "unit" => 1, "path" => path } }
-  let(:guest) { instance_double(VsphereGuestinfo, power_state: "poweredOn", shutdown_guest: true, power_on: true, tools_running?: true, attached_disk_gb: 100, file_disk_gb: 50) }
+  let(:esxi) { FakeEsxi.new }
   let!(:checks) { stub_ci(ci_passed) }
   let!(:merge) do
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
@@ -20,7 +66,7 @@ RSpec.describe "Volume Grow and Delete runs" do
 
   before do
     answer("head", merge_sha)
-    allow(VsphereGuestinfo).to receive(:new).and_return(guest)
+    allow(VsphereGuestinfo).to receive(:new).and_return(esxi)
     allow_any_instance_of(Runs::ApplyJob).to receive(:sleep) # rubocop:disable RSpec/AnyInstance
   end
 
@@ -41,9 +87,12 @@ RSpec.describe "Volume Grow and Delete runs" do
       "resource_changes" => [ change, *extra ] }
   end
 
-  def detach = { "address" => "module.db-1.vsphere_virtual_machine.this", "module_address" => "module.db-1", "mode" => "managed", "type" => "vsphere_virtual_machine",
-                 "change" => { "actions" => %w[update], "before" => { "disk" => [ { "label" => "disk0", "size" => 60 }, { "label" => "volume-data", "attach" => true, "path" => path, "unit_number" => 1 } ] },
-                               "after" => { "disk" => [ { "label" => "disk0", "size" => 60 } ] }, "after_unknown" => { "disk" => [ {} ] } } }
+  # db-1's VM losing the volume's disk; changed: anything else that changes with it.
+  def detach(changed = {}, disks: [ { "label" => "disk0", "size" => 60 } ])
+    before = { "num_cpus" => 2, "memory" => 4096, "disk" => [ { "label" => "disk0", "size" => 60 }, { "label" => "volume-data", "attach" => true, "path" => path, "unit_number" => 1 } ] }
+    { "address" => "module.db-1.vsphere_virtual_machine.this", "module_address" => "module.db-1", "mode" => "managed", "type" => "vsphere_virtual_machine",
+      "change" => { "actions" => %w[update], "before" => before, "after" => before.except("disk").merge(changed, "disk" => disks), "after_unknown" => { "disk" => [ {} ] } } }
+  end
 
   def approved(kind, files, json, volume: path)
     plan_json(json)
@@ -55,11 +104,17 @@ RSpec.describe "Volume Grow and Delete runs" do
     change
   end
 
-  def vm_access! = Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+  def vm_access! = Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
 
   def apply!(change)
     Runs::ApplyJob.perform_now(change.apply_run.id)
     change.reload
+  end
+
+  def again!(change)
+    change.update_columns(state: "applying", failure: nil, merge_sha: nil)
+    change.apply_run.update_columns(state: "queued")
+    apply!(change)
   end
 
   def grow_attached(json = plan(%w[update]))
@@ -70,103 +125,175 @@ RSpec.describe "Volume Grow and Delete runs" do
     it "shuts the guest down, applies, powers it on, waits for its boot and confirms the size, then grows the filesystem in a run of its own" do
       change = grow_attached
       expect(change.needs_power_off).to be(true) # the plan shows it; approval confirmed it
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOn", "poweredOff")
-      allow(guest).to receive(:attached_disk_gb).and_return(100, 200)
-      allow(guest).to receive(:tools_running?).and_return(false, true)
-      expect(apply!(change).state).to eq("applied")
-      expect(guest).to have_received(:shutdown_guest).with("db-1").ordered
-      expect(guest).to have_received(:power_on).with("db-1").ordered
+      allow(esxi).to receive(:tools_running?).and_return(false, true)
+      expect(apply!(change)).to have_attributes(state: "applied", volume_powered_off_at: nil)
+      expect(esxi.called).to eq(%i[attached_disk_gb power_state shutdown_guest power_state power_on power_state attached_disk_gb])
+      expect(esxi).to have_received(:tools_running?).twice
       expect(tool_calls("terraform", "apply").size).to eq(1)
-      run = change.apply_run
-      expect(lines(run)).to include("vSphere has #{path} at 100 GB.", "Shutting db-1's guest down for the grow.", "db-1 is powered off.", "Powered db-1 on.", "db-1 has booted.",
-                                    "vSphere has #{path} at 200 GB now.", "Mounting db-1's volumes with Ansible, in a run of its own.")
+      expect(lines(change.apply_run)).to include("vSphere has #{path} at 100 GB.", "Shutting db-1's guest down for the grow.", "db-1 is powered off.", "Powered db-1 on.",
+                                                 "db-1 has booted.", "vSphere has #{path} at 200 GB now.", "Mounting db-1's volumes with Ansible, in a run of its own.")
       expect(Run.find_by!(job_type: "volumes").parameters).to eq("tenant" => "legacy/fleet", "instance" => "db-1")
     end
 
-    it "takes an instance off already as it is" do
+    it "grows an instance that is off already and leaves it off" do
       change = grow_attached(plan(%w[update], power: "poweredOff"))
-      allow(guest).to receive(:power_state).and_return("poweredOff")
-      allow(guest).to receive(:attached_disk_gb).and_return(100, 200)
-      expect(apply!(change).state).to eq("applied")
-      expect(guest).not_to have_received(:shutdown_guest)
-      expect(lines(change.apply_run)).to include("db-1 is off already.")
+      esxi.state = "poweredOff"
+      expect(apply!(change)).to have_attributes(state: "applied", volume_powered_off_at: nil)
+      expect(esxi.called).not_to include(:shutdown_guest, :power_on)
+      expect(lines(change.apply_run)).to include("db-1 was off before the grow and stays off: its filesystem grows once it is on and the volumes step runs.")
     end
 
     it "powers the instance on even when the apply fails, and fails with the apply's reason" do
       change = grow_attached
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
       answer("apply_fails", "")
-      expect(apply!(change).state).to eq("failed")
-      expect(guest).to have_received(:power_on).with("db-1")
+      expect(apply!(change)).to have_attributes(state: "failed", volume_powered_off_at: nil)
+      expect(esxi.state).to eq("poweredOn")
       expect(change.failure).to include("terraform")
     end
 
-    it "fails loudly, saying the instance is off, when it can't power it on, whether the apply grew the volume or not" do
+    it "powers the instance on when the run is ended mid-apply, and the run stops quietly" do
       change = grow_attached
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
-      allow(guest).to receive(:power_on).and_raise(VsphereGuestinfo::Error, "the host's task failed: no")
-      expect(apply!(change).failure).to eq("db-1 is powered off: the volume was grown, but powering it on failed (the host's task failed: no). Power it on in ESXi's host client now")
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
-      answer("apply_fails", "")
-      expect(apply!(change).failure).to start_with("db-1 is powered off: the apply failed (")
-      allow(guest).to receive(:power_on).and_return(false)
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      expect(apply!(change).failure).to include("db-1 is powered off", "(no VM called db-1)")
+      allow_any_instance_of(Runs::ApplyJob).to receive(:apply_roots) do # rubocop:disable RSpec/AnyInstance
+        change.apply_run.update_columns(state: "cancelled")
+        raise Runs::Ended
+      end
+      apply!(change)
+      expect(esxi.called.last(2)).to eq(%i[power_on power_state])
+      expect(change).to have_attributes(volume_powered_off_at: nil)
+      expect(esxi.state).to eq("poweredOn")
     end
 
-    it "applies nothing when the guest won't shut down, can't be asked to, isn't on, or vSphere has no such VM" do
+    it "fails loudly, saying the instance is off, when it can't power it on, and the change's next run powers it on first" do
+      change = grow_attached
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("the host's task failed: no")
+      expect(apply!(change).failure).to eq("db-1 is powered off: the volume was grown, but powering it on failed (the host's task failed: no). Power it on in ESXi's host client now")
+      expect(change.volume_powered_off_at).to be_present
+      expect(again!(change).failure).to eq("db-1 may be powered off: an earlier run powered it off for this grow, and powering it on failed (the host's task failed: no). " \
+                                           "Power it on in ESXi's host client, then try again")
+      expect(tool_calls("terraform", "apply").size).to eq(1)
+      esxi.errors = {}
+      esxi.sizes = [ 200 ]
+      expect(again!(change).failure).to include("vSphere has #{path} at 200 GB already")
+      expect(lines(change.apply_run)).to include("An earlier run powered db-1 off for this grow and didn't power it on again.", "Powered db-1 on.")
+      expect(change.reload.volume_powered_off_at).to be_nil
+
+      answer("apply_fails", "")
+      esxi.sizes = [ 100 ]
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("no")
+      expect(again!(change).failure).to start_with("db-1 is powered off: the apply didn't finish (")
+      esxi.errors = { power_state: [ nil, nil, VsphereGuestinfo::Error.new("gone") ] }
+      esxi.state = "poweredOn"
+      change.update_columns(volume_powered_off_at: nil)
+      expect(again!(change).failure).to match(/\Adb-1 is powered off: the apply didn't finish \(.+\), and powering it on failed \(gone\)\. Power it on in ESXi's host client now\z/)
+    end
+
+    it "powers it on, or says it is on already, from the next propose run, before anything is planned" do
+      change = grow_attached
+      allow_any_instance_of(Runs::ProposeJob).to receive(:recover_merge).and_raise(Runs::Failure.new("refused", "stop here")) # rubocop:disable RSpec/AnyInstance
+      propose = lambda do
+        change.update_columns(state: "proposing", failure: nil)
+        run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
+        Runs::ProposeJob.perform_now(run.id)
+        change.reload
+        run
+      end
+      change.update_columns(volume_powered_off_at: Time.current)
+      esxi.state = "poweredOff"
+      propose.()
+      expect(change).to have_attributes(volume_powered_off_at: nil, failure: "stop here")
+      expect(esxi.state).to eq("poweredOn")
+      change.update_columns(volume_powered_off_at: Time.current)
+      expect(lines(propose.())).to include("db-1 is poweredOn.")
+      change.update_columns(volume_powered_off_at: Time.current)
+      esxi.state = nil # no VM
+      propose.()
+      expect(change.failure).to start_with("db-1 may be powered off: an earlier run powered it off for this grow, and powering it on failed (no VM called db-1)")
+      esxi.state = "poweredOff"
+      allow(esxi).to receive(:power_on).and_return(true) # the task succeeded, yet it is still off
+      propose.()
+      expect(change.failure).to include("(it is poweredOff after the power-on)")
+    end
+
+    it "says the instance may be off when the worker stops mid-grow and its run is recovered" do
+      change = grow_attached
+      change.update_columns(volume_powered_off_at: Time.current)
+      change.apply_run.update_columns(state: "running", heartbeat_at: 1.hour.ago)
+      Runs.recover_interrupted!
+      expect(change.reload.failure).to end_with("db-1 may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client.")
+    end
+
+    # Once the guest was asked to shut down, every way out powers it on again if it is off, or says it may be off and
+    # keeps the record for the change's next run. There is no hard power-off.
+    it "applies nothing when the guest won't shut down, and powers it on again or says it may be off" do
       stub_const("Runs::VolumeSequence::SHUTDOWN_WAIT", 0.seconds)
       change = grow_attached
-      expect(apply!(change).failure).to eq("db-1 didn't shut down within 0 seconds: nothing was applied. Look at it in ESXi's host client")
-      expect(tool_calls("terraform", "apply")).to be_empty
-      retry_apply = lambda do
-        change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-        change.apply_run.update_columns(state: "queued")
-        apply!(change).failure
-      end
-      allow(guest).to receive(:shutdown_guest).and_raise(VsphereGuestinfo::Error, "the host answered HTTP 500: tools not running")
-      expect(retry_apply.()).to eq("couldn't shut db-1 down (the host answered HTTP 500: tools not running): nothing was applied")
-      allow(guest).to receive(:power_state).and_return("suspended")
-      expect(retry_apply.()).to eq("db-1 is suspended: power it on or off first. Nothing was applied")
-      allow(guest).to receive(:power_state).and_return(nil)
-      expect(retry_apply.()).to eq("vSphere has no VM called db-1: nothing was applied")
+      esxi.sizes = [ 100 ]
+      esxi.shutdown_polls = Float::INFINITY
+      expect(apply!(change).failure).to eq("db-1: it didn't shut down within 0 seconds. Nothing was applied, and db-1 may still power off, as its guest was asked to shut down. " \
+                                           "Look at it in ESXi's host client; this change's next run powers it on if it is off")
+      expect(change.volume_powered_off_at).to be_present
+      esxi.shutdown_polls = 2 # down just after the wait
+      expect(again!(change).failure).to eq("db-1's guest went down, but it didn't shut down within 0 seconds: it was powered on again, and nothing was applied")
+      expect([ esxi.state, change.volume_powered_off_at ]).to eq([ "poweredOn", nil ])
+      esxi.errors[:shutdown_guest] = VsphereGuestinfo::Error.new("the host answered HTTP 500: tools not running")
+      expect(again!(change).failure).to start_with("db-1: asking it to shut down failed (the host answered HTTP 500: tools not running). Nothing was applied, and db-1 may still")
+      esxi.errors = { shutdown_guest: Integrations::Http::Unreachable.new("timed out"), power_state: [ nil, Integrations::Http::Unreachable.new("timed out") ] }
+      change.update_columns(volume_powered_off_at: nil)
+      expect(again!(change).failure).to eq("db-1: asking it to shut down failed (timed out), and its power state can't be read (timed out). Nothing was applied, and db-1 may be " \
+                                           "powered off: power it on in ESXi's host client if it is; this change's next run does if it can")
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
-    it "fails when the guest doesn't boot, or its boot can't be read, saying it was powered on" do
+    it "applies nothing to an instance that is suspended, gone, unreadable, or runs the console" do
+      change = grow_attached
+      esxi.sizes = [ 100 ]
+      esxi.state = "suspended"
+      expect(apply!(change).failure).to eq("db-1 is suspended: power it on or off first. Nothing was applied")
+      esxi.state = nil
+      expect(again!(change).failure).to eq("vSphere has no VM called db-1: nothing was applied")
+      esxi.state = "poweredOn"
+      esxi.errors[:power_state] = VsphereGuestinfo::Error.new("the host answered HTTP 503")
+      expect(again!(change).failure).to eq("couldn't read db-1's power state (the host answered HTTP 503): nothing was applied")
+      esxi.errors = {}
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      expect(again!(change).failure).to eq("db-1 runs the console: growing its volume would power it off mid-apply. Nothing was applied")
+      expect(esxi.called).not_to include(:shutdown_guest)
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    it "keeps the grow when the guest is slow to boot or its size can't be read after, saying so" do
       stub_const("Runs::VolumeSequence::BOOT_WAIT", 0.seconds)
       change = grow_attached
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
-      allow(guest).to receive(:tools_running?).and_return(false)
-      expect(apply!(change).failure).to eq("db-1 was powered on, but its guest tools didn't start within 0 seconds: look at its console in ESXi's host client")
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
-      allow(guest).to receive(:tools_running?).and_raise(Integrations::Http::Unreachable, "timed out")
-      expect(apply!(change).failure).to eq("db-1 was powered on, but its boot couldn't be read (timed out)")
+      esxi.boots = false
+      expect(apply!(change).state).to eq("applied")
+      expect(lines(change.apply_run)).to include("db-1 was powered on, but its guest tools didn't start within 0 seconds: look at its console in ESXi's host client. " \
+                                                 "If the volumes step fails meanwhile, Retry it once db-1 is up.")
+      esxi.errors = { tools_running?: Integrations::Http::Unreachable.new("timed out"), attached_disk_gb: [ nil, VsphereGuestinfo::Error.new("busy") ] }
+      esxi.sizes = [ 100 ]
+      again!(change)
+      expect(change.state).to eq("applied")
+      expect(lines(change.apply_run)).to include("db-1 was powered on, but whether it booted couldn't be read (timed out).",
+                                                 "The apply finished, but #{path}'s size couldn't be read from vSphere afterwards (busy): Disks shows it after the next plan.")
     end
 
     it "refuses a size no more than vSphere's before anything is done, and fails when vSphere's size after isn't the one asked" do
       change = grow_attached
-      allow(guest).to receive(:attached_disk_gb).and_return(200)
+      esxi.sizes = [ 200 ]
       expect(apply!(change).failure).to eq("vSphere has #{path} at 200 GB already: grow it beyond 200 GB. Nothing was changed")
-      expect(guest).not_to have_received(:shutdown_guest)
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      allow(guest).to receive(:power_state).and_return("poweredOn", "poweredOff")
-      allow(guest).to receive(:attached_disk_gb).and_return(100, 100)
-      expect(apply!(change).failure).to eq("vSphere has #{path} at 100 GB after the apply, not 200 GB: Terraform's state may record a size the disk hasn't. Grow it again beyond 200 GB")
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      allow(guest).to receive(:attached_disk_gb).and_return(nil)
-      expect(apply!(change).failure).to eq("vSphere has no disk at #{path}: nothing was changed")
-      allow(guest).to receive(:attached_disk_gb).and_raise(VsphereGuestinfo::Error, "the host answered HTTP 500")
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      expect(apply!(change).failure).to eq("couldn't read #{path}'s size from vSphere (the host answered HTTP 500): nothing was changed")
+      expect(esxi.called).not_to include(:shutdown_guest)
+      esxi.sizes = [ 100 ]
+      expect(again!(change).failure).to eq("the apply finished, but vSphere has #{path} at 100 GB, not 200 GB: Terraform's state now records 200 GB, which the disk hasn't. " \
+                                           "Grow it beyond 200 GB to set it right")
+      esxi.sizes = [ nil ]
+      expect(again!(change).failure).to eq("vSphere has no disk at #{path}: nothing was changed")
+      esxi.errors[:attached_disk_gb] = VsphereGuestinfo::Error.new("the host answered HTTP 500")
+      expect(again!(change).failure).to eq("couldn't read #{path}'s size from vSphere (the host answered HTTP 500): nothing was changed")
+    end
+
+    it "goes by what the plan says the volume is attached to" do
+      change = approved("volume_grow", [ { "volumes" => { "name" => "db-1", "volumes" => [ data.except("unit").merge("size_gb" => 200) ] } } ], plan(%w[update], power: "poweredOff"))
+      expect(apply!(change).failure).to eq("the plan has #{path} attached to db-1, which the change doesn't: nothing was changed")
+      expect(esxi.called).to be_empty
     end
   end
 
@@ -174,16 +301,15 @@ RSpec.describe "Volume Grow and Delete runs" do
     unattached = "volumes/web-old/data.vmdk"
     files = [ { "volumes" => { "name" => "web-old", "volumes" => [ { "name" => "data", "size_gb" => 80, "path" => unattached } ] } } ]
     change = approved("volume_grow", files, plan(%w[update], before: 50, after: 80, attached: false, file_path: unattached), volume: unattached)
-    allow(guest).to receive(:file_disk_gb).and_return(50, 80)
+    esxi.sizes = [ 50, 80 ]
     expect(apply!(change).state).to eq("applied")
-    expect(guest).not_to have_received(:shutdown_guest)
-    expect(guest).not_to have_received(:power_on)
-    expect(guest).to have_received(:file_disk_gb).with(unattached).twice
+    expect(esxi.calls).to eq([ [ :file_disk_gb, unattached ], [ :file_disk_gb, unattached ] ])
     expect(Run.where(job_type: "volumes")).to be_empty
   end
 
   describe "an attached volume's Delete" do
     let(:ansible) { instance_double(Runs::VolumeAnsible) }
+    let(:finished) { Runs::AnsibleWork::Recap.new(ok: 3, changed: 2, unreachable: 0, failed: 0) }
 
     before do
       vm_access!
@@ -192,38 +318,61 @@ RSpec.describe "Volume Grow and Delete runs" do
 
     def deleting = approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach ]))
 
-    it "unmounts it first, then applies the one deletion and the detach" do
-      allow(ansible).to receive(:unmount).and_return(Runs::AnsibleWork::Recap.new(ok: 3, changed: 2, unreachable: 0, failed: 0))
+    it "unmounts it after CI and before the merge, then applies the one deletion and the detach" do
+      allow(ansible).to receive(:unmount) do
+        expect(merge).not_to have_been_requested
+        finished
+      end
       change = deleting
       expect(apply!(change).state).to eq("applied")
-      expect(ansible).to have_received(:unmount).with(anything, anything, "legacy/fleet", "db-1", "data")
-      expect(Runs::VolumeAnsible).to have_received(:new).with(run: change.apply_run, credentials: hash_including("vm_access"), ssh_user: "engineer")
+      expect(ansible).to have_received(:unmount).with(anything, anything, "legacy/fleet", "db-1", "data").once
+      expect(Runs::VolumeAnsible).to have_received(:new).with(run: change.apply_run, credentials: hash_including("vm_access"), ssh_user: "opsuser")
       expect(lines(change.apply_run)).to include("Unmounted data on db-1 and dropped its fstab line.")
       expect(tool_calls("terraform", "apply").size).to eq(1)
       expect(Run.where(job_type: "volumes")).to be_empty
     end
 
-    it "applies nothing when the unmount fails or prints no recap, or Instance access isn't set up" do
+    it "merges nothing when the unmount fails or prints no recap, and says main lacks the volume when it was merged already" do
       allow(ansible).to receive(:unmount).and_return(Runs::AnsibleWork::Recap.new(ok: 1, changed: 0, unreachable: 0, failed: 1, status: 2))
       change = deleting
-      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was applied. Read the log, then Plan again")
+      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then Plan again")
+      expect(merge).not_to have_been_requested
       allow(ansible).to receive(:unmount).and_return(nil)
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
+      expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then Plan again")
+      change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
-      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied. Read the log, then Plan again")
+      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main already lacks the volume, so its root's plans are refused until " \
+                                           "this Delete is applied. Read the log, fix it on the instance, then Retry with Plan again")
       expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    it "checks main's services file again just before the unmount" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      services = fake.join("files", Generated::ServicesFile.path_for("legacy/fleet", "db-1"))
+      services.dirname.mkpath
+      services.write("generated\n")
+      allow(ServiceCatalog).to receive(:new).and_return(instance_double(ServiceCatalog))
+      allow(Generated::ServicesFile).to receive(:read).and_return("postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {})
+      change = deleting
+      expect(apply!(change).failure).to eq("postgres's data_dir on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
+                                           "Read the log, then Plan again")
+      allow(Generated::ServicesFile).to receive(:read).and_raise(ServiceCatalog::Invalid, "edited")
+      expect(again!(change).failure).to start_with("db-1's services file on main doesn't check (edited), so whether a service uses /srv/data isn't known")
+      allow(Generated::ServicesFile).to receive(:read).and_return("docker" => { "data_root" => "/srv/database" })
+      expect(again!(change).state).to eq("applied")
+      expect(ansible).to have_received(:unmount).once
+    end
+
+    it "fails when Instance access isn't set up or its credential can't be opened" do
+      change = deleting
       access = Integration.for("vm_access")
       allow(Integration).to receive(:for).and_call_original
       allow(Integration).to receive(:for).with("vm_access").and_return(access)
       allow(access).to receive(:credential).and_raise(CredentialBox::Unreadable)
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to eq("a saved credential can't be opened by this worker: test the integrations in Settings")
       access.destroy!
       allow(Integration).to receive(:for).with("vm_access").and_call_original
-      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
-      change.apply_run.update_columns(state: "queued")
-      expect(apply!(change).failure).to eq("Instance access is not set up in Settings, Integrations: a volume's Delete unmounts it first")
+      expect(again!(change).failure).to eq("Instance access is not set up in Settings, Integrations: a volume's Delete unmounts it first")
     end
   end
 
@@ -235,28 +384,50 @@ RSpec.describe "Volume Grow and Delete runs" do
   end
 
   describe "the plan check" do
-    it "refuses a Grow whose plan leaves the disk alone, or changes anything else, and a Delete that deletes anything else" do
+    let(:other) { { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => %w[update] } } }
+
+    def refused(json)
+      ChangeRequest.update_all(state: "rejected")
+      apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], json)).failure
+    end
+
+    it "refuses a Grow whose plan leaves the disk alone, or changes anything else" do
       leaves = plan(%w[update])
       leaves["resource_changes"] = []
       change = grow_attached(leaves)
       expect(apply!(change).failure).to eq("the plan leaves #{path} alone: Terraform's state already records 200 GB, though vSphere may not have it (a grow that failed). " \
                                            "Grow it beyond 200 GB instead; nothing was changed")
-      other = { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => %w[update] } }
       ChangeRequest.update_all(state: "rejected")
       change = grow_attached(plan(%w[update], after: 300, extra: [ other ]))
       expect(apply!(change).failure).to eq("a volume's Grow changes only #{path}, but the plan would update vsphere_virtual_disk.db-1_data and update module.lb.cloudflare_record.this[0]: " \
                                            "apply main first, then Plan again; nothing was changed")
-      ChangeRequest.update_all(state: "rejected")
-      change = approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ other ]))
-      vm_access!
-      expect(apply!(change).failure).to eq("a volume's Delete changes only #{path}, but the plan would update module.lb.cloudflare_record.this[0]: apply main first, then Plan again; nothing was changed")
     end
 
-    it "refuses an attached volume's grow while its instance runs in any other change's plan" do
+    it "refuses a Delete that deletes nothing, or changes anything beyond its disk and its detach" do
+      vm_access!
+      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
+      only = "a volume's Delete changes only #{path} and its detach, but the plan would"
+      tail = "apply main first, then Plan again; nothing was changed"
+      vm = "update module.db-1.vsphere_virtual_machine.this"
+      expect(refused(plan(%w[delete], extra: [ other ]))).to eq("#{only} update module.lb.cloudflare_record.this[0]: #{tail}")
+      expect(refused(plan(%w[delete], extra: [ detach({ "num_cpus" => 8, "memory" => 65_536 }) ]))).to eq("#{only} #{vm}: #{tail}")
+      expect(refused(plan(%w[delete], extra: [ detach(disks: [ { "label" => "disk0", "size" => 80 } ]) ]))).to eq("#{only} #{vm}: #{tail}")
+      other_disk = { "address" => "vsphere_virtual_disk.db-1_logs", "mode" => "managed", "type" => "vsphere_virtual_disk",
+                     "change" => { "actions" => %w[delete], "before" => { "vmdk_path" => "volumes/db-1/logs.vmdk", "size" => 5 }, "after" => nil } }
+      expect(refused(plan(%w[delete], extra: [ detach, other_disk ]))).to include("The plan would delete volume volumes/db-1/logs.vmdk, which this change doesn't ask for")
+      nothing = plan(%w[delete], extra: [ detach ])
+      nothing["resource_changes"].shift
+      expect(refused(nothing)).to eq("the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
+      expect(refused(plan(%w[update], power: "poweredOff"))).to eq("the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
+    end
+
+    it "refuses an attached volume's grow while its instance runs in any other change's plan, an unattached Grow's included" do
       resize = ChangeRequest.create!(root: "legacy/fleet", title: "Resize", state: "waiting_for_approval", plan_hash: "x", head_sha: "b" * 40, base_sha: main_sha, pr_number: 42,
                                      branch: "console/change-1", kind: "resize", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
       job = Runs::ApplyJob.new
       expect { job.send(:refuse_disk_changes!, Runs::TerraformPlan.new(plan(%w[update])), resize) }.to raise_error(Runs::Failure, /isn't powered off/)
+      unattached = ChangeRequest.new(root: "legacy/fleet", kind: "volume_grow", volume_path: path, files: [ { "volumes" => { "name" => "db-1", "volumes" => [ data.merge("size_gb" => 200) ] } } ])
+      expect { job.send(:refuse_disk_changes!, Runs::TerraformPlan.new(plan(%w[update])), unattached) }.to raise_error(Runs::Failure, /isn't powered off/)
     end
   end
 
@@ -278,6 +449,7 @@ RSpec.describe "Volume Grow and Delete runs" do
 
     it "writes an unattached volume's grow and delete from main's volumes file, after reading its size from vSphere" do
       plan_json(plan(%w[update], before: 50, after: 80, attached: false, file_path: "volumes/web-old/data.vmdk"))
+      esxi.sizes = [ 50 ]
       grown = propose("volume_grow", [ { "volumes" => { "name" => "web-old", "volumes" => [ { "name" => "data", "size_gb" => 80, "path" => "volumes/web-old/data.vmdk" } ] } } ], "volumes/web-old/data.vmdk")
       expect(grown).to have_attributes(state: "waiting_for_approval", failure: nil)
       expect(grown.files.sole.dig("volumes", "volumes")).to eq([ { "name" => "data", "size_gb" => 80, "path" => "volumes/web-old/data.vmdk" }, held.volumes.last ])
@@ -292,7 +464,7 @@ RSpec.describe "Volume Grow and Delete runs" do
     end
 
     it "refuses a grow to no more than vSphere's size before pushing" do
-      allow(guest).to receive(:file_disk_gb).and_return(90)
+      esxi.sizes = [ 90 ]
       grown = propose("volume_grow", [ { "volumes" => { "name" => "web-old", "volumes" => [ { "name" => "data", "size_gb" => 80, "path" => "volumes/web-old/data.vmdk" } ] } } ], "volumes/web-old/data.vmdk")
       expect(grown.failure).to eq("vSphere has volumes/web-old/data.vmdk at 90 GB already: grow it beyond 90 GB. Nothing was changed")
       expect(tool_calls("git", "push")).to be_empty

@@ -1,19 +1,27 @@
 module Runs
   # What a volume's Grow and Delete do around their apply (VOLUME-DISKS part 3, ADR 0017; owner, 2026-12-20). Neither
   # Terraform nor ESXi powers an instance off or on for a grow, and ESXi locks a running instance's disk (VOLUMES-SPIKE,
-  # #142), so for an attached volume's Grow the worker:
+  # #142), so for a Grow of a volume the plan shows attached to a running instance, the worker:
   #
-  #   1. shuts the guest down cleanly and waits until it is powered off;
+  #   1. records on the change that it is powering the instance off (volume_powered_off_at), asks its guest to shut down
+  #      cleanly and waits until it is powered off;
   #   2. applies, which grows the disk file;
-  #   3. powers the instance on, whether or not the apply succeeded, and fails loudly, saying the instance is off, if it
-  #      can't;
+  #   3. powers the instance on, whether or not the apply succeeded (or the run was ended meanwhile), confirms it is on
+  #      and clears the record, and fails loudly, saying the instance is off, if it can't;
   #   4. waits for its guest tools, so its guest has booted;
   #   5. confirms the size vSphere reports now is the size asked;
   #
-  # then the volumes step grows the filesystem online, in a run of its own (Runs::ApplyJob#mount_volumes). An unattached
-  # volume grows with no downtime, its size confirmed with the datastore's browser. Before either, the size vSphere has
-  # is read, never state's alone: a grow to no more than it is refused. A Delete of an attached volume first unmounts it
-  # and drops its fstab line (Runs::VolumeAnsible), and applies nothing when that fails.
+  # then the volumes step grows the filesystem online, in a run of its own (Runs::ApplyJob#mount_volumes). An instance
+  # that was off already stays off: only what the run powered off is powered on. Once the shutdown was asked, every way
+  # the sequence stops powers the instance on again if it is off, or leaves the record, saying it may be off, for the
+  # change's next run (Runs::VolumeSize#restore_power!). There is no hard power-off: a guest that won't shut down cleanly
+  # stops the grow, nothing applied.
+  #
+  # An unattached volume grows with no downtime, its size confirmed with the datastore's browser. Before either, the
+  # size vSphere has is read, never state's alone: a grow to no more than it is refused. A Delete of an attached volume
+  # first unmounts it and drops its fstab line (Runs::VolumeAnsible), checking again that no service's input on main is
+  # on it; nothing is applied when either fails. That runs before the merge (unmount_before_merge!), so main still
+  # declares the volume if it fails, and again before the apply when the change was merged already.
   module VolumeSequence
     include VolumeSize
 
@@ -44,85 +52,178 @@ module Runs
       raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
     end
 
-    # Applies (the block) in the change's sequence.
-    def volume_apply(change, run, log, workspace, &apply)
+    # A Delete of an attached volume, before its merge: from a clone of main, which still declares it.
+    def unmount_before_merge!(change, run, log)
+      return unless change.kind == "volume_delete" && change.attached_volume?
+
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        unmount_volume!(change, run, log, workspace, merged: false)
+      end
+      @volume_unmounted = true
+    end
+
+    # Applies (the block) in the change's sequence. plan: the merged commit's, which says what the volume is attached to.
+    def volume_apply(change, run, log, workspace, plan, &apply)
       return apply.call unless ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
 
-      check_volume_size!(change, log)
       if change.kind == "volume_delete"
-        unmount_volume!(change, run, log, workspace) if change.attached_volume?
+        unmount_volume!(change, run, log, workspace, merged: true) if change.attached_volume? && !@volume_unmounted
         return apply.call
       end
-      return grow_attached(change, log, &apply) if change.attached_volume?
+
+      vm = plan.attached_instance(change.volume_path)
+      if vm != (change.instance_name if change.attached_volume?)
+        raise Runs::Failure.new("refused", "the plan has #{change.volume_path} #{vm ? "attached to #{vm}" : 'attached to no instance'}, which the change doesn't: nothing was changed")
+      end
+
+      check_volume_size!(change, log, vm:)
+      return grow_attached(change, log, vm, &apply) if vm
 
       apply.call
-      confirm_size!(change, log, volume_guest)
+      confirm_size!(change, log, volume_guest, vm: nil)
     end
 
-    def unmount_volume!(change, run, log, workspace)
+    # Unmounts the volume and drops its fstab line, from the workspace's clone, after checking its services file again.
+    # merged: main no longer declares the volume, so its root's plans are refused until the Delete is applied.
+    def unmount_volume!(change, run, log, workspace, merged:)
+      name = volume_name(change)
+      refuse_in_use!(change, workspace.join("repo"), merged:)
       ansible = Runs::VolumeAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user)
-      recap = ansible.unmount(log, workspace, change.root, change.instance_name, volume_name(change))
-      return log.console("Unmounted #{volume_name(change)} on #{change.instance_name} and dropped its fstab line.") if recap&.finished?
+      recap = ansible.unmount(log, workspace, change.root, change.instance_name, name)
+      return log.console("Unmounted #{name} on #{change.instance_name} and dropped its fstab line.") if recap&.finished?
 
-      raise Runs::Failure.new("exit_status", "couldn't unmount #{volume_name(change)} on #{change.instance_name}" \
-                                             "#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: nothing was applied. Read the log, then Plan again")
+      raise Runs::Failure.new("exit_status", "couldn't unmount #{name} on #{change.instance_name}#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: " \
+                                             "#{unmount_next(merged)}")
     end
 
-    def grow_attached(change, log, &apply)
+    def unmount_next(merged)
+      return "nothing was merged or applied. Read the log, then Plan again" unless merged
+
+      "nothing was applied, but main already lacks the volume, so its root's plans are refused until this Delete is applied. Read the log, fix it on " \
+        "the instance, then Retry with Plan again"
+    end
+
+    # A service whose input on main (the clone's services file) is on the volume: the Delete stops (owner, 2026-12-19).
+    # Until VOLUME-ROLES, an input naming /srv/<name> or a path under it.
+    def refuse_in_use!(change, repo, merged:)
+      path = repo.join(Generated::ServicesFile.path_for(change.root, change.instance_name))
+      return unless path.file?
+
+      users = Volume.users(Generated::ServicesFile.read(path.read, catalog: ServiceCatalog.new(repo)), "/srv/#{volume_name(change)}")
+      return if users.empty?
+
+      raise Runs::Failure.new("refused", "#{users.map { |role, input| "#{role}'s #{input}" }.to_sentence} on main #{users.one? ? 'is' : 'are'} on " \
+                                         "/srv/#{volume_name(change)}: it can't be deleted while a service uses it; #{unmount_next(merged)}")
+    rescue ServiceCatalog::Invalid, Psych::Exception => e
+      raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check (#{e.message.first(200)}), so whether a service uses " \
+                                         "/srv/#{volume_name(change)} isn't known; #{unmount_next(merged)}")
+    end
+
+    def grow_attached(change, log, vm, &apply)
       guest = volume_guest
-      vm = change.instance_name
-      shut_down!(guest, vm, log)
+      return grow_off(change, log, guest, vm, &apply) unless shut_down!(change, guest, vm, log)
+
       failure = nil
       begin
         apply.call
-      rescue StandardError => e
+      rescue StandardError => e # Runs::Ended too: the instance is powered on again first
         failure = e
       end
-      powered_on!(guest, vm, log, failure)
+      powered_on!(change, guest, vm, log, failure)
       raise failure if failure
 
-      booted!(guest, vm, log)
-      confirm_size!(change, log, guest)
+      booted(guest, vm, log)
+      confirm_size!(change, log, guest, vm:)
     end
 
-    def shut_down!(guest, vm, log)
-      state = guest.power_state(vm) or raise Runs::Failure.new("refused", "vSphere has no VM called #{vm}: nothing was applied")
-      return log.console("#{vm} is off already.") if state == "poweredOff"
+    # An instance that was off already: grown, and left off.
+    def grow_off(change, log, guest, vm, &apply)
+      apply.call
+      confirm_size!(change, log, guest, vm:)
+      log.console("#{vm} was off before the grow and stays off: its filesystem grows once it is on and the volumes step runs.")
+    end
+
+    # Shuts the instance down for the grow. Returns false, doing nothing, when it is off already.
+    def shut_down!(change, guest, vm, log)
+      state = power_state!(guest, vm)
+      return false if state == "poweredOff"
       raise Runs::Failure.new("refused", "#{vm} is #{state}: power it on or off first. Nothing was applied") unless state == "poweredOn"
+      # The Disks screen refuses this already; the worker checks too, as a shutdown would stop the worker itself.
+      raise Runs::Failure.new("refused", "#{vm} runs the console: growing its volume would power it off mid-apply. Nothing was applied") if console_vm?(change, vm)
 
+      change.update_columns(volume_powered_off_at: Time.current)
       log.console("Shutting #{vm}'s guest down for the grow.")
-      guest.shutdown_guest(vm)
-      wait_until(SHUTDOWN_WAIT) { guest.power_state(vm) == "poweredOff" } or
-        raise Runs::Failure.new("error", "#{vm} didn't shut down within #{SHUTDOWN_WAIT.inspect}: nothing was applied. Look at it in ESXi's host client")
+      begin
+        guest.shutdown_guest(vm)
+        off = wait_until(SHUTDOWN_WAIT) { guest.power_state(vm) == "poweredOff" }
+      rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+        shutdown_failed!(change, guest, vm, log, "asking it to shut down failed (#{e.message.first(200)})")
+      end
+      shutdown_failed!(change, guest, vm, log, "it didn't shut down within #{SHUTDOWN_WAIT.inspect}") unless off
       log.console("#{vm} is powered off.")
-    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't shut #{vm} down (#{e.message.first(200)}): nothing was applied")
+      true
     end
 
-    # Always after the apply, whatever it did: an instance left off is said loudly.
-    def powered_on!(guest, vm, log, failure)
+    def power_state!(guest, vm)
+      guest.power_state(vm) or raise Runs::Failure.new("refused", "vSphere has no VM called #{vm}: nothing was applied")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "couldn't read #{vm}'s power state (#{e.message.first(200)}): nothing was applied")
+    end
+
+    def console_vm?(change, vm) = MoveRequest.console_vm?(Instance.current.find_by(tenant: change.root, name: vm) || Instance.new(tenant: change.root, name: vm))
+
+    # The shutdown was asked, but the instance isn't known to be off: on again if it is off now, else the change keeps
+    # its record, so its next run powers it on if the guest goes down after all.
+    def shutdown_failed!(change, guest, vm, log, why)
+      state = guest.power_state(vm)
+      if state == "poweredOff"
+        powered_on!(change, guest, vm, log, nil)
+        raise Runs::Failure.new("error", "#{vm}'s guest went down, but #{why}: it was powered on again, and nothing was applied")
+      end
+      raise Runs::Failure.new("error", "#{vm}: #{why}. Nothing was applied, and #{vm} may still power off, as its guest was asked to shut down. Look at it in " \
+                                       "ESXi's host client; this change's next run powers it on if it is off")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "#{vm}: #{why}, and its power state can't be read (#{e.message.first(200)}). Nothing was applied, and #{vm} may be powered " \
+                                       "off: power it on in ESXi's host client if it is; this change's next run does if it can")
+    end
+
+    # Always after the apply, whatever it did: an instance left off is said loudly, and the change keeps its record.
+    def powered_on!(change, guest, vm, log, failure)
       guest.power_on(vm) or raise VsphereGuestinfo::Error, "no VM called #{vm}"
+      state = guest.power_state(vm)
+      raise VsphereGuestinfo::Error, "it is #{state || 'gone'} after the power-on" unless state == "poweredOn"
+
+      change.update_columns(volume_powered_off_at: nil)
       log.console("Powered #{vm} on.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      applied = failure ? "the apply failed (#{failure.message.first(200)}), and" : "the volume was grown, but"
+      applied = failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but"
       raise Runs::Failure.new("error", "#{vm} is powered off: #{applied} powering it on failed (#{e.message.first(200)}). Power it on in ESXi's host client now")
     end
 
-    def booted!(guest, vm, log)
-      wait_until(BOOT_WAIT) { guest.tools_running?(vm) } or
-        raise Runs::Failure.new("error", "#{vm} was powered on, but its guest tools didn't start within #{BOOT_WAIT.inspect}: look at its console in ESXi's host client")
-      log.console("#{vm} has booted.")
+    # The grow is applied and the instance is on: a guest slow to boot is said, not a failure; the volumes step that
+    # follows has Retry.
+    def booted(guest, vm, log)
+      return log.console("#{vm} has booted.") if wait_until(BOOT_WAIT) { guest.tools_running?(vm) }
+
+      log.console("#{vm} was powered on, but its guest tools didn't start within #{BOOT_WAIT.inspect}: look at its console in ESXi's host client. " \
+                  "If the volumes step fails meanwhile, Retry it once #{vm} is up.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "#{vm} was powered on, but its boot couldn't be read (#{e.message.first(200)})")
+      log.console("#{vm} was powered on, but whether it booted couldn't be read (#{e.message.first(200)}).")
     end
 
     # After the apply: the size vSphere reports is the size asked, never state's word for it (VOLUMES-SPIKE quirk 1).
-    def confirm_size!(change, log, guest)
-      real = real_volume_gb(change, guest)
+    def confirm_size!(change, log, guest, vm:)
+      real = begin
+        vm ? guest.attached_disk_gb(vm, change.volume_path) : guest.file_disk_gb(change.volume_path)
+      rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+        return log.console("The apply finished, but #{change.volume_path}'s size couldn't be read from vSphere afterwards (#{e.message.first(200)}): " \
+                           "Disks shows it after the next plan.")
+      end
       return log.console("vSphere has #{change.volume_path} at #{real} GB now.") if real == change.grown_to
 
-      raise Runs::Failure.new("error", "vSphere has #{change.volume_path} at #{real.inspect} GB after the apply, not #{change.grown_to} GB: Terraform's state may record " \
-                                       "a size the disk hasn't. Grow it again beyond #{change.grown_to} GB")
+      raise Runs::Failure.new("error", "the apply finished, but vSphere has #{change.volume_path} at #{real.inspect} GB, not #{change.grown_to} GB: Terraform's state " \
+                                       "now records #{change.grown_to} GB, which the disk hasn't. Grow it beyond #{change.grown_to} GB to set it right")
     end
 
     def wait_until(limit)

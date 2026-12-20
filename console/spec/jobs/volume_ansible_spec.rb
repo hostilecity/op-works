@@ -26,13 +26,13 @@ RSpec.describe Runs::VolumeAnsible do
   after { FileUtils.rm_rf([ fake, workspace ]) }
 
   it "plays volumes.yml on the instance alone with the volume to unmount, as the VM access user" do
-    ansible = described_class.new(run:, credentials: { "vm_access" => "key" }, ssh_user: "engineer")
+    ansible = described_class.new(run:, credentials: { "vm_access" => "key" }, ssh_user: "opsuser")
     recap = ansible.unmount(RunLog.new(run), workspace, "legacy/fleet", "db-1", "data")
     expect(recap).to have_attributes(finished?: true, changed: 2)
     args = fake.join("calls").read.lines.map { JSON.parse(_1) }.last["args"]
     expect(args.first(3)).to eq([ "volumes.yml", "--limit", host ])
     expect(args).to include({ "volumes_unmount" => "data" }.to_json)
     expect(args).not_to include("--check")
-    expect(JSON.parse(workspace.join("ssh/connection.json").read)).to include("ansible_user" => "engineer")
+    expect(JSON.parse(workspace.join("ssh/connection.json").read)).to include("ansible_user" => "opsuser")
   end
 end

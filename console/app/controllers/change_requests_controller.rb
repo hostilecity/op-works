@@ -28,6 +28,8 @@ class ChangeRequestsController < ApplicationController
 
   def approve
     plan_hash = params[:plan_hash].is_a?(String) ? params[:plan_hash] : nil
+    return redirect_to(change_request_path(@change), alert: "Nothing was approved: #{@change.volume_in_use}") if @change.volume_in_use
+
     if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
       show_run @change.apply_run, notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else

@@ -39,14 +39,12 @@ class VolumeChangeRequest
 
   def powers_off? = grow? && instance.present?
 
-  # Services whose inputs on main name a path on the volume: [role, input] pairs.
-  def users
+  # Services whose inputs on main name a path on the volume: [role, input] pairs (Volume.users). services: the instance's
+  # recorded services, when the caller read them already (the Disks screen, for every row at once).
+  def users(services = nil)
     return [] unless instance
 
-    mount = volume.mount
-    InstanceService.for(instance)&.services.to_h.flat_map do |role, inputs|
-      inputs.to_h.filter_map { |input, value| [ role, input ] if value.to_s == mount || value.to_s.start_with?("#{mount}/") }
-    end
+    Volume.users(services || InstanceService.for(instance)&.services, volume.mount)
   end
 
   # Why it can't be changed here at all, or nil. Shown in place of the form and on the row.
@@ -78,6 +76,10 @@ class VolumeChangeRequest
     refusal = ResizeRequest.new(instance:).refusal(verb: "#{action} a volume")
     return refusal if refusal
     return "#{instance.name}'s file on main doesn't declare #{volume.name}: refresh, then #{action} it." unless declared.any? { _1["path"] == volume.path }
+    # A services change open for the instance may put a path on the volume once it is applied.
+    if !grow? && (open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)))
+      return "Change ##{open.id} changes #{instance.name}'s services: finish it first."
+    end
     # The console's own instance: powering it off would stop the worker in the middle of the Grow.
     return "#{instance.name} runs the console: growing its volume would power it off mid-apply." if grow? && MoveRequest.console_vm?(instance)
 
@@ -118,7 +120,7 @@ class VolumeChangeRequest
 
   def unused
     found = users
-    errors.add(:base, "#{found.map { |role, input| "#{role}'s #{input}" }.to_sentence} #{found.one? ? 'is' : 'are'} on #{volume.mount}: it can't be deleted while a service uses it") if found.any?
+    errors.add(:base, "#{Volume.users_sentence(found, volume.mount)}: it can't be deleted while a service uses it") if found.any?
   end
 
   def reset_checks

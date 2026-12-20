@@ -31,7 +31,9 @@ FAKE = textwrap.dedent('''\
     code = 0
     if tool == "findmnt":
         point = args[-1]
-        if args[0] == "-rn":
+        if args[-2:] == ["-o", "TARGET,SOURCE"]:
+            print("\\n".join(f"{target} {source}" for target, source in world["mounts"].items()))
+        elif args[0] == "-rn":
             code = 0 if point in world["mounts"] else 1
         else:
             print(world["mounts"].get(point, ""))
@@ -46,6 +48,10 @@ FAKE = textwrap.dedent('''\
             print("\\n".join(["disk"] + ["part"] * device(args[2]).get("parts", 0)))
         elif args[0] == "-rno":
             print("\\n".join(d.get("label") or "" for d in devices.values()))
+    elif tool == "blkid" and args[0] == "-L":
+        named = [n for n, d in devices.items() if d.get("label") == args[1]]
+        print("\\n".join(named))
+        code = 0 if named else 2
     elif tool == "blkid":
         found = device(args[-1])
         code = found.get("blkid", 0 if found.get("type") else 2)
@@ -68,7 +74,7 @@ FAKE = textwrap.dedent('''\
         if world.get("busy"):
             print("umount: target is busy.", file=sys.stderr)
             code = 32
-        else:
+        elif not world.get("umount_keeps"):
             world["mounts"].pop(args[0], None)
     elif tool == "dumpe2fs":
         print("Block count:              %d" % device(args[-1]).get("blocks", 0))
@@ -303,9 +309,43 @@ class OpwVolumeTest(unittest.TestCase):
         self.assertIn("couldn't unmount /srv/data: something still uses it", result.stderr)
         self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
 
+    def test_unmount_unmounts_the_label_wherever_it_is_mounted_and_checks_none_is_left(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        sdb = self.world["mounts"]["/srv/data"]
+        self.world["mounts"]["/mnt/copy"] = sdb + "[/backup]"  # a bind of a folder on it, elsewhere
+        result = self.unmount()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(self.world["mounts"]), ["/"])
+        umounts = [c[1] for c in self.world["calls"] if c[0] == "umount"]
+        self.assertEqual(umounts, ["/srv/data", "/mnt/copy"])
+        self.assertEqual(os.stat(self.root / "etc/fstab").st_mode & 0o777, 0o644)
+
+    def test_unmount_leaves_a_foreign_mount_at_the_mount_point_alone(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world["mounts"]["/srv/data"] = "nas.example.net:/export"
+        fstab = (self.root / "etc/fstab").read_text()
+        result = self.unmount()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/srv/data is mounted from nas.example.net:/export, not opw-data's disk: left alone", result.stderr)
+        self.assertEqual([c for c in self.world["calls"] if c[0] == "umount"], [])
+        self.assertEqual((self.root / "etc/fstab").read_text(), fstab)
+        self.found("sdb")["label"] = ""  # no disk has the label: anything at the mount point is foreign
+        self.assertIn("not opw-data's disk", self.unmount().stderr)
+
+    def test_unmount_stops_when_the_label_is_still_mounted(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world["umount_keeps"] = True
+        result = self.unmount()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("opw-data is still mounted at /srv/data", result.stderr)
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+
     def test_unmount_refuses_an_fstab_line_it_didnt_write_and_names_it_doesnt_take(self):
-        (self.root / "etc/fstab").write_text("LABEL=opw-data /mnt/other ext4 defaults 0 2\n")
+        self.assertEqual(self.run_script().returncode, 0)
+        (self.root / "etc/fstab").write_text("LABEL=opw-data /srv/data ext4 defaults,nofail 0 2\nLABEL=opw-data /mnt/other ext4 defaults 0 2\n")
         self.assertIn("mounts opw-data otherwise", self.unmount().stderr)
+        self.assertIn("/srv/data", self.world["mounts"])  # checked before anything is unmounted
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
         for name in ("Data", "x-", "averylongname"):
             self.assertEqual(self.unmount(name).returncode, 2, name)
 
