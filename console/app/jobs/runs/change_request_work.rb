@@ -114,7 +114,8 @@ module Runs
     # What a change of each kind must do to its own instance, as the plan shows it (review R91-2): a request creates it,
     # a resize changes it in place (or finds it already so), a retire destroys it. A replace, which destroys the VM and
     # its disk, is never one of them. Other instances' actions come from main and are the operator's to review.
-    ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete] }.freeze
+    # An Add or an Attach (VOLUME-DISKS) attaches a disk to the VM: an update in place.
+    ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete], "volume_add" => %w[update], "volume_attach" => %w[update] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
       return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)

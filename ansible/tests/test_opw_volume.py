@@ -1,0 +1,276 @@
+"""roles/volumes/files/opw-volume.sh (VOLUME-DISKS): which disk it takes, when it formats one, and what it refuses.
+The block-device tools are stand-ins answering from a world of the test's own, under OPW_VOLUME_ROOT; the script runs
+in /bin/sh as it does on an instance. Nothing here touches this machine's disks, fstab or mounts."""
+import fcntl
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "roles/volumes/files/opw-volume.sh"
+MIB = 1048576
+
+# One stand-in for every tool the script asks about disks, mounts and filesystems: it reads and writes the world file.
+FAKE = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, sys
+    tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+    path = os.environ["OPW_FAKE_WORLD"]
+    world = json.load(open(path))
+    world["calls"].append([tool, *args])
+    devices, root = world["devices"], os.environ["OPW_VOLUME_ROOT"]
+    def save():
+        json.dump(world, open(path, "w"))
+    def device(name):
+        return devices.get(os.path.realpath(name), {})
+    code = 0
+    if tool == "findmnt":
+        point = args[-1]
+        if args[0] == "-rn":
+            code = 0 if point in world["mounts"] else 1
+        else:
+            print(world["mounts"].get(point, ""))
+    elif tool == "lsblk":
+        if world.get("lsblk_fails") and args[0] == "-rno":
+            code = 1
+        elif args[0] == "-no" and args[1] == "PKNAME":
+            print(device(args[2]).get("pkname", ""))
+        elif args[0] == "-dno":
+            print(device(args[2]).get("kind", "disk"))
+        elif args[0] == "-no" and args[1] == "NAME":
+            print("\\n".join(["disk"] + ["part"] * device(args[2]).get("parts", 0)))
+        elif args[0] == "-rno":
+            print("\\n".join(d.get("label") or "" for d in devices.values()))
+    elif tool == "blkid":
+        found = device(args[-1])
+        code = found.get("blkid", 0 if found.get("type") else 2)
+        if code == 0 and "-s" in args:
+            print(found.get(args[args.index("-s") + 1].lower()) or "")
+    elif tool == "wipefs":
+        print(device(args[-1]).get("wipefs", ""), end="")
+        code = device(args[-1]).get("wipefs_rc", 0)
+    elif tool == "blockdev":
+        print(os.path.getsize(os.path.realpath(args[-1])))
+    elif tool == "mkfs.ext4":
+        found = device(args[-1])
+        found.update(type="ext4", label=args[args.index("-L") + 1], wipefs="ext4 sig", blocks=100)
+        save()
+    elif tool == "mount":
+        label = next(line.split()[0][6:] for line in open(root + "/etc/fstab") if line.split()[1:2] == [args[0]])
+        world["mounts"][args[0]] = next(n for n, d in devices.items() if d.get("label") == label)
+        save()
+    elif tool == "dumpe2fs":
+        print("Block count:              %d" % device(args[-1]).get("blocks", 0))
+    elif tool == "resize2fs":
+        found = device(args[-1])
+        found["blocks"] = found.get("grow_to", found.get("blocks", 0))
+        save()
+    save()
+    sys.exit(code)
+''')
+TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "dumpe2fs", "resize2fs", "udevadm"]
+
+
+class OpwVolumeTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.dir)], check=True)
+        self.root = self.dir / "root"
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        fake = self.bin / "fake"
+        fake.write_text(FAKE)
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        for tool in TOOLS:
+            (self.bin / tool).symlink_to(fake)
+        for folder in ("dev/disk/by-path", "etc", "srv", "sys/class/scsi_host/host0"):
+            (self.root / folder).mkdir(parents=True)
+        (self.root / "sys/class/scsi_host/host0/scan").write_text("")
+        (self.root / "etc/fstab").write_text("UUID=1234 / ext4 errors=remount-ro 0 1\n")
+        self.world = {"mounts": {"/": str(self.root / "dev/sda1")}, "devices": {}, "calls": []}
+        self.disk("sda", "pci-0000:03:00.0-scsi-0:0:0:0", label="")
+        self.device("sda1", kind="part", pkname="sda", type="ext4")
+        self.disk("sdb", "pci-0000:03:00.0-scsi-0:0:1:0")
+
+    def disk(self, name, path, data=b"", size=4 * MIB, **found):
+        dev = self.root / "dev" / name
+        with open(dev, "wb") as f:
+            f.truncate(size)
+            f.write(data)
+        (self.root / "dev/disk/by-path" / path).symlink_to(dev)
+        self.world["devices"][str(dev)] = found
+        return str(dev)
+
+    def device(self, name, **found):
+        (self.root / "dev" / name).write_bytes(b"")
+        self.world["devices"][str(self.root / "dev" / name)] = found
+
+    def found(self, name):
+        return self.world["devices"][str(self.root / "dev" / name)]
+
+    def run_script(self, name="data", unit="1", timeout=None):
+        (self.dir / "world.json").write_text(json.dumps(self.world))
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", OPW_VOLUME_ROOT=str(self.root), OPW_FAKE_WORLD=str(self.dir / "world.json"))
+        result = subprocess.run(["/bin/sh", str(SCRIPT), name, unit], env=env, capture_output=True, text=True, timeout=timeout)
+        self.world = json.loads((self.dir / "world.json").read_text())
+        return result
+
+    def formatted(self):
+        return [c for c in self.world["calls"] if c[0] == "mkfs.ext4"]
+
+    def test_formats_a_blank_disk_mounts_it_by_label_and_is_idempotent(self):
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+        self.assertEqual(self.formatted(), [["mkfs.ext4", "-q", "-L", "opw-data", str(self.root / "dev/sdb")]])
+        self.assertIn("LABEL=opw-data /srv/data ext4 defaults,nofail 0 2\n", (self.root / "etc/fstab").read_text())
+        self.assertEqual(self.world["mounts"]["/srv/data"], str(self.root / "dev/sdb"))
+        self.assertEqual((self.root / "sys/class/scsi_host/host0/scan").read_text(), "- - -\n")
+        again = self.run_script()
+        self.assertEqual((again.returncode, again.stdout), (0, ""), again.stderr)
+        self.assertEqual(len(self.formatted()), 1)
+        self.assertEqual((self.root / "etc/fstab").read_text().count("opw-data"), 1)
+
+    def test_grows_the_filesystem_and_says_so(self):
+        self.found("sdb").update(type="ext4", label="opw-data", wipefs="ext4 sig", blocks=100, grow_to=200)
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_never_formats_a_disk_with_anything_on_it(self):
+        cases = {
+            "a filesystem": dict(type="xfs", label="old", wipefs="xfs sig"),
+            "partitions": dict(parts=1, blkid=2),
+            "GPT with no partitions": dict(type=None, pttype="gpt", blkid=0, wipefs="gpt sig"),
+            "a signature only wipefs lists (blkid exit 2)": dict(blkid=2, wipefs="iso9660 sig"),
+            "an ambivalent result (blkid exit 8)": dict(blkid=8),
+            "a usage error (blkid exit 4)": dict(blkid=4),
+            "wipefs failing": dict(blkid=2, wipefs_rc=1),
+        }
+        for words, found in cases.items():
+            with self.subTest(words):
+                self.setUp()
+                self.found("sdb").update(found)
+                result = self.run_script()
+                self.assertEqual(result.returncode, 1, words)
+                self.assertIn("left alone", result.stderr, words)
+                self.assertEqual(self.formatted(), [], words)
+
+    def test_never_formats_data_that_no_tool_recognises(self):
+        for at in ("start", "end"):
+            with self.subTest(at):
+                self.setUp()
+                dev = self.root / "dev/sdb"
+                with open(dev, "r+b") as f:
+                    f.seek(0 if at == "start" else 4 * MIB - 512)
+                    f.write(b"data")
+                result = self.run_script()
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(self.formatted(), [])
+
+    def test_never_formats_a_disk_under_2_mib(self):
+        with open(self.root / "dev/sdb", "wb") as f:
+            f.truncate(MIB)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.formatted(), [])
+
+    def test_finds_a_unit_past_the_controllers_target(self):
+        self.disk("sdi", "pci-0000:03:00.0-scsi-0:0:8:0")  # target 8: the provider's unit_number 7
+        self.disk("sdp", "pci-0000:03:00.0-scsi-0:0:15:0")
+        result = self.run_script(name="logs", unit="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.formatted(), [["mkfs.ext4", "-q", "-L", "opw-logs", str(self.root / "dev/sdi")]])
+        result = self.run_script(name="last", unit="15")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.formatted()[-1], ["mkfs.ext4", "-q", "-L", "opw-last", str(self.root / "dev/sdp")])
+
+    def test_finds_the_system_disk_under_lvm(self):
+        self.world["mounts"]["/"] = str(self.root / "dev/dm-0")
+        self.device("dm-0", kind="lvm", pkname="sda2")
+        self.device("sda2", kind="part", pkname="sda")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.device("dm-0", kind="lvm", pkname="")
+        self.assertIn("can't find the system disk under /", self.run_script().stderr)
+
+    def test_refuses_a_partition_at_the_unit(self):
+        self.found("sdb").update(kind="part")
+        result = self.run_script()
+        self.assertIn("isn't a whole disk", result.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_stops_when_lsblk_cant_list_labels(self):
+        self.world["lsblk_fails"] = True
+        result = self.run_script()
+        self.assertIn("lsblk couldn't list the disks' labels", result.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_waits_for_another_run(self):
+        (self.root / "run").mkdir()
+        with open(self.root / "run/opw-volume.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.run_script(timeout=2)
+            self.assertEqual(self.formatted(), [])
+
+    def test_refuses_another_label_or_type(self):
+        for found in (dict(type="ext4", label="opw-logs", wipefs="ext4 sig"), dict(type="btrfs", label="opw-data", wipefs="btrfs sig")):
+            with self.subTest(found):
+                self.setUp()
+                self.found("sdb").update(found)
+                result = self.run_script()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("not ext4 labelled opw-data: left alone", result.stderr)
+
+    def test_takes_the_unit_on_the_system_disks_controller_only(self):
+        self.disk("sdc", "pci-0000:0b:00.0-scsi-0:0:1:0")  # another controller's unit 1
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.formatted(), [["mkfs.ext4", "-q", "-L", "opw-data", str(self.root / "dev/sdb")]])
+
+    def test_refuses_no_disk_at_the_unit_or_no_system_controller(self):
+        result = self.run_script(unit="2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no disk at SCSI unit 2", result.stderr)
+        self.found("sda1").update(pkname="sdz")
+        result = self.run_script()
+        self.assertIn("can't find the system disk's SCSI controller", result.stderr)
+
+    def test_refuses_a_conflicting_fstab_line_a_duplicate_label_and_a_full_mount_point(self):
+        (self.root / "etc/fstab").write_text("/dev/sdx /srv/data ext4 defaults 0 2\n")
+        result = self.run_script()
+        self.assertIn("/etc/fstab already mounts opw-data or /srv/data otherwise", result.stderr)
+        self.setUp()
+        self.disk("sdc", "pci-0000:03:00.0-scsi-0:0:2:0", type="ext4", label="opw-data", wipefs="ext4 sig")
+        result = self.run_script()
+        self.assertIn("another disk is labelled opw-data already", result.stderr)
+        self.assertEqual(self.formatted(), [])
+        self.setUp()
+        self.found("sdb").update(type="ext4", label="opw-data", wipefs="ext4 sig")
+        self.disk("sdc", "pci-0000:03:00.0-scsi-0:0:2:0", type="ext4", label="opw-data", wipefs="ext4 sig")
+        self.assertIn("more than one disk is labelled opw-data", self.run_script().stderr)
+        self.setUp()
+        (self.root / "srv/data").mkdir()
+        (self.root / "srv/data/kept").write_text("x")
+        result = self.run_script()
+        self.assertIn("/srv/data isn't empty", result.stderr)
+        self.assertNotIn("/srv/data", self.world["mounts"])
+
+    def test_refuses_a_mount_point_mounted_from_another_disk(self):
+        self.found("sdb").update(type="ext4", label="opw-data", wipefs="ext4 sig")
+        (self.root / "etc/fstab").write_text("LABEL=opw-data /srv/data ext4 defaults,nofail 0 2\n")
+        self.world["mounts"]["/srv/data"] = str(self.root / "dev/sda1")
+        self.assertIn("is mounted from another disk", self.run_script().stderr)
+
+    def test_refuses_names_and_units_it_doesnt_take(self):
+        for name, unit in (("Data", "1"), ("-x", "1"), ("x-", "1"), ("1x", "1"), ("averylongname", "1"), ("data", "7"), ("data", "0"), ("data", "16")):
+            with self.subTest((name, unit)):
+                self.assertEqual(self.run_script(name, unit).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -38,6 +38,8 @@ Rails.application.routes.draw do
   # Disks (VOLUME-DISKS, FR-7.1): every instance's system disk; Grow opens a resize of the disk alone.
   get "disks" => "disks#index", as: :disks
   post "disks/:id/grow" => "disks#grow", as: :grow_disk
+  post "disks/volumes" => "disks#volume", as: :disk_volume
+  post "disks/:id/mount" => "disks#mount", as: :mount_volumes
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.

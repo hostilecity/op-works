@@ -214,13 +214,27 @@ RSpec.describe Runs::TerraformPlan do
                         planned: [ file("data", 12), file("logs", 5, origin: "old-web"), file("new", 2) ],
                         changes: [ grow(9, 12), disk_change("spare", %w[delete], file("spare", 3)["values"], nil), disk_change("new", %w[create], nil, file("new", 2)["values"]) ])
       expect(stale.volumes.map(&:to_h)).to eq([
-        { address: "vsphere_virtual_disk.old-web_logs", path: "volumes/old-web/logs.vmdk", recorded_gb: 5, real_gb: 10, planned_gb: 5, actions: %w[no-op], instance: "web", unit_number: 2 },
-        { address: "vsphere_virtual_disk.web_data", path: "volumes/web/data.vmdk", recorded_gb: 9, real_gb: 8, planned_gb: 12, actions: %w[update], instance: "web", unit_number: 1 },
-        { address: "vsphere_virtual_disk.web_new", path: "volumes/web/new.vmdk", recorded_gb: nil, real_gb: nil, planned_gb: 2, actions: %w[create], instance: nil, unit_number: nil },
-        { address: "vsphere_virtual_disk.web_spare", path: "volumes/web/spare.vmdk", recorded_gb: 3, real_gb: nil, planned_gb: nil, actions: %w[delete], instance: nil, unit_number: nil }
+        { address: "vsphere_virtual_disk.old-web_logs", path: "volumes/old-web/logs.vmdk", recorded_gb: 5, real_gb: 10, planned_gb: 5, actions: %w[no-op], instance: "web", unit_number: 2, declared_gb: nil, declared_by: nil },
+        { address: "vsphere_virtual_disk.web_data", path: "volumes/web/data.vmdk", recorded_gb: 9, real_gb: 8, planned_gb: 12, actions: %w[update], instance: "web", unit_number: 1, declared_gb: nil, declared_by: nil },
+        { address: "vsphere_virtual_disk.web_new", path: "volumes/web/new.vmdk", recorded_gb: nil, real_gb: nil, planned_gb: 2, actions: %w[create], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil },
+        { address: "vsphere_virtual_disk.web_spare", path: "volumes/web/spare.vmdk", recorded_gb: 3, real_gb: nil, planned_gb: nil, actions: %w[delete], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil }
       ])
       expect(stale.volumes.map(&:stale?)).to eq([ true, true, false, false ]) # a grow that failed on the lock left state ahead (spike quirk 1)
       expect(described_class.new({}).volumes).to eq([])
+    end
+
+    it "gives each volume's size as git declares it and the instance whose module call attaches it, none for one declared alone (part 2)" do
+      json = plan_with.instance_variable_get(:@plan)
+      literal = ->(value) { { "constant_value" => value } }
+      json["configuration"] = { "root_module" => {
+        "module_calls" => { "web" => { "source" => "../../modules/vm", "expressions" => { "volume_paths" => { "references" => %w[vsphere_virtual_disk.web_data.vmdk_path vsphere_virtual_disk.web_data] } } },
+                            "pool" => { "source" => "../../modules/vm", "for_each_expression" => {}, "expressions" => { "volume_paths" => { "references" => %w[vsphere_virtual_disk.web_kept] } } } },
+        "resources" => [ { "address" => "vsphere_virtual_disk.web_data", "mode" => "managed", "type" => "vsphere_virtual_disk", "expressions" => { "size" => literal.(10) } },
+                         { "address" => "vsphere_virtual_disk.web_kept", "mode" => "managed", "type" => "vsphere_virtual_disk", "expressions" => { "size" => literal.(4) } } ]
+      } }
+      json["prior_state"]["values"]["root_module"]["resources"] << file("kept", 4)
+      found = described_class.new(json).volumes.to_h { [ _1.address, _1.to_h.slice(:declared_gb, :declared_by) ] }
+      expect(found).to eq("vsphere_virtual_disk.web_data" => { declared_gb: 10, declared_by: "web" }, "vsphere_virtual_disk.web_kept" => { declared_gb: 4, declared_by: nil })
     end
 
     it "needs the instance off to turn disk.EnableUUID on, and to grow a volume attached to it, but not one attached to none" do
@@ -239,6 +253,17 @@ RSpec.describe Runs::TerraformPlan do
       grown = vm_change([ system, volume(size: 10) ], [ system, volume(size: 12) ]) # vSphere read the grown file: not the VM's change
       expect(plan_with(changes: [ added, created ]).disk_refusals).to eq([])
       expect(plan_with(changes: [ grown, grow(10, 12) ]).disk_refusals).to eq([])
+    end
+
+    it "reads a volume's unit back as its SCSI target: the provider's unit_number skips the controller's target 7" do
+      plan = plan_with(disks: [ system, volume(unit: 1), volume("logs", unit: 7, path: "volumes/web/logs.vmdk"), volume("last", unit: 14, path: "volumes/web/last.vmdk") ],
+                       files: [ file, file("logs", 5), file("last", 5) ])
+      expect(plan.volumes.to_h { [ _1.path, _1.unit_number ] }).to eq("volumes/web/data.vmdk" => 1, "volumes/web/last.vmdk" => 15, "volumes/web/logs.vmdk" => 8)
+      expect([ 0, 6, 7, 14, nil ].map { described_class.scsi_target(_1) }).to eq([ 0, 6, 8, 15, nil ])
+      same = vm_change([ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ], [ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ])
+      expect(plan_with(changes: [ same ]).disk_refusals).to eq([]) # unit 8 stays unit 8
+      moved = vm_change([ system, volume("logs", unit: 7, path: "volumes/web/logs.vmdk") ], [ system, volume("logs", unit: 8, path: "volumes/web/logs.vmdk") ])
+      expect(plan_with(changes: [ moved ]).disk_refusals.sole).to include(%("volume-logs" would move from unit 8 to 9))
     end
 
     it "refuses a detach, a relabel, a unit change or another setting of an attached volume, unless the change is its Delete" do

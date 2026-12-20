@@ -63,7 +63,13 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach].freeze
+  # Volumes (VOLUME-DISKS, ADR 0017): an Add writes the instance's file with a new volume; an Attach writes it with an
+  # unattached volume, then the volumes file it leaves, written without it or deleted with its last
+  # ([{ "write" => ... }, { "volumes" => { "name" => <retired instance>, "volumes" => [...] } }]). A retire of an instance
+  # with volumes writes its volumes file last, with the volumes it already holds. Each is applied by Terraform, then
+  # the volumes Ansible step formats and mounts an added or attached one (Runs::VolumesJob).
+  VOLUME_KINDS = %w[volume_add volume_attach].freeze
   # Kinds kept only for the history of their rows (LEGACY_KINDS): read-only, never made again, never planned or applied.
   # agent_version: Settings, Fleet agent's changes of the version file, gone with it (owner, 2026-12-17).
   LEGACY_KINDS = %w[agent_version].freeze
@@ -72,7 +78,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -158,6 +164,10 @@ class ChangeRequest < ApplicationRecord
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
         [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys) ]
+      elsif file.key?("volumes")
+        values = file.fetch("volumes")
+        volumes = Array(values.fetch("volumes"))
+        volumes.empty? ? [ :delete, Generated::VolumesFile.path_for(root, values.fetch("name")) ] : [ :write, Generated::VolumesFile.new(tenant: root, name: values.fetch("name"), volumes:) ]
       elsif file.key?("services")
         values = file.fetch("services")
         if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
@@ -466,6 +476,10 @@ class ChangeRequest < ApplicationRecord
   # The instance's pending change (open, or merged and not applied), or nil.
   def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
 
+  # The change that writes or deletes a retired instance's volumes file (VOLUME-DISKS) and isn't finished with it, or
+  # nil: a retire of that name, or an Attach of one of its volumes.
+  def self.pending_volumes_file(root, name) = pending.where(root:).where("files @> ?", [ { volumes: { name: } } ].to_json).order(:id).first
+
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
   # The instance's access policies as main has them (ACCESS-POLICIES): the state the last merged change that wrote or
@@ -762,6 +776,7 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
+    return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
@@ -782,6 +797,12 @@ class ChangeRequest < ApplicationRecord
   def retire_files_match
     access = Generated::AccessControlFile.path_for(root, instance_name)
     rest = files.drop(1)
+    # Its volumes, kept (VOLUME-DISKS): its volumes file, last.
+    if rest.last.to_h.key?("volumes")
+      return errors.add(:files, "must write the retired instance's own volumes file, with its volumes, for a retire") unless retired_volumes_file?(rest.last["volumes"])
+
+      rest = rest[0...-1]
+    end
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::TunnelFile.path_for(root, instance_name)
     had_access = rest.first.to_h["delete"] == access
     rest = rest.drop(1) if had_access
@@ -792,6 +813,25 @@ class ChangeRequest < ApplicationRecord
     access_files = files.any? { _1["delete"] == access || _1.key?("tenant_root") }
     errors.add(:files, access_files ? "must delete the instance's file, then its tunnel file and its access-control file as it has them and, for the root's last, write its variables.tf without Access, for a retire" :
                                       "must be the instance's file, then its tunnel file, for a retire")
+  end
+
+  def retired_volumes_file?(values) = values.is_a?(Hash) && values["name"] == instance_name && Array(values["volumes"]).any?
+
+  # An Add: the instance's file, with at least one volume. An Attach: the instance's file, then the volumes file the
+  # volume leaves, named for a retired instance other than this one.
+  def volume_files_match(shape)
+    unless shape.first == [ "write" ] && Array(files.first.dig("write", "volumes")).any?
+      return errors.add(:files, "must write the instance's file with its volumes for a #{kind}")
+    end
+    if kind == "volume_add"
+      errors.add(:files, "must be the instance's file alone for a volume_add") unless shape.size == 1
+      return
+    end
+
+    values = files.second.to_h["volumes"]
+    return if kind == "volume_attach" && shape.size == 2 && values.is_a?(Hash) && Generated::InstanceFile::NAME.match?(values["name"].to_s) && values["name"] != instance_name
+
+    errors.add(:files, "must be the instance's file, then the volumes file its volume leaves, for a volume_attach")
   end
 
   # An allow list's save (ADR 0025): one list, its new addresses, and the roots whose files use it.
@@ -948,7 +988,8 @@ class ChangeRequest < ApplicationRecord
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
-      match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind))
+      match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
+              (Generated::VolumesFile::PATH.match(target.to_s) if kind == "volume_attach")
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size

@@ -60,6 +60,13 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+%{ if volume_script_b64 != "" ~}
+  # The volumes step's script (VOLUME-DISKS): formats a blank volume, mounts it by label, grows it.
+  - path: /usr/local/sbin/opw-volume
+    permissions: "0755"
+    encoding: b64
+    content: ${volume_script_b64}
+%{ endif ~}
 %{ if fleet_verify_script_b64 != "" ~}
   # The test boot's agent gate (P3-GATES): verifies the release, installs nothing. curl and minisign are in the image.
   - path: /root/fleet-verify.sh
@@ -89,6 +96,9 @@ runcmd:
   # Units written by write_files this boot: reload so systemd reads them before enabling (review R91-9).
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, grow-root.timer]
+%{ for volume in volumes ~}
+  - [/usr/local/sbin/opw-volume, "${volume.name}", "${volume.unit}"]
+%{ endfor ~}
 %{ if test_script_b64 != "" ~}
   # Started without waiting: it waits for cloud-init itself, which this command runs inside.
   - [systemctl, start, --no-block, op-works-test-boot.service]

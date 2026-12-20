@@ -23,6 +23,8 @@ module Runs
         # The network project has OPNsense's rules and the host root tenants' port groups; neither has VMs (ADR 0016, 0021).
         unless Tenants::Roots.without_vms?(run.root)
           Runs::InstanceSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
+          # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
+          Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
           Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).

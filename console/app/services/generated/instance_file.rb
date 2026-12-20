@@ -113,6 +113,23 @@ module Generated
       raise ArgumentError, "a volume's path is volumes/<instance>/<name>.vmdk, named as the volume" unless path && path[:name] == volume["name"]
     end
 
+    # A volume's own disk file (ADR 0017): never destroyed by a plan, only by its own Delete, which drops the block. Here
+    # and in a retired instance's volumes file (VolumesFile), so it reads the same wherever it is declared.
+    def self.volume_block(volume)
+      arguments = { "size" => volume["size_gb"].to_s, "vmdk_path" => volume["path"].to_json, "datacenter" => "module.placement.volume_datacenter",
+                    "datastore" => "module.placement.volume_datastore", "type" => "thin".to_json, "create_directories" => "true" }
+      width = arguments.keys.map(&:length).max
+      <<~HCL
+        resource "vsphere_virtual_disk" "#{volume_resource(volume['path'])}" {
+        #{arguments.map { |key, value| "  #{key.ljust(width)} = #{value}" }.join("\n")}
+
+          lifecycle {
+            prevent_destroy = true
+          }
+        }
+      HCL
+    end
+
     # A volume's vsphere_virtual_disk, named for its file (volumes/<origin>/<name>.vmdk is <origin>_<name>), so its address
     # stays the same wherever it is attached. Instance and volume names have no underscore, so it reads one way only.
     def self.volume_resource(path)
@@ -160,7 +177,7 @@ module Generated
     def content = Header.wrap(body)
 
     def body
-      [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { volume_block(_1) } ].compact.join("\n")
+      [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
@@ -177,12 +194,14 @@ module Generated
 
     def cloud_init_block
       # No fleet agent at first boot (FLEET-AGENT-SERVICE): the worker's Ansible run installs it as a service.
+      # Its volumes too (VOLUME-DISKS): at first boot, cloud-init formats and mounts them as the volumes step does.
       arguments = { "hostname" => quoted(name), "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
+      volumes = @volumes.empty? ? "" : "\n\n  volumes = {\n#{aligned(@volumes.to_h { [ _1['name'], _1['unit'].to_s ] }, indent: '    ')}\n  }"
       <<~HCL
         module "#{cloud_init_name}" {
           source = "../../modules/cloud-init"
 
-        #{aligned(arguments)}
+        #{aligned(arguments)}#{volumes}
         }
       HCL
     end
@@ -200,21 +219,6 @@ module Generated
       units = @volumes.to_h { [ _1["name"], _1["unit"].to_s ] }
       paths = @volumes.to_h { [ _1["name"], "vsphere_virtual_disk.#{self.class.volume_resource(_1['path'])}.vmdk_path" ] }
       "\n\n  volume_units = {\n#{aligned(units, indent: '    ')}\n  }\n  volume_paths = {\n#{aligned(paths, indent: '    ')}\n  }"
-    end
-
-    # A volume's own disk file (ADR 0017): never destroyed by a plan, only by its own Delete, which drops the block.
-    def volume_block(volume)
-      arguments = { "size" => volume["size_gb"].to_s, "vmdk_path" => quoted(volume["path"]), "datacenter" => "module.placement.volume_datacenter",
-                    "datastore" => "module.placement.volume_datastore", "type" => quoted("thin"), "create_directories" => "true" }
-      <<~HCL
-        resource "vsphere_virtual_disk" "#{self.class.volume_resource(volume['path'])}" {
-        #{aligned(arguments)}
-
-          lifecycle {
-            prevent_destroy = true
-          }
-        }
-      HCL
     end
 
     # Every value is validated above, so quoting needs no escapes; to_json is HCL's string syntax for these.

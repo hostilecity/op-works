@@ -187,6 +187,24 @@ RSpec.describe Generated::InstanceFile do
       expect(described_class.volume_resource("elsewhere/data.vmdk")).to be_nil
     end
 
+    it "gives a requested instance's volumes to cloud-init, which formats and mounts them at first boot (part 2)" do
+      expect(web.body).to start_with(<<~HCL)
+        module "web_cloud_init" {
+          source = "../../modules/cloud-init"
+
+          hostname   = "web"
+          admin_user = var.admin_user
+          ssh_keys   = var.admin_ssh_public_keys
+
+          volumes = {
+            uploads = 1
+            data    = 2
+          }
+        }
+      HCL
+      expect(web(volumes: nil, disk_uuid: nil).body).not_to include("volumes =")
+    end
+
     it "writes disk.EnableUUID only when asked, and no volume lines without volumes, so files written before keep their checksum" do
       expect(sandbox.body).not_to include("enable_disk_uuid", "volume_", "vsphere_virtual_disk")
       expect(sandbox(disk_uuid: true, volumes: []).body).to include("  enable_disk_uuid = true\n}").and(satisfy { !_1.include?("volume_") })
@@ -209,8 +227,10 @@ RSpec.describe Generated::InstanceFile do
 
     it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do
       fixture = Rails.root.join("../tf-config/test-instance-file/example")
-      expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf" ]).sort)
+      expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
       expect(fixture.join("instance_web.tf").read).to eq(web.content)
+      kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
+      expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
       expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-instance-file/*/")
       expect(Rails.root.join("../.gitignore").read).to include("!tf-config/test-instance-file/*/.terraform.lock.hcl")

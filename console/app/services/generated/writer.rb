@@ -3,7 +3,8 @@ module Generated
   # it touches are <root>/instance_<name>.tf, its .services.yml (ServicesFile, P4-INSTALL) and its .tunnel.tf
   # (TunnelFile, CLOUDFLARE-TUNNEL-SERVICE), and a move's
   # import_<name>.tf and removed_<name>.tf (MoveFiles, TENANT-MOVE), and a new tenant's access_control_<name>.tf
-  # (AccessControlFile, CLOUDFLARE-ACCESS-SERVICE), in a current tenant's root
+  # (AccessControlFile, CLOUDFLARE-ACCESS-SERVICE), and a retired instance's volumes_<name>.tf (VolumesFile,
+  # VOLUME-DISKS), in a current tenant's root
   # whose root is written (Tenants::Roots: tf-config/tenants/<name> or a legacy tenant's tf-config/projects/<name>),
   # tf-config/projects/network/access_<name>.tf (AccessFile, ADR 0016) and access_tenant_<name>.tf (TenantAccessFile,
   # ACCESS-PORTS), the tenants file (TenantsFile), and a current new tenant's four root files, backend.tf, providers.tf,
@@ -29,7 +30,9 @@ module Generated
     end
 
     # Writes file (an InstanceFile). Returns :created, :updated or :unchanged; raises Refused.
-    def write(file)
+    # leaving: the paths the same change writes or deletes after this file, whose declarations it takes over (an
+    # Attach's volume, out of its volumes file): no conflict with them.
+    def write(file, leaving: [])
       path = file.path
       absolute, folder = checked(path, make: true)
       existing = read(absolute)
@@ -44,7 +47,7 @@ module Generated
       return :unchanged if existing == content
 
       refuse_unless_ours(path, existing, content)
-      refuse_conflicts(file, absolute)
+      refuse_conflicts(file, absolute, leaving.map { File.join(@root, _1.to_s) })
       atomic_write(absolute, content) { still(path, absolute, folder, existing, content) }
       existing.nil? ? :created : :updated
     end
@@ -120,12 +123,12 @@ module Generated
     def checked(path, make: false)
       path = path.to_s # a Pathname too (review R87-6)
       match = PATH.match(path) || ServicesFile::PATH.match(path) || TunnelFile::PATH.match(path) || MoveFiles::ImportFile::PATH.match(path) || MoveFiles::RemovedFile::PATH.match(path) ||
-              AccessControlFile::PATH.match(path)
+              AccessControlFile::PATH.match(path) || VolumesFile::PATH.match(path)
       root_file = TenantRoot::PATH.match(path)
       unless path == TenantsFile::PATH || AccessFile::PATH.match?(path) || TenantAccessFile::PATH.match?(path) || (match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))) ||
              (root_file && Tenant.current.networked.exists?(key: root_file[:name]))
         raise Refused.new(:outside, path, "The console writes only instance_<name>.tf, instance_<name>.services.yml, instance_<name>.tunnel.tf, a move's import_<name>.tf and removed_<name>.tf, " \
-                                          "and access_control_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
+                                          "access_control_<name>.tf and volumes_<name>.tf files in a tenant's root, access_<name>.tf and access_tenant_<name>.tf in the network project's, " \
                                           "#{TenantsFile::PATH} and a new tenant's root files (#{TenantRoot::FILES.join(', ')}), not #{path.inspect}.")
       end
       make_root_folder(root_file[:root]) if root_file && make
@@ -178,13 +181,13 @@ module Generated
 
     # Another file of the root already declaring this module or output: Terraform would refuse the plan, after the pull
     # request is open (review R87-1).
-    def refuse_conflicts(file, absolute)
+    def refuse_conflicts(file, absolute, leaving = [])
       return if file.declarations.empty?
 
       # A resource's name is its type and its name, two labels (InstanceFile's volumes): any space between them.
       declares = /^\s*(?:#{file.declarations.map { |kind, name| "#{kind}\\s+\"#{name.split('" "').map { Regexp.escape(_1) }.join('"\\s+"')}\"" }.join('|')})\s*\{/
       Dir.glob(File.join(File.dirname(absolute), "*.tf")).sort.each do |other|
-        next if other == absolute || File.symlink?(other) || !File.file?(other)
+        next if other == absolute || leaving.include?(other) || File.symlink?(other) || !File.file?(other)
         next unless File.binread(other).force_encoding(Encoding::UTF_8).scrub.match?(declares)
 
         raise Refused.new(:conflict, file.path, "A name this file declares for #{file.name} is already declared in #{File.join(File.dirname(file.path), File.basename(other))}: pick another name.")

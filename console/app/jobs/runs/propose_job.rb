@@ -38,6 +38,7 @@ module Runs
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_imported!(change, workspace, log) if change.kind == "revert"
+          rebuild_volumes_file!(change, repo, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
@@ -320,10 +321,58 @@ module Runs
       FileUtils.rm_rf(dir) if dir
     end
 
+    # VOLUME-DISKS: a volumes file is written again from main's own files, never from what the web app last recorded. An
+    # Attach's keeps what main's volumes file holds but the volume it takes. A retire's holds what main's volumes file of
+    # its name holds and every volume main's instance file declares, whatever the change was opened with: one with a
+    # volume on main writes the file even if the console hadn't seen the volume yet, and one with none on main writes
+    # none.
+    def rebuild_volumes_file!(change, repo, log)
+      return unless %w[volume_attach retire].include?(change.kind)
+
+      entry = change.files.index { _1.key?("volumes") }
+      name = change.kind == "retire" ? change.instance_name : change.files[entry]["volumes"]["name"]
+      path = Generated::VolumesFile.path_for(change.root, name)
+      held = main_volumes(repo, path)
+      kept = if change.kind == "volume_attach"
+        taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
+        raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volume this change attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
+
+        held.reject { taken.include?(_1["path"]) }
+      else
+        own = main_volumes(repo, change.files.first["delete"]).reject { |volume| held.any? { _1["path"] == volume["path"] } }
+        own.empty? ? [] : held + own # no volume of its own: its volumes file, if any, stays as it is
+      end.sort_by { _1["path"] }
+      files = change.files.dup
+      if kept.empty? && change.kind == "retire"
+        files.delete_at(entry) if entry
+      else
+        files[entry || files.size] = { "volumes" => { "name" => name, "volumes" => kept } }
+      end
+      return if files == change.files
+
+      change.update!(files:)
+      log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+    end
+
+    # The volumes a file on main declares, in the console's form, or none when it isn't there. A link or anything but a
+    # regular file there is refused, never read as absent.
+    def main_volumes(repo, path)
+      file = repo.join(path)
+      return [] unless file.exist? || file.symlink?
+      raise Runs::Failure.new("refused", "#{path} on main isn't a regular file: nothing was pushed") if file.symlink? || !file.file?
+
+      text = file.read
+      raise Runs::Failure.new("refused", "#{path} isn't on main as the console wrote it: nothing was pushed") unless Generated::Header.state(text) == :intact
+
+      Generated::VolumesFile.parse(text)
+    end
+
     def write_files(change, repo, log)
       writer = Generated::Writer.new(repo)
-      change.file_operations.each do |operation, target|
-        result = operation == :write ? writer.write(target) : writer.delete(target)
+      operations = change.file_operations
+      operations.each_with_index do |(operation, target), i|
+        later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
+        result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
         refuse_unexpected!(change, operation, target, result) unless root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
       end
@@ -338,7 +387,9 @@ module Runs
     # A services change writes an instance's services file, new or changed (P4-INSTALL).
     # A move, its tidy change and its revert (TENANT-MOVE) find every file they write new, but the access file, and
     # every file they delete there.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted updated],
+    # A retire's volumes file is new, or holds volumes kept before (VOLUME-DISKS); an Add or Attach changes an instance
+    # file on main, and an Attach its volume's volumes file, or deletes it with its last volume.
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
@@ -369,7 +420,9 @@ module Runs
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",
         "tenant" => result == :unchanged ? "main already has these tenants: nothing to change" : "#{path} isn't on main",
-        "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change"
+        "access_control" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this Cloudflare Access for #{name}: nothing to change",
+        "volume_add" => result == :unchanged ? "main already has this volume on #{name}: nothing to add" : "#{path} isn't on main: #{name} was retired or never created",
+        "volume_attach" => result == :unchanged ? "main already has this volume on #{name}: nothing to attach" : "#{path} isn't on main: the volume or #{name} is gone"
       }.fetch(change.kind))
     end
 

@@ -189,15 +189,33 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(ResizeRequest.new(instance:).generated_values).to include("disk_gb" => 50)
   end
 
-  it "refuses to retire an instance with a volume, attached or in its file, until a retire keeps volumes (VOLUME-DISKS)" do
-    words = "sandbox has volumes, which a retire doesn't keep yet: it can't be retired."
+  it "keeps an instance's volumes in its volumes file, with those a retire of its name kept before (VOLUME-DISKS)" do
+    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/sandbox/data.vmdk" }, { "name" => "logs", "size_gb" => 3, "unit" => 2, "path" => "volumes/web/logs.vmdk" } ]
+    requested.update!(files: [ { "write" => values.merge("disk_uuid" => true, "volumes" => volumes) } ])
+    instance.update!(disk_count: 3)
+    Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.sandbox_old", path: "volumes/sandbox/old.vmdk", name: "old", declared_gb: 5, volumes_file: "sandbox", observed_at: Time.current)
+    Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.sandbox_gone", path: "volumes/sandbox/gone.vmdk", name: "gone", declared_gb: 5, volumes_file: "sandbox",
+                   observed_at: Time.current, removed_at: Time.current)
+    change = RetireRequest.new(instance:).submit!(actor: operator)
+    expect(change.files).to eq([ { "delete" => "tf-config/projects/fleet/instance_sandbox.tf" },
+                                 { "volumes" => { "name" => "sandbox", "volumes" => [ { "name" => "old", "size_gb" => 5, "path" => "volumes/sandbox/old.vmdk" },
+                                                                                      { "name" => "data", "size_gb" => 10, "path" => "volumes/sandbox/data.vmdk" },
+                                                                                      { "name" => "logs", "size_gb" => 3, "path" => "volumes/web/logs.vmdk" } ] } } ])
+    file = change.file_operations.last.last
+    expect([ file.path, file.body.scan(/vmdk_path\s+= "([^"]+)"/).flatten ]).to eq([ "tf-config/projects/fleet/volumes_sandbox.tf", %w[volumes/sandbox/data.vmdk volumes/sandbox/old.vmdk volumes/web/logs.vmdk] ])
+    expect(RetireRequest.new(instance:).refusal).to eq("Change ##{change.id} changes sandbox's volumes file: finish it first.")
+  end
+
+  it "refuses a retire while its volumes file is changing, or of disks its file doesn't declare" do
     expect(RetireRequest.new(instance:).refusal).to be_nil
     instance.update!(disk_count: 2)
-    expect(RetireRequest.new(instance:).refusal).to eq(words)
+    expect(RetireRequest.new(instance:).refusal).to eq("sandbox has disks its file doesn't declare: retire it in a pull request.")
     instance.update!(disk_count: 1)
-    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/sandbox/data.vmdk" } ]
-    requested.update!(files: [ { "write" => values.merge("disk_uuid" => true, "volumes" => volumes) } ])
-    expect(RetireRequest.new(instance:).refusal).to eq(words)
+    Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true)
+    attach = ChangeRequest.propose!(root: "legacy/fleet", title: "Attach", kind: "volume_attach", actor: operator,
+                                    files: [ { "write" => values.merge("name" => "web", "disk_uuid" => true, "volumes" => [ { "name" => "old", "size_gb" => 5, "unit" => 1, "path" => "volumes/sandbox/old.vmdk" } ]) },
+                                             { "volumes" => { "name" => "sandbox", "volumes" => [] } } ])
+    expect(RetireRequest.new(instance:).refusal).to eq("Change ##{attach.id} changes sandbox's volumes file: finish it first.")
   end
 
   it "opens one change when two forms for one instance submit, checking again under the lock (review R91-1)" do

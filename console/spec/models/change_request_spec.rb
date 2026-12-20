@@ -42,6 +42,40 @@ RSpec.describe ChangeRequest do
     expect(described_class.new(root: web.key, kind: "tenant_root", title: "x", files: [ { "tenant_root" => { "tenant" => "web", "step" => "delete" } } ])).not_to be_valid
   end
 
+  # VOLUME-DISKS: an Add writes the instance's file with volumes; an Attach that, then the volumes file its volume
+  # leaves; a retire may write its own volumes file last.
+  it "takes a volume change's and a retire's volumes files only in their shapes" do
+    volumes = [ { "name" => "data", "size_gb" => 5, "unit" => 1, "path" => "volumes/old/data.vmdk" } ]
+    with = { "write" => write["write"].merge("disk_uuid" => true, "volumes" => volumes) }
+    left = ->(name, kept = []) { { "volumes" => { "name" => name, "volumes" => kept } } }
+    change = ->(kind, files) { described_class.new(root: "legacy/fleet", kind:, title: "x", files:, **described_class.requested_by(operator)) }
+    expect(change.("volume_add", [ with ])).to be_valid
+    expect(change.("volume_attach", [ with, left.("old") ])).to be_valid
+    expect(change.("volume_attach", [ with, left.("old") ]).file_operations.last).to eq([ :delete, "tf-config/projects/fleet/volumes_old.tf" ])
+    kept = [ { "name" => "logs", "size_gb" => 1, "path" => "volumes/old/logs.vmdk" } ]
+    expect(change.("volume_attach", [ with, left.("old", kept) ]).file_operations.last.last).to be_a(Generated::VolumesFile)
+    expect(change.("retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("stg-fleet", kept) ])).to be_valid
+    {
+      [ "volume_add", [ write ] ] => "must write the instance's file with its volumes for a volume_add",
+      [ "volume_add", [ with, left.("old", kept) ] ] => "must be the instance's file alone for a volume_add",
+      [ "volume_add", [ with, left.("old") ] ] => "can delete only fleet (Legacy)'s instance files",
+      [ "volume_attach", [ with ] ] => "must be the instance's file, then the volumes file its volume leaves, for a volume_attach",
+      [ "volume_attach", [ with, left.("stg-fleet") ] ] => "must be the instance's file, then the volumes file its volume leaves, for a volume_attach",
+      [ "volume_attach", [ with, { "volumes" => "old" } ] ] => "aren't generated files (NoMethodError)",
+      [ "volume_attach", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("old") ] ] => "must write the instance's file with its volumes for a volume_attach",
+      [ "retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("other", kept) ] ] => "must write the retired instance's own volumes file, with its volumes, for a retire",
+      [ "retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("stg-fleet") ] ] => "can delete only fleet (Legacy)'s instance files"
+    }.each do |(kind, files), words|
+      found = change.(kind, files)
+      expect(found).not_to be_valid, files.inspect
+      expect(found.errors[:files]).to include(words), files.inspect
+    end
+    expect(described_class.pending_volumes_file("legacy/fleet", "old")).to be_nil
+    open = described_class.propose!(root: "legacy/fleet", kind: "volume_attach", title: "x", files: [ with, left.("old") ], actor: operator)
+    expect(described_class.pending_volumes_file("legacy/fleet", "old")).to eq(open)
+    expect(described_class.pending_volumes_file("legacy/shadetree", "old")).to be_nil
+  end
+
   describe "resize and retire (P2-RESIZE-RETIRE)" do
     let(:instance) { Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
 

@@ -15,6 +15,13 @@
                   form: { class: "inline", data: { turbo_confirm: "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
   </section>
 <% end %>
+<%# A failed volumes step (VOLUME-DISKS) is retried from here: the same step again, which formats nothing that has data. %>
+<% if (retry_volumes = volumes_retry(@run)) %>
+  <section class="card flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Retry">
+    <span>Retry runs the volumes step on <%= retry_volumes.name %> again. It never formats a disk that has data.</span>
+    <%= button_to "Retry", mount_volumes_path(retry_volumes), method: :post, id: "retry_volumes", class: "btn-outline btn-sm2", form: { class: "inline" } %>
+  </section>
+<% end %>
 <div class="flex flex-wrap gap-4">
   <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
     <% if @run.summary.present? %>

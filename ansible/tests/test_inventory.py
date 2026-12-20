@@ -47,6 +47,25 @@ class LayoutTest(unittest.TestCase):
         if services is not None:
             (self.dir / root / f"instance_{name}.services.yml").write_text(generated(services))
 
+    def test_volumes(self):
+        """Each volume the instance file attaches, by name and SCSI unit, in unit order (VOLUME-DISKS)."""
+        root = self.dir / "tenants/app"
+        root.mkdir(parents=True)
+        (root / "instance_web.tf").write_text('module "web" {\n  name = "web"\n\n  volume_units = {\n    uploads = 3\n    data    = 1\n  }\n  volume_paths = {\n    uploads = x\n  }\n}\n')
+        (root / "instance_db.tf").write_text('module "db" {}\n')
+        hostvars = inventory.inventory()["_meta"]["hostvars"]
+        self.assertEqual(hostvars["web-vm.hostilecity.net"]["instance_volumes"], [{"name": "data", "unit": 1}, {"name": "uploads", "unit": 3}])
+        self.assertEqual(hostvars["db-vm.hostilecity.net"]["instance_volumes"], [])
+        for units, words in (("data = 7", "isn't as the console writes it"), ("data = 1\n    logs = 1", "share a name or a unit"), ("Data = 1", "isn't as the console writes it"),
+                             ("data = 1\n    data = 2", "share a name or a unit"), ("data = var.x", "isn't as the console writes it")):
+            (root / "instance_web.tf").write_text(f'module "web" {{\n  volume_units = {{\n    {units}\n  }}\n}}\n')
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                hostvars = inventory.inventory()["_meta"]["hostvars"]
+            self.assertRegex(hostvars["web-vm.hostilecity.net"]["instance_volumes_refused"], words)
+            self.assertEqual(hostvars["web-vm.hostilecity.net"]["instance_volumes"], [])
+            self.assertIn(words, err.getvalue())
+            self.assertEqual(hostvars["db-vm.hostilecity.net"]["instance_volumes"], [])  # every other host as it was
+
     def test_no_vms_at_all(self):
         (self.dir / "projects/network").mkdir(parents=True)
         (self.dir / "tenants").mkdir()
@@ -234,7 +253,7 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet"})
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": []})
         finally:
             inventory.TF_CONFIG = original
 

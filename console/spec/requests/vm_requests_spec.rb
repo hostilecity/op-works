@@ -199,7 +199,10 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     ask(name: "other")
     other = ChangeRequest.sole
     allow(VmRequest::Dns).to receive(:taken).with("resolves").and_return("resolves-vm.example.net")
+    # A retired instance's kept volumes, in any root: the datastore's volumes/kept/ is theirs (VOLUME-DISKS).
+    Volume.create!(tenant: "legacy/shadetree", address: "vsphere_virtual_disk.kept_data", path: "volumes/kept/data.vmdk", name: "data", volumes_file: "kept", observed_at: Time.current)
     {
+      "kept" => "kept's volumes are still kept in tenant shadetree (Legacy) (volumes_kept.tf): attach or delete them, or choose another name",
       "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "taken is already an instance in tenant shadetree (Legacy): open taken.",
       "other" => "other is already requested in tenant fleet (change ##{other.id}): open change ##{other.id}.", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
     }.each do |name, message|

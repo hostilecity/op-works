@@ -1,0 +1,49 @@
+require "rails_helper"
+
+# The volumes a root's plan found (VOLUME-DISKS part 2): sizes in git, state and vSphere, who attaches each, and the
+# volumes file that declares an unattached one, read from main's checkout.
+RSpec.describe Runs::VolumeSync do
+  let(:operator) { create(:operator) }
+  let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator)) }
+
+  def volume(address, path, **found)
+    Runs::TerraformPlan::Volume.new(address:, path:, recorded_gb: nil, real_gb: nil, planned_gb: nil, actions: %w[no-op], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil, **found)
+  end
+
+  def sync(*volumes, repo:, now: Time.current)
+    described_class.new(run:, tenant: "legacy/fleet", plan: Struct.new(:volumes).new(volumes), now:, repo: Pathname(repo)).call
+  end
+
+  it "records each volume in git or state, names the volumes file that holds an unattached one, and marks one gone as removed" do
+    Dir.mktmpdir do |repo|
+      root = Pathname(repo).join("tf-config/projects/fleet")
+      FileUtils.mkdir_p(root)
+      root.join("volumes_web-old.tf").write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "web-old", volumes: [ { "name" => "data", "size_gb" => 50, "path" => "volumes/web-old/data.vmdk" } ]).content)
+      root.join("volumes_edited.tf").write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "edited", volumes: [ { "name" => "logs", "size_gb" => 1, "path" => "volumes/edited/logs.vmdk" } ]).content.sub("size               = 1", "size = 2"))
+      root.join("volumes_Bad.tf").write("")
+      File.symlink(root.join("volumes_web-old.tf"), root.join("volumes_link.tf"))
+      gone = Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.x_gone", path: "volumes/x/gone.vmdk", name: "gone", observed_at: 1.day.ago)
+      Volume.create!(tenant: "legacy/homealert", address: "vsphere_virtual_disk.x_gone", path: "volumes/x/gone.vmdk", name: "gone", observed_at: 1.day.ago)
+      count = sync(volume("vsphere_virtual_disk.db-1_data", "volumes/db-1/data.vmdk", declared_gb: 100, recorded_gb: 120, real_gb: 100, instance: "db-1", unit_number: 1, declared_by: "db-1"),
+                   volume("vsphere_virtual_disk.web-old_data", "volumes/web-old/data.vmdk", declared_gb: 50, recorded_gb: 50),
+                   volume("vsphere_virtual_disk.edited_logs", "volumes/edited/logs.vmdk", declared_gb: 1, recorded_gb: 1),
+                   volume("vsphere_virtual_disk.web_new", "volumes/web/new.vmdk"), # planned only: not a volume yet
+                   repo:)
+      expect(count).to eq(3)
+      found = Volume.where(tenant: "legacy/fleet").order(:address).to_h { [ _1.address, _1.attributes.slice("name", "declared_gb", "recorded_gb", "real_gb", "instance_name", "attached_to", "unit_number", "volumes_file") ] }
+      expect(found).to eq(
+        "vsphere_virtual_disk.db-1_data" => { "name" => "data", "declared_gb" => 100, "recorded_gb" => 120, "real_gb" => 100, "instance_name" => "db-1", "attached_to" => "db-1", "unit_number" => 1, "volumes_file" => nil },
+        "vsphere_virtual_disk.edited_logs" => { "name" => "logs", "declared_gb" => 1, "recorded_gb" => 1, "real_gb" => nil, "instance_name" => nil, "attached_to" => nil, "unit_number" => nil, "volumes_file" => nil },
+        "vsphere_virtual_disk.web-old_data" => { "name" => "data", "declared_gb" => 50, "recorded_gb" => 50, "real_gb" => nil, "instance_name" => nil, "attached_to" => nil, "unit_number" => nil, "volumes_file" => "web-old" },
+        "vsphere_virtual_disk.x_gone" => { "name" => "gone", "declared_gb" => nil, "recorded_gb" => nil, "real_gb" => nil, "instance_name" => nil, "attached_to" => nil, "unit_number" => nil, "volumes_file" => nil }
+      )
+      expect(gone.reload.removed_at).to be_present
+      expect(Volume.find_by(tenant: "legacy/homealert").removed_at).to be_nil # another root's
+      expect(Volume.find_by(address: "vsphere_virtual_disk.db-1_data")).to have_attributes(last_plan_run: run, stale?: true, size_gb: 100, mount: "/srv/data")
+      expect(Volume.find_by(address: "vsphere_virtual_disk.web-old_data")).to have_attributes(stale?: false, size_gb: 50, file_values: { "name" => "data", "size_gb" => 50, "path" => "volumes/web-old/data.vmdk" })
+
+      sync(volume("vsphere_virtual_disk.x_gone", "volumes/x/gone.vmdk", recorded_gb: 3), repo:)
+      expect(gone.reload).to have_attributes(removed_at: nil, recorded_gb: 3, size_gb: 3)
+    end
+  end
+end

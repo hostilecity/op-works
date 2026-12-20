@@ -82,6 +82,7 @@ module Runs
       end
       refresh(change, log) unless change.kind == "tenant"
       install_services(change, log)
+      mount_volumes(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -274,6 +275,17 @@ module Runs
       log.console("Installing #{change.instance_name}'s services with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")
+    end
+
+    # An Add or an Attach (VOLUME-DISKS): once Terraform attached the disk, the volumes step formats a blank one and mounts
+    # it (Runs::VolumesJob). The disk stays attached whatever it finds; a failure to start it is only logged.
+    def mount_volumes(change, log)
+      return unless ChangeRequest::VOLUME_KINDS.include?(change.kind) && change.applied?
+
+      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")
+    rescue StandardError => e
+      log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
     end
 
     # What the request's approval covers of its services (SERVICES-MARKETPLACE): its services file and the ansible/ tree on

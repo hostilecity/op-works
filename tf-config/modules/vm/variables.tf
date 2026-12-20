@@ -107,7 +107,7 @@ variable "enable_disk_uuid" {
 }
 
 variable "volume_units" {
-  description = "The instance's volumes by name, each with the SCSI unit it is attached at on the first controller: 1 to 6 or 8 to 15 (7 is the controller's own). A unit is fixed when the volume is added or attached and never changes (ADR 0017)."
+  description = "The instance's volumes by name, each with the SCSI target it is attached at on the first controller: 1 to 6 or 8 to 15 (7 is the controller's own; the disk's unit_number is one less from 8 on). A unit is fixed when the volume is added or attached and never changes (ADR 0017)."
   type        = map(number)
   default     = {}
   nullable    = false
