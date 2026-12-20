@@ -263,36 +263,60 @@ module Runs
         path = self.class.volume_path(before["vmdk_path"] || after["vmdk_path"])
         next "The plan would replace volume #{path}, deleting its data: refused." if actions.include?("create") && actions.include?("delete")
         next (deleting.include?(path) ? nil : "The plan would delete volume #{path}, which this change doesn't ask for: refused.") if actions == %w[delete]
+        next recreate_refusal(change["address"], path) if actions == %w[create]
         next unless actions == %w[update]
 
         volume_update_refusal(path, before, after, change.dig("change", "after_unknown"))
       end
     end
 
+    # A volume's file created at an address that refresh found gone (resource_drift: deleted outside Terraform) or that the
+    # state still holds: a new empty disk in place of one whose data is gone or moved, never made without a look first.
+    def recreate_refusal(address, path)
+      gone = Array(@plan["resource_drift"]).any? { _1["address"] == address && _1.dig("change", "actions") == %w[delete] }
+      return nil unless gone || root_disks(@plan.dig("prior_state", "values", "root_module")).key?(address)
+
+      "The plan would create volume #{path} again, but it was deleted or moved outside Terraform: a new empty disk would take its place. Refused."
+    end
+
     # A grow is checked against the size vSphere has, never state's alone (VOLUMES-SPIKE quirk 1): a grow to a size the
     # file already has would plan as an extend that can't happen, and a grow that failed leaves state larger than the
     # file. When the volume isn't attached, vSphere's size isn't in the plan; the worker reads it (VOLUME-DISKS).
+    #
+    # Until the worker powers an instance off for a grow (VOLUME-DISKS part 3), a grow of a volume attached to an
+    # instance that isn't powered off is refused: ESXi would refuse it on the lock, and state would record it anyway.
     def volume_update_refusal(path, before, after, unknown)
       return "The plan would change volume #{path}, but its new size isn't known before the apply: refused." unless after["size"].is_a?(Integer)
-      return "The plan would shrink volume #{path} from #{before['size']} to #{after['size']} GB: refused." if after["size"] < before["size"].to_i
+
+      attached = attached_volumes[path] || {}
+      real = attached[:size]
+      if after["size"] < before["size"].to_i
+        vsphere = real && real != before["size"] ? " (vSphere has it at #{real} GB)" : ""
+        return "The plan would shrink volume #{path} from #{before['size']} to #{after['size']} GB#{vsphere}: refused."
+      end
 
       others = changed_settings(before, after, unknown)
       return "The plan would change volume #{path}'s #{others.first(3).to_sentence}: refused." if others.any?
+      return nil if real.nil? || after["size"] == before["size"]
 
-      real = attached_volumes.dig(path, :size)
-      return nil if real.nil? || after["size"] > real || after["size"] == before["size"]
+      if after["size"] <= real
+        return "The plan would grow volume #{path} to #{after['size']} GB, but vSphere has it at #{real} GB already (Terraform's state records " \
+               "#{before['size']} GB): grow it beyond #{real} GB. Refused."
+      end
+      return nil if attached[:power_state] == "off"
 
-      "The plan would grow volume #{path} to #{after['size']} GB, but vSphere has it at #{real} GB already (Terraform's state records " \
-        "#{before['size']} GB): grow it beyond #{real} GB. Refused."
+      "The plan would grow volume #{path} while #{attached[:instance]} isn't powered off: ESXi locks the disk of a running instance, " \
+        "and the console doesn't power one off for a grow yet. Refused."
     end
 
-    # path => { instance:, size:, unit: } for each volume attached to a VM, from the refreshed state the plan started
+    # path => { instance:, size:, unit:, power_state: } for each volume attached to a VM, from the refreshed state the plan started
     # from: the VM's disk reads its size from vSphere.
     def attached_volumes
       @attached_volumes ||= observed.each_with_object({}) do |(address, resources), found|
         Array(resources.dig("vsphere_virtual_machine", "disk")).map(&:to_h).select { attached?(_1) }.each do |disk|
           base, key, index = address.match(ADDRESS)&.captures
-          found[self.class.volume_path(disk["path"])] = { instance: key || index || base, size: disk["size"], unit: disk["unit_number"] }
+          found[self.class.volume_path(disk["path"])] = { instance: key || index || base, size: disk["size"], unit: disk["unit_number"],
+                                                          power_state: resources.dig("vsphere_virtual_machine", "power_state") }
         end
       end
     end

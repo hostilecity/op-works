@@ -189,10 +189,10 @@ RSpec.describe Runs::TerraformPlan do
                                                          "values" => { "vmdk_path" => "volumes/#{origin}/#{name}.vmdk", "size" => size, "type" => "thin" } }
 
     # A VM web in state with disks, the root's volume files in state and planned, and the changes.
-    def plan_with(disks: [ system, volume ], files: [ file ], planned: files, changes: [])
-      vm = { "address" => "module.web.vsphere_virtual_machine.this", "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "name" => "web", "disk" => disks } }
+    def plan_with(disks: [ system, volume ], files: [ file ], planned: files, changes: [], power_state: "off", drift: [])
+      vm = { "address" => "module.web.vsphere_virtual_machine.this", "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "name" => "web", "disk" => disks, "power_state" => power_state } }
       described_class.new({ "prior_state" => { "values" => { "root_module" => { "resources" => files, "child_modules" => [ { "address" => "module.web", "resources" => [ vm ] } ] } } },
-                            "planned_values" => { "root_module" => { "resources" => planned } }, "resource_changes" => changes })
+                            "planned_values" => { "root_module" => { "resources" => planned } }, "resource_changes" => changes, "resource_drift" => drift })
     end
 
     def disk_change(name, actions, before, after, unknown: {}, origin: "web")
@@ -272,6 +272,30 @@ RSpec.describe Runs::TerraformPlan do
       computed = disk_change("data", %w[update], values, values.merge("size" => 12, "id" => nil), unknown: { "id" => true })
       expect(plan_with(disks: [ system ], changes: [ computed, disk_change("spare", %w[forget], values, nil) ]).disk_refusals).to eq([])
       expect(plan_with(changes: [ disk_change("data", %w[delete], values, nil) ]).disk_refusals(deleting: [ "volumes/web/data.vmdk" ])).to eq([])
+    end
+
+    it "refuses a grow of a volume attached to an instance that isn't powered off, until the worker powers it off for one" do
+      %w[on suspended].each do |state|
+        expect(plan_with(power_state: state, changes: [ grow(10, 12) ]).disk_refusals).to eq([
+          "The plan would grow volume volumes/web/data.vmdk while web isn't powered off: ESXi locks the disk of a running instance, and the console doesn't power one off for a grow yet. Refused."
+        ])
+      end
+      expect(plan_with(power_state: "off", changes: [ grow(10, 12) ]).disk_refusals).to eq([])
+      expect(plan_with(disks: [ system ], power_state: "on", changes: [ grow(10, 12) ]).disk_refusals).to eq([]) # unattached: no lock
+    end
+
+    it "gives vSphere's size beside state's when it refuses a shrink of a volume whose state is stale" do
+      expect(plan_with(disks: [ system, volume(size: 9) ], changes: [ grow(10, 8) ]).disk_refusals).to eq([ "The plan would shrink volume volumes/web/data.vmdk from 10 to 8 GB (vSphere has it at 9 GB): refused." ])
+    end
+
+    it "refuses a volume's file created again where refresh found it deleted outside Terraform, or where state still holds it" do
+      values = file["values"]
+      created = disk_change("data", %w[create], nil, values)
+      drift = [ { "address" => "vsphere_virtual_disk.web_data", "change" => { "actions" => %w[delete] } }, { "address" => "vsphere_virtual_disk.web_other", "change" => { "actions" => %w[update] } } ]
+      words = [ "The plan would create volume volumes/web/data.vmdk again, but it was deleted or moved outside Terraform: a new empty disk would take its place. Refused." ]
+      expect(plan_with(disks: [ system ], files: [], changes: [ created ], drift:).disk_refusals).to eq(words)
+      expect(plan_with(disks: [ system ], changes: [ created ]).disk_refusals).to eq(words)
+      expect(plan_with(disks: [ system ], files: [], changes: [ created ], drift: drift.drop(1)).disk_refusals).to eq([])
     end
 
     it "checks a grow against the size vSphere has, never state's alone (spike quirk 1)" do

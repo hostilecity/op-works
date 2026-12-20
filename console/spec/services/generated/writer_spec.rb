@@ -188,6 +188,15 @@ RSpec.describe Generated::Writer do
     expect { writer.write(requested) }.to raise_error(Generated::Refused) { expect(_1.reason).to eq(:conflict) }
   end
 
+  it "refuses an instance file whose volume's disk file another file already declares, whatever the spaces between its labels (VOLUME-DISKS)" do
+    volume = { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/old/data.vmdk" }
+    with_volume = file(disk_uuid: true, volumes: [ volume ])
+    File.write(at("tf-config/projects/fleet/volumes_old.tf"), "resource  \"vsphere_virtual_disk\"\t\"old_data\" {\n}\n")
+    expect { writer.write(with_volume) }.to raise_error(Generated::Refused, /already declared in .*volumes_old.tf/)
+    File.write(at("tf-config/projects/fleet/volumes_old.tf"), "resource \"vsphere_virtual_disk\" \"old_other\" {\n}\n")
+    expect(writer.write(with_volume)).to eq(:created)
+  end
+
   # tf-config/generated holds the tenants file alone since the fleet agent version file went (owner, 2026-12-17).
   describe "tf-config/generated (ADR 0021)" do
     it "refuses any other path there, the old version file's too, never deletes the tenants file, and won't follow a link" do

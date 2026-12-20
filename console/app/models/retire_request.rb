@@ -19,6 +19,9 @@ class RetireRequest
     return "#{instance.name} is protected: it can't be retired. Unprotect it first (an audited change)." if instance.protected
     return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
     return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
+    # VOLUME-DISKS: a retire keeps an instance's volumes once it moves them to their own file (part 2); until then, its
+    # plan would delete them, which the disk check refuses.
+    return "#{instance.name} has volumes, which a retire doesn't keep yet: it can't be retired." if volumes?
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
     if (tidy = ChangeRequest.pending_tidy_for(instance.name))
@@ -125,6 +128,9 @@ class RetireRequest
     files = file.empty? ? [ { "delete" => file.path } ] : [ { "tenant_access" => { "tenant" => rules_tenant.key, "state" => file.state } } ]
     ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Take #{instance.name} out of #{rules_tenant.name}'s rules (retired)", kind: "access", files:, actor:)
   end
+
+  # Whether the instance has a volume: attached, as its root's last plan found it, or in its file on main.
+  def volumes? = instance.disk_count.to_i > 1 || Array(ChangeRequest.generated_values(instance)&.fetch("volumes", nil)).any?
 
   def generated?
     @generated = ChangeRequest.generated_values(instance).present? unless defined?(@generated)

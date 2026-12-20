@@ -189,6 +189,17 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(ResizeRequest.new(instance:).generated_values).to include("disk_gb" => 50)
   end
 
+  it "refuses to retire an instance with a volume, attached or in its file, until a retire keeps volumes (VOLUME-DISKS)" do
+    words = "sandbox has volumes, which a retire doesn't keep yet: it can't be retired."
+    expect(RetireRequest.new(instance:).refusal).to be_nil
+    instance.update!(disk_count: 2)
+    expect(RetireRequest.new(instance:).refusal).to eq(words)
+    instance.update!(disk_count: 1)
+    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/sandbox/data.vmdk" } ]
+    requested.update!(files: [ { "write" => values.merge("disk_uuid" => true, "volumes" => volumes) } ])
+    expect(RetireRequest.new(instance:).refusal).to eq(words)
+  end
+
   it "opens one change when two forms for one instance submit, checking again under the lock (review R91-1)" do
     first, second = Array.new(2) { ResizeRequest.new(instance:, size: medium.id.to_s) }
     retire = RetireRequest.new(instance:)
