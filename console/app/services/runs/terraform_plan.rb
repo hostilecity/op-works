@@ -94,39 +94,63 @@ module Runs
     # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
     def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
 
-    # Whether the plan changes a VM's vCPU or memory, which vSphere does only with the VM powered off (FR-2.3): the
-    # provider shuts it down and starts it again, so approval needs a confirmation.
+    # Whether the plan powers a VM off, so approval needs a confirmation: a change of its vCPU, memory or disk.EnableUUID,
+    # which vSphere makes only with the VM off, so the provider shuts it down and starts it again (FR-2.3; ADR 0017's
+    # amendment: the first volume change on an existing instance turns disk.EnableUUID on); or a grow of a volume attached
+    # to a VM, which ESXi refuses while the VM runs (VOLUMES-SPIKE, #142), so the worker powers it off for the grow and
+    # back on (owner, 2026-12-20).
     def power_off?
       Array(@plan["resource_changes"]).any? do |change|
         next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
 
         before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
-        %w[num_cpus memory].any? { before[_1] != after[_1] }
+        %w[num_cpus memory].any? { before[_1] != after[_1] } || before["enable_disk_uuid"].present? != after["enable_disk_uuid"].present?
+      end || growing_attached_volumes.any?
+    end
+
+    # The volumes the plan grows while they are attached to a VM: the worker powers each VM off for the apply.
+    def growing_attached_volumes = volumes.select { _1.instance && _1.actions == %w[update] && _1.planned_gb.to_i > _1.recorded_gb.to_i }
+
+    # A volume (ADR 0017) as the plan sees it: its vsphere_virtual_disk's address and file; the size Terraform's state
+    # records (recorded_gb), which the provider never reads back from vSphere, so a grow that failed on ESXi's lock still
+    # records the new size (VOLUMES-SPIKE, #142, quirk 1); the size vSphere reports (real_gb), from the refreshed VM it is
+    # attached to, nil when it is attached to none; the size the plan sets (planned_gb), nil when the plan deletes it; the
+    # plan's actions on it; and the instance it is attached to, at which SCSI unit.
+    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number) do
+      # Whether state's size isn't the one vSphere has: never trusted for a grow (stale_volume_refusals).
+      def stale? = !real_gb.nil? && !recorded_gb.nil? && real_gb != recorded_gb
+    end
+
+    def volumes
+      recorded = root_disks(@plan.dig("prior_state", "values", "root_module"))
+      planned = root_disks(@plan.dig("planned_values", "root_module"))
+      actions = changes.select { _1["type"] == "vsphere_virtual_disk" }.to_h { [ _1["address"], _1.dig("change", "actions") ] }
+      (recorded.keys | planned.keys).sort.map do |address|
+        path = self.class.volume_path((planned[address] || recorded[address])["vmdk_path"])
+        on = attached_volumes[path] || {}
+        Volume.new(address:, path:, recorded_gb: recorded.dig(address, "size"), real_gb: on[:size], planned_gb: planned.dig(address, "size"),
+                   actions: actions[address] || %w[no-op], instance: on[:instance], unit_number: on[:unit])
       end
     end
 
-    # The disk check (VM-ONE-SHAPE, spike #239): every in-place update of a VM may change its disks only by a larger size
-    # on a disk with the same label. The provider matches disks by label, so a wrong label in a file plans the disk's
-    # deletion and a new empty one (an imported or moved VM) or a relabel (a created one), and the provider stops
-    # neither: this is the only guard. A replace of any VM, which deletes its disks with it, is refused too, whatever the
-    # change; a delete alone is a retire's, checked against its kind (ChangeRequestWork). One refusal per VM, as words, or
-    # none.
-    def disk_refusals
-      changes.filter_map do |change|
-        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+    # A disk file's path as the vm module and vsphere_virtual_disk give it, without a "[datastore] " prefix or a leading
+    # slash, whichever the provider reports.
+    def self.volume_path(path) = path.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/")
 
-        actions = change.dig("change", "actions")
-        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
-        next unless actions == %w[update]
-
-        before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]) }
-        unknown = Array(change.dig("change", "after_unknown", "disk"))
-        next if before == after
-
-        why = disk_difference(before, after, unknown) or next
-        labels = before.map { _1["label"] }.compact.uniq
-        "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
-      end
+    # The disk check (VM-ONE-SHAPE, spike #239; volumes, VOLUME-DISKS): one refusal per VM or volume, as words, or none.
+    #
+    # Every in-place update of a VM may change its system disk only by a larger size on the same label. The provider
+    # matches disks by label, so a wrong label in a file plans the disk's deletion and a new empty one (an imported or
+    # moved VM) or a relabel (a created one), and the provider stops neither: this is the only guard. A replace of any
+    # VM, which deletes its system disk with it, is refused too, whatever the change; a delete alone is a retire's, checked
+    # against its kind (ChangeRequestWork).
+    #
+    # A volume attached to a VM (attach, matched by its file) may be added, but never relabelled, moved to another unit,
+    # changed otherwise or detached; its vsphere_virtual_disk may be created or grown, but never shrunk, replaced or
+    # deleted. deleting: the files of volumes the change is a Delete of, whose detach and deletion alone are allowed.
+    def disk_refusals(deleting: [])
+      deleting = deleting.map { self.class.volume_path(_1) }
+      vm_disk_refusals(deleting) + volume_refusals(deleting)
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
@@ -155,29 +179,126 @@ module Runs
 
     private
 
-    # Why two disk lists differ beyond a grow, or nil when every disk keeps its label and its other settings and none
-    # shrinks. A setting only known after the apply (computed) is the provider's, not the change's.
+    def vm_disk_refusals(deleting)
+      changes.filter_map do |change|
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+
+        actions = change.dig("change", "actions")
+        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
+        next unless actions == %w[update]
+
+        before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]).map(&:to_h) }
+        unknown = Array(change.dig("change", "after_unknown", "disk"))
+        next if before == after
+
+        why = disk_difference(before, after.zip(unknown), deleting) or next
+        labels = before.reject { attached?(_1) }.map { _1["label"] }.compact.uniq
+        "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
+      end
+    end
+
     # The VM's name as its module instance has it: the key of a for_each or count call, else the call's name.
     def vm_name(change)
       base, key, index = change["module_address"].to_s.match(ADDRESS)&.captures
       key || index || base || change["address"]
     end
 
-    def disk_difference(before, after, unknown)
+    def attached?(disk) = disk["attach"] == true
+
+    # Why two disk lists differ beyond a grow of the system disk or an added volume, or nil. after: [disk, its
+    # after_unknown] pairs.
+    def disk_difference(before, after, deleting)
+      system = after.reject { attached?(_1.first) }
+      system_difference(before.reject { attached?(_1) }, system.map(&:first), system.map(&:last)) ||
+        volume_difference(before.select { attached?(_1) }, after.select { attached?(_1.first) }, deleting)
+    end
+
+    # The system disks': nil when every disk keeps its label and its other settings and none shrinks. A setting only
+    # known after the apply (computed) is the provider's, not the change's.
+    def system_difference(before, after, unknown)
       return "#{before.size} #{'disk'.pluralize(before.size)} before, #{after.size} after" unless before.size == after.size
 
       before.zip(after).each_with_index do |(old, new), i|
-        old, new = old.to_h, new.to_h
         return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
         return "#{old['label'].inspect}'s new size isn't known before the apply" unless new["size"].is_a?(Integer)
         return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size']} GB" if new["size"] < old["size"].to_i
 
-        computed = unknown[i].is_a?(Hash) ? unknown[i].select { _2 == true }.keys : []
-        others = ((old.keys | new.keys) - [ "size", *computed ]).select { old[_1] != new[_1] }.sort
+        others = changed_settings(old, new, unknown[i])
         return "#{old['label'].inspect}'s #{others.first(3).to_sentence} would change" if others.any?
       end
       nil
     end
+
+    # The attached volumes': each keeps its label, its unit and its other settings, or is detached by its own Delete. Its
+    # size is its vsphere_virtual_disk's, which grows on its own. A volume only in after is one added or attached.
+    def volume_difference(before, after, deleting)
+      found = after.to_h { |disk, unknown| [ self.class.volume_path(disk["path"]), [ disk, unknown ] ] }
+      before.each do |old|
+        path = self.class.volume_path(old["path"])
+        new, unknown = found[path]
+        next if new.nil? && deleting.include?(path)
+        return "#{old['label'].inspect} (#{path}) would be detached" if new.nil?
+        return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
+        return "#{old['label'].inspect} would move from unit #{old['unit_number']} to #{new['unit_number']}" if old["unit_number"] != new["unit_number"]
+
+        others = changed_settings(old, new, unknown) - [ "size" ]
+        return "#{old['label'].inspect}'s #{others.first(3).to_sentence} would change" if others.any?
+      end
+      nil
+    end
+
+    def changed_settings(old, new, unknown)
+      computed = unknown.is_a?(Hash) ? unknown.select { _2 == true }.keys : []
+      ((old.keys | new.keys) - [ "size", *computed ]).select { old[_1] != new[_1] }.sort
+    end
+
+    # Each volume's own file, a vsphere_virtual_disk: created, or grown in place beyond the size vSphere has, and nothing
+    # else, unless the change is its Delete.
+    def volume_refusals(deleting)
+      changes.filter_map do |change|
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_disk"
+
+        actions = change.dig("change", "actions")
+        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
+        path = self.class.volume_path(before["vmdk_path"] || after["vmdk_path"])
+        next "The plan would replace volume #{path}, deleting its data: refused." if actions.include?("create") && actions.include?("delete")
+        next (deleting.include?(path) ? nil : "The plan would delete volume #{path}, which this change doesn't ask for: refused.") if actions == %w[delete]
+        next unless actions == %w[update]
+
+        volume_update_refusal(path, before, after, change.dig("change", "after_unknown"))
+      end
+    end
+
+    # A grow is checked against the size vSphere has, never state's alone (VOLUMES-SPIKE quirk 1): a grow to a size the
+    # file already has would plan as an extend that can't happen, and a grow that failed leaves state larger than the
+    # file. When the volume isn't attached, vSphere's size isn't in the plan; the worker reads it (VOLUME-DISKS).
+    def volume_update_refusal(path, before, after, unknown)
+      return "The plan would change volume #{path}, but its new size isn't known before the apply: refused." unless after["size"].is_a?(Integer)
+      return "The plan would shrink volume #{path} from #{before['size']} to #{after['size']} GB: refused." if after["size"] < before["size"].to_i
+
+      others = changed_settings(before, after, unknown)
+      return "The plan would change volume #{path}'s #{others.first(3).to_sentence}: refused." if others.any?
+
+      real = attached_volumes.dig(path, :size)
+      return nil if real.nil? || after["size"] > real || after["size"] == before["size"]
+
+      "The plan would grow volume #{path} to #{after['size']} GB, but vSphere has it at #{real} GB already (Terraform's state records " \
+        "#{before['size']} GB): grow it beyond #{real} GB. Refused."
+    end
+
+    # path => { instance:, size:, unit: } for each volume attached to a VM, from the refreshed state the plan started
+    # from: the VM's disk reads its size from vSphere.
+    def attached_volumes
+      @attached_volumes ||= observed.each_with_object({}) do |(address, resources), found|
+        Array(resources.dig("vsphere_virtual_machine", "disk")).map(&:to_h).select { attached?(_1) }.each do |disk|
+          base, key, index = address.match(ADDRESS)&.captures
+          found[self.class.volume_path(disk["path"])] = { instance: key || index || base, size: disk["size"], unit: disk["unit_number"] }
+        end
+      end
+    end
+
+    # address => values of the root module's vsphere_virtual_disk resources in a state or the planned values.
+    def root_disks(mod) = Array(mod.to_h["resources"]).select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" }.to_h { [ _1["address"], _1["values"].to_h ] }
 
     def instance(address)
       base, key, index = address.match(ADDRESS)&.captures
@@ -223,9 +344,34 @@ module Runs
 
       # fleet_agent: a file written before FLEET-AGENT-SERVICE has it, and is rendered with it again.
       agent = literal.("fleet_agent")
+      volumes = declared_volumes(expressions)
+      return nil if volumes == :unreadable
+
       values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label"),
-                   "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil)).compact
+                   "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil), "disk_uuid" => (true if literal.("enable_disk_uuid") == true),
+                   "volumes" => volumes).compact
     end
+
+    # The call's volumes as InstanceFile's values (VOLUME-DISKS): nil for a call without any, :unreadable when they aren't
+    # in the generated form. Units are literals; each path is a reference to a root vsphere_virtual_disk, whose size and
+    # vmdk_path are.
+    def declared_volumes(expressions)
+      return nil unless expressions.key?("volume_units") || expressions.key?("volume_paths")
+
+      units = expressions.dig("volume_units", "constant_value")
+      return :unreadable unless units.is_a?(Hash)
+
+      referenced = Array(expressions.dig("volume_paths", "references"))
+      disks = configured_disks.select { referenced.include?(_1["address"]) }
+      volumes = units.sort_by { _2.to_i }.map do |name, unit|
+        disk = disks.find { File.basename(_1.dig("expressions", "vmdk_path", "constant_value").to_s) == "#{name}.vmdk" } or return :unreadable
+        { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value") }
+      end
+      volumes.presence
+    end
+
+    # The root's vsphere_virtual_disk resources as git declares them.
+    def configured_disks = Array(@plan.dig("configuration", "root_module", "resources")).select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" }
 
     # A vm module instance: its call uses modules/vm, or state shows a VM in it.
     def vm_module?(base, address) = vm_calls.key?(base) || observed.key?(address)

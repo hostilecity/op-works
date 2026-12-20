@@ -161,7 +161,8 @@ class VmRequest
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
-                 "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL } # created from the image (VM-ONE-SHAPE)
+                 "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
+                 "disk_uuid" => true } # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}"

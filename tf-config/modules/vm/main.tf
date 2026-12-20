@@ -62,6 +62,27 @@ resource "vsphere_virtual_machine" "this" {
     io_share_count = 1000
   }
 
+  # The instance's volumes (ADR 0017, VOLUME-DISKS): each its own vsphere_virtual_disk, declared with prevent_destroy in
+  # the instance file, attached here at the SCSI unit the file fixes for it, in unit order. Replacing or destroying the
+  # VM detaches the file and leaves it on the datastore (VOLUMES-SPIKE, #142). io_share_count is set, as on the system
+  # disk: left out, every plan would change it to 0 (spike quirk 3).
+  dynamic "disk" {
+    for_each = local.volumes_by_unit
+    content {
+      label          = "volume-${disk.value}"
+      attach         = true
+      path           = var.volume_paths[disk.value]
+      datastore_id   = var.placement.datastore_id
+      unit_number    = var.volume_units[disk.value]
+      io_share_count = 1000
+    }
+  }
+
+  # disk.EnableUUID, so the guest sees each disk's serial and a stable /dev/disk/by-id name. Set as the attribute: in
+  # extra_config alone, every later plan would set it back to null (spike quirk 2). Always on with a volume; turning it
+  # on powers the VM off and on again (TerraformPlan#power_off?).
+  enable_disk_uuid = var.enable_disk_uuid || length(var.volume_units) > 0
+
   # cloud-init reads these through VMware guestinfo (FR-0.2). Null for a VM that wasn't created here. Whether guestinfo is
   # set is not secret, but Terraform marks the test as sensitive because the variable is; without nonsensitive() the
   # null result is marked sensitive too, and plans show an update.
@@ -88,6 +109,9 @@ resource "vsphere_virtual_machine" "this" {
 # link-local and loopback. The provider's ignored_guest_ips doesn't help: hashicorp/vsphere 2.12.0 applies it only to
 # its create and power-on waiters, never to choosing default_ip_address. Null when the guest reports no such address.
 locals {
+  # The volumes' names by their unit, zero-padded so the dynamic disk block lists them in unit order.
+  volumes_by_unit = { for name, unit in var.volume_units : format("%02d", unit) => name }
+
   docker_or_local = "^(?:172[.](?:1[6-9]|2[0-9]|3[01])|169[.]254|127)[.]"
 
   guest_addresses = vsphere_virtual_machine.this.guest_ip_addresses == null ? [] : vsphere_virtual_machine.this.guest_ip_addresses

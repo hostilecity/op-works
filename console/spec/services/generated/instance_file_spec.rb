@@ -140,4 +140,80 @@ RSpec.describe Generated::InstanceFile do
       end
     end
   end
+
+  # Volumes (ADR 0017, VOLUME-DISKS): each its own vsphere_virtual_disk in the file, with prevent_destroy, attached by
+  # the module at the unit the file fixes for it.
+  describe "volumes" do
+    def data(**overrides) = { "name" => "data", "size_gb" => 10, "unit" => 2, "path" => "volumes/web/data.vmdk" }.merge(overrides.stringify_keys)
+    def uploads = { name: "uploads", size_gb: 5, unit: 1, path: "volumes/old-web/uploads.vmdk" }
+
+    before { new_tenant!("example", root_written: true) }
+
+    def web(**overrides)
+      described_class.new(tenant: "example", name: "web", num_cpus: 1, memory_mb: 2048, disk_gb: 20, guest_id: "debian11_64Guest", dns_zone: "example.net",
+                          network: "tenant", image_ovf: "/rails/storage/images/debian13.ova", disk_label: "disk0", disk_uuid: true, volumes: [ data, uploads ], **overrides)
+    end
+
+    it "declares each volume's file with prevent_destroy, named for the file, and attaches it by reference in unit order" do
+      file = web
+      expect(file.body).to include(<<~HCL.chomp, <<~UNITS, %(resource "vsphere_virtual_disk" "old-web_uploads" {\n  size               = 5\n))
+          enable_disk_uuid = true
+
+          volume_units = {
+            uploads = 1
+            data    = 2
+          }
+          volume_paths = {
+            uploads = vsphere_virtual_disk.old-web_uploads.vmdk_path
+            data    = vsphere_virtual_disk.web_data.vmdk_path
+          }
+        }
+      HCL
+        resource "vsphere_virtual_disk" "web_data" {
+          size               = 10
+          vmdk_path          = "volumes/web/data.vmdk"
+          datacenter         = module.placement.volume_datacenter
+          datastore          = module.placement.volume_datastore
+          type               = "thin"
+          create_directories = true
+
+          lifecycle {
+            prevent_destroy = true
+          }
+        }
+      UNITS
+      expect(file.declarations.last(2)).to eq([ [ "resource", %(vsphere_virtual_disk" "old-web_uploads) ], [ "resource", %(vsphere_virtual_disk" "web_data) ] ])
+      expect(described_class.volume_resource("volumes/web/data.vmdk")).to eq("web_data")
+      expect(described_class.volume_resource("elsewhere/data.vmdk")).to be_nil
+    end
+
+    it "writes disk.EnableUUID only when asked, and no volume lines without volumes, so files written before keep their checksum" do
+      expect(sandbox.body).not_to include("enable_disk_uuid", "volume_", "vsphere_virtual_disk")
+      expect(sandbox(disk_uuid: true, volumes: []).body).to include("  enable_disk_uuid = true\n}").and(satisfy { !_1.include?("volume_") })
+    end
+
+    it "refuses volumes that aren't the module's" do
+      {
+        [ "data" ] => /a hash of name/, [ data(name: "Data", path: "volumes/web/Data.vmdk") ] => /1 to 12 lowercase/, [ data(name: "postgres-data", path: "volumes/web/postgres-data.vmdk") ] => /1 to 12/,
+        [ data(size_gb: 0) ] => /whole number of GB/, [ data(size_gb: "10") ] => /whole number of GB/, [ data(unit: 7) ] => /unit is 1 to 6 or 8 to 15/, [ data(unit: 0) ] => /unit is/,
+        [ data(path: "volumes/web/other.vmdk") ] => /named as the volume/, [ data(path: "/vmfs/volumes/web/data.vmdk") ] => /named as the volume/,
+        [ data, data(unit: 3, path: "volumes/old/data.vmdk") ] => /share a name/, [ data, data(name: "logs", path: "volumes/web/logs.vmdk") ] => /share a unit/,
+        [ data, data(name: "logs", unit: 3, path: "volumes/web/data.vmdk") ] => /named as the volume/
+      }.each do |volumes, message|
+        expect { web(volumes:) }.to raise_error(ArgumentError, message), volumes.inspect
+      end
+      expect { described_class.volumes([ data, data(unit: 3) ]) }.to raise_error(ArgumentError, /share a name/)
+      expect { web(disk_uuid: false) }.to raise_error(ArgumentError, "disk_uuid must be true or nil")
+      expect { web(disk_uuid: nil) }.to raise_error(ArgumentError, "an instance with a volume sets disk_uuid")
+    end
+
+    it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do
+      fixture = Rails.root.join("../tf-config/test-instance-file/example")
+      expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf" ]).sort)
+      expect(fixture.join("instance_web.tf").read).to eq(web.content)
+      Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
+      expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-instance-file/*/")
+      expect(Rails.root.join("../.gitignore").read).to include("!tf-config/test-instance-file/*/.terraform.lock.hcl")
+    end
+  end
 end

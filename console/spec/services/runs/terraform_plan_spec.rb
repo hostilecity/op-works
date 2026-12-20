@@ -175,4 +175,140 @@ RSpec.describe Runs::TerraformPlan do
     expect(vm.([ "update" ], { "num_cpus" => 1 }, { "num_cpus" => 2 }, type: "cloudflare_dns_record").power_off?).to be(false)
     expect(plan.power_off?).to be(false)
   end
+
+  # Volumes (ADR 0017, VOLUME-DISKS), in plans shaped as the volumes spike recorded them on the ESXi host (#142): each a
+  # root vsphere_virtual_disk, attached to its VM as a disk with attach set, matched by its file.
+  describe "volumes (VOLUME-DISKS)" do
+    def system(size = 20) = { "label" => "disk0", "size" => size, "unit_number" => 0, "io_share_count" => 1000, "attach" => false, "uuid" => "6000C29e-0001" }
+
+    def volume(name = "data", size: 10, unit: 1, path: "volumes/web/#{name}.vmdk", **more)
+      { "label" => "volume-#{name}", "size" => size, "unit_number" => unit, "io_share_count" => 1000, "attach" => true, "path" => path, "uuid" => "6000C29e-#{unit}", **more }
+    end
+
+    def file(name = "data", size = 10, origin: "web") = { "address" => "vsphere_virtual_disk.#{origin}_#{name}", "mode" => "managed", "type" => "vsphere_virtual_disk",
+                                                         "values" => { "vmdk_path" => "volumes/#{origin}/#{name}.vmdk", "size" => size, "type" => "thin" } }
+
+    # A VM web in state with disks, the root's volume files in state and planned, and the changes.
+    def plan_with(disks: [ system, volume ], files: [ file ], planned: files, changes: [])
+      vm = { "address" => "module.web.vsphere_virtual_machine.this", "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "name" => "web", "disk" => disks } }
+      described_class.new({ "prior_state" => { "values" => { "root_module" => { "resources" => files, "child_modules" => [ { "address" => "module.web", "resources" => [ vm ] } ] } } },
+                            "planned_values" => { "root_module" => { "resources" => planned } }, "resource_changes" => changes })
+    end
+
+    def disk_change(name, actions, before, after, unknown: {}, origin: "web")
+      { "address" => "vsphere_virtual_disk.#{origin}_#{name}", "mode" => "managed", "type" => "vsphere_virtual_disk",
+        "change" => { "actions" => actions, "before" => before, "after" => after, "after_unknown" => unknown } }
+    end
+
+    def vm_change(before, after, unknown: after.map { {} }, **settings)
+      { "address" => "module.web.vsphere_virtual_machine.this", "module_address" => "module.web", "mode" => "managed", "type" => "vsphere_virtual_machine",
+        "change" => { "actions" => %w[update], "before" => { "disk" => before, **settings.transform_keys(&:to_s).transform_values(&:first) },
+                      "after" => { "disk" => after, **settings.transform_keys(&:to_s).transform_values(&:last) }, "after_unknown" => { "disk" => unknown } } }
+    end
+
+    def grow(from, to, path: "volumes/web/data.vmdk") = disk_change("data", %w[update], { "vmdk_path" => path, "size" => from, "type" => "thin" }, { "vmdk_path" => path, "size" => to, "type" => "thin" })
+
+    it "lists each volume with the size state records, the size vSphere has through the VM it is attached to, and the planned one" do
+      stale = plan_with(disks: [ system, volume(size: 8), volume("logs", unit: 2, path: "[datastore1] volumes/old-web/logs.vmdk") ],
+                        files: [ file("data", 9), file("logs", 5, origin: "old-web"), file("spare", 3) ],
+                        planned: [ file("data", 12), file("logs", 5, origin: "old-web"), file("new", 2) ],
+                        changes: [ grow(9, 12), disk_change("spare", %w[delete], file("spare", 3)["values"], nil), disk_change("new", %w[create], nil, file("new", 2)["values"]) ])
+      expect(stale.volumes.map(&:to_h)).to eq([
+        { address: "vsphere_virtual_disk.old-web_logs", path: "volumes/old-web/logs.vmdk", recorded_gb: 5, real_gb: 10, planned_gb: 5, actions: %w[no-op], instance: "web", unit_number: 2 },
+        { address: "vsphere_virtual_disk.web_data", path: "volumes/web/data.vmdk", recorded_gb: 9, real_gb: 8, planned_gb: 12, actions: %w[update], instance: "web", unit_number: 1 },
+        { address: "vsphere_virtual_disk.web_new", path: "volumes/web/new.vmdk", recorded_gb: nil, real_gb: nil, planned_gb: 2, actions: %w[create], instance: nil, unit_number: nil },
+        { address: "vsphere_virtual_disk.web_spare", path: "volumes/web/spare.vmdk", recorded_gb: 3, real_gb: nil, planned_gb: nil, actions: %w[delete], instance: nil, unit_number: nil }
+      ])
+      expect(stale.volumes.map(&:stale?)).to eq([ true, true, false, false ]) # a grow that failed on the lock left state ahead (spike quirk 1)
+      expect(described_class.new({}).volumes).to eq([])
+    end
+
+    it "needs the instance off to turn disk.EnableUUID on, and to grow a volume attached to it, but not one attached to none" do
+      expect(plan_with(changes: [ vm_change([ system ], [ system ], enable_disk_uuid: [ false, true ]) ]).power_off?).to be(true)
+      expect(plan_with(changes: [ vm_change([ system ], [ system ], enable_disk_uuid: [ nil, false ]) ]).power_off?).to be(false)
+      attached = plan_with(planned: [ file("data", 12) ], changes: [ grow(10, 12) ])
+      expect(attached.power_off?).to be(true)
+      expect(attached.growing_attached_volumes.map(&:path)).to eq([ "volumes/web/data.vmdk" ])
+      expect(plan_with(disks: [ system ], planned: [ file("data", 12) ], changes: [ grow(10, 12) ]).power_off?).to be(false) # not attached: no lock
+      expect(plan_with(changes: [ vm_change([ system ], [ system, volume ]) ]).power_off?).to be(false) # attaching hot-adds
+    end
+
+    it "lets a volume be added or attached, and its VM's system disk grow beside it" do
+      added = vm_change([ system, volume ], [ system(30), volume, volume("logs", unit: 2, path: "volumes/old-web/logs.vmdk", uuid: nil) ], unknown: [ {}, {}, { "uuid" => true } ])
+      created = disk_change("logs", %w[create], nil, file("logs", 5)["values"])
+      grown = vm_change([ system, volume(size: 10) ], [ system, volume(size: 12) ]) # vSphere read the grown file: not the VM's change
+      expect(plan_with(changes: [ added, created ]).disk_refusals).to eq([])
+      expect(plan_with(changes: [ grown, grow(10, 12) ]).disk_refusals).to eq([])
+    end
+
+    it "refuses a detach, a relabel, a unit change or another setting of an attached volume, unless the change is its Delete" do
+      detached = vm_change([ system, volume ], [ system ])
+      relabelled = vm_change([ system, volume ], [ system, volume.merge("label" => "Hard disk 2") ])
+      moved = vm_change([ system, volume ], [ system, volume(unit: 3) ])
+      other = vm_change([ system, volume ], [ system, volume(io_share_count: 0, keep_on_remove: true) ])
+      refusals = [ detached, relabelled, moved, other ].map { plan_with(changes: [ _1 ]).disk_refusals }
+      expect(refusals).to eq([
+        [ %(The plan would change web's disks beyond growing disk0 ("volume-data" (volumes/web/data.vmdk) would be detached): refused.) ],
+        [ %(The plan would change web's disks beyond growing disk0 ("volume-data" relabelled "Hard disk 2"): refused.) ],
+        [ %(The plan would change web's disks beyond growing disk0 ("volume-data" would move from unit 1 to 3): refused.) ],
+        [ %(The plan would change web's disks beyond growing disk0 ("volume-data"'s io_share_count and keep_on_remove would change): refused.) ]
+      ])
+      deleted = plan_with(changes: [ detached, disk_change("data", %w[delete], file["values"], nil) ])
+      expect(deleted.disk_refusals(deleting: [ "[datastore1] volumes/web/data.vmdk" ])).to eq([])
+      expect(deleted.disk_refusals(deleting: [ "volumes/web/other.vmdk" ]).size).to eq(2)
+    end
+
+    it "refuses a volume's file replaced, deleted unasked, shrunk or changed otherwise" do
+      values = file["values"]
+      cases = {
+        disk_change("data", %w[delete create], values, values.merge("type" => "eagerZeroedThick")) => "The plan would replace volume volumes/web/data.vmdk, deleting its data: refused.",
+        disk_change("data", %w[create delete], values, values) => "The plan would replace volume volumes/web/data.vmdk, deleting its data: refused.",
+        disk_change("data", %w[delete], values, nil) => "The plan would delete volume volumes/web/data.vmdk, which this change doesn't ask for: refused.",
+        grow(10, 8) => "The plan would shrink volume volumes/web/data.vmdk from 10 to 8 GB: refused.",
+        disk_change("data", %w[update], values, values.merge("size" => nil), unknown: { "size" => true }) => "The plan would change volume volumes/web/data.vmdk, but its new size isn't known before the apply: refused.",
+        disk_change("data", %w[update], values, values.merge("create_directories" => false)) => "The plan would change volume volumes/web/data.vmdk's create_directories: refused."
+      }
+      cases.each { |change, words| expect(plan_with(changes: [ change ]).disk_refusals).to eq([ words ]), words }
+      computed = disk_change("data", %w[update], values, values.merge("size" => 12, "id" => nil), unknown: { "id" => true })
+      expect(plan_with(disks: [ system ], changes: [ computed, disk_change("spare", %w[forget], values, nil) ]).disk_refusals).to eq([])
+      expect(plan_with(changes: [ disk_change("data", %w[delete], values, nil) ]).disk_refusals(deleting: [ "volumes/web/data.vmdk" ])).to eq([])
+    end
+
+    it "checks a grow against the size vSphere has, never state's alone (spike quirk 1)" do
+      # State records 9 GB from a grow that failed on the lock; the file is 8 GB.
+      failed_before = plan_with(disks: [ system, volume(size: 8) ], files: [ file("data", 9) ], planned: [ file("data", 12) ], changes: [ grow(9, 12) ])
+      expect(failed_before.disk_refusals).to eq([])
+      # Grown outside Terraform to 15 GB: a grow to 12 GB would be an extend that shrinks.
+      grown_outside = plan_with(disks: [ system, volume(size: 15) ], changes: [ grow(10, 12) ])
+      expect(grown_outside.disk_refusals).to eq([ "The plan would grow volume volumes/web/data.vmdk to 12 GB, but vSphere has it at 15 GB already (Terraform's state records 10 GB): grow it beyond 15 GB. Refused." ])
+      expect(plan_with(disks: [ system, volume(size: 15) ], changes: [ grow(10, 16) ]).disk_refusals).to eq([])
+      expect(plan_with(disks: [ system ], changes: [ grow(10, 12) ]).disk_refusals).to eq([]) # unattached: the worker reads its size
+    end
+
+    it "reads a generated file's volumes back from the plan's configuration, and none it can't read as the console wrote them" do
+      literal = ->(value) { { "constant_value" => value } }
+      call = { "source" => "../../modules/vm",
+               "expressions" => { "name" => literal.("web"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+                                  "dns_zone" => literal.("example.net"), "disk_label" => literal.("disk0"), "enable_disk_uuid" => literal.(true),
+                                  "network_id" => { "references" => [ "module.placement.tenant_network_id", "module.placement" ] },
+                                  "volume_units" => literal.({ "uploads" => 1, "data" => 2 }),
+                                  "volume_paths" => { "references" => %w[vsphere_virtual_disk.web_data.vmdk_path vsphere_virtual_disk.web_data vsphere_virtual_disk.old-web_uploads.vmdk_path vsphere_virtual_disk.old-web_uploads] } } }
+      resource = ->(address, path, size) { { "address" => address, "mode" => "managed", "type" => "vsphere_virtual_disk", "expressions" => { "vmdk_path" => literal.(path), "size" => literal.(size) } } }
+      resources = [ resource.("vsphere_virtual_disk.web_data", "volumes/web/data.vmdk", 10), resource.("vsphere_virtual_disk.old-web_uploads", "volumes/old-web/uploads.vmdk", 5),
+                    resource.("vsphere_virtual_disk.other_data", "volumes/other/data.vmdk", 7), { "address" => "terraform_data.x", "mode" => "managed", "type" => "terraform_data" } ]
+      json = { "configuration" => { "root_module" => { "module_calls" => { "web" => call }, "resources" => resources } } }
+      declared = -> { described_class.new(json).instances.sole.declared }
+      expect(declared.()).to include("disk_uuid" => true, "volumes" => [
+        { "name" => "uploads", "size_gb" => 5, "unit" => 1, "path" => "volumes/old-web/uploads.vmdk" }, { "name" => "data", "size_gb" => 10, "unit" => 2, "path" => "volumes/web/data.vmdk" }
+      ])
+      call["expressions"]["volume_paths"]["references"] = %w[vsphere_virtual_disk.web_data]
+      expect(declared.()).to be_nil # a volume whose file it doesn't reference
+      call["expressions"]["volume_units"] = { "references" => [ "local.units" ] }
+      expect(declared.()).to be_nil # units that aren't literals
+      call["expressions"]["volume_units"] = literal.({})
+      expect(declared.()).not_to include("volumes")
+      call["expressions"].except!("volume_units", "volume_paths", "enable_disk_uuid")
+      expect(declared.().keys).not_to include("volumes", "disk_uuid")
+    end
+  end
 end
