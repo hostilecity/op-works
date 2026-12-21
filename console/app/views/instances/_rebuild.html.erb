@@ -52,7 +52,7 @@
           <ul class="ml-5 list-disc text-sm">
             <li><%= volumes.any? ? "Volumes #{volumes.to_sentence}" : "No volumes" %></li>
             <li>Name, size, network</li>
-            <li>DNS name and address are kept</li>
+            <li><%= rebuild.new_mac? ? "DNS name" : "DNS name and MAC address" %></li>
             <li>Services and their inputs, applied again</li>
           </ul>
         </div>
@@ -65,6 +65,7 @@
           </ul>
         </div>
       </div>
+      <% if rebuild.new_mac? %><p class="hint" id="rebuild_new_mac">This one time, its address may change: it gets a MAC address of its own, which later rebuilds keep.</p><% end %>
       <% backup = rebuild.backup? %>
       <ol class="ml-5 list-decimal text-sm">
         <% if backup %><li>Back up <%= instance.name %>'s databases now (<%= BackupPolicy.describe(InstanceService.for(instance).services["backup_agent"]) %>) and wait for it to succeed. If it fails, the rebuild stops here.</li><% end %>

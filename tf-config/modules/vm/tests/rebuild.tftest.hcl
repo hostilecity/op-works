@@ -59,11 +59,11 @@ run "no_mac_pinned" {
 
   assert {
     condition     = vsphere_virtual_machine.this.network_interface[0].use_static_mac == false
-    error_message = "Without a pinned MAC address, vSphere assigns one, as before."
+    error_message = "Without a static MAC address, ESXi generates one, as before."
   }
 }
 
-run "rebuild_keeps_the_mac" {
+run "static_mac_kept" {
   command = plan
 
   variables {
@@ -73,7 +73,20 @@ run "rebuild_keeps_the_mac" {
 
   assert {
     condition     = vsphere_virtual_machine.this.network_interface[0].use_static_mac && vsphere_virtual_machine.this.network_interface[0].mac_address == "00:50:56:00:00:01"
-    error_message = "A rebuild pins the MAC address its VM had."
+    error_message = "The console-assigned MAC address is set, static."
+  }
+}
+
+run "static_mac_top_of_range" {
+  command = plan
+
+  variables {
+    mac_address = "00:50:56:3f:ff:ff"
+  }
+
+  assert {
+    condition     = vsphere_virtual_machine.this.network_interface[0].mac_address == "00:50:56:3f:ff:ff"
+    error_message = "The last address of ESXi's static range is taken."
   }
 }
 
@@ -82,6 +95,36 @@ run "refuses_a_mac_that_isnt_one" {
 
   variables {
     mac_address = "00:50:56:00:00"
+  }
+
+  expect_failures = [var.mac_address]
+}
+
+run "refuses_an_esxi_generated_mac" {
+  command = plan
+
+  variables {
+    mac_address = "00:0c:29:aa:bb:cc"
+  }
+
+  expect_failures = [var.mac_address]
+}
+
+run "refuses_a_mac_above_the_static_range" {
+  command = plan
+
+  variables {
+    mac_address = "00:50:56:40:00:00"
+  }
+
+  expect_failures = [var.mac_address]
+}
+
+run "refuses_an_uppercase_mac" {
+  command = plan
+
+  variables {
+    mac_address = "00:50:56:0A:00:01"
   }
 
   expect_failures = [var.mac_address]

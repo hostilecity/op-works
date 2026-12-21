@@ -58,12 +58,16 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
     expect(change).to have_attributes(root: "fleet", title: "Request stg-fleet in fleet", state: "proposing", fleet_state: nil)
     expect(change.paths).to eq([ "tf-config/tenants/fleet/instance_stg-fleet.tf" ])
     file = change.file_operations.sole.last
-    expect(file.content).to include('ovf_path         = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo        = module.stg-fleet_cloud_init.guestinfo", "enable_disk_uuid = true\n}")
+    expect(file.content).to include('ovf_path         = "/rails/storage/images/debian13-2026-w47.ova"', "guestinfo        = module.stg-fleet_cloud_init.guestinfo",
+                                      "enable_disk_uuid = true\n  mac_address      = \"00:50:56:00:00:01\"\n}")
     expect(file.content).not_to include("variable ", "fleet_agent", "fleet_token") # the agent is a service (FLEET-AGENT-SERVICE)
     expect(file.content).to include(%(dns_zone         = "example.net"))
     expect(change.files.first.dig("write", "dns_zone")).to eq("example.net")
     expect(change.files.first.dig("write", "disk_label")).to eq("disk0") # created from the image (VM-ONE-SHAPE)
     expect(change.files.first.dig("write", "disk_uuid")).to be(true) # disk.EnableUUID from the start (VOLUME-DISKS)
+    # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
+    expect(MacAddress.sole).to have_attributes(address: "00:50:56:00:00:01", tenant: "fleet", instance_name: "stg-fleet")
+    expect(change.files.first.dig("write", "mac_address")).to eq("00:50:56:00:00:01")
     expect(Run.sole).to have_attributes(job_type: "propose", parameters: { "root" => "fleet", "change_request" => change.id })
   end
 

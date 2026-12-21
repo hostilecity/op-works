@@ -56,6 +56,10 @@ class RebuildRequest
 
   def backup? = self.class.backup?(instance)
 
+  # Whether this rebuild gives the instance its static MAC address (owner, 2026-12-21): its file sets none, as ESXi
+  # generated its MAC, so this one time its address may change. Later rebuilds keep the address it gets.
+  def new_mac? = generated_values.to_h["mac_address"].blank?
+
   # The backup run a Back up and rebuild started for the instance, while it is queued or running: it holds the
   # instance, so no other change of it, or of its volumes, opens meanwhile. nil when there is none.
   def self.backing_up(instance)
@@ -143,8 +147,8 @@ class RebuildRequest
     return "#{instance.name}'s OS family isn't known: there is no current image to rebuild it on." unless image
     return "#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted." unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
     return "#{instance.name} has disks its file doesn't declare: rebuild it in a pull request." if instance.disk_count.to_i > 1 + Array(generated_values["volumes"]).size
-    unless instance.mac_address.to_s.match?(Generated::InstanceFile::MAC_ADDRESS)
-      return "#{instance.name}'s MAC address isn't known until a plan records it: Refresh on Instances, then rebuild."
+    if (mac = generated_values["mac_address"].presence) && !Generated::InstanceFile::MAC_ADDRESS.match?(mac.to_s)
+      return "Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild."
     end
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     return "Change ##{services_change.id} for #{instance.name}'s services is still open: finish it first." if services_change
@@ -179,8 +183,9 @@ class RebuildRequest
 
     RequestLock.hold(self) do
       id = ChangeRequest.connection.select_value("SELECT nextval(pg_get_serial_sequence('change_requests', 'id'))").to_i
-      # Its MAC address, as state has it, pinned so its DHCP reservation and address survive (owner, 2026-12-21).
-      values = generated_values.merge("image_ovf" => image[:ovf_path], "rebuild" => id.to_s, "mac_address" => instance.mac_address)
+      # Its static MAC address, kept; an instance whose MAC ESXi generated gets one now, once (owner, 2026-12-21).
+      mac = generated_values["mac_address"].presence || MacAddress.allocate!(tenant: instance.tenant, name: instance.name)
+      values = generated_values.merge("image_ovf" => image[:ovf_path], "rebuild" => id.to_s, "mac_address" => mac)
       lost = confirmed_lost
       backup = if gate then "run #{gate.id}" elsif skipped then "skipped" else "none" end
       ChangeRequest.propose!(id:, root: instance.tenant, title: "Rebuild #{instance.name} in #{instance.tenant_label} on #{image[:label]}".first(120),

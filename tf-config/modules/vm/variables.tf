@@ -157,12 +157,14 @@ variable "rebuild" {
 }
 
 variable "mac_address" {
-  description = "The network card's MAC address, pinned by a rebuild (ADR 0017, VOLUME-REBUILD) so the instance keeps its DHCP reservation, or null for one vSphere assigns."
+  description = "The network card's static MAC address, assigned by the console (ADR 0017, VOLUME-REBUILD) and kept by every rebuild, or null for one ESXi generates."
   type        = string
   default     = null
 
+  # ESXi takes a static MAC address only in 00:50:56:00:00:00 to 00:50:56:3f:ff:ff; it refuses any other, such as the
+  # 00:0c:29 ones it generates, when the VM powers on.
   validation {
-    condition     = var.mac_address == null || can(regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", var.mac_address))
-    error_message = "mac_address is six lowercase hexadecimal pairs separated by colons."
+    condition     = var.mac_address == null || can(regex("^00:50:56:[0-3][0-9a-f]:[0-9a-f]{2}:[0-9a-f]{2}$", var.mac_address))
+    error_message = "mac_address is a static MAC address in ESXi's range, 00:50:56:00:00:00 to 00:50:56:3f:ff:ff, in lowercase."
   }
 }

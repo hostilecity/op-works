@@ -56,7 +56,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
     it "shows the images, what is kept and replaced, the backup step and its skip, and no downtime estimate" do
       settings
       expect(card.at_css("h2").text).to eq("Rebuild on the current image")
-      expect(card.text.squish).to include("Running", "debian13-2026-w47", "Current", "debian13-2026-w51 Promoted", "Volumes data", "DNS name and address are kept",
+      expect(card.text.squish).to include("Running", "debian13-2026-w47", "Current", "debian13-2026-w51 Promoted", "Volumes data", "DNS name",
                                           "The instance and its 40 GB system disk", "SSH host keys",
                                           "Back up db-1's databases now (pg_dump weekly at 03:00 UTC) and wait for it to succeed. If it fails, the rebuild stops here.",
                                           "shut db-1 down cleanly", "Skip the backup (asks for your second factor and is recorded in the audit log)")
@@ -64,6 +64,13 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(card.at_css("fieldset[data-rebuild-skip-target='code']")).to have_attribute("disabled")
       expect(card.at_css("button[type=submit]").text).to eq("Back up and rebuild")
       expect(card.at_css("#rebuild_data_lost")).to be_nil # PostgreSQL is on its volume
+      # Its MAC address is ESXi's: this one time, its address may change (owner, 2026-12-21). Once its file sets a static
+      # one, every rebuild keeps it.
+      expect(card.at_css("#rebuild_new_mac").text.squish).to eq("This one time, its address may change: it gets a MAC address of its own, which later rebuilds keep.")
+      ChangeRequest.find_by!(title: "Request db-1").update_columns(files: [ { "write" => values.merge("mac_address" => "00:50:56:00:00:01") } ])
+      settings
+      expect(card.text.squish).to include("DNS name and MAC address")
+      expect(card.at_css("#rebuild_new_mac")).to be_nil
     end
 
     it "starts the backup, which holds the instance, and shows it backing up" do

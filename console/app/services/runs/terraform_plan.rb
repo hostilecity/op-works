@@ -11,7 +11,7 @@ module Runs
     # network and declared: what the instance's module call in git says (review of ACCESS-SEGMENTS part 3), nil for a
     # call with for_each or count or one not in git. network: the port group its network_id names. declared: its values
     # as Generated::InstanceFile takes them, when every one is a literal, for checking the file against that form.
-    # mac_address: its network card's, as state holds it, which a rebuild pins (VOLUME-REBUILD; owner, 2026-12-21).
+    # mac_address: its network card's, as state holds it (VOLUME-REBUILD): never given out again (MacAddress).
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :ovf_path, :network, :declared, :disk_label,
                            :disk_count, :mac_address) do
@@ -200,14 +200,17 @@ module Runs
     #
     # rebuilding: the instance the change is a rebuild of (ADR 0017, VOLUME-REBUILD), whose VM alone may be replaced, and
     # only when the new VM has the same system disk label, a disk no smaller, and every volume attached again at the same
-    # unit from the same file, with none added or left off, and the same MAC address, pinned (owner, 2026-12-21). Its
-    # volumes' files are checked as any change's: never deleted or replaced. rebuilt_from: what the rebuild recorded of
-    # the VM it replaces (rebuild_identity), for a plan that finishes it once the old VM is gone: the VM's create alone is
-    # then checked against it, as its replace would be.
-    def disk_refusals(deleting: [], growing: [], rebuilding: nil, rebuilt_from: nil)
+    # unit from the same file, with none added or left off, and the static MAC address the rebuild's file sets
+    # (rebuild_mac; owner, 2026-12-21). Its volumes' files are checked as any change's: never deleted or replaced.
+    # rebuilt_from: what the rebuild recorded of the VM it replaces (rebuild_identity), for a plan that finishes it once
+    # the old VM is gone: the VM's create alone is then checked against it, as its replace would be.
+    #
+    # Whatever the change, a VM given a static MAC address outside ESXi's static range (00:50:56:00:00:00 to
+    # 00:50:56:3f:ff:ff), such as one of the 00:0c:29 ones ESXi generates, is refused: ESXi wouldn't power it on.
+    def disk_refusals(deleting: [], growing: [], rebuilding: nil, rebuilt_from: nil, rebuild_mac: nil)
       deleting = deleting.map { self.class.volume_path(_1) }
       growing = growing.map { self.class.volume_path(_1) }
-      vm_disk_refusals(deleting, rebuilding, rebuilt_from) + volume_refusals(deleting, growing)
+      vm_disk_refusals(deleting, rebuilding, rebuilt_from, rebuild_mac) + static_mac_refusals + volume_refusals(deleting, growing)
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
@@ -258,14 +261,14 @@ module Runs
 
     private
 
-    def vm_disk_refusals(deleting, rebuilding, rebuilt_from)
+    def vm_disk_refusals(deleting, rebuilding, rebuilt_from, rebuild_mac)
       changes.filter_map do |change|
         next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
 
         actions = change.dig("change", "actions")
-        next rebuild_refusal(change, rebuilt_from) if actions == %w[create] && rebuilt_from && rebuilding && vm_name(change) == rebuilding
+        next rebuild_refusal(change, rebuild_mac, rebuilt_from) if actions == %w[create] && rebuilt_from && rebuilding && vm_name(change) == rebuilding
         if actions.include?("create") && actions.include?("delete")
-          next rebuild_refusal(change) if rebuilding && vm_name(change) == rebuilding
+          next rebuild_refusal(change, rebuild_mac) if rebuilding && vm_name(change) == rebuilding
 
           next "The plan would replace #{vm_name(change)}, deleting its disks: refused."
         end
@@ -283,26 +286,42 @@ module Runs
 
     # A rebuild's replace of its own VM: why the new VM's disks aren't the old one's, or nil. The system disk is made
     # again from the image, with the same label and a size no smaller; each volume is attached again from its own file
-    # at the unit it had, as the spike found the provider does (#142). Its network card keeps the MAC address, pinned,
-    # so its DHCP reservation still matches (owner, 2026-12-21). from: the old VM as recorded (rebuild_identity), for a
-    # create that finishes the rebuild; else the replace's own before.
-    def rebuild_refusal(change, from = nil)
+    # at the unit it had, as the spike found the provider does (#142). Its network card has the static MAC address the
+    # rebuild's file sets (mac), in ESXi's static range: the one the console assigned it, kept, or, at the first rebuild
+    # of an instance whose MAC ESXi generated, a new one (owner, 2026-12-21). from: the old VM as recorded
+    # (rebuild_identity), for a create that finishes the rebuild; else the replace's own before.
+    def rebuild_refusal(change, mac, from = nil)
       before_values, after_values = change.fetch("change").values_at("before", "after").map(&:to_h)
       before = from ? Array(from["disks"]).map(&:to_h) : Array(before_values["disk"]).map(&:to_h)
       why = rebuild_disk_difference(before, Array(after_values["disk"]).map(&:to_h))
       return "The plan would rebuild #{vm_name(change)} with other disks (#{why}): refused." if why
 
-      why = rebuild_mac_difference(from ? from["mac_address"] : self.class.mac_address(before_values), after_values) or return nil
-      "The plan would rebuild #{vm_name(change)} with another MAC address (#{why}): its DHCP reservation and address would be lost. Refused."
+      why = rebuild_mac_difference(mac, after_values) or return nil
+      "The plan would rebuild #{vm_name(change)} without the static MAC address its file sets (#{why}): refused."
     end
 
-    def rebuild_mac_difference(old, after)
+    def rebuild_mac_difference(mac, after)
       card = Array(after["network_interface"]).first.to_h
-      return "the old one isn't known" if old.blank?
-      return "#{old} isn't pinned" unless card["use_static_mac"] == true
-      return "#{old} would become #{card['mac_address'].presence || 'one not known before the apply'}" unless card["mac_address"] == old
+      return "the rebuild's file sets none" if mac.blank?
+      return "#{mac} isn't in ESXi's static range" unless Generated::InstanceFile::MAC_ADDRESS.match?(mac)
+      return "its MAC address wouldn't be static" unless card["use_static_mac"] == true
+      return "#{mac} would be #{card['mac_address'].presence || 'one not known before the apply'}" unless card["mac_address"] == mac
 
       nil
+    end
+
+    # Each VM the plan creates or updates with a static MAC address outside ESXi's static range: ESXi refuses one at
+    # power-on ("conflicts with VMware reserved MACs"), so the VM wouldn't start.
+    def static_mac_refusals
+      changes.filter_map do |change|
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+
+        cards = Array(change.dig("change", "after").to_h["network_interface"]).map(&:to_h)
+        wrong = cards.find { _1["use_static_mac"] == true && _1["mac_address"].is_a?(String) && !Generated::InstanceFile::MAC_ADDRESS.match?(_1["mac_address"]) } or next
+
+        "The plan would give #{vm_name(change)} the static MAC address #{wrong['mac_address']}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), " \
+          "so it wouldn't power on: refused."
+      end
     end
 
     def rebuild_disk_difference(before, after)

@@ -115,7 +115,9 @@ module Runs
       # One whose apply stopped after the old VM was destroyed is finished by the new VM's create, checked against the old
       # VM as the apply recorded it (rebuild_identity).
       rebuilt_from = change.rebuild_identity if rebuilding
-      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:, rebuilt_from:)
+      # Its new VM has the static MAC address its file sets (owner, 2026-12-21).
+      rebuild_mac = change.files.first.to_h.dig("write", "mac_address") if rebuilding
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:, rebuilt_from:, rebuild_mac:)
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -203,7 +205,7 @@ module Runs
     # An earlier apply of this rebuild updated its marker and stopped: the VM was replaced already (its record may be
     # left), or destroyed and not created again, or never destroyed. The last can't be finished here, since the marker no
     # longer changes: a new rebuild sets a new one. A create is allowed only for a VM that is gone, and is checked against
-    # the old VM as the apply recorded it (refuse_disk_changes!, which runs first: disks and MAC address).
+    # the old VM as the apply recorded it (refuse_disk_changes!, which runs first: its disks, and the MAC address its file sets).
     def finishing_rebuild!(plan, change, address)
       recorded = change.rebuild_identity.to_h
       if recorded["id"].blank?

@@ -39,17 +39,28 @@ RSpec.describe RebuildRequest do
   before { image!("debian13-2026-w51") }
 
   it "opens a change that writes its file again with the current image and its marker set to the change's own id, volumes as they are" do
+    expect(described_class.new(instance:).new_mac?).to be(true)
     change = described_class.new(instance:).submit!(actor: operator)
     expect(change).to have_attributes(kind: "rebuild", root: "legacy/fleet", title: "Rebuild db-1 in fleet (Legacy) on debian13-2026-w51", state: "proposing")
-    expect(change.files).to eq([ { "write" => values.merge("image_ovf" => new_image, "rebuild" => change.id.to_s, "mac_address" => mac) } ])
+    # Its MAC address was ESXi's: this first rebuild gives it a static one of its own (owner, 2026-12-21).
+    assigned = MacAddress.sole
+    expect(assigned).to have_attributes(address: "00:50:56:00:00:01", tenant: "legacy/fleet", instance_name: "db-1")
+    expect(change.files).to eq([ { "write" => values.merge("image_ovf" => new_image, "rebuild" => change.id.to_s, "mac_address" => assigned.address) } ])
     content = change.file_operations.sole.last.content
-    # Its MAC address pinned, so its DHCP reservation and address survive (owner, 2026-12-21).
-    expect(content).to include(%(  rebuild          = "#{change.id}"\n  mac_address      = "#{mac}"\n), %(ovf_path         = "#{new_image}"), "prevent_destroy = true")
+    expect(content).to include(%(  rebuild          = "#{change.id}"\n  mac_address      = "#{assigned.address}"\n), %(ovf_path         = "#{new_image}"), "prevent_destroy = true")
     expect(Run.order(:id).last).to have_attributes(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("image" => new_image)
     # A second marker is another id: no two rebuilds write the same one.
     change.update!(state: "rejected")
     expect(described_class.new(instance: instance.reload).submit!(actor: operator).files.sole.dig("write", "rebuild")).not_to eq(change.id.to_s)
+  end
+
+  it "keeps the static MAC address its file sets, giving out none (owner, 2026-12-21)" do
+    requested.update_columns(files: [ { "write" => values.merge("mac_address" => "00:50:56:00:00:2a") } ])
+    expect(described_class.new(instance:).new_mac?).to be(false)
+    change = described_class.new(instance:).submit!(actor: operator)
+    expect(change.files.sole.dig("write", "mac_address")).to eq("00:50:56:00:00:2a")
+    expect(MacAddress.count).to eq(0)
   end
 
   it "takes the family's promoted image, its configured default before any, and refuses without one" do
@@ -71,9 +82,10 @@ RSpec.describe RebuildRequest do
     expect(refusal).to eq("db-1 is protected: it can't be rebuilt. Unprotect it first (an audited change).")
     instance.update!(protected: false, disk_count: 3)
     expect(refusal).to eq("db-1 has disks its file doesn't declare: rebuild it in a pull request.")
-    instance.update!(disk_count: 2, mac_address: nil)
-    expect(refusal).to eq("db-1's MAC address isn't known until a plan records it: Refresh on Instances, then rebuild.")
-    instance.update!(mac_address: mac)
+    instance.update!(disk_count: 2)
+    # A static MAC address outside ESXi's range, which ESXi refuses at power-on (owner, 2026-12-21).
+    requested.update_columns(files: [ { "write" => values.merge("mac_address" => mac) } ])
+    expect(refusal).to eq("Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild.")
     requested.update_columns(files: [ { "write" => values.except("image_ovf").merge("disk_label" => "Hard disk 1") } ])
     expect(refusal).to eq("db-1 wasn't created from an image (imported or moved): there is no image to rebuild it from.")
     requested.update_columns(files: [ { "write" => values.except("dns_zone") } ])

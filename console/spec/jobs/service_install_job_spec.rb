@@ -8,10 +8,15 @@ RSpec.describe Runs::ServiceInstallJob do
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
   let(:host) { "web-vm.hostilecity.net" }
+  let(:vsphere_password) { "vsphere-#{'p' * 20}" }
+  let(:guest) { instance_double(VsphereGuestinfo, ipv4: "10.27.192.3") }
 
   def save(provider, settings, secret) = Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
 
   def calls = fake.join("calls").read.lines(chomp: true).map { JSON.parse(_1) }
+
+  # The connection the last ansible-playbook was given.
+  def connection = JSON.parse(fake.join("connection.json").read)
 
   # The recap each ansible-playbook prints, in order: first_boot.yml's, then playbook.yml's.
   def recaps(*lines) = lines.each_with_index { |line, index| fake.join("recap#{index}").write(line ? "#{host} : ok=3    changed=#{line[:changed] || 0}    unreachable=#{line[:unreachable] || 0}    failed=#{line[:failed] || 0}    skipped=0" : "") }
@@ -29,6 +34,8 @@ RSpec.describe Runs::ServiceInstallJob do
     new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
     infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
+    save("vsphere", { server: "esxi.lan", user: "svc-console" }, vsphere_password)
+    allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
     recaps({}, { changed: 12 })
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
@@ -39,6 +46,7 @@ RSpec.describe Runs::ServiceInstallJob do
       esac
     SH
       n="$(cat "#{fake}/count" 2>/dev/null || echo 0)"; echo $((n + 1)) > "#{fake}/count"
+      for a; do case "$a" in @*) cp "${a#@}" "#{fake}/connection.json" ;; esac; done
       echo "PLAY RECAP *********************************************************************"
       cat "#{fake}/recap$n"
     PLAY
@@ -64,6 +72,9 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(second["args"]).not_to include("--check")
     expect(run.log_lines.pluck(:text)).to include("Installed web's services from aaaaaaa: 12 tasks changed.")
     expect(Run.last).to have_attributes(job_type: "service_check", parameters: { "tenant" => "fleet", "instance" => "web" })
+    # A request's install connects by the inventory's name: its DNS record is new.
+    expect(VsphereGuestinfo).not_to have_received(:new)
+    expect(connection).not_to have_key("ansible_host")
   end
 
   it "fails when the VM doesn't come up, or a service's install doesn't finish, and logs a check it couldn't start" do
@@ -127,7 +138,9 @@ RSpec.describe Runs::ServiceInstallJob do
   end
 
   # SSH host keys (review of #359): the volumes run is a rebuild's first contact, always; its install never touches a key.
-  it "never forgets or replaces a pinned key, a rebuild's install included" do
+  # It connects at the new VM's own address, which its first rebuild may have changed (owner, 2026-12-21), while its
+  # DNS record may still give the old one.
+  it "never forgets or replaces a pinned key, a rebuild's install included, which connects at the address the guest tools report" do
     known = workspaces.join("ssh/known_hosts")
     FileUtils.mkdir_p(known.dirname)
     known.write("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
@@ -135,8 +148,20 @@ RSpec.describe Runs::ServiceInstallJob do
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, host_key_retrust_at: Time.current,
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
     run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
-    expect(run.log_lines.pluck(:text).grep(/Trusted|Connecting/)).to be_empty
+    expect(run.state).to eq("succeeded")
+    expect(run.log_lines.pluck(:text).grep(/Trusted|Connecting/)).to eq([ "Connecting to #{host} at 10.27.192.3, the address its guest tools report." ])
+    expect(connection).to include("ansible_host" => "10.27.192.3")
+    expect(connection["ansible_ssh_args"]).to include("-o UserKnownHostsFile=#{known}", "-o HostKeyAlias=#{host}")
     expect(known.read).to eq("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
     expect(calls.select { _1["tool"] == "ssh-keygen" }).to be_empty
+
+    # An address outside the tenant's pool, or none to read, installs nothing.
+    allow(guest).to receive(:ipv4).and_return("10.27.192.200")
+    run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
+    expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(run.log_lines.pluck(:text)).to include(a_string_including("web's guest tools report 10.27.192.200, not one in tenant fleet's 10.27.192.0/28: nothing was installed."))
+    allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "no session")
+    run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
+    expect(run.log_lines.pluck(:text)).to include(a_string_including("the worker couldn't read web's address over the vSphere API (no session): nothing was installed."))
   end
 end

@@ -19,7 +19,7 @@ class MoveRequest
   # The disk's label after an import: vSphere's own, whatever the source's was (VM-ONE-SHAPE spike step 7, #239).
   IMPORTED_DISK_LABEL = "Hard disk 1".freeze
   # The values the target's file keeps from the source's: the same VM, without its image or cloud-init (imported, not
-  # created), and with the MAC address a rebuild pinned (VOLUME-REBUILD), so its card changes only its port group.
+  # created), and with the static MAC address the console assigned (VOLUME-REBUILD), so its card changes only its port group.
   KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent disk_uuid mac_address].freeze
 
   # A tenant the select lists: its words, and why it can't be chosen (nil when it can).

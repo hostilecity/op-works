@@ -396,18 +396,21 @@ RSpec.describe Runs::TerraformPlan do
     def system(size = 20) = { "label" => "disk0", "size" => size, "unit_number" => 0, "attach" => false }
     def volume(name = "data", unit: 1, path: "volumes/web/#{name}.vmdk") = { "label" => "volume-#{name}", "size" => 10, "unit_number" => unit, "attach" => true, "path" => path }
 
+    # The old VM's MAC address, which ESXi generated, and the static one the rebuild's file sets (owner, 2026-12-21).
     let(:mac) { "00:0c:29:aa:bb:cc" }
+    let(:assigned) { "00:50:56:00:00:07" }
 
     def card(address = mac, static: false) = [ { "network_id" => "net", "mac_address" => address, "use_static_mac" => static } ]
 
-    # The new VM pins the old one's MAC address (owner, 2026-12-21), as the rebuild's file does.
-    def replace(before, after, name: "web", card_after: card(mac, static: true))
+    def replace(before, after, name: "web", card_after: card(assigned, static: true))
       { "address" => "module.#{name}.vsphere_virtual_machine.this", "module_address" => "module.#{name}", "mode" => "managed", "type" => "vsphere_virtual_machine",
         "change" => { "actions" => %w[delete create], "before" => { "id" => "old-uuid", "disk" => before, "network_interface" => card },
                       "after" => { "disk" => after, "network_interface" => card_after }, "after_unknown" => { "disk" => after.map { { "uuid" => true } } } } }
     end
 
-    def refusals(*changes, rebuilding: "web", rebuilt_from: nil) = described_class.new({ "resource_changes" => changes }).disk_refusals(rebuilding:, rebuilt_from:)
+    def refusals(*changes, rebuilding: "web", rebuilt_from: nil, rebuild_mac: assigned)
+      described_class.new({ "resource_changes" => changes }).disk_refusals(rebuilding:, rebuilt_from:, rebuild_mac:)
+    end
 
     it "lets a rebuild replace its own VM with the same disks, and refuses any other replace" do
       disks = [ system, volume, volume("logs", unit: 8, path: "volumes/old-web/logs.vmdk") ]
@@ -434,27 +437,46 @@ RSpec.describe Runs::TerraformPlan do
       end
     end
 
-    it "refuses a rebuild whose new VM doesn't keep the MAC address, pinned (owner, 2026-12-21)" do
+    it "refuses a rebuild whose new VM hasn't the static MAC address its file sets, in ESXi's range (owner, 2026-12-21)" do
       disks = [ system, volume ]
       {
-        card(mac) => "#{mac} isn't pinned",
-        card(nil, static: true) => "#{mac} would become one not known before the apply",
-        card("00:50:56:00:00:09", static: true) => "#{mac} would become 00:50:56:00:00:09"
+        card(assigned) => "its MAC address wouldn't be static",
+        card(nil, static: true) => "#{assigned} would be one not known before the apply",
+        card(mac, static: true) => "#{assigned} would be #{mac}",
+        card("00:50:56:00:00:09", static: true) => "#{assigned} would be 00:50:56:00:00:09"
       }.each do |after, why|
-        expect(refusals(replace(disks, disks, card_after: after))).to eq([ "The plan would rebuild web with another MAC address (#{why}): its DHCP reservation and address would be lost. Refused." ]), why
+        expect(refusals(replace(disks, disks, card_after: after)).first).to eq("The plan would rebuild web without the static MAC address its file sets (#{why}): refused."), why
       end
-      unknown = replace(disks, disks).tap { _1["change"]["before"]["network_interface"] = [] }
-      expect(refusals(unknown).sole).to include("(the old one isn't known)")
+      expect(refusals(replace(disks, disks), rebuild_mac: nil)).to eq([ "The plan would rebuild web without the static MAC address its file sets (the rebuild's file sets none): refused." ])
+      # The old VM's ESXi-generated address, kept static, would never power on.
+      expect(refusals(replace(disks, disks, card_after: card(mac, static: true)), rebuild_mac: mac)).to eq(
+        [ "The plan would rebuild web without the static MAC address its file sets (#{mac} isn't in ESXi's static range): refused.",
+          "The plan would give web the static MAC address #{mac}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), so it wouldn't power on: refused." ]
+      )
     end
 
-    it "checks the create that finishes a rebuild against the VM it recorded, disks and MAC address" do
+    it "refuses any VM given a static MAC address outside ESXi's static range, whatever the change (owner, 2026-12-21)" do
+      vm = ->(actions, cards) { { "address" => "module.db.vsphere_virtual_machine.this", "module_address" => "module.db", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                                  "change" => { "actions" => actions, "before" => nil, "after" => { "disk" => [], "network_interface" => cards } } } }
+      check = ->(change) { described_class.new({ "resource_changes" => [ change ] }).disk_refusals }
+      expect(check.(vm.(%w[create], card(mac, static: true)))).to eq([ "The plan would give db the static MAC address #{mac}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), so it wouldn't power on: refused." ])
+      expect(check.(vm.(%w[create], card("00:50:56:40:00:00", static: true))).sole).to include("00:50:56:40:00:00")
+      expect(check.(vm.(%w[create], card(assigned, static: true)))).to eq([])
+      expect(check.(vm.(%w[create], card("00:50:56:3f:ff:ff", static: true)))).to eq([])
+      expect(check.(vm.(%w[create], card(mac)))).to eq([]) # ESXi's own, not static: every instance never given one
+      expect(check.(vm.(%w[create], card(nil, static: true)))).to eq([]) # not known before the apply
+      expect(check.(vm.(%w[create], [ *card(assigned, static: true), *card(mac, static: true) ])).sole).to include(mac)
+      expect(check.(vm.(%w[delete], nil).tap { _1["change"]["after"] = nil })).to eq([])
+    end
+
+    it "checks the create that finishes a rebuild against the VM it recorded and the MAC address its file sets" do
       disks = [ system, volume ]
-      create = ->(after, card_after = card(mac, static: true)) { replace(disks, after, card_after:).tap { _1["change"].merge!("actions" => %w[create], "before" => nil) } }
+      create = ->(after, card_after = card(assigned, static: true)) { replace(disks, after, card_after:).tap { _1["change"].merge!("actions" => %w[create], "before" => nil) } }
       recorded = described_class.rebuild_identity(replace(disks, disks))
       expect(recorded).to eq("id" => "old-uuid", "mac_address" => mac, "disks" => disks)
       expect(refusals(create.(disks), rebuilt_from: recorded)).to eq([])
       expect(refusals(create.([ system ]), rebuilt_from: recorded)).to eq([ "The plan would rebuild web with other disks (volumes/web/data.vmdk would be left off): refused." ])
-      expect(refusals(create.(disks, card), rebuilt_from: recorded).sole).to include("(#{mac} isn't pinned)")
+      expect(refusals(create.(disks, card), rebuilt_from: recorded).sole).to include("(its MAC address wouldn't be static)")
       # Any other create is a request's, which no rebuild checks.
       expect(refusals(create.([ system ]))).to eq([])
       expect(refusals(create.([ system ]), rebuilding: "db", rebuilt_from: recorded)).to eq([])
@@ -484,9 +506,9 @@ RSpec.describe Runs::TerraformPlan do
       call = { "source" => "../../modules/vm",
                "expressions" => { "name" => literal.("a"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
                                   "dns_zone" => literal.("example.net"), "disk_label" => literal.("disk0"), "ovf_path" => literal.("/rails/storage/images/x.ova"), "rebuild" => literal.("42"),
-                                  "mac_address" => literal.(mac), "network_id" => { "references" => [ "module.placement.tenant_network_id" ] } } }
+                                  "mac_address" => literal.(assigned), "network_id" => { "references" => [ "module.placement.tenant_network_id" ] } } }
       declared = -> { described_class.new({ "configuration" => { "root_module" => { "module_calls" => { "a" => call } } } }).instances.sole.declared }
-      expect(declared.()).to include("rebuild" => "42", "image_ovf" => "/rails/storage/images/x.ova", "mac_address" => mac)
+      expect(declared.()).to include("rebuild" => "42", "image_ovf" => "/rails/storage/images/x.ova", "mac_address" => assigned)
       call["expressions"]["rebuild"] = { "references" => [ "var.x" ] }
       call["expressions"]["mac_address"] = { "references" => [ "var.x" ] }
       expect(declared.().keys).not_to include("rebuild", "mac_address")

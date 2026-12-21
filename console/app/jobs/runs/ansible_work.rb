@@ -161,7 +161,6 @@ module Runs
     # What remains is trust on first use: the key pinned is whichever answers at that address in that first contact.
     def with_rebuilt_host_key(change, log, workspace, host, tenant:, name:)
       return yield unless change&.kind == "rebuild" && change.applied? && change.host_key_retrust_at
-      raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
 
       reach_rebuilt!(log, host, Tenant.by_key(tenant), name)
       ansible_env(workspace) # makes ssh/
@@ -178,8 +177,14 @@ module Runs
     end
 
     # Where the rebuilt VM is: what its guest tools report, waited for, and in its tenant's pool (a legacy tenant has
-    # none, so its address is taken as the tools report it).
-    def reach_rebuilt!(log, host, tenant, name)
+    # none, so its address is taken as the tools report it). The play connects there, with the inventory's name as the
+    # host key alias. first_contact: the volumes run's, which trusts the new SSH host key; else the services install
+    # after it, as the rebuild may have changed the address (its first rebuild gives an instance a MAC address of its
+    # own; owner, 2026-12-21) and its DNS record, which the inventory's name resolves, may still give the old one.
+    def reach_rebuilt!(log, host, tenant, name, first_contact: true)
+      raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
+
+      stopped = first_contact ? "its new SSH host key isn't trusted" : "nothing was installed"
       guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })
       deadline = Time.current + ADDRESS_WAIT
       address = nil
@@ -189,14 +194,14 @@ module Runs
       end
       unless address && (tenant.nil? || tenant.legacy? || in_pool?(tenant, address))
         raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}#{", not one in tenant #{tenant.name}'s #{tenant.cidr}" if address}: " \
-                                           "its new SSH host key isn't trusted. Retry once it has its address")
+                                           "#{stopped}. Retry once it has its address")
       end
 
       @ansible_address = address
       @host_key_alias = host
-      log.console("Connecting to #{host} at #{address}, the address its guest tools report, to trust its new SSH host key on first contact.")
+      log.console("Connecting to #{host} at #{address}, the address its guest tools report#{', to trust its new SSH host key on first contact' if first_contact}.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): its new SSH host key isn't trusted. Retry once it can")
+      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): #{stopped}. Retry once it can")
     end
 
     def in_pool?(tenant, address)

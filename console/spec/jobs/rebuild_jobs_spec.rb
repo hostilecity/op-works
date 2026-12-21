@@ -36,16 +36,18 @@ RSpec.describe "Rebuild runs" do
     allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| original.call(*args).tap { esxi.state = "poweredOn"; esxi.vm_id_now = "new-uuid" } } # rubocop:disable RSpec/AnyInstance,Style/Semicolon
   end
 
+  # The old VM's MAC address, which ESXi generated, and the static one the rebuild's file sets (owner, 2026-12-21).
   let(:mac) { "00:0c:29:aa:bb:cc" }
+  let(:assigned) { "00:50:56:00:00:07" }
   let(:old_card) { [ { "network_id" => "net", "mac_address" => mac, "use_static_mac" => false } ] }
-  let(:new_card) { [ { "network_id" => "net", "mac_address" => mac, "use_static_mac" => true } ] }
+  let(:new_card) { [ { "network_id" => "net", "mac_address" => assigned, "use_static_mac" => true } ] }
 
   def resource(address, type, actions, before, after, module_address: "module.db-1", name: nil)
     { "address" => address, "module_address" => module_address, "mode" => "managed", "type" => type, "name" => name,
       "change" => { "actions" => actions, "before" => before, "after" => after, "after_unknown" => {} } }.compact
   end
 
-  # db-1's root replacing its VM through the marker: the new VM's disks (after), its MAC address pinned, its record
+  # db-1's root replacing its VM through the marker: the new VM's disks (after), its static MAC address, its record
   # updated, and extra changes. marker: what state's marker holds.
   def plan(after: disks, extra: [], marker: nil)
     file_values = { "vmdk_path" => path, "size" => 100, "type" => "thin" }
@@ -85,7 +87,7 @@ RSpec.describe "Rebuild runs" do
     fingerprint = Runs::TerraformPlan.new(json).fingerprint
     change = ChangeRequest.create!(id: ChangeRequest.maximum(:id).to_i + 1, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint,
                                    head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", kind: "rebuild",
-                                   files: [ { "write" => values.merge("rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s) } ], rebuild_data_lost: lost,
+                                   files: [ { "write" => values.merge("rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s, "mac_address" => assigned) } ], rebuild_data_lost: lost,
                                    **ChangeRequest.requested_by(operator))
     expect(change.approve!(actor: operator, plan_hash: fingerprint)).to be(true)
     change
@@ -334,7 +336,7 @@ RSpec.describe "Rebuild runs" do
     {
       plan(after: disks.first(1)) => "would rebuild db-1 with other disks (volumes/db-1/data.vmdk would be left off)",
       plan.tap { _1["resource_changes"][1]["change"]["after"]["network_interface"] = old_card } =>
-        "would rebuild db-1 with another MAC address (#{mac} isn't pinned): its DHCP reservation and address would be lost",
+        "would rebuild db-1 without the static MAC address its file sets (its MAC address wouldn't be static)",
       plan(extra: [ resource("vsphere_virtual_disk.db-1_data", "vsphere_virtual_disk", %w[delete create], { "vmdk_path" => path, "size" => 100 }, { "vmdk_path" => path, "size" => 100 }, module_address: nil) ]) =>
         "The plan would replace volume #{path}, deleting its data: refused.",
       plan(extra: [ resource("vsphere_virtual_disk.db-1_data", "vsphere_virtual_disk", %w[delete], { "vmdk_path" => path, "size" => 100 }, nil, module_address: nil) ]) =>
