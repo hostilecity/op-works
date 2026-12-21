@@ -132,7 +132,7 @@ flowchart LR
   boot --> svc[Services<br/>Ansible roles] --> ag[Agent<br/>one-time token] --> bp[Backup policy<br/>key issued] --> run[Running<br/>in inventory, DNS live]
 ```
 
-The request form writes one Terraform file for the VM and opens a pull request. The console shows the plan next to the diff, and nothing is applied until you approve with a second factor. The worker applies the merged commit, never a branch. Once the VM boots, services install and the agent enrolls with a one-time token the console pre-registered, so a new VM is in inventory, DNS and backups without a manual step. Resize and retire follow the same path: a changed file, a plan to read, an approval, an apply.
+The request form writes one Terraform file for the VM and opens a pull request. The console shows a plain summary made from the plan, with the plan and the changed files in Technical details (owner, 2026-12-21), and nothing is applied until you approve with a second factor. The worker applies the merged commit, never a branch. Once the VM boots, services install and the agent enrolls with a one-time token the console pre-registered, so a new VM is in inventory, DNS and backups without a manual step. Resize and retire follow the same path: a changed file, a plan to read, an approval, an apply.
 
 ## Service catalog
 

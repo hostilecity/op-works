@@ -67,6 +67,14 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
 - **A database restored from an older backup, or a second console on the repository**: a pull request whose change id is above the newest change is left open. One whose change id was reused (its `pr_number` differs) is closed only if that change can't go on.
 - **A comment refused** (the token lacks Pull requests: write on issues' comments): the pull request is still closed. Closing needs Pull requests: write, which the integration already has.
 
+## Still to do: a services change whose worker stops
+
+`Runs.fail_change` (`app/services/runs.rb`), called when `recover_interrupted!` ends a run whose worker stopped or whose job was never queued, maps `propose`, `apply` and `fleet_retire` only. A `service_propose` or `service_apply` run ends, but its change stays proposing or applying, with no run left to move it on and no way on from its page. It also holds its instance's services file, so no other services change can be made. Found while mapping states for [CHANGE-STEPS](change-steps.md) (2026-12-21).
+
+- Map `service_propose` to `proposing` and `service_apply` to `applying`, as for `propose` and `apply`. The change fails, and `failed!` does the rest: Plan again when it's merged or approved, otherwise its pull request is closed.
+- Specs: each of the two, interrupted and never queued; a merged one offers Plan again; an unmerged, unapproved one closes its pull request.
+- A change already stuck when this ships has an ended run, which `recover_interrupted!` won't see again. The pull request says how such a change is settled, if there is one.
+
 ## Decisions for the owner
 
 - ADR 0003 lists the worker's job types. `pull_close` (ACCESS-SEGMENTS part 5) and now `pull_reconcile` aren't in its list. Both open GitHub's token alone and take one change, or nothing. The ADR's list could be amended to name them.
