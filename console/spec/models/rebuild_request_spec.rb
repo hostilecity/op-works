@@ -95,16 +95,139 @@ RSpec.describe RebuildRequest do
     expect(refusal).to eq("db-1's move's tidy change (#7) is still open: apply it first.")
   end
 
-  it "is refused while a service keeps data on the system disk, which the rebuild makes again" do
+  it "asks for the name typed when a service keeps data on the system disk, which the rebuild makes again, and records what it confirmed" do
     services!({ "docker" => {}, "postgres" => { "data_volume" => "data" } })
-    expect(refusal).to eq("Docker data root is on the system disk, which a rebuild makes again from the image: rebuilding would lose that data.")
-    InstanceService.update_all(services: { "docker" => { "data_root_volume" => "data" }, "postgres" => { "data_volume" => "data" } })
-    expect(refusal).to be_nil
+    request = described_class.new(instance:)
+    expect(request.refusal).to be_nil
+    expect(request.data_on_system_disk).to eq([ "Docker data root" ])
+    expect(request.submit!(actor: operator)).to be_nil
+    expect(request.errors[:base]).to eq([ "Type db-1 to confirm that rebuilding loses the data on its system disk." ])
+    change = described_class.new(instance:, confirm_name: " db-1\u00a0").submit!(actor: operator)
+    expect(change.rebuild_data_lost).to eq([ "Docker data root" ])
+    expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("backup" => "none", "data_lost" => [ "Docker data root" ])
+    expect(change.rebuild_unconfirmed).to be_nil
     InstanceService.update_all(services: { "docker" => {}, "postgres" => {} })
-    expect(refusal).to include("Docker data root and PostgreSQL data directory are on the system disk")
+    expect(described_class.new(instance:).data_on_system_disk).to eq([ "Docker data root", "PostgreSQL data directory" ])
+    expect(change.rebuild_unconfirmed).to start_with("PostgreSQL data directory is on the system disk now")
+    InstanceService.update_all(services: { "docker" => { "data_root_volume" => "data" }, "postgres" => { "data_volume" => "data" } })
+    change.update!(state: "rejected")
+    expect(described_class.new(instance: instance.reload).submit!(actor: operator).tap { _1.update!(state: "rejected") }.rebuild_data_lost).to be_nil # nothing to confirm
     StoredCatalog.delete_all
     expect(refusal).to eq("Its services can't be checked until a plan records the catalog from main: Refresh on Instances, then rebuild.")
     InstanceService.delete_all
     expect(refusal).to be_nil
+  end
+
+  it "refuses the console's own instance" do
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    expect(refusal).to eq("db-1 runs the console: rebuilding it would stop the worker mid-apply.")
+  end
+
+  describe "its backup (owner, 2026-12-21)" do
+    def backup!(method)
+      services!({ "postgres" => { "data_volume" => "data" }, "backup_agent" => { "method" => method, "databases" => [ "app" ] } })
+    end
+
+    def integrations!
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "backups-example" }, secret: BackupBundle.credential, actor: operator) }
+    end
+
+    it "is the instance's PostgreSQL backup, by pg_dump or pgBackRest" do
+      expect(described_class.new(instance:).backup?).to be(false)
+      backup!("pg_dump")
+      expect(described_class.backup?(instance)).to be(true)
+      InstanceService.update_all(services: { "backup_agent" => { "method" => "pgbackrest" } })
+      expect(described_class.backup?(instance)).to be(true)
+      InstanceService.update_all(services: { "backup_agent" => { "method" => "none" } })
+      expect(described_class.backup?(instance)).to be(false)
+      InstanceService.update_all(services: { "backup_agent" => "pg_dump" }, state: "generated")
+      expect(described_class.backup?(instance)).to be(false)
+      InstanceService.update_all(services: { "backup_agent" => { "method" => "pg_dump" } }, state: "edited")
+      expect(described_class.backup?(instance)).to be(false)
+    end
+
+    it "starts the backup run, which holds the instance and its volumes until it ends" do
+      backup!("pg_dump")
+      request = described_class.new(instance:)
+      expect(request.back_up!(actor: operator)).to be_nil
+      expect(request.errors[:base]).to eq([ "Set up Instance access and the Backup bucket in Settings, Integrations first." ])
+      integrations!
+      run = described_class.new(instance:).back_up!(actor: operator)
+      expect(run).to have_attributes(job_type: "backup_now", state: "queued", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild" })
+      expect(described_class.backing_up(instance)).to eq(run)
+      held = "db-1 is being backed up for a rebuild (run ##{run.id}): change it once the rebuild's change is open, or the backup has failed."
+      expect([ ResizeRequest.new(instance:).refusal, RetireRequest.new(instance:).refusal, ServicesRequest.new(instance:).refusal ]).to eq([ held ] * 3)
+      expect(MoveRequest.new(instance:, target: nil).refusal).to eq(held)
+      expect(refusal).to eq("db-1 is being backed up for a rebuild already (run ##{run.id}): the worker opens the change once the backup succeeds.")
+      expect(described_class.new(instance:, gate: run).refusal).to be_nil # the worker opening it from that run
+      again = described_class.new(instance:)
+      expect(again.back_up!(actor: operator)).to be_nil
+      expect(again.errors[:base].sole).to start_with("db-1 is being backed up for a rebuild already")
+
+      run.update_columns(state: "failed", failure_reason: "exit_status")
+      expect([ described_class.backing_up(instance), described_class.hold_refusal(instance), ResizeRequest.new(instance:).refusal ]).to eq([ nil, nil, nil ])
+      Runs.back_up_now!(tenant: "legacy/fleet", name: "db-1", actor: operator) # a plain Back up now holds nothing, but is a backup running
+      expect(described_class.hold_refusal(instance)).to be_nil
+      busy = described_class.new(instance:)
+      expect(busy.back_up!(actor: operator)).to be_nil
+      expect(busy.errors[:base]).to eq([ "A backup of db-1 is running already: rebuild once it ends." ])
+    end
+
+    it "carries the typed name to the run, and is refused without a backup to take" do
+      backup!("pg_dump")
+      integrations!
+      InstanceService.update_all(services: { "docker" => {}, "postgres" => { "data_volume" => "data" }, "backup_agent" => { "method" => "pg_dump" } })
+      expect(described_class.new(instance:, confirm_name: "nope").back_up!(actor: operator)).to be_nil
+      expect(described_class.new(instance:, confirm_name: "db-1").back_up!(actor: operator).tap { _1.update_columns(state: "succeeded") }.parameters).to include("confirm_name" => "db-1")
+      InstanceService.update_all(services: {})
+      none = described_class.new(instance:)
+      expect(none.back_up!(actor: operator)).to be_nil
+      expect(none.errors[:base]).to eq([ "db-1 has no PostgreSQL backup on main: rebuild it without one." ])
+    end
+
+    it "is audited as skipped when the backup is skipped" do
+      backup!("pg_dump")
+      described_class.new(instance:).submit!(actor: operator, skipped: true)
+      expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("backup" => "skipped")
+    end
+  end
+
+  describe "#status, for the Rebuild card" do
+    def gate!(state)
+      Run.create!(job_type: "backup_now", state:, root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild" },
+                  **Run.starter_columns(operator))
+    end
+
+    def status = described_class.new(instance: instance.reload).status
+
+    it "follows the backup, the change and the runs after it" do
+      expect(status).to be_nil
+      gate = gate!("running")
+      expect(status).to have_attributes(state: :backing_up, run: gate)
+      gate.update_columns(state: "failed", failure_reason: "exit_status")
+      expect(status).to have_attributes(state: :failed, run: gate, message: "A command exited with an error")
+      RunLog.new(gate).console("Failed: A pg_dump of each database failed.")
+      expect(status.message).to eq("A pg_dump of each database failed.")
+
+      travel 1.second
+      change = described_class.new(instance:).submit!(actor: operator)
+      expect(status).to have_attributes(state: :waiting, change:)
+      change.update_columns(state: "applying", approved_plan_hash: "f" * 64)
+      expect(status.state).to eq(:rebuilding)
+      change.update_columns(state: "failed", failure: "the plan would update module.db-1")
+      expect(status).to have_attributes(state: :failed, message: "the plan would update module.db-1")
+      change.update_columns(state: "applied")
+      expect(status).to be_nil
+      volumes = Run.create!(job_type: "volumes", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => change.id },
+                            **Run.starter_columns(operator))
+      expect(status).to have_attributes(state: :rebuilding, run: volumes)
+      volumes.update_columns(state: "failed", failure_reason: "exit_status")
+      expect(status).to have_attributes(state: :failed, run: volumes, message: volumes.failure_text)
+      volumes.update_columns(state: "succeeded")
+      expect(status).to be_nil
+      change.update_columns(state: "rejected")
+      expect(status).to be_nil
+    end
   end
 end

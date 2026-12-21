@@ -4,6 +4,10 @@ module Runs
   # (op-works-backup.service for pg_dump, op-works-backup-diff.service for pgBackRest's differential) and waits for it to
   # end; it refuses while any backup unit runs. The unit reports no progress, so neither does the run. When the unit ends
   # the run starts the usual backup check, and the tab's last backup, size and duration come from that.
+  #
+  # Back up and rebuild (VOLUME-REBUILD; owner, 2026-12-21) starts it with rebuild: from that click it holds the instance
+  # (RebuildRequest.backing_up), and once the backup succeeds it opens the rebuild's change itself, with every refusal
+  # checked again. When the backup fails, or a refusal applies now, nothing is opened and the run says why.
   class BackupNowJob < RunJob
     include BackupWork
 
@@ -12,6 +16,9 @@ module Runs
     READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :instance, :name
+    parameter :rebuild, :choice, in: [ RebuildRequest::GATE ], optional: true
+    # The instance's name, typed on the Rebuild card to confirm losing the data on its system disk.
+    parameter :confirm_name, :name, optional: true
     # Its own key, not the Ansible one: a backup may take hours, and reads, checks and maintenance go on beside it as
     # they do beside the timer's.
     limits_concurrency to: 1, key: ->(run_id) { "backup_now:#{Run.find(run_id).parameters['instance']}" }, duration: 7.hours
@@ -40,9 +47,26 @@ module Runs
         run.update_columns(summary:)
         log.console(summary)
       end
+      open_rebuild(run, log) if run.parameters["rebuild"]
     end
 
     private
+
+    # The rebuild's change, opened by the worker for whoever clicked, once the backup succeeded: refused, nothing is
+    # opened, and the run fails saying the backup succeeded and why the rebuild wasn't opened.
+    def open_rebuild(run, log)
+      tenant, name = run.parameters.values_at("tenant", "instance")
+      instance = Instance.current.find_by(tenant:, name:)
+      request = instance && RebuildRequest.new(instance:, confirm_name: run.parameters["confirm_name"], gate: run)
+      change = request&.submit!(actor: run.starter)
+      unless change
+        reason = request ? request.errors[:base].first : "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now."
+        raise Runs::Failure.new("refused", "The backup succeeded, but the rebuild wasn't opened: #{reason}")
+      end
+
+      run.update_columns(summary: "#{run.summary} Opened the rebuild, change ##{change.id}.")
+      log.console("Opened the rebuild of #{name}, change ##{change.id}: approve its plan to rebuild.")
+    end
 
     # Another backup was running: which, and since when, from the play's line.
     def refuse_busy!(run)

@@ -134,6 +134,74 @@ RSpec.describe Runs::VolumesJob do
       expect(lines(run)).to include("Couldn't start the install of web's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
     end
 
+    # SSH host keys (owner, 2026-12-21): only a rebuild's own run, after the apply that replaced its VM, forgets that one
+    # host's pinned key and trusts the new one on first contact. Real ssh-keygen; the stand-in playbook pins a key as
+    # ssh's accept-new would when new_key exists.
+    describe "the new VM's host key" do
+      let(:known) { workspaces.join("known_hosts") }
+      let(:keys) { Pathname(Dir.mktmpdir) }
+
+      let(:old_key) { key("old") }
+      let(:other_key) { key("other") }
+      let(:new_key) { key("new") }
+
+      def key(name)
+        system("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", keys.join(name).to_s, exception: true)
+        keys.join("#{name}.pub").read.split.first(2).join(" ")
+      end
+
+      def fingerprint(name) = IO.popen([ "ssh-keygen", "-l", "-f", keys.join("#{name}.pub").to_s ], &:read).split[1]
+
+      before do
+        known.write("#{host} #{old_key}\nother-vm.example.net #{other_key}\n")
+        fake.join("ansible-playbook").write(<<~SH)
+          #!/bin/sh
+          [ -f "#{fake}/new_key" ] && cat "#{fake}/new_key" >> "#{known}"
+          cat "#{fake}/out"
+        SH
+        answer("ok=3 changed=0 unreachable=0 failed=0")
+      end
+
+      after { FileUtils.rm_rf(keys) }
+
+      it "forgets only that host's pinned key before the run's first contact, then logs the new key's fingerprint and clears the mark" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        fake.join("new_key").write("#{host} #{new_key}\n")
+        run = mount_after(change)
+        expect(run.state).to eq("succeeded")
+        expect(known.read.lines.map { _1.split.first(3).join(" ") }).to contain_exactly("other-vm.example.net #{other_key}", "#{host} #{new_key}")
+        expect(lines(run)).to include("Forgot #{host}'s pinned SSH host key: the rebuild replaced its instance, so this run trusts the new key on first contact.",
+                                      "Trusted #{host}'s new SSH host key: ED25519 #{fingerprint('new')}.")
+        expect(change.reload.host_key_retrust_at).to be_nil
+        # Its next run, a Retry, checks the key it pinned.
+        fake.join("new_key").delete
+        expect(lines(mount_after(change)).grep(/Forgot|Trusted/)).to be_empty
+      end
+
+      it "keeps the mark when the instance wasn't reached, so Retry trusts the key" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        answer("ok=0 changed=0 unreachable=1 failed=0")
+        run = mount_after(change)
+        expect(lines(run)).to include("#{host} wasn't reached, so no new SSH host key is pinned yet: Retry trusts it on first contact.")
+        expect(change.reload.host_key_retrust_at).to be_present
+        expect(known.read).not_to include(host)
+      end
+
+      # Anywhere else a host key that changed still fails the run: nothing forgets it.
+      it "forgets nothing in a plain volumes run, nor in a rebuild's run its apply didn't mark, nor for a change that isn't applied" do
+        before = known.read
+        [ mount, mount_after(rebuild!) ].each do |run|
+          expect(lines(run).grep(/Forgot|Trusted|ssh-keygen/)).to be_empty
+        end
+        unapplied = rebuild!
+        unapplied.update_columns(host_key_retrust_at: Time.current, state: "failed")
+        expect(described_class.new.send(:with_rebuilt_host_key, unapplied, nil, workspaces, host) { :played }).to eq(:played) # no log: nothing to say
+        expect(known.read).to eq(before)
+      end
+    end
+
     it "takes only an applied rebuild of the same instance" do
       change = rebuild!
       other = ChangeRequest.create!(root: "web", title: "Resize web", kind: "resize", state: "applied", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))

@@ -8,7 +8,8 @@ module Runs
   # which beat any inventory, group_vars, play keyword or ansible.cfg, and an inventory that sets an ansible_ variable
   # for the host is refused. Host keys are trusted on first use and kept in the worker's storage (KNOWN_HOSTS): a key that
   # changes later fails the run, as a VM created again under the same name has new ones. ssh-keygen -R <host> -f
-  # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md).
+  # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md). The one
+  # exception is a rebuild's own runs, after the apply that replaced its VM (with_rebuilt_host_key).
   module AnsibleWork
     extend ActiveSupport::Concern
     include TerraformWork
@@ -139,6 +140,31 @@ module Runs
     def ssh_args(workspace)
       "-o UserKnownHostsFile=#{self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
+    end
+
+    # A rebuild's own run (VOLUME-REBUILD; owner, 2026-12-21), around its first contact with the instance (the block):
+    # only while the change's apply that replaced the instance's VM has marked it (host_key_retrust_at), the worker
+    # forgets that one host's pinned key first, so ssh trusts the new VM's key on first use; then it logs the key it
+    # pinned and clears the mark. Every other run, and this change's once the key is pinned, checks the pinned key as
+    # ever (StrictHostKeyChecking=accept-new): a mismatch fails the run. Returns what the block returns.
+    def with_rebuilt_host_key(change, log, workspace, host)
+      return yield unless change&.kind == "rebuild" && change.applied? && change.host_key_retrust_at
+
+      known = self.class::KNOWN_HOSTS.()
+      ansible_env(workspace) # makes the file
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-R", host, "-f", known.to_s ], chdir: workspace.to_s)
+      log.console("Forgot #{host}'s pinned SSH host key: the rebuild replaced its instance, so this run trusts the new key on first contact.")
+      result = yield
+      pinned = workspace.join("ssh/pinned")
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-F", host, "-l", "-f", known.to_s ], chdir: workspace.to_s, allow_failure: true, stdout_to: pinned.to_s)
+      keys = pinned.read.lines.grep_v(/\A#/).map(&:split).filter_map { |_, type, fingerprint| "#{type} #{fingerprint}" if fingerprint&.start_with?("SHA256:") }
+      if keys.any?
+        change.update_columns(host_key_retrust_at: nil)
+        log.console("Trusted #{host}'s new SSH host key: #{keys.join(', ')}.")
+      else
+        log.console("#{host} wasn't reached, so no new SSH host key is pinned yet: Retry trusts it on first contact.")
+      end
+      result
     end
 
     # The messages a play's debug tasks printed that start with marker, in order: Ansible's default output with JSON

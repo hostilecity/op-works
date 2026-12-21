@@ -30,7 +30,8 @@ module Runs
         commit = clone(log, workspace)
         run.update_columns(commit_sha: commit)
         host = ansible_host(log, workspace, tenant, name)
-        recap = playbook(log, workspace, host, {}, check: false, file: "volumes.yml")
+        rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
+        recap = with_rebuilt_host_key(rebuild, log, workspace, host) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
           summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then Retry."
           run.update_columns(summary:)
@@ -58,8 +59,6 @@ module Runs
     rescue StandardError => e
       log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")
     end
-
-    private
 
     # Every Grow whose filesystem waited (owner, 2026-12-21) for a volume this run mounted: one attached to this instance
     # now, by its path, whatever root the Grow was made in (a tenant move or rename keeps the path). The step grew each

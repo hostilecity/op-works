@@ -13,7 +13,9 @@ module Runs
   #   STOP_MARGIN (up to 10 minutes) before Solid Queue's shutdown timeout does every tool get SIGINT (interrupt_before), so Terraform stops
   #   cleanly and the run is recorded as interrupted rather than cut off by Docker's KILL.
   class Command
-    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git].freeze
+    # ssh-keygen (openssh-client, in the image): only a rebuild's own runs forget and read one host's pinned key
+    # (VOLUME-REBUILD, Runs::AnsibleWork#with_rebuilt_host_key).
+    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git ssh-keygen].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
     # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
     GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./

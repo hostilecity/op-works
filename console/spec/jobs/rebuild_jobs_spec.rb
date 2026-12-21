@@ -1,10 +1,17 @@
 require "rails_helper"
 
-# A rebuild's apply (VOLUME-REBUILD, ADR 0017), against stand-ins for git and terraform. Its plan replaces the VM alone,
-# its volumes attached again at their units; anything else is refused. Once applied, the volumes step runs first, and
-# the services are installed again only once it has succeeded. No host is reached.
+# A rebuild's apply (VOLUME-REBUILD, ADR 0017), against stand-ins for git, terraform and vSphere. Its plan replaces the
+# VM alone, its volumes attached again at their units; anything else is refused. The worker shuts the instance down
+# cleanly first and powers it on again if the apply fails (owner, 2026-12-21). Once applied, the volumes step runs
+# first, and the services are installed again only once it has succeeded. No host is reached.
 RSpec.describe "Rebuild runs" do
   include_context "terraform stand-ins"
+
+  let(:esxi) { FakeEsxi.new }
+  let!(:instance) do
+    Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 60,
+                     guest_id: "debian11_64Guest", ovf_path: "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova", disk_count: 2)
+  end
 
   let(:merge_sha) { "c" * 40 }
   let(:path) { "volumes/db-1/data.vmdk" }
@@ -23,6 +30,9 @@ RSpec.describe "Rebuild runs" do
   before do
     answer("head", merge_sha)
     allow_any_instance_of(Runs::ApplyJob).to receive(:sleep) # rubocop:disable RSpec/AnyInstance
+    allow(VsphereGuestinfo).to receive(:new).and_return(esxi)
+    # Terraform's replace creates the new VM and boots it.
+    allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| original.call(*args).tap { esxi.state = "poweredOn" } } # rubocop:disable RSpec/AnyInstance
   end
 
   def resource(address, type, actions, before, after, module_address: "module.db-1", name: nil)
@@ -46,12 +56,13 @@ RSpec.describe "Rebuild runs" do
       "planned_values" => { "root_module" => { "resources" => [ file ] } }, "resource_changes" => changes + extra }
   end
 
-  def approved(json)
+  def approved(json, lost: nil)
     plan_json(json)
     fingerprint = Runs::TerraformPlan.new(json).fingerprint
     change = ChangeRequest.create!(id: ChangeRequest.maximum(:id).to_i + 1, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint,
                                    head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", kind: "rebuild",
-                                   files: [ { "write" => values.merge("rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s) } ], **ChangeRequest.requested_by(operator))
+                                   files: [ { "write" => values.merge("rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s) } ], rebuild_data_lost: lost,
+                                   **ChangeRequest.requested_by(operator))
     expect(change.approve!(actor: operator, plan_hash: fingerprint)).to be(true)
     change
   end
@@ -59,6 +70,12 @@ RSpec.describe "Rebuild runs" do
   def apply!(change)
     Runs::ApplyJob.perform_now(change.apply_run.id)
     change.reload
+  end
+
+  def again!(change)
+    change.update_columns(state: "applying", failure: nil)
+    change.apply_run.update_columns(state: "queued")
+    apply!(change)
   end
 
   it "replaces the VM alone, then mounts its volumes in a run that installs its services again once they are mounted" do
@@ -70,6 +87,126 @@ RSpec.describe "Rebuild runs" do
     expect(Run.find_by!(job_type: "volumes").parameters).to eq("tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => change.id)
     expect(Run.where(job_type: "service_install")).to be_empty # not before the volumes are mounted
     expect(lines(change.apply_run)).to include("Mounting db-1's volumes with Ansible, in a run of its own; its services are installed again once they are mounted.")
+  end
+
+  describe "its power sequence (owner, 2026-12-21)" do
+    it "shuts the guest down cleanly, recording it, before the apply; once applied, clears the record and marks the new host key to be trusted" do
+      allow(esxi).to receive(:shutdown_guest).and_wrap_original do |original, vm|
+        expect(ChangeRequest.find_by!(kind: "rebuild").volume_powered_off_at).to be_present # recorded before the shutdown is asked
+        expect(tool_calls("terraform", "apply")).to be_empty # and before the apply
+        original.call(vm)
+      end
+      change = apply!(approved(plan))
+      expect(change).to have_attributes(state: "applied", volume_powered_off_at: nil, host_key_retrust_at: be_present)
+      expect(esxi.called).to eq(%i[power_state shutdown_guest power_state power_state tools_running?])
+      expect(lines(change.apply_run)).to include("Shutting db-1's guest down for the rebuild.", "db-1 is powered off.", "db-1 has booted.")
+      expect(lines(change.apply_run)).not_to include("Powered db-1 on.") # the apply booted the new VM
+    end
+
+    it "powers the instance on again when the apply fails, as Grow does, and marks no host key" do
+      answer("apply_fails", "")
+      change = apply!(approved(plan))
+      expect(change).to have_attributes(state: "failed", volume_powered_off_at: nil, host_key_retrust_at: nil)
+      expect(esxi.state).to eq("poweredOn")
+      expect(lines(change.apply_run)).to include("Shutting db-1's guest down for the rebuild.", "Powered db-1 on.")
+      expect(Run.where(job_type: %w[volumes service_install])).to be_empty
+    end
+
+    it "says so loudly, keeping the record, when the instance can't be powered on again" do
+      answer("apply_fails", "")
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("the host's task failed: no")
+      change = apply!(approved(plan))
+      expect(change.failure).to start_with("db-1 is powered off: the apply didn't finish (terraform exited with status 1), and powering it on failed (the host's task failed: no). " \
+                                           "Power it on in ESXi's host client now")
+      expect(change.volume_powered_off_at).to be_present
+      expect(change.with_power_note("x")).to eq("x. db-1 may be powered off: the worker powered it off for this rebuild. Plan again powers it on first, or power it on in ESXi's " \
+                                                "host client and confirm on this change's page.")
+      # Its next run powers it on first, saying for what.
+      esxi.errors.clear
+      esxi.state = "poweredOff"
+      again!(change)
+      expect(lines(change.apply_run)).to include("An earlier run powered db-1 off for this rebuild and didn't power it on again.", "Powered db-1 on.")
+    end
+
+    it "says so loudly when its power state can't be read after a failed apply" do
+      answer("apply_fails", "")
+      esxi.errors[:power_state] = [ nil, nil, VsphereGuestinfo::Error.new("no session") ]
+      change = apply!(approved(plan))
+      expect(change.failure).to start_with("db-1 may be powered off: the apply didn't finish (terraform exited with status 1), and its power state can't be read (no session)")
+      expect(change.volume_powered_off_at).to be_present
+    end
+
+    it "leaves a new VM the failed apply booted as it is" do
+      answer("apply_fails", "")
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| esxi.state = "poweredOn"; original.call(*args) } # rubocop:disable RSpec/AnyInstance,Style/Semicolon
+      change = apply!(approved(plan))
+      expect(change).to have_attributes(state: "failed", volume_powered_off_at: nil)
+      expect(esxi.called).not_to include(:power_on)
+    end
+
+    it "says the instance is gone when the apply destroyed it and created nothing, clearing the record" do
+      answer("apply_fails", "")
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| esxi.state = nil; original.call(*args) } # rubocop:disable RSpec/AnyInstance,Style/Semicolon
+      change = apply!(approved(plan))
+      expect(change.failure).to eq("db-1 is gone: the apply destroyed it and didn't create the new instance (terraform exited with status 1). Its volumes are kept, detached. " \
+                                   "Read this run's log before anything else")
+      expect(change.volume_powered_off_at).to be_nil
+    end
+
+    it "rebuilds an instance that was off without a shutdown, and powers on a new VM the apply left off" do
+      esxi.state = "poweredOff"
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_call_original # rubocop:disable RSpec/AnyInstance
+      change = apply!(approved(plan))
+      expect(change).to have_attributes(state: "applied", volume_powered_off_at: nil)
+      expect(esxi.called).not_to include(:shutdown_guest)
+      expect(lines(change.apply_run)).to include("db-1 was off before the rebuild: the new instance starts once it is created.", "Powered db-1 on.")
+    end
+
+    it "only logs a power state it can't read once applied" do
+      esxi.errors[:power_state] = [ nil, nil, VsphereGuestinfo::Error.new("no session") ]
+      change = apply!(approved(plan))
+      expect(change.state).to eq("applied")
+      expect(lines(change.apply_run)).to include("db-1 was rebuilt, but its power state couldn't be read (no session): look at it in ESXi's host client.")
+    end
+
+    it "refuses the console's own instance, applying nothing" do
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      change = apply!(approved(plan))
+      expect(change.failure).to eq("db-1 runs the console: the rebuild would power it off mid-apply. Nothing was applied")
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+  end
+
+  describe "its approval (owner, 2026-12-21)" do
+    before do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {}, "postgres" => { "data_volume" => "data" } }, commit_sha: "a" * 40,
+                              synced_at: Time.current)
+    end
+
+    it "is refused when data on the system disk wasn't confirmed when the change opened" do
+      json = plan
+      plan_json(json)
+      fingerprint = Runs::TerraformPlan.new(json).fingerprint
+      id = ChangeRequest.maximum(:id).to_i + 1
+      change = ChangeRequest.create!(id:, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint, head_sha: "b" * 40, base_sha: main_sha,
+                                     pr_number: 42, branch: "console/change-1", kind: "rebuild", files: [ { "write" => values.merge("rebuild" => id.to_s) } ],
+                                     **ChangeRequest.requested_by(operator))
+      expect(change.rebuild_unconfirmed).to eq("Docker data root is on the system disk now, which this rebuild's confirmation didn't cover. Reject this change, then rebuild again.")
+      expect(change.approve!(actor: operator, plan_hash: fingerprint)).to be(false)
+      change.update!(rebuild_data_lost: [ "Docker data root" ])
+      expect(change.rebuild_unconfirmed).to be_nil
+      expect(change.approve!(actor: operator, plan_hash: fingerprint)).to be(true)
+    end
+
+    it "is refused while the services can't be checked, or the instance is gone" do
+      change = ChangeRequest.new(root: "legacy/fleet", kind: "rebuild", files: [ { "write" => values } ], target_path: "tf-config/projects/fleet/instance_db-1.tf")
+      StoredCatalog.delete_all
+      expect(change.rebuild_unconfirmed).to start_with("db-1's services can't be checked until a plan records the catalog")
+      instance.destroy!
+      expect(change.rebuild_unconfirmed).to eq("db-1 isn't an instance now. Reject this change.")
+      expect(ChangeRequest.new(kind: "resize").rebuild_unconfirmed).to be_nil
+    end
   end
 
   it "installs the services again at once for an instance without volumes, and starts nothing without services either" do
@@ -93,11 +230,14 @@ RSpec.describe "Rebuild runs" do
     expect(lines(change.apply_run)).to include("Couldn't start db-1's next step after the rebuild (ConnectionTimeoutError); Retry it from its run.")
   end
 
-  it "refuses a plan that leaves a volume off the new VM, replaces a volume's file or changes anything else, applying nothing" do
+  # Data loss is the main risk: a rebuild never deletes or replaces a volume's file, whatever its plan says.
+  it "refuses a plan that leaves a volume off the new VM, deletes or replaces a volume's file or changes anything else, applying nothing" do
     {
       plan(after: disks.first(1)) => "would rebuild db-1 with other disks (volumes/db-1/data.vmdk would be left off)",
       plan(extra: [ resource("vsphere_virtual_disk.db-1_data", "vsphere_virtual_disk", %w[delete create], { "vmdk_path" => path, "size" => 100 }, { "vmdk_path" => path, "size" => 100 }, module_address: nil) ]) =>
         "The plan would replace volume #{path}, deleting its data: refused.",
+      plan(extra: [ resource("vsphere_virtual_disk.db-1_data", "vsphere_virtual_disk", %w[delete], { "vmdk_path" => path, "size" => 100 }, nil, module_address: nil) ]) =>
+        "The plan would delete volume #{path}, which this change doesn't ask for: refused.",
       plan(extra: [ resource("module.web.vsphere_virtual_machine.this", "vsphere_virtual_machine", %w[update], { "num_cpus" => 1 }, { "num_cpus" => 2 }, module_address: "module.web") ]) =>
         "a rebuild replaces only db-1's instance, but the plan would also update module.web.vsphere_virtual_machine.this: apply main first, then Plan again"
     }.each do |json, refusal|

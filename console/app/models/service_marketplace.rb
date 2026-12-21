@@ -167,7 +167,7 @@ class ServiceMarketplace
     failed = lines.where("text ~ ?", FAILED_LINE).reorder(:position).first
     task = failed && lines.where("text LIKE 'TASK [%'").where(position: ...failed.position).reorder(position: :desc).first
     match = task && TASK.match(task.text.strip)
-    said = run.log_lines.where(stream: "console").where("text LIKE 'Failed: %'").reorder(position: :desc).first&.text&.delete_prefix("Failed: ")
+    said = run.failure_said
     { task: match && match[:task].strip, role: match && match[:role], message: said.presence || run.summary.presence }
   end
 end

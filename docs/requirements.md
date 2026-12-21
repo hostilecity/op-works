@@ -455,6 +455,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
 - A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
+- The backup is the instance's PostgreSQL backup (pg_dump or pgBackRest); the worker opens the change once it succeeds, holding the instance meanwhile. Data a service keeps on the system disk is listed, and the instance's name typed to confirm losing it. The worker shuts the instance down cleanly before the apply (owner, 2026-12-21, ADR 0017 amendment).
 
 ### FR-7.3 Roles on volumes
 

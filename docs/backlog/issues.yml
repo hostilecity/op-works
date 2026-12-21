@@ -744,6 +744,20 @@
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
 
+- key: VOLUME-BACKUPS
+  title: "FR-7.1, FR-7.2: scope backups of persistent volumes"
+  milestone: 9
+  labels:
+  - "area:backups"
+  - "area:console"
+  covers: [FR-7.1, FR-7.2]
+  spec: specs/volume-backups.md
+  goal: "Backups of what persistent volumes hold, beyond PostgreSQL's, are scoped: the owner answers the spec's open questions before anything is designed or built."
+  done:
+  - "The owner has answered each open question in the spec: method, target, schedule, restore, and how a volume's backup gates a rebuild."
+  - "The answers are recorded in ADR 0017 or a new ADR, and the issues that build it are in the backlog."
+  blocked_by: []
+
 - key: MOUNT-MOVE
   title: "FR-7.3: move one mount point from one disk to another"
   milestone: 9

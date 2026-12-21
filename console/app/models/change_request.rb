@@ -262,6 +262,22 @@ class ChangeRequest < ApplicationRecord
     "#{refusal}. Reject this change." if refusal
   end
 
+  # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system
+  # disk now that the operator didn't confirm losing when the change opened (rebuild_data_lost), or one whose data can't
+  # be told while no plan has recorded the catalog. Checked when it opens (RebuildRequest) and here.
+  def rebuild_unconfirmed
+    return nil unless kind == "rebuild"
+
+    instance = Instance.current.find_by(tenant: root, name: instance_name) or return "#{instance_name} isn't an instance now. Reject this change."
+    lost = RebuildRequest.new(instance:).data_on_system_disk
+    return "#{instance_name}'s services can't be checked until a plan records the catalog from main: Refresh on Instances, then approve." if lost.nil? && ServicesRequest.new(instance:).current.any?
+
+    unconfirmed = Array(lost) - Array(rebuild_data_lost)
+    return nil if unconfirmed.empty?
+
+    "#{unconfirmed.to_sentence} #{unconfirmed.one? ? 'is' : 'are'} on the system disk now, which this rebuild's confirmation didn't cover. Reject this change, then rebuild again."
+  end
+
   # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or
   # off as they want it: the change's runs stop powering it on (Runs::VolumeSize#restore_power!). False when there is
   # nothing to confirm.
@@ -281,11 +297,14 @@ class ChangeRequest < ApplicationRecord
   # again (Runs::VolumeSequence), unless it says so already.
   def with_power_note(message)
     return message unless volume_powered_off_at
-    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this grow/)
+    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this (?:grow|rebuild)/)
 
-    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client " \
+    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this #{power_purpose}. Plan again powers it on first, or power it on in ESXi's host client " \
       "and confirm on this change's page."
   end
+
+  # What the worker powers the instance off for: a Grow's, or a rebuild's (VOLUME-REBUILD) clean shutdown.
+  def power_purpose = kind == "rebuild" ? "rebuild" : "grow"
 
   # The size a Grow asks for.
   def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
@@ -443,7 +462,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use
+      next false if volume_in_use || rebuild_unconfirmed
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
