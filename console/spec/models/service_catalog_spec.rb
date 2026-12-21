@@ -150,7 +150,9 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "a" => placed.merge("default" => "data") }) => "x.a: a volume has no default",
       entry("x", "inputs" => { "a" => placed.merge("default_path" => "var/lib/x") }) => "x.a: default_path must be an absolute path",
       entry("x", "inputs" => { "a" => placed.merge("folder" => "../x") }) => "x.a: folder must be a relative path of lowercase names",
-      entry("x", "inputs" => { "a" => placed, "b" => placed.dup }) => "x.a and x.b share the folder x"
+      entry("x", "inputs" => { "a" => placed, "b" => placed.dup }) => "x.a and x.b share the folder x",
+      entry("x", "inputs" => { "a" => placed.merge("default_path" => "/opt/../etc") }) => "x.a: default_path must be an absolute path",
+      entry("x", "inputs" => { "a" => placed, "b" => placed.merge("folder" => "x/y") }) => "x.b's folder x/y is inside x.a's, x"
     }.each do |data, message|
       FileUtils.rm_rf(root.join(described_class::ROLES))
       role("x", data)

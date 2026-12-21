@@ -29,26 +29,37 @@
       register: docker_repository
       notify: Restart Docker
 
-    # Its data root on a volume (VOLUME-ROLES): set before Docker is first installed, only while the volume is mounted,
-    # in its own folder there, and Docker starts at boot only once the volume is mounted (RequiresMountsFor). A Docker
-    # installed already keeps its data where it is: the data root is set at install only, and nothing ever moves.
+    # Its data root on a volume (VOLUME-ROLES): set before Docker is first installed, only while that volume's own
+    # filesystem is mounted at /srv/<volume>, in its own folder there (the catalog's), and Docker starts at boot only
+    # once the volume is mounted (RequiresMountsFor). A Docker installed already keeps its data where it is: the data
+    # root is set at install only, and nothing ever moves. Docker Engine 29 and later keep images and layers in
+    # containerd's image store, outside the data root, on a fresh install: a placed Docker keeps its own store instead,
+    # so they are on the volume too. Not placed, its data root must be the system disk's.
+    - name: Read Docker's settings
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon_json
+      failed_when: false
+      check_mode: false
+
+    - name: Stop if Docker's data root is on a volume it wasn't placed on
+      ansible.builtin.assert:
+        that:
+          - docker_daemon_settings.get('data-root', docker_catalog_data_root.default_path) == docker_catalog_data_root.default_path
+        fail_msg: >-
+          Docker's data root is {{ docker_daemon_settings.get('data-root') }} (/etc/docker/daemon.json), but its services file keeps it on the
+          system disk: its data stays where its install put it, and nothing moves it. Install it as it was.
+        quiet: true
+      when: docker_data_root_volume is not defined
+
     - name: Place the data root on its volume
       when: docker_data_root_volume is defined
-      vars:
-        docker_daemon_settings: "{{ (docker_daemon_json.content | b64decode | from_json) if (docker_daemon_json.content is defined) else {} }}"
       block:
         - name: Check its volume is mounted
           ansible.builtin.command:
-            argv: [findmnt, -rn, --mountpoint, "/srv/{{ docker_data_root_volume }}"]
+            argv: [findmnt, -rn, -S, "LABEL=opw-{{ docker_data_root_volume }}", --mountpoint, "/srv/{{ docker_data_root_volume }}"]
           register: docker_volume_mounted
           changed_when: false
-          failed_when: false
-          check_mode: false
-
-        - name: Read Docker's settings
-          ansible.builtin.slurp:
-            src: /etc/docker/daemon.json
-          register: docker_daemon_json
           failed_when: false
           check_mode: false
 
@@ -60,12 +71,15 @@
         - name: Stop unless the volume is mounted and Docker isn't installed elsewhere
           ansible.builtin.assert:
             that:
+              - instance_volumes_refused is not defined
               - docker_data_root_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+              - docker_data_root_volume_path == '/srv/' ~ docker_data_root_volume ~ '/' ~ docker_catalog_data_root.folder
               - docker_volume_mounted.rc == 0
               - not docker_installed.stat.exists or docker_daemon_settings.get('data-root') == docker_data_root_volume_path
             fail_msg: >-
-              Docker's data root goes on /srv/{{ docker_data_root_volume }} only when that is mounted and Docker isn't
-              installed yet with its data elsewhere: run the instance's volumes step first, or keep Docker on the system disk.
+              Docker's data root goes on /srv/{{ docker_data_root_volume }} only when that is mounted from its volume and
+              Docker isn't installed yet with its data elsewhere: run the instance's volumes step first, or keep Docker on
+              the system disk.
             quiet: true
 
         - name: Create Docker's folder on the volume
@@ -85,10 +99,10 @@
             mode: '0755'
           loop: [/etc/docker, /etc/systemd/system/docker.service.d]
 
-        - name: Set Docker's data root
+        - name: Set Docker's data root, and its own image store
           ansible.builtin.copy:
             dest: /etc/docker/daemon.json
-            content: "{{ docker_daemon_settings | combine({'data-root': docker_data_root_volume_path}) | to_nice_json }}\n"
+            content: "{{ docker_placed_settings | to_nice_json }}\n"
             owner: root
             group: root
             mode: '0644'

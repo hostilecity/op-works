@@ -54,7 +54,7 @@ class ServiceCatalog
   INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default default_path folder].freeze
   # A volume input's folder on a volume, and its path on the system disk.
   FOLDER = %r{\A[a-z0-9][a-z0-9._-]{0,62}(?:/[a-z0-9][a-z0-9._-]{0,62}){0,3}\z}
-  ABSOLUTE_PATH = %r{\A(?:/[A-Za-z0-9._-]+)+\z}
+  ABSOLUTE_PATH = %r{\A(?:/(?!\.\.?(?:/|\z))[A-Za-z0-9._-]+)+\z}
 
   class Invalid < StandardError; end
 
@@ -142,6 +142,11 @@ class ServiceCatalog
     # Each placeable path's folder is its own across the catalog, so services can share a volume (VOLUME-ROLES).
     folders = @entries.values.flat_map { |entry| entry.placements.map { |input, spec| [ spec["folder"], "#{entry.name}.#{input}" ] } }
     folders.group_by(&:first).each { |folder, owners| raise Invalid, "#{owners.map(&:last).join(' and ')} share the folder #{folder}" if owners.size > 1 }
+    # Nor inside another's, which would hold it.
+    folders.each do |folder, owner|
+      inner = folders.find { |other, _| other.start_with?("#{folder}/") }
+      raise Invalid, "#{inner.last}'s folder #{inner.first} is inside #{owner}'s, #{folder}" if inner
+    end
   end
 
   # The entries the marketplace shows as cards: every one not part of another.

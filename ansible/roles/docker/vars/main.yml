@@ -1,0 +1,13 @@
+---
+# Its placeable data root as the catalog has it (VOLUME-ROLES): its default_path on the system disk and its folder on a
+# volume, read from meta/console.yml so the role never names them itself.
+docker_catalog_data_root: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml).inputs.data_root_volume }}"
+
+# /etc/docker/daemon.json as the host has it, or nothing.
+docker_daemon_settings: "{{ (docker_daemon_json.content | b64decode | from_json) if (docker_daemon_json.content is defined) else {} }}"
+
+# Placed on a volume: the data root there, and Docker's own image store rather than containerd's (Engine 29 and later
+# default to containerd's on a fresh install, which keeps images and layers outside the data root).
+docker_placed_settings: >-
+  {{ docker_daemon_settings | combine({'data-root': docker_data_root_volume_path,
+                                       'features': (docker_daemon_settings.get('features') or {}) | combine({'containerd-snapshotter': false})}) }}

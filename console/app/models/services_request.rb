@@ -350,7 +350,10 @@ class ServicesRequest
   def keep_fixed(inputs)
     installed = current[service].to_h
     entry.fixed_inputs.each do |key|
-      @fixed_changed = entry.inputs.dig(key, "label") if inputs.key?(key) && inputs[key] != installed[key]
+      if inputs.key?(key) && inputs[key] != installed[key]
+        @fixed_changed = entry.inputs.dig(key, "label")
+        @fixed_placement = key if entry.placements.key?(key)
+      end
       installed.key?(key) ? inputs[key] = installed[key] : inputs.delete(key)
     end
     inputs
@@ -437,7 +440,10 @@ class ServicesRequest
     errors.add(:base, "#{inputs['user']} is the instances' admin user: choose another user.") if admin.present? && inputs["user"] == admin
   end
 
+  # A placed path (VOLUME-ROLES) stays where its install put it: nothing ever moves, and no remove can move it either.
   def fixed_kept
+    return errors.add(:base, "#{entry.placement_label(@fixed_placement)} is set at install: it stays where it is. Nothing ever moves.") if @fixed_placement
+
     errors.add(:base, "#{@fixed_changed} is fixed after install: remove #{entry.title} and install it again to change it.")
   end
 
@@ -455,6 +461,13 @@ class ServicesRequest
   # Placeable paths (VOLUME-ROLES): set at install only, on one of the instance's volumes or left on the system disk; an
   # installed service's stay as they are, whatever the change (an edit keeps them too: fixed).
   def placements_fit
+    # A service whose data is on a volume stays installed (review of #354): its placement is what keeps the volume's
+    # Delete refused, and an install again could start empty elsewhere while the data sits on the volume.
+    (current.keys - services.keys).each do |role|
+      found = catalog.entries[role] or next
+      placed = found.placements.keys.filter_map { |input| [ found.placement_label(input), current[role].to_h[input] ] if current[role].to_h[input] }
+      placed.each { |label, volume| errors.add(:base, "#{found.title} can't be removed: its #{label.delete_prefix("#{found.title} ")} is on #{volume}, and nothing ever moves.") }
+    end
     services.each do |role, inputs|
       found = catalog.entries[role] or next
       found.placements.each_key do |input|

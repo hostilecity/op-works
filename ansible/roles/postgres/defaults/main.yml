@@ -6,4 +6,4 @@ postgres_pull: false
 
 # Where its data is (VOLUME-ROLES): the inventory's postgres_data_volume_path, /srv/<volume>/postgresql/17 when it was
 # placed on a volume at install, else the system disk's /opt/postgres/data, as before.
-postgres_data_dir: "{{ postgres_data_volume_path | default('/opt/postgres/data') }}"
+postgres_data_dir: "{{ postgres_data_volume_path | default(postgres_catalog_data.default_path) }}"

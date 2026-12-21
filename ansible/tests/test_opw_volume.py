@@ -293,8 +293,33 @@ class OpwVolumeTest(unittest.TestCase):
 
 
     # opw-volume-unmount.sh: before a volume's Delete is applied (VOLUME-DISKS part 3).
-    def unmount(self, name="data"):
-        return self.run_script(name, script=UNMOUNT)
+    def unmount(self, name="data", folders=()):
+        (self.dir / "world.json").write_text(json.dumps(self.world))
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", OPW_VOLUME_ROOT=str(self.root), OPW_FAKE_WORLD=str(self.dir / "world.json"))
+        result = subprocess.run(["/bin/sh", str(UNMOUNT), name, *folders], env=env, capture_output=True, text=True)
+        self.world = json.loads((self.dir / "world.json").read_text())
+        return result
+
+    # VOLUME-ROLES: a service's data placed on the volume keeps it mounted, whatever the services files say now.
+    def test_unmount_refuses_a_volume_whose_catalog_folders_hold_anything(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        folders = ("docker", "postgresql/17")
+        (self.root / "srv/data/postgresql/17").mkdir(parents=True)
+        (self.root / "srv/data/docker").mkdir()
+        (self.root / "srv/data/docker/overlay2").write_text("")
+        result = self.unmount(folders=folders)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/srv/data/docker holds a service's data: left alone", result.stderr)
+        self.assertIn("/srv/data", self.world["mounts"])
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+        (self.root / "srv/data/docker/overlay2").unlink()
+        (self.root / "srv/data/postgresql/17/PG_VERSION").write_text("17\n")
+        self.assertIn("/srv/data/postgresql/17 holds a service's data", self.unmount(folders=folders).stderr)
+        (self.root / "srv/data/postgresql/17/PG_VERSION").unlink()
+        result = self.unmount(folders=folders)  # empty folders: nothing placed is left
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+        for folder in ("../etc", "a/./b", "a//b", "A"):
+            self.assertEqual(self.unmount(folders=(folder,)).returncode, 2, folder)
 
     def test_unmount_unmounts_and_drops_the_fstab_line_and_is_idempotent(self):
         self.assertEqual(self.run_script().returncode, 0)

@@ -1,10 +1,12 @@
 #!/bin/sh
-# Before a volume's Delete is applied (VOLUME-DISKS, ADR 0017): opw-volume-unmount <name>. Unmounts every mount of the
+# Before a volume's Delete is applied (VOLUME-DISKS, ADR 0017): opw-volume-unmount <name> [<folder>...]. Unmounts every mount of the
 # volume's filesystem (LABEL=opw-<name>), at /srv/<name> or anywhere else, and drops its fstab line, as opw-volume
 # writes it, so Terraform detaches a disk nothing uses. It refuses, changing nothing, when fstab mounts the label
 # otherwise, mounts its disk by any other name (UUID, device path, by-id), or binds or mounts anything from or into
 # /srv/<name> (a line left behind would stop the next boot); when no disk has the label though fstab mounts it; when the
 # mounts can't be listed; or when /srv/<name> is mounted from anything else (a bind, NFS or another disk: left alone).
+# It also refuses while any of the folders (the catalog's placeable paths' folders, VOLUME-ROLES) holds anything at
+# /srv/<name>/<folder>: a service's data, placed there at install, even one no services file names any more.
 # It stops when an unmount fails (something has files open on it) or anything of the label is still mounted after: the
 # worker then applies nothing. fstab keeps its mode, owner and SELinux context, and systemd reads it again. Prints
 # "changed" when it changed anything. The same lock as opw-volume. OPW_VOLUME_ROOT prefixes the paths it reads and
@@ -13,6 +15,7 @@ set -euf
 
 root=${OPW_VOLUME_ROOT:-}
 name=$1
+shift
 
 fail() {
   echo "opw-volume-unmount: $*" >&2
@@ -26,6 +29,11 @@ if [ "${#name}" -gt 12 ]; then echo "opw-volume-unmount: $name is longer than 12
 
 label="opw-$name"
 mount_point="/srv/$name"
+for folder in "$@"; do
+  case /$folder/ in
+    *//* | */./* | */../* | *[!a-z0-9._/-]*) echo "opw-volume-unmount: $folder isn't a catalog folder" >&2; exit 2 ;;
+  esac
+done
 fstab="$root/etc/fstab"
 line="LABEL=$label $mount_point ext4 defaults,nofail 0 2"
 changed=""
@@ -65,6 +73,13 @@ while read -r source target _rest; do
     fail "/etc/fstab mounts $label's disk as $source at $target: left alone"
   fi
 done < "$fstab"
+
+# A service's data placed on the volume: left alone, with the volume mounted.
+for folder in "$@"; do
+  if [ -d "$root$mount_point/$folder" ] && [ -n "$(ls -A "$root$mount_point/$folder")" ]; then
+    fail "$mount_point/$folder holds a service's data: left alone"
+  fi
+done
 
 # Each mount's target, decoded (findmnt -r writes a space as \x20), and source, a bind's without its [/subfolder].
 listed() {

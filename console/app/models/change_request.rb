@@ -249,15 +249,15 @@ class ChangeRequest < ApplicationRecord
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
 
-  # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, is on
-  # the volume (Volume.users; owner, 2026-12-19). Checked when it is opened and here; the apply checks main's file again
-  # just before the unmount (Runs::VolumeSequence).
+  # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, or in
+  # an open services change of the instance, is on the volume (Volume.use_refusal; owner, 2026-12-19). Checked when it
+  # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence).
   def volume_in_use
     return nil unless kind == "volume_delete" && attached_volume?
 
     mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
-    users = Volume.users(InstanceService.find_by(tenant: root, name: instance_name)&.services, mount)
-    "#{Volume.users_sentence(users, mount)}: it can't be deleted while a service uses it. Reject this change." if users.any?
+    refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), mount)
+    "#{refusal}. Reject this change." if refusal
   end
 
   # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or

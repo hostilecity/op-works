@@ -69,7 +69,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(placed.text.squish).to eq("Data directory data · /srv/data/postgresql/17 Set at install")
     expect(dialog.css("select[name*=data_volume]")).to be_empty
     post edit_service_instance_path(db), params: { services_request: { service: "postgres", inputs: { postgres: typed.merge(data_volume: "logs") } } }
-    expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("Data directory is fixed after install")
+    expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("PostgreSQL data directory is set at install: it stays where it is. Nothing ever moves.")
     # A whole file written otherwise is refused too: nothing ever moves.
     request = ServicesRequest.new(instance: db, services: { "docker" => {}, "postgres" => postgres.merge("data_volume" => "data") })
     expect(request).not_to be_valid
@@ -84,6 +84,29 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     dump("placement-no-volumes")
     expect(dialog.css("h3").map(&:text)).to eq(%w[Settings Backups])
     expect(dialog.css("[data-controller=placement]")).to be_empty
+  end
+
+  # Review of #354: a removed service's placement would be forgotten, so the volume's Delete would pass and an install
+  # again could start empty elsewhere. A placed service stays; one on the system disk is removed, and the role refuses an
+  # install again on a volume while its data is on the system disk (ansible/tests/test_volume_roles.py).
+  it "refuses removing a service whose data is on a volume, and removes one whose data is on the system disk" do
+    record("db-1", "docker" => { "data_root_volume" => "data" }, "postgres" => postgres.merge("data_volume" => "logs"))
+    post remove_service_instance_path(db), params: { services_request: { service: "postgres" }, confirm_name: "db-1" }
+    expect(page.at_css("dialog [role=alert]").text).to include("PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
+    request = ServicesRequest.new(instance: db, services: {})
+    expect(request).not_to be_valid
+    expect(request.errors[:base]).to include("Docker can't be removed: its data root is on data, and nothing ever moves.",
+                                             "PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
+    expect(ChangeRequest.count).to eq(0)
+    InstanceService.where(name: "db-1").delete_all
+    record("db-1", "docker" => {}, "postgres" => postgres)
+    post remove_service_instance_path(db), params: { services_request: { service: "postgres" }, confirm_name: "db-1" }
+    expect(ChangeRequest.last.files.sole.dig("services", "services")).to eq("docker" => {})
+    ChangeRequest.last.update_columns(state: "rejected")
+    InstanceService.where(name: "db-1").delete_all
+    record("db-1", "docker" => {})
+    install(db, typed.merge(data_volume: "data")) # the console takes it; the role refuses it while /opt/postgres/data holds a cluster
+    expect(ChangeRequest.last.files.sole.dig("services", "services", "postgres", "data_volume")).to eq("data")
   end
 
   it "shows each disk's service data on Disks, and refuses a volume's Delete while a placed path is on it" do

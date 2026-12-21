@@ -31,6 +31,26 @@ class Volume < ApplicationRecord
     end
   end
 
+  # Why a Delete of the volume mounted at mount is refused, or nil (owner, 2026-12-19): a service with a path on it in
+  # any of services_list (Volume.instance_services). Without a recorded catalog, placements can't be read, so any
+  # services at all refuse it.
+  def self.use_refusal(services_list, mount, catalog = recorded_catalog)
+    if catalog.nil? && services_list.any?(&:present?)
+      return "The console hasn't recorded main's service catalog, so it can't tell which services use #{mount}: refresh, then try again"
+    end
+
+    found = services_list.flat_map { users(_1, mount, catalog) }.uniq
+    "#{users_sentence(found, mount, catalog)}: it can't be deleted while a service uses it" if found.any?
+  end
+
+  # An instance's services as main has them, as the worker last recorded them, and as an open services change of it
+  # writes them, so that a placement and a Delete can't pass each other (review of #354).
+  def self.instance_services(tenant, name)
+    recorded = InstanceService.find_by(tenant:, name:)&.services
+    open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(tenant, name))
+    [ recorded, open&.files&.first.to_h&.dig("services", "services") ].compact
+  end
+
   # The catalog as the worker last recorded it from main, or nil before a plan has recorded one.
   def self.recorded_catalog
     StoredCatalog.catalog
