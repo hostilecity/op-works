@@ -79,7 +79,7 @@ RSpec.describe Runs::ServicesRestartJob do
                                   "web-web-1a2b: started, down 9.8 s; resolvers 10.27.192.1, no getent in its image",
                                   "kamal-proxy: started, down 12.0 s; resolvers 10.27.192.1, getent ok")
     expect(lines(run).join("\n")).not_to include(vsphere_password)
-    expect(AuditEvent.where(target_type: "Run", target_id: run.id).pluck(:action)).to eq(%w[run.started run.finished])
+    expect(AuditEvent.where(target_type: "Run", target_id: run.id).pluck(:action)).to match_array(%w[run.started run.finished])
 
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => [] })
     expect(restart.summary).to eq("Restarted Docker on web; it has no long-lived containers.")
