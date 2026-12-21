@@ -63,6 +63,14 @@ RSpec.describe RebuildRequest do
     expect(MacAddress.count).to eq(0)
   end
 
+  it "is refused, opening nothing, once every static MAC address is given out" do
+    MacAddress.create!(number: MacAddress::LAST, address: MacAddress.address_for(MacAddress::LAST), tenant: "web", instance_name: "z")
+    request = described_class.new(instance:)
+    expect(request.submit!(actor: operator)).to be_nil
+    expect(request.errors[:base]).to eq([ "Every static MAC address from 00:50:56:00:00:00 to 00:50:56:3f:ff:ff is given out: nothing was opened." ])
+    expect(ChangeRequest.where(kind: "rebuild")).to be_empty
+  end
+
   it "takes the family's promoted image, its configured default before any, and refuses without one" do
     expect(described_class.new(instance:).image).to eq(label: "debian13-2026-w51", ovf_path: new_image)
     Image.update_all(promoted_at: nil)

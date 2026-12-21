@@ -22,6 +22,9 @@ module RequestLock
   rescue ChangeRequest::Held => e # a move holds one of its roots (TENANT-MOVE)
     form.errors.add(:base, e.message)
     nil
+  rescue MacAddress::Exhausted => e # a request, or an instance's first rebuild (VOLUME-REBUILD)
+    form.errors.add(:base, "#{e.message.upcase_first}: nothing was opened.")
+    nil
   rescue ActiveRecord::RecordNotUnique
     form.errors.add(:base, form.respond_to?(:conflict_message) ? form.conflict_message : "Another change for this instance was opened just now: open it from Activity, or try again.")
     nil

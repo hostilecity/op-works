@@ -297,7 +297,9 @@ module Runs
         return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       end
 
-      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      return log.console("A volumes run is already on its way for #{change.instance_name}, so no other was started: if a volume isn't mounted once it ends, Retry it from its run.") unless started
+
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
@@ -311,7 +313,12 @@ module Runs
     def rebuilt(change, log)
       return unless change.applied?
 
-      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
+      started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
+      unless started
+        return log.console("Another volumes run is already on its way for #{change.instance_name}, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
+                           "wasn't started: start it from the Rebuild card once that run ends.")
+      end
+
       log.console("Checking #{change.instance_name}'s volumes with Ansible, in a run of its own, which trusts its new SSH host key; its services are installed again once it succeeds.")
     rescue StandardError => e
       log.console("Couldn't start #{change.instance_name}'s volumes run after the rebuild (#{e.class.name.demodulize}); start it from the Rebuild card.")

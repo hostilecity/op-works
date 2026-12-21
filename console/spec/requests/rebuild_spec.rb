@@ -174,6 +174,16 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: the plan would update module.db-1")
     end
 
+    it "refuses the plain volumes step while the rebuild's services are installed again (review of #359)" do
+      change = RebuildRequest.new(instance:).submit!(actor: operator)
+      change.update_columns(state: "applied", services_plan_hash: "f" * 64)
+      Runs.install_services!(change:, actor: operator)
+      post mount_volumes_path(instance)
+      expect(response).to redirect_to(disks_path(instance: "db-1"))
+      expect(flash[:alert]).to eq("The volumes step wasn't started: db-1 is being rebuilt: run it once its services are applied again.")
+      expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
     it "offers Retry on the card when the volumes run after the apply never started" do
       change = RebuildRequest.new(instance:).submit!(actor: operator)
       change.update_columns(state: "applied", host_key_retrust_at: Time.current)

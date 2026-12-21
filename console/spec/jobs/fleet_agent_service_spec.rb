@@ -161,6 +161,16 @@ RSpec.describe "The fleet agent as a service" do
     end
     expect(reenroll).to have_been_made.twice
 
+    # Pre-registered with an earlier credential (review of #359): fleet-cmdb shows it, but re-enrolls only its own.
+    reads(245, state: "active", last_seen_at: 2.hours.ago.utc.iso8601)
+    reenroll.to_return(json({ error: { code: "not_found" } }, status: 404))
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure) do
+      expect([ _1.reason, _1.message ]).to eq([ "refused", "fleet-cmdb's host #245 for stg-shadetree wasn't pre-registered with the console's current service credential, but with an earlier " \
+                                                           "one or by hand, so the console can't re-enroll it: retire host #245 in fleet-cmdb, then Retry, which pre-registers a new one" ])
+    end
+    reenroll.to_return(json({ error: { code: "host_not_active" } }, status: 409)) # changed since it was read
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, "fleet-cmdb answered HTTP 409 (host_not_active)")
+
     # A re-enrollment whose token was never redeemed: fleet-cmdb gives no second token.
     reads(245, state: "pending")
     stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(json({ error: { code: "host_enrolled" } }, status: 409))

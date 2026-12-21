@@ -122,6 +122,18 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(card.text.squish).to include("A move into tenant ci is open", "Change ##{change.id} moves sandbox into tenant ci.")
     end
 
+    # A rebuilt instance (VOLUME-REBUILD): its static MAC address goes with it; the marker and the image, which only a
+    # created instance has, don't.
+    it "keeps a rebuilt instance's static MAC address in the target's file" do
+      sandbox.update!(disk_label: "disk0", file_values: values.merge("disk_label" => "disk0", "image_ovf" => "/rails/storage/images/debian13.ova", "rebuild" => "42",
+                                                                     "mac_address" => "00:50:56:00:00:2a"))
+      change = MoveRequest.new(instance: sandbox, target: "ci").submit!(actor: operator)
+      written = change.files.filter_map { _1["write"] }.sole
+      expect(written).to include("name" => "sandbox", "network" => "tenant", "mac_address" => "00:50:56:00:00:2a")
+      expect(written.keys).not_to include("rebuild", "image_ovf")
+      expect(change.file_operations.map { _2.try(:content).to_s }.grep(/mac_address += "00:50:56:00:00:2a"/).size).to eq(1)
+    end
+
     it "shows why the target picked can't take it, and refuses a post to it" do
       get instance_path(sandbox, tab: "settings", move_target: "legacy/fleet")
       expect(card.at_css("#move_refused").text).to eq("sandbox can't move into fleet (Legacy): it's a legacy tenant, which takes no instances.")

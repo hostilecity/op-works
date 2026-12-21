@@ -49,7 +49,7 @@ module Runs
 
         host = ansible_host(log, workspace, change.root, name)
         # A rebuild's (VOLUME-REBUILD): at the new VM's own address, which its DNS record may not give yet.
-        reach_rebuilt!(log, host, Tenant.by_key(change.root), name, first_contact: false) if change.kind == "rebuild"
+        reach_rebuilt!(log, host, change, Tenant.by_key(change.root), name, first_contact: false) if change.kind == "rebuild"
         env = secret_env(log)
         booted = playbook(log, workspace, host, env, check: false, file: "first_boot.yml")
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?

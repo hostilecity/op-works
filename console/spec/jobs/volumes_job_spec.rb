@@ -241,14 +241,74 @@ RSpec.describe Runs::VolumesJob do
         expect(known.read).to include(old_key)
       end
 
-      it "takes the address as reported in a legacy tenant, which has no pool, and says when no key was pinned" do
+      # A legacy tenant has no pool: its file's network's /24 is checked instead (review of #359).
+      it "takes an address in a legacy tenant only on its file's network, and refuses a network with no known subnet" do
         change = rebuild!
         change.update_columns(host_key_retrust_at: Time.current)
         allow(Tenant).to receive(:by_key).and_return(instance_double(Tenant, legacy?: true))
+        allow(guest).to receive(:ipv4).and_return("10.28.1.9") # another card's, or a machine elsewhere
+        expect(mount_after(change).failure_said).to eq("web's guest tools report 10.28.1.9, not one in the legacy public network's 10.28.0.0/24: its new SSH host key isn't trusted. " \
+                                                       "Retry once it has its address")
+        change.update_columns(files: [ { "write" => values.merge("network" => "protected") } ])
+        allow(guest).to receive(:ipv4).and_return("10.28.0.9")
+        expect(mount_after(change).failure_said).to start_with("web's guest tools report 10.28.0.9, not one in the legacy protected network's 10.27.0.0/24")
+
+        unknown = "the console knows no network web's address must be on, so it can't be checked: its new SSH host key isn't trusted"
+        allow(Tenants).to receive(:legacy_subnet).with("protected").and_return(nil)
+        expect(mount_after(change).failure_said).to eq(unknown)
+        change.update_columns(files: [ { "write" => values.merge("network" => "tenant") } ])
+        expect(mount_after(change).failure_said).to eq(unknown)
+        expect(change.reload.host_key_retrust_at).to be_present
+        expect(known.read).to include(old_key)
+
+        allow(Tenants).to receive(:legacy_subnet).and_call_original
+        change.update_columns(files: [ { "write" => values.merge("network" => "public") } ])
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(connection).to include("ansible_host" => "10.28.0.9")
+        expect(change.reload.host_key_retrust_at).to be_nil
+      end
+
+      it "refuses a tenant the console doesn't know, without asking for an address" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        allow(Tenant).to receive(:by_key).and_return(nil)
+        expect(mount_after(change).failure_said).to eq("the console knows no network web's address must be on, so it can't be checked: its new SSH host key isn't trusted")
+        expect(guest).not_to have_received(:ipv4)
+        expect(known.read).to include(old_key)
+      end
+
+      it "stops waiting for an address once the run is ended elsewhere" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        allow(guest).to receive(:ipv4) { Run.where(job_type: "volumes").update_all(state: "cancelled", finished_at: Time.current) && nil }
+        allow_any_instance_of(described_class).to receive(:sleep) { raise "still polling" } # rubocop:disable RSpec/AnyInstance
+        expect(mount_after(change).state).to eq("cancelled")
+        expect(guest).to have_received(:ipv4).once
+      end
+
+      it "says when no key was pinned" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
         fake.join("ansible-playbook").write("#!/bin/sh\ncat \"#{fake}/out\"\n") # reached, but nothing pinned
         run = mount_after(change)
         expect(lines(run)).to include("No SSH host key for #{host} was pinned in this run: Retry tries again.")
         expect(change.reload.host_key_retrust_at).to be_present
+      end
+
+      it "rewrites the shared file only under its lock" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        held = File.open("#{known}.lock", File::RDWR | File::CREAT, 0o600)
+        held.flock(File::LOCK_EX)
+        waited = nil
+        allow_any_instance_of(File).to receive(:flock).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+          waited = [ original.call(File::LOCK_EX | File::LOCK_NB), known.read.include?(old_key) ]
+          held.close
+          original.call(*args)
+        end
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(waited).to eq([ false, true ]) # held elsewhere, and nothing rewritten yet
+        expect(known.read).to include(new_key)
       end
     end
 

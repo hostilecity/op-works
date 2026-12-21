@@ -148,12 +148,22 @@ module Runs
       false
     end
 
+    # A token never redeemed (the play failed before the agent's role) leaves the host pending, and fleet-cmdb gives the
+    # API no second one: reenroll takes only an active host (409 host_not_active), enrollment_token only one that never
+    # enrolled (409 host_enrolled, which FleetCmdbWork.explain says how to get past).
+    #
     # The rebuilt instance keeps its host (owner, 2026-12-21): re-enrolled, its token for the new VM's agent. Not kept as
     # an issued host: it is the instance's own, never retired as unused (drop_unused_host).
     def reenroll(log, instance, host)
       log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled with the agent of the instance the rebuild replaced: re-enrolling it, so the new instance's " \
                   "agent keeps the host.")
       [ @fleet.reenroll(host.id).token, nil ]
+    rescue Integrations::FleetCmdb::Refused => e
+      raise unless e.code == "not_found"
+
+      # fleet-cmdb shows any credential the host, but re-enrolls only those its own lineage pre-registered.
+      raise Runs::Failure.new("refused", "fleet-cmdb's host ##{host.id} for #{instance.name} wasn't pre-registered with the console's current service credential, but with an " \
+                                         "earlier one or by hand, so the console can't re-enroll it: retire host ##{host.id} in fleet-cmdb, then Retry, which pre-registers a new one")
     end
 
     # The stored host is enrolled: no token. Offline, a warning: the role decides by what is on the VM.

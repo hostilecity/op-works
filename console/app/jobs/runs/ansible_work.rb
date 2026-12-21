@@ -162,7 +162,7 @@ module Runs
     def with_rebuilt_host_key(change, log, workspace, host, tenant:, name:)
       return yield unless change&.kind == "rebuild" && change.applied? && change.host_key_retrust_at
 
-      reach_rebuilt!(log, host, Tenant.by_key(tenant), name)
+      reach_rebuilt!(log, host, change, Tenant.by_key(tenant), name)
       ansible_env(workspace) # makes ssh/
       first = workspace.join("ssh/first_contact_known_hosts")
       FileUtils.touch(first)
@@ -176,24 +176,28 @@ module Runs
       result
     end
 
-    # Where the rebuilt VM is: what its guest tools report, waited for, and in its tenant's pool (a legacy tenant has
-    # none, so its address is taken as the tools report it). The play connects there, with the inventory's name as the
-    # host key alias. first_contact: the volumes run's, which trusts the new SSH host key; else the services install
+    # Where the rebuilt VM is: what its guest tools report, waited for, and only on the network its file puts it on: its
+    # tenant's pool, or a legacy tenant's network's /24 (Tenants.legacy_subnet). Any other address, such as a second
+    # card's, is refused, and so is a tenant or a network the console doesn't know (review of #359). The play connects
+    # there, with the inventory's name as the host key alias. first_contact: the volumes run's, which trusts the new SSH host key; else the services install
     # after it, as the rebuild may have changed the address (its first rebuild gives an instance a MAC address of its
     # own; owner, 2026-12-21) and its DNS record, which the inventory's name resolves, may still give the old one.
-    def reach_rebuilt!(log, host, tenant, name, first_contact: true)
+    def reach_rebuilt!(log, host, change, tenant, name, first_contact: true)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
 
       stopped = first_contact ? "its new SSH host key isn't trusted" : "nothing was installed"
+      where, addresses = rebuilt_network(change, tenant)
+      raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked: #{stopped}") unless addresses
+
       guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })
       deadline = Time.current + ADDRESS_WAIT
       address = nil
       until (address = guest.ipv4(name)) || Time.current > deadline
-        @run.beat!
+        @run.beat! || raise(Runs::Ended)
         sleep(ADDRESS_POLL)
       end
-      unless address && (tenant.nil? || tenant.legacy? || in_pool?(tenant, address))
-        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}#{", not one in tenant #{tenant.name}'s #{tenant.cidr}" if address}: " \
+      unless address && addresses.cover?(IPAddr.new(address).to_i)
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}#{", not one in #{where}" if address}: " \
                                            "#{stopped}. Retry once it has its address")
       end
 
@@ -204,9 +208,19 @@ module Runs
       raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): #{stopped}. Retry once it can")
     end
 
-    def in_pool?(tenant, address)
-      first, last = tenant.pool_range
-      (first.to_i..last.to_i).cover?(IPAddr.new(address).to_i)
+    # The network a rebuilt VM's address must be on, in words, and its addresses as a range of integers; nil when there
+    # is none to check against.
+    def rebuilt_network(change, tenant)
+      return nil unless tenant
+
+      unless tenant.legacy?
+        first, last = tenant.pool_range
+        return [ "tenant #{tenant.name}'s #{tenant.cidr}", first.to_i..last.to_i ]
+      end
+      network = change.files.first.dig("write", "network") || "public" # as Generated::InstanceFile takes a file without one
+      subnet = (Tenants.legacy_subnet(network) if Tenants::POSTURES.include?(network)) or return nil
+      range = IPAddr.new(subnet).to_range
+      [ "the legacy #{network} network's #{subnet}", range.first.to_i..range.last.to_i ]
     end
 
     # The key the first contact pinned replaces the host's line in the shared file; the mark clears.
@@ -217,9 +231,13 @@ module Runs
       return log.console("No SSH host key for #{host} was pinned in this run: Retry tries again.") if lines.empty?
 
       known = self.class::KNOWN_HOSTS.()
-      command(log, timeout: 1.minute).run([ "ssh-keygen", "-R", host, "-f", known.to_s ], chdir: workspace.to_s, allow_failure: true)
-      File.open(known, "a") { |file| lines.each { file.puts(_1) } }
-      FileUtils.rm_f("#{known}.old")
+      # One rewrite of the shared file at a time, across the worker's processes (review of #359).
+      File.open("#{known}.lock", File::RDWR | File::CREAT, 0o600) do |lock|
+        lock.flock(File::LOCK_EX)
+        command(log, timeout: 1.minute).run([ "ssh-keygen", "-R", host, "-f", known.to_s ], chdir: workspace.to_s, allow_failure: true)
+        File.open(known, "a") { |file| lines.each { file.puts(_1) } }
+        FileUtils.rm_f("#{known}.old")
+      end
       change.update_columns(host_key_retrust_at: nil)
       log.console("Trusted #{host}'s new SSH host key: #{fingerprints(log, workspace, host, first).join(', ')}.")
     end

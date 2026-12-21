@@ -272,6 +272,18 @@ RSpec.describe "Rebuild runs" do
     expect(lines(change.apply_run)).to include("Couldn't start db-1's volumes run after the rebuild (ConnectionTimeoutError); start it from the Rebuild card.")
   end
 
+  it "says when another volumes run was on its way, so the rebuild's own wasn't started, and the card offers Retry" do
+    change = approved(plan)
+    other = Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator)
+    apply!(change)
+    expect(change.state).to eq("applied")
+    expect(Run.where(job_type: "volumes").pluck(:id)).to eq([ other.id ])
+    expect(lines(change.apply_run)).to include("Another volumes run is already on its way for db-1, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
+                                               "wasn't started: start it from the Rebuild card once that run ends.")
+    expect(lines(change.apply_run).grep(/Checking db-1's volumes/)).to be_empty
+    expect(RebuildRequest.new(instance:).status).to have_attributes(state: :failed, run: nil)
+  end
+
   # A partial apply (review of #359): the marker applied, then the apply stopped. Plan again finishes it.
   describe "Plan again after a partial apply" do
     it "creates the VM that the apply destroyed, checked against the one it recorded, and marks its new host key" do
