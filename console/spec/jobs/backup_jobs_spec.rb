@@ -226,7 +226,7 @@ RSpec.describe "Backup jobs" do
         play("OP_WORKS_RESTORE_TEST", bad)
         expect(lines(test_restore).last).to eq("Failed: The play's report isn't the shape restore_test.yml prints.")
       end
-      expect(BackupCheck.where(kind: "restore_test", state: "failed").pluck(:summary).first).to eq("No dump in the bucket for shadetree_production")
+      expect(BackupCheck.where(kind: "restore_test", state: "failed").order(:id).pluck(:summary).first).to eq("No dump in the bucket for shadetree_production")
       allow_any_instance_of(described_class).to receive(:backup_inputs!).and_raise(ArgumentError)
       test_restore
       expect(BackupCheck.last.summary).to eq("The restore test stopped on an error.")
