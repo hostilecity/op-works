@@ -24,7 +24,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.4,
 | `backup_now` | Backed up db-1 | By hand |
 | `restore` | Restored a database on db-1 | By hand |
 | `postgres_maintenance`, `postgres_upgrade` | Maintained, or updated, PostgreSQL on db-1 | By hand |
-| `size_check` | Measured disks on db-1 | Schedule, daily; by hand |
+| `size_check` | Measured disks on db-1 | Schedule, daily |
 | `alias_sync` | Read the firewall's aliases | Schedule, daily; by hand |
 | `integration_check` | Tested the vSphere connection | By hand |
 | `image_build` | Built an image, Debian 13 | Schedule, weekly; by hand |
