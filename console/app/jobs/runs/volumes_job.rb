@@ -29,7 +29,7 @@ module Runs
           raise Runs::Failure.new("exit_status", summary)
         end
 
-        filesystems_grown(tenant, name)
+        filesystems_grown(tenant, name, log)
         summary = "#{name}'s volumes are mounted, from #{commit[0, 7]}: #{recap.changed} tasks changed."
         run.update_columns(summary:)
         log.console(summary)
@@ -38,14 +38,16 @@ module Runs
 
     private
 
-    # Every Grow whose filesystem waited (owner, 2026-12-21) for this instance, or for a volume now attached to it: the
-    # step grew each filesystem to its disk.
-    def filesystems_grown(tenant, name)
+    # Every Grow whose filesystem waited (owner, 2026-12-21) for a volume this run mounted: one attached to this instance
+    # now, by its path, whatever root the Grow was made in (a tenant move or rename keeps the path). The step grew each
+    # filesystem to its disk. A Grow of a volume attached elsewhere since, or no longer, is left (review of #358).
+    def filesystems_grown(tenant, name, log)
       paths = Volume.current.where(tenant:, instance_name: name).pluck(:path)
-      waiting = ChangeRequest.where(root: tenant, kind: "volume_grow").where.not(filesystem_ungrown_at: nil)
-      waiting.select { _1.instance_name == name || paths.include?(_1.volume_path) }.each do |change|
-        change.update_columns(filesystem_ungrown_at: nil)
-      end
+      grown = ChangeRequest.where(kind: "volume_grow", volume_path: paths).where.not(filesystem_ungrown_at: nil).order(:id).to_a
+      return if grown.empty?
+
+      ChangeRequest.where(id: grown.map(&:id)).update_all(filesystem_ungrown_at: nil)
+      log.console("Filesystem grown on #{grown.map(&:volume_path).uniq.to_sentence}, as a Grow that found its instance off left it: Disks no longer says it isn't.")
     end
   end
 end

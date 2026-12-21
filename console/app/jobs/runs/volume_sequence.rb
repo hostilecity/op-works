@@ -161,12 +161,23 @@ module Runs
       rescue StandardError => e # Runs::Ended too: the instance is powered on again first
         failure = e
       end
-      powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
+      begin
+        powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
+      rescue Runs::Failure
+        # Grown, but left off: its filesystem waits as for an instance that was off (review of #358).
+        filesystem_ungrown!(change) unless failure
+        raise
+      end
       raise failure if failure
 
       booted(guest, vm, log)
       confirm_size!(change, log, guest, vm:)
     end
+
+    # A Grow that left its instance off, whether it was off already or the worker couldn't power it on again: its
+    # filesystem grows once it runs (owner, 2026-12-21). Disks says so, with Grow filesystem, and the first plan that
+    # sees the instance running starts the volumes step (Runs::PlanJob#grow_filesystems).
+    def filesystem_ungrown!(change) = change.update_columns(filesystem_ungrown_at: Time.current, filesystem_auto_started_at: nil)
 
     # An instance that was off already: grown, and left off.
     def grow_off(change, log, guest, vm, &apply)

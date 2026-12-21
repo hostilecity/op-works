@@ -413,29 +413,91 @@ RSpec.describe Runs::PlanJob do
 
   # A Grow left its instance off, so its filesystem waits (owner, 2026-12-21): the first plan that sees the instance
   # running starts the volumes run, once.
-  it "starts the volumes run once for a Grow whose filesystem waited, when its instance is running again" do
-    allow_any_instance_of(Runs::VolumeSync).to receive(:call) # rubocop:disable RSpec/AnyInstance
-    ungrown = lambda do |name, volume|
-      change = ChangeRequest.new(root: "legacy/fleet", title: "Grow volume #{volume} on #{name}", kind: "volume_grow", state: "applied", volume_path: "volumes/#{name}/#{volume}.vmdk",
+  describe "a Grow whose filesystem waited" do
+    before do
+      allow_any_instance_of(Runs::VolumeSync).to receive(:call) # rubocop:disable RSpec/AnyInstance
+      allow_any_instance_of(described_class).to receive(:read_unattached_sizes) # rubocop:disable RSpec/AnyInstance
+    end
+
+    def ungrown(name, volume, root: "legacy/fleet", attached_to: name, tenant: "legacy/fleet")
+      path = "volumes/#{name}/#{volume}.vmdk"
+      Volume.create!(tenant:, address: "vsphere_virtual_disk.#{name}_#{volume}", path:, name: volume, instance_name: attached_to, observed_at: Time.current) if attached_to != :gone
+      change = ChangeRequest.new(root:, title: "Grow volume #{volume} on #{name}", kind: "volume_grow", state: "applied", volume_path: path,
                                  target_path: "tf-config/projects/fleet/instance_#{name}.tf", filesystem_ungrown_at: Time.current, files: [], **ChangeRequest.requested_by(operator))
       change.save!(validate: false)
       change
     end
-    data = ungrown.("fleet", "data")
-    logs = ungrown.("fleet", "logs")
-    off = ungrown.("sandbox", "data")
-    run = plan
-    described_class.perform_now(run.id)
-    expect(lines(run)).to include("fleet is running again: started the volumes step, which grows volumes/fleet/data.vmdk's filesystem.",
-                                  "fleet is running again: a volumes run is already on its way for the volumes step, which grows volumes/fleet/logs.vmdk's filesystem.")
-    expect(Run.where(job_type: "volumes").pluck(:parameters)).to eq([ { "tenant" => "legacy/fleet", "instance" => "fleet" } ])
-    expect([ data.reload, logs.reload ].map(&:filesystem_auto_started_at)).to all(be_present)
-    expect(off.reload.filesystem_auto_started_at).to be_nil # sandbox is off: it waits
-    Run.where(job_type: "volumes").update_all(state: "failed", failure_reason: "exit_status")
-    again = plan
-    described_class.perform_now(again.id)
-    expect(lines(again).grep(/running again/)).to be_empty # once: a failure leaves Disks' Grow filesystem
-    expect(Run.where(job_type: "volumes").count).to eq(1)
+
+    def open_change(name, kind)
+      change = ChangeRequest.new(root: "legacy/fleet", title: "#{kind} on #{name}", kind:, state: "waiting_for_approval", target_path: "tf-config/projects/fleet/instance_#{name}.tf",
+                                 volume_path: ("volumes/#{name}/other.vmdk" if ChangeRequest::VOLUME_CHANGE_KINDS.include?(kind)), files: [], **ChangeRequest.requested_by(operator))
+      change.save!(validate: false)
+      change
+    end
+
+    def plan!
+      run = plan
+      described_class.perform_now(run.id)
+      run
+    end
+
+    it "starts the volumes run once when its instance is running again" do
+      data = ungrown("fleet", "data")
+      logs = ungrown("fleet", "logs")
+      off = ungrown("sandbox", "data")
+      run = plan!
+      expect(lines(run)).to include("fleet is running again: started the volumes step, which grows volumes/fleet/data.vmdk's filesystem.",
+                                    "fleet is running again: a volumes run is already on its way for the volumes step, which grows volumes/fleet/logs.vmdk's filesystem.")
+      expect(Run.where(job_type: "volumes").pluck(:parameters)).to eq([ { "tenant" => "legacy/fleet", "instance" => "fleet" } ])
+      expect([ data.reload, logs.reload ].map(&:filesystem_auto_started_at)).to all(be_present)
+      expect(off.reload.filesystem_auto_started_at).to be_nil # sandbox is off: it waits
+      Run.where(job_type: "volumes").update_all(state: "failed", failure_reason: "exit_status")
+      expect(lines(plan!).grep(/running again/)).to be_empty # once: a failure leaves Disks' Grow filesystem
+      expect(Run.where(job_type: "volumes").count).to eq(1)
+    end
+
+    # Review of #358: a Delete may have unmounted its volume, or a Grow be shutting the instance down.
+    it "waits while another volume change is open on the instance, leaving the once unspent, but not for the Grow's own" do
+      data = ungrown("fleet", "data")
+      [ *ChangeRequest::VOLUME_KINDS, "volume_delete" ].each do |kind|
+        open = open_change("fleet", kind)
+        expect(lines(plan!)).to include("fleet is running again, but change ##{open.id} (#{kind} on fleet) is open on it: a plan once it is done starts the volumes step, " \
+                                        "which grows volumes/fleet/data.vmdk's filesystem.")
+        open.update_columns(state: "applied")
+      end
+      second = open_change("fleet", "volume_grow") # a second Grow while the volume is marked
+      plan!
+      expect([ Run.where(job_type: "volumes").count, data.reload.filesystem_auto_started_at ]).to eq([ 0, nil ])
+      second.update_columns(state: "rejected")
+      data.update_columns(state: "failed", merge_sha: "c" * 40) # a Grow the worker couldn't power its instance on after: pending itself
+      expect(lines(plan!)).to include("fleet is running again: started the volumes step, which grows volumes/fleet/data.vmdk's filesystem.")
+      expect(data.reload.filesystem_auto_started_at).to be_present
+    end
+
+    it "starts nothing, and leaves the once unspent, when the volumes run can't be started" do
+      data = ungrown("fleet", "data")
+      allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      expect(lines(plan!)).to include("Couldn't start the volumes step on fleet (ConnectionTimeoutError): the next plan tries again, or Grow filesystem on Disks starts it.")
+      expect(data.reload.filesystem_auto_started_at).to be_nil
+    end
+
+    # Review of #358: the volume's instance now, by its path, not the Grow's.
+    it "follows the volume to the instance it is attached to now, and drops the mark of one retired, deleted or moved off" do
+      elsewhere = ungrown("sandbox", "data", attached_to: "fleet") # attached to fleet since
+      retired = ungrown("old", "data", attached_to: nil)
+      deleted = ungrown("gone", "data", attached_to: :gone)
+      moved = ungrown("web", "data", root: "web", attached_to: "fleet") # a tenant move: its Grow's root is the old one, its volume's this
+      moved_on = ungrown("api", "data", attached_to: nil)
+      Volume.where(path: moved_on.volume_path).update_all(tenant: "other", instance_name: "api") # moved to another root: its plan's
+      run = plan!
+      expect(lines(run)).to include("fleet is running again: started the volumes step, which grows volumes/sandbox/data.vmdk's filesystem.",
+                                    "fleet is running again: a volumes run is already on its way for the volumes step, which grows volumes/web/data.vmdk's filesystem.",
+                                    "volumes/old/data.vmdk is attached to no instance now: change ##{retired.id} no longer waits to grow its filesystem.",
+                                    "volumes/gone/data.vmdk is gone now: change ##{deleted.id} no longer waits to grow its filesystem.")
+      expect([ elsewhere, moved ].map { _1.reload.filesystem_auto_started_at }).to all(be_present)
+      expect([ retired, deleted ].map { _1.reload.filesystem_ungrown_at }).to eq([ nil, nil ])
+      expect(moved_on.reload).to have_attributes(filesystem_ungrown_at: be_present, filesystem_auto_started_at: nil)
+    end
   end
 
   it "succeeds with no changes, and fails on a plan error, a root main doesn't have, or a plan with no JSON" do

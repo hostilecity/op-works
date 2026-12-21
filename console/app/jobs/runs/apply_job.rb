@@ -291,7 +291,7 @@ module Runs
       # filesystem isn't grown (owner, 2026-12-21): Disks shows it with Grow filesystem, and the first plan that sees the
       # instance running starts the volumes run once (Runs::PlanJob#grow_filesystems).
       if @volume_left_off
-        change.update_columns(filesystem_ungrown_at: Time.current, filesystem_auto_started_at: nil)
+        filesystem_ungrown!(change)
         return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       end
 

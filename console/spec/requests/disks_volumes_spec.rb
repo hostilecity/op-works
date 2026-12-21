@@ -241,24 +241,57 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
   end
 
   # A Grow that left db-1 off left the filesystem as it was (owner, 2026-12-21).
-  it "says when a Grow left a volume's filesystem as it was, its instance off, and offers Grow filesystem" do
-    grow = ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1", state: "applied", kind: "volume_grow", volume_path: db_data.path,
-                                 files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 200) ]) } ], merge_sha: "c" * 40, merged_at: 1.hour.ago,
-                                 filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    # A volume moved off the instance its Grow found off: the step on its new instance grows it, so nothing waits.
-    moved = ChangeRequest.new(root: "legacy/fleet", title: "Grow volume data on web-old", state: "applied", kind: "volume_grow", volume_path: kept.path,
-                              target_path: "tf-config/projects/fleet/instance_web-old.tf", files: [], filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    moved.save!(validate: false)
+  it "says when a Grow left a volume's filesystem as it was, its instance off, and offers Grow filesystem while the instance runs" do
+    db.update!(power_state: "on")
+    grow = ->(at) do
+      ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1", state: "applied", kind: "volume_grow", volume_path: db_data.path,
+                            files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 200) ]) } ], merge_sha: "c" * 40, merged_at: at,
+                            filesystem_ungrown_at: at, **ChangeRequest.requested_by(operator))
+    end
+    grow.(2.hours.ago)
+    latest = grow.(1.hour.ago)
+    latest.update_columns(root: "web") # its tenant moved or renamed since: matched by the volume's path (review of #358)
+    # A volume retired since: an Attach's own volumes step grows it, so nothing waits.
+    retired = ChangeRequest.new(root: "legacy/fleet", title: "Grow volume data on web-old", state: "applied", kind: "volume_grow", volume_path: kept.path,
+                                target_path: "tf-config/projects/fleet/instance_web-old.tf", files: [], filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    retired.save!(validate: false)
     get disks_path
     ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "disks-ungrown.html"), response.body)
     expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
-    expect(page.at_css("#grow_filesystem_#{db_data.id}").ancestors("form").first["action"]).to eq(mount_volumes_path(db))
+    button = page.at_css("#grow_filesystem_#{db_data.id}")
+    expect(button["aria-label"]).to eq("Grow data's filesystem on db-1")
+    expect(button.ancestors("form").first["action"]).to eq(mount_volumes_path(db))
     expect(page.at_css("#volume_#{kept.id}_ungrown, #grow_filesystem_#{kept.id}")).to be_nil
     post mount_volumes_path(db)
     expect(Run.order(:id).last).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })
-    grow.update_columns(filesystem_ungrown_at: nil) # its success clears the mark (Runs::VolumesJob)
+
+    db.update!(power_state: "off") # it grows when db-1 is on
     get disks_path
-    expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}")).to be_nil
+    ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "disks-ungrown-off.html"), response.body)
+    expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
+    expect(page.at_css("#grow_filesystem_#{db_data.id}")).to be_nil
+    expect(page.at_css("#volume_#{db_data.id}_grows_later").text).to eq("Grows when db-1 is on")
+
+    ChangeRequest.where(volume_path: db_data.path).update_all(filesystem_ungrown_at: nil) # its success clears the mark (Runs::VolumesJob)
+    get disks_path
+    expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}, #volume_#{db_data.id}_grows_later")).to be_nil
+  end
+
+  # Review of #358: a second Grow, or any volume change, open on the instance holds the volumes step back.
+  it "refuses Grow filesystem while a volume change is open on the instance, and shows the change in its place" do
+    db.update!(power_state: "on")
+    ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1", state: "applied", kind: "volume_grow", volume_path: db_data.path,
+                          files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 200) ]) } ], merge_sha: "c" * 40, merged_at: 1.hour.ago,
+                          filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    second = ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1 again", state: "waiting_for_approval", kind: "volume_grow", volume_path: db_data.path,
+                                   files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 300) ]) } ], **ChangeRequest.requested_by(operator))
+    get disks_path
+    expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
+    expect(page.at_css("#grow_filesystem_#{db_data.id}")).to be_nil
+    expect(page.at_css("#volume_#{db_data.id} .c-act a")["href"]).to eq(change_request_path(second))
+    expect { post mount_volumes_path(db) }.not_to(change { Run.where(job_type: "volumes").count })
+    expect(response).to redirect_to(disks_path(instance: "db-1"))
+    expect(flash[:alert]).to eq("Change ##{second.id} (Grow volume data on db-1 again) is open on db-1: run the volumes step once it is done.")
   end
 
   it "runs the volumes step again from a failed run's page, once at a time" do
