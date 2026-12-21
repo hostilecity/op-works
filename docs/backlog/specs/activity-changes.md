@@ -1,0 +1,71 @@
+# ACTIVITY-CHANGES: Activity lists changes first
+
+Implementation details for the GitHub issue with this key. Requirements: FR-1.4, FR-S.6. After [CHANGE-STEPS](change-steps.md). The owner's decision (owner, 2026-12-21): the change is the story, runs are its steps. The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026-12-21). Mockups: `activity-v2.html`, `activity-v2-other.html`, `run-v2.html`.
+
+## Activity
+
+- **Changes** is the first tab: title, tenant, one status, who requested it and when, newest first, 50 a page as runs are today. The status is Needs you, the current step, what went wrong, or Done, Rejected, Replaced, Not done.
+- **Other activity** is the second: runs that belong to no change. Its **Show** select offers "Not part of a change" and "Every run", which is today's list, changes' runs included.
+- **Audit log** stays third.
+- **Filters** stay Tenant, Type, Instance and Status, in the address, with Clear when one is set. An unknown value is ignored; an unknown tenant is refused, as today. On Changes, Type is instances, disks, services, access or tenants. On Other activity it is each job type in plain words.
+- **Old addresses** with a job type or a run state open Other activity with "Every run".
+- **Instance** on Other activity keeps its meaning: runs naming it, and its root's plans.
+- The foot of Changes links to Other activity with today's count and failures.
+- Both tabs refresh live, as today. Empty: "No changes yet", or "Nothing matches these filters" with Clear.
+
+## Runs that belong to no change
+
+| Job type | Title | Started by |
+|---|---|---|
+| `plan` | Checked for drift in app | Schedule, hourly; Refresh; after an apply |
+| `service_check` | Checked services on db-1 | Schedule, daily; Check now; after an apply |
+| `backup_check` | Checked backups on db-1 | Schedule, daily; Check now; after Back up now |
+| `restore_test` | Restored a test copy of db-1's backup | Schedule, weekly; by hand |
+| `backup_now` | Backed up db-1 | By hand |
+| `restore` | Restored a database on db-1 | By hand |
+| `postgres_maintenance`, `postgres_upgrade` | Maintained, or updated, PostgreSQL on db-1 | By hand |
+| `size_check` | Measured disks on db-1 | Schedule, daily |
+| `alias_sync` | Read the firewall's aliases | Schedule, daily; by hand |
+| `integration_check` | Tested the vSphere connection | By hand |
+| `image_build` | Built an image, Debian 13 | Schedule, weekly; by hand |
+| `pull_reconcile` | Cleaned up closed changes | Schedule, hourly |
+| `runner_restart` | Restarted the runner on ci-1 | By hand |
+| `services_restart` | Restarted containers on app-1 | By hand. After a move it's that change's step |
+| `volumes` | Set up volumes on db-1 | Grow filesystem on Disks, Retry, or a refresh that sees it running. After a change it's that change's step |
+| `runner_read`, `tunnel_read`, `postgres_read` | Read the runner on ci-1, and so on | Schedule: listed only when failed, as today (`Run.listed`). Refresh: listed |
+
+A failed one reads "Couldn't …". `tenant_assign` and `tenant_unassign` belong to their tenant's change; one started again from the tenant's page joins it. `fleet_preregister` is history, under Every run.
+
+## A run's own page
+
+Title, status, who or what started it, when and how long; the result; a retry where there is one today; the log, live, open; and Technical details, closed.
+
+| On today's run page | In the new page |
+|---|---|
+| Title, number, root | Headline, breadcrumb, tenant |
+| State, started, finished, took | Status, and the line under the headline; queued time in Technical details |
+| Failure and exit status | The reason under the status; exit status in Technical details |
+| Summary | Result, word for word when it has no plainer form |
+| Restart and volumes Retry, with their confirmations | Unchanged, beside the result |
+| Log, and the count of earlier lines | Unchanged |
+| Job type, parameters, secrets by name, commit, worker | Technical details |
+| Its change's state and failure, and the way back | "Part of Grow volume data on db-1", linked, with the change's status |
+
+A change's run keeps this page and its address. It's reached from Technical details, Every run and old links.
+
+## Elsewhere
+
+- **Bell:** the same sources, order and counts. Changes use the page's titles. "Apply failed: plan again" becomes "Needs attention", with Try again or Resume. "Failed runs" becomes "Other activity that failed", with the titles above.
+- **A failed follow-up run** (`volumes`, `services_restart`) shows in the bell today as a failed run. Once it's a change's step, it's the change's item instead. `service_install` and `fleet_retire` name their change, so the bell leaves them out today and still does.
+- **Overview:** Waiting for you is unchanged, with the new titles. Recent activity lists changes.
+- **A tenant's Activity tab:** its changes with the same statuses, and its other activity under them, each linking to Activity filtered to the tenant.
+- **Alert emails** don't change: none links to a change or a run.
+
+## Answered
+
+- **(owner, 2026-12-21)** FR-1.4 is amended: Activity lists changes, and every run stays reachable under Other activity.
+
+Proposed by the design, approved with the mockups (2026-12-21):
+
+- **The second tab is Other activity.** "Background" would be wrong for a restore someone started.
+- **What the bell covers stays as it is here.** A failed `service_install` or `fleet_retire` has no bell item today; whether it should is decided separately.
