@@ -1376,6 +1376,33 @@
   - "modules/vm has no fleet_agent variable, and git grep finds no fleet_agent = in tf-config outside comments; Infra CI passes."
   blocked_by: [FLEET-AGENT-SERVICE]
 
+- key: SETTINGS-TAB
+  title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6, FR-2.3, FR-7.2]
+  spec: specs/settings-tab.md
+  goal: "Size, image, tenant and retire each show their state and one action, with the detail in a dialog that says only what applies to the instance; PR #359's Rebuild card is to follow it."
+  done:
+  - "The owner has approved the settings-tab* mockups; the built tab, dialogs and states match them at 1400 and 390 px."
+  - "No card or dialog says pull request, plan, apply, a file path or an ADR number; every consequence the spec lists shows when it applies."
+  - "Every refusal, typed name, second factor and approval works as before, covered by specs."
+  blocked_by: []
+
+- key: PLAIN-SCREENS
+  title: "FR-S.6: the rest of the console says outcomes, not mechanics"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/plain-screens.md
+  goal: "Every other screen, dialog and email follows the Settings tab's principles, in the order the spec lists them; the change page, run page and Activity are covered separately."
+  done:
+  - "Each component in the spec's table says what the table gives; one whose layout changes had its mockup approved first."
+  - "Every refusal, typed name, second factor and warning an operator needs is still shown and enforced, covered by specs."
+  blocked_by: [SETTINGS-TAB]
+
 - key: CHANGE-PAGE
   title: "FR-S.2, FR-S.6: one change page that says plainly what changes, with Technical details closed"
   milestone: 7
