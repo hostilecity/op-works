@@ -1,10 +1,10 @@
 # ADR 0024: Tenant postures: web egress for public only, private takes protected tenants
 
-- Status: Proposed. The owner decided the posture rules on 2026-12-15 (ACCESS-V3); this ADR records them for the owner's approval in the pull request that carries them out. It changes live firewall rules once applied (below, "Consequences").
+- Status: Accepted, except section 5, which is still proposed. The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own) is not built and still awaits the owner's decision (LEGACY-TENANT-MOVES).
 - Decision issue: ACCESS-V3 (#270)
 - Requirements: `FR-6.3`, `FR-6.6`, `FR-6.7`, `AC-6.5`
 - Amends: [ADR 0021](0021-tenants-one-vlan-each.md) section 2 ("Grant sources by posture") and the HTTP-and-HTTPS rule of its section 5 (change 2's rules)
-- Proposes: replacing ADR 0021's proposed `ci` tenant on protected for the runner with a public tenant of its own (section 5; proposed, not built here, and ADR 0021 is not marked superseded for it)
+- Proposes (section 5, still proposed): replacing ADR 0021's proposed `ci` tenant on protected for the runner with a public tenant of its own (section 5; proposed, not built here, and ADR 0021 is not marked superseded for it)
 
 ## Context
 
@@ -65,7 +65,7 @@ cloudflared (lb) and the GitHub runner each go into a public tenant of their own
 ## Consequences
 
 - **Applying it removes `opw t_<name> out 80` and `out 443`, and the three `opw t_<name> block <range>` rules, from every protected and private tenant.** Their VMs then reach the internet only through grants to aliases. Each such tenant needs its outbound grants applied first (the pull request lists them per tenant); the order is: the owner creates the aliases in OPNsense, the grants are added through the Access tab and applied, then this change is applied.
-- A tenant's outbound grants are still kept in one of its VMs' access files (`AccessRules#egress_holder`, ACCESS-V3 part 1). A file of the tenant's own (`access_tenant_<name>.tf`) is the better home, so retiring or moving a VM never takes them along; that is later work. Done by ACCESS-PORTS (proposed): the tenant's file holds its outbound rules, and its posture limits are enforced there as here, by the console, the generated file's check and `modules/tenant_access`.
+- A tenant's outbound grants are still kept in one of its VMs' access files (`AccessRules#egress_holder`, ACCESS-V3 part 1). A file of the tenant's own (`access_tenant_<name>.tf`) is the better home, so retiring or moving a VM never takes them along; that is later work. Done by ACCESS-PORTS (approved by the owner, 2026-12-16): the tenant's file holds its outbound rules, and its posture limits are enforced there as here, by the console, the generated file's check and `modules/tenant_access`.
 - Package mirrors, image registries and the fleet agent's API become explicit for protected and private tenants: as grants, or, for what every tenant needs, as `tenant_baseline` entries. What a VM reaches outbound depends on what it runs, so the list is by need:
   - **always:** the Debian mirrors (`deb.debian.org`, `security.debian.org`, 80 and 443) for apt and unattended-upgrades; with the docker role, `download.docker.com`; with Kamal, the image pulls (`ghcr.io`, `pkg-containers.githubusercontent.com`, `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`); the application's own hosts;
   - **with the postgres image:** the Debian mirrors again, for `apt-get` inside its pgBackRest build;
